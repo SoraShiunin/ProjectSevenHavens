@@ -1,0 +1,262 @@
+// Air pressure fields. Each native decision consumes a fresh snapshot after
+// callbacks, so a charge, impulse or protection check can retire its own cast.
+
+// Suffocate. The first body supplies the depth for the entire aim plane.
+pub fn vacuum_aim(same: bool, ex: f64, ey: f64, ez: f64, x: f64, y: f64, z: f64, height: f64, ox: f64, oy: f64, oz: f64, dx: f64, dy: f64, dz: f64, radius: f64, boxes: [f64], mut keep: [i32]) -> i32 {
+    let depth: f64 = 0.0
+    if same {
+        depth = std.f64.sqrt(wind_size(ex-x, ey-(y+height*0.9), ez-z))
+    }
+    flight_aim(ox + dx*depth, oy + dy*depth, oz + dz*depth, radius, boxes, mut keep)
+}
+
+// 0 is cancellation. Validate bodies (1), optionally aim (2), charge (3),
+// request the first stamina debit (4), commit it (5) or resume (6), finish (7).
+pub fn vacuum_channel(after: i32, permitted: bool, targets: i32, aim: bool, age: i64, duration: i64, paid: bool, mut clock: [i64]) -> i32 {
+    if !permitted { return 0 }
+    if after == 0 { return 1 }
+    if after == 4 { return 5 }
+    if after == 6 {
+        clock[1] = clock[1].to_i32().wrapping_add(1).to_i64()
+        if targets == 0 { return 0 }
+        return 7
+    }
+    if targets == 0 { return 0 }
+    if after == 1 && aim { return 2 }
+    let stage = flight_charge(age, duration, paid)
+    if stage > 0 {
+        clock[0] = stage
+        return 3
+    }
+    if stage == 0 { return 4 }
+    6
+}
+
+// Resolve a victim on entry and after each applied effect. A failed damage
+// debit breaks this victim's hold before any potion or animation can follow.
+pub fn vacuum_contact(held: bool, tracked: bool, valid: bool, before: f64, after: f64, phase: i32, tick: i32, arrived: i32, damage: f64, damage_delay: f64, damage_interval: f64, slow: f64, slow_delay: f64, slow_interval: f64, blind: f64, blind_delay: f64, blind_interval: f64, mut effect: [i32]) -> i32 {
+    if !held { return -3 }
+    if !tracked { return -2 }
+    if !valid || (phase == 1 && after >= before) { return -1 }
+    gusts_affliction(tick.wrapping_sub(arrived), phase, damage, damage_delay, damage_interval,
+        slow, slow_delay, slow_interval, blind, blind_delay, blind_interval, mut effect)
+}
+
+// Rows contain spiral kind and lifetime. Shared fields hold period, radius
+// and rise. Vertical pairs begin at zero rise irrespective of horizontal drift.
+pub fn vacuum_spirals(active: i32, density: i32, tick: i32, arrived: i32, speed: f64, radius: f64, mut shape: [f64], mut schedule: [i32]) -> i32 {
+    // The public particle setter can bypass the cast limits. Skip invalid
+    // schedules before dividing by density or doubling the vertical steps.
+    if active >= 2040 || density <= 0 || density > 2147483647 / 16 { return 0 }
+    let steps = density * 8
+    let vertical = gust_spiral(tick.wrapping_sub(arrived), steps, speed, radius, mut shape)
+    schedule[0] = std.num.max(1, 2 / density)
+    schedule[1] = 0
+    schedule[2] = steps
+    if vertical == 0 {
+        schedule[3] = 1
+        schedule[4] = steps
+        return 5
+    }
+    schedule[3] = 2
+    schedule[4] = vertical
+    schedule[5] = 3
+    schedule[6] = vertical
+    7
+}
+
+pub fn vacuum_spiral_tick(kind: i32, step: i32, steps: i32, follows: bool, height: f64, radius: f64, dx: f64, dy: f64, dz: f64, sine: f64, cosine: f64, mut point: [f64]) -> bool {
+    if follows { point[1] += height*0.9 - 0.5 }
+    flight_spiral(kind, step, steps, radius, dx, dy, dz, sine, cosine, mut point)
+}
+
+// AirShield. Normalize bounds before any bending checks inspect this cast.
+pub fn vacuum_shield_config(streams: i32, particles: i32, dynamic: bool, duration: i64, mut config: [f64]) -> bool {
+    config[0] = gust_limit(config[0], 0.25, 12.0)
+    config[1] = gust_limit(config[1], 0.25, config[0])
+    config[2] = gust_limit(config[2], 0.0, 1.0)
+    config[3] = std.num.clamp(streams, 1, 12).to_f64()
+    config[4] = std.num.clamp(particles, 1, 64).to_f64()
+    dynamic && duration != 0
+}
+
+pub fn vacuum_streams(maximum: f64, streams: i32, mut rows: [i32]) -> i32 {
+    let stride = std.num.max(1, (maximum * 2.0 / streams.to_f64()).to_i32())
+    let index = -(maximum.to_i32()) + stride
+    let angle: i32 = 0
+    let n: u64 = 0
+    while index < maximum.to_i32() && n+2 <= rows.len() {
+        rows[n] = index
+        rows[n+1] = angle
+        angle = (angle+90) % 360
+        index += stride
+        n += 2
+    }
+    n.to_i32()
+}
+
+// Project the dome center onto the finite attack segment. Owner, world,
+// region and collider checks must use the live host at the resulting point.
+pub fn vacuum_segment(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, cx: f64, cy: f64, cz: f64, mut point: [f64]) -> bool {
+    let squared = wind_size(dx,dy,dz)
+    if squared < 0.000001 { return false }
+    let depth = (cx-x)*dx + (cy-y)*dy + (cz-z)*dz
+    let t = gust_limit(depth/squared, 0.0, 1.0)
+    point[0] = x + dx*t
+    point[1] = y + dy*t
+    point[2] = z + dz*t
+    true
+}
+
+// Fire scan width is frozen for the tick. Refilter remaining rows after an
+// extinguish hook resizes the dome. Every cube position consumes cursor time.
+pub fn vacuum_fire(cursor: i32, radius: f64, first: i32, mut cells: [i32], mut inside: [i32]) -> i32 {
+    let extent = (-std.f64.floor(-gust_limit(radius,0.0,12.0))).to_i32()
+    let end = gust_shield_cells(cursor, extent*2+1, mut cells)
+    vacuum_filter(radius, first, end, mut cells, mut inside)
+    end
+}
+
+pub fn vacuum_filter(radius: f64, first: i32, end: i32, mut cells: [i32], mut inside: [i32]) -> i32 {
+    let i = first.to_u64()
+    let n: i32 = 0
+    while i < end.to_u64() {
+        let x = cells[i]
+        let y = cells[i+1]
+        let z = cells[i+2]
+        let valid = !((x*x+y*y+z*z).to_f64() > radius*radius)
+        inside[i/4] = if valid { 1 } else { 0 }
+        if valid { n += 1 }
+        i += 4
+    }
+    n
+}
+
+// The angle map is publicly mutable. Read its current row on every sample,
+// and use the post-contact speed when advancing its phase.
+pub fn vacuum_stream(x: f64, y: f64, z: f64, radius: f64, maximum: f64, index: i32, angle: i32, speed: f64, cosine: f64, sine: f64, mut point: [f64]) -> i32 {
+    let layer = index.to_f64() / maximum
+    let width = std.f64.sqrt(gust_max(0.0, 1.0-layer*layer))
+    point[0] = x + radius*cosine*width
+    point[1] = y + radius/maximum*index.to_f64()
+    point[2] = z + radius*sine*width
+    angle.wrapping_add(speed.to_i32())
+}
+
+pub fn vacuum_shield_finish(radius: f64, maximum: f64, expansion: f64) -> f64 {
+    if radius < maximum { return gust_min(maximum, radius+expansion) }
+    if radius > maximum { return maximum }
+    radius
+}
+
+pub fn vacuum_shield_contact(separation: f64, invincible: bool, x: f64, z: f64, horizontal: f64, cosine: f64, sine: f64, push: f64, vertical: f64, mut impulse: [f64]) -> bool {
+    separation > 4.0 && !invincible && gust_shield_push(x, z, horizontal, cosine, sine, push, vertical, mut impulse)
+}
+
+// Tornado. Resolve the direct hit first. Otherwise step down from the ray
+// endpoint, testing liquids and barriers before inspecting the floor above.
+pub fn vacuum_ground(reach: f64, reached: f64, maximum: f64, direct: bool, squared: f64, ey: f64, dx: f64, dy: f64, dz: f64, mut scan: [f64]) -> i32 {
+    if direct && squared <= reach*reach { return -1 }
+    let distance = gust_min(24.0, reached)
+    scan[0] = dx*distance
+    scan[1] = dz*distance
+    let height = gust_min(24.0, maximum)
+    if height <= -5.0 { return 0 }
+    let depth = height.to_i32()+4
+    let offset: i32 = 0
+    scan[2] = ey + dy*distance
+    while offset < depth {
+        let i = offset.to_u64()
+        scan[i+3] = scan[i+2]-1.0
+        offset += 1
+    }
+    depth+1
+}
+
+// Wind-up movement and the cast-to-flight transition. Continue only on
+// arrival. The cooldown veto is resolved before spending the gust step.
+pub fn vacuum_funnel(after: i32, interrupted: bool, veto: bool, age: i64, duration: i64, travelling: bool, advanced: bool, arrived: bool) -> i32 {
+    if after == 0 {
+        let stage = gusts_funnel_tick(interrupted, veto, age, duration, travelling)
+        if stage == 0 { return 4 }
+        return stage
+    }
+    if after == 1 {
+        if !advanced { return -1 }
+        return 2
+    }
+    if !arrived { return 0 }
+    3
+}
+
+// Core samples start at 0.3 above the floor. Keep the next height in
+// the first slot and restart only if a reaction changed the funnel.
+pub fn vacuum_core(start: f64, height: f64, age: i32, count: i32, mut core: [f64]) -> i32 {
+    core[0] = if age % 10 == 0 { 1.0 } else { 0.0 }
+    core[1] = if age % 2 == 0 { std.num.clamp(count,1,16).to_f64() } else { 0.0 }
+    let h = start
+    let n: u64 = 2
+    while h < height && n < core.len() {
+        core[n] = h
+        n += 1
+        h += 1.0
+    }
+    n.to_i32()
+}
+
+// A protected layer stops the scan immediately. A partial shape only
+// clips it when it actually intersects the central column.
+pub fn vacuum_height(bottom: f64, layer: i32, limit: f64, gap: f64, mut scan: [f64]) -> i32 {
+    scan[0] = gust_max(0.0,limit)
+    let y = layer.to_f64()
+    let n: u64 = 1
+    while y < bottom+limit+gap && n+2 <= scan.len() {
+        scan[n] = gust_max(bottom,y)
+        scan[n+1] = gust_max(0.0,y-bottom-gap)
+        n += 2
+        y += 1.0
+    }
+    n.to_i32()
+}
+
+pub fn vacuum_body(x: f64, y: f64, z: f64, horizontal: f64, height: f64, radius: f64, grown: f64, mut route: [f64]) -> bool {
+    if !gust_in_funnel(y,horizontal,height,radius,grown,false) { return false }
+    let start = gust_max(0.2,y)
+    route[0] = start
+    route[1] = x
+    route[2] = y - start
+    route[3] = z
+    true
+}
+
+// Velocity callbacks submit their actual vector. The caster and movable
+// bodies share minimum motion and world constraints.
+pub fn vacuum_motion(caster: bool, same: bool, live: bool, held: bool, valid: bool, vehicle: bool, same_world: bool, magnitude: f64) -> bool {
+    caster == same && live && held && valid && !vehicle && same_world
+        && std.f64.is_finite(magnitude) && magnitude >= 0.00001
+}
+
+// Expand a batch of fractional path samples into foot chunks and the
+// inclusive block range crossed by each 0.48-wide eye box. Rows already
+// visited cannot be invalidated by a later region callback.
+pub fn vacuum_clearance(x: f64, y: f64, z: f64, length: f64, first: i32, fx: f64, fy: f64, fz: f64, ex: f64, ey: f64, ez: f64, low: i32, high: i32, mut path: [f64], mut cells: [i32]) -> i32 {
+    let steps = vortex_clearance(x,y,z,length,first,mut path)
+    let size = std.num.min((steps-first).to_u64()+1, path.len()/3)
+    for i in 0..size {
+        let dx = path[i*3]
+        let dy = path[i*3+1]
+        let dz = path[i*3+2]
+        let feet = std.f64.floor(fy+dy).to_i32()
+        let n = 9*i
+        cells[n] = std.f64.floor(fx+dx).to_i32() >> 4
+        cells[n+1] = std.f64.floor(fz+dz).to_i32() >> 4
+        cells[n+2] = std.f64.floor(ex+dx-0.24).to_i32()
+        cells[n+3] = std.f64.floor(ex+dx+0.24).to_i32()
+        cells[n+4] = std.f64.floor(ez+dz-0.24).to_i32()
+        cells[n+5] = std.f64.floor(ez+dz+0.24).to_i32()
+        cells[n+6] = std.f64.floor(ey+dy-0.24).to_i32()
+        cells[n+7] = std.f64.floor(ey+dy+0.24).to_i32()
+        cells[n+8] = if feet < low || feet >= high { 0 } else if cells[n+6] < low || cells[n+7] >= high { 1 } else { 2 }
+    }
+    steps
+}

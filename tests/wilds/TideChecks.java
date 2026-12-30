@@ -97,10 +97,21 @@ final class TideChecks {
                 .noneMatch(d -> d.isValid() && d.getScoreboardTags().contains("psh_water_intake"));
     }
 
+    // Both marking turf and paying for a patch show one private SourceFocus pair.
+    private boolean turfCue(Block source) {
+        return q.displays() == 2 && q.world.getEntitiesByClass(BlockDisplay.class).stream()
+                .filter(d -> d.isValid() && !d.isVisibleByDefault() && !d.isPersistent()
+                        && d.getLocation().getBlock().equals(source) && d.getBlock().getMaterial() == Material.MOSS_BLOCK)
+                .count() == 2;
+    }
+
     private void directLift(String name, int z) {
         Block cell = q.b(7, 1, z);
         TempBlock lease = TempBlock.get(cell);
-        q.require(q.displays() == 0 && cell.getType() == Material.WATER && lease != null
+        Block source = q.b(7, 0, z);
+        q.require(source.getType() == Material.DIRT ? turfCue(source) : q.displays() == 0,
+                name + " unexpected lift displays=" + q.displays());
+        q.require(cell.getType() == Material.WATER && lease != null
                 && lease.isExposed() && lease.getAbility().orElse(null) == q.active(name),
                 name + " did not lift water directly above the source");
     }
@@ -109,6 +120,27 @@ final class TideChecks {
     private final class Draw {
         private final List<Block> cells = new ArrayList<>();
         private Location last;
+        private Block bottleOrigin;
+
+        // The sneak only selects the item. Water starts travelling on a later progress tick.
+        void beginParcel(Block aboveSource) {
+            var cast = q.active("TideParcel");
+            freeParcel();
+            last = cast.getLocation().clone();
+            if (aboveSource == null) {
+                bottleOrigin = last.getBlock();
+                q.require(last.distance(q.one.getEyeLocation()) < .8, "bottle draw did not start at the hand");
+            } else q.require(last.getBlock().equals(aboveSource), "intake did not start over the selected source");
+            q.require(WaterIntake.head(cast) == null && !cast.isCollidable() && !cast.consumesSustainedStamina()
+                    && restored(last.getBlock()), "parcel started moving or charging on selection");
+        }
+
+        boolean parcelMoving() {
+            freeParcel();
+            if (cells.isEmpty() && WaterIntake.head(q.active("TideParcel")) == null) return false;
+            pending("TideParcel");
+            return true;
+        }
 
         void pending(String name) {
             var cast = q.active(name);
@@ -123,7 +155,8 @@ final class TideChecks {
             if (cells.isEmpty() || !cells.getLast().equals(tip)) cells.add(tip);
             for (int i = 0; i < cells.size(); i++) {
                 Block cell = cells.get(cells.size() - i - 1);
-                if (i > 2) {
+                // WaterIntake never places a layer inside its origin, including the bottle hand.
+                if (i > 2 || cell.equals(bottleOrigin)) {
                     q.require(restored(cell), name + " stranded water at " + cell);
                     continue;
                 }
@@ -397,15 +430,15 @@ final class TideChecks {
             before = Stamina.remaining(q.one);
             q.sneak(q.one, true);
             source("TideParcel", 7);
-            draw.pending("TideParcel");
-            freeParcel();
+            draw.beginParcel(q.b(7, 1, 7));
         });
-        q.once("a punch cannot launch a loose drop", () -> {
-            draw.pending("TideParcel");
+        q.until("a punch cannot launch a loose drop", 3, () -> {
+            if (!draw.parcelMoving()) return false;
             q.punch(q.one);
             freeParcel();
             q.require(q.live("TideParcel") && parcel.getVelocity().setY(0).lengthSquared() < .0001,
                     "early punch moved the drop or cancelled collection");
+            return true;
         });
         q.once("release clears the water without claiming the drop", () -> {
             draw.pending("TideParcel");
@@ -414,12 +447,16 @@ final class TideChecks {
             draw.released();
             q.require(!q.live("TideParcel") && q.b(7, 0, 7).getType() == Material.WATER, "stranded parcel or pool");
         });
-        q.once("the original drop disappears during the next collection", () -> {
+        q.once("start the next collection", () -> {
             q.aim(q.one, parcel.getLocation().add(0, .15, 0));
             q.sneak(q.one, true);
-            lost.pending("TideParcel");
-            freeParcel();
+            source("TideParcel", 7);
+            lost.beginParcel(q.b(7, 1, 7));
+        });
+        q.until("the original drop disappears in transit", 3, () -> {
+            if (!lost.parcelMoving()) return false;
             parcel.remove();
+            return true;
         });
         q.until("lost drop cancels without a copy or payment", 3, () -> {
             if (q.live("TideParcel")) return false;
@@ -454,8 +491,9 @@ final class TideChecks {
             before = Stamina.remaining(q.one);
             q.sneak(q.one, true);
             paid("mark TideParcel", 0);
-            q.require(!q.live("TideParcel") && q.displays() == 0 && restored(q.b(6, 1, 9)) && PhysicalObjects.free(parcel),
-                    "mark alone animated a draw or reserved the item");
+            q.require(!q.live("TideParcel") && turfCue(q.b(6, 0, 9)) && restored(q.b(6, 1, 9))
+                    && !q.bp(q.one).isOnCooldown("TideParcel") && parcel.hasGravity() && PhysicalObjects.free(parcel),
+                    "expected only a private turf marker and a free drop");
             driedTurf(0);
         });
         q.once("release the mark", () -> q.sneak(q.one, false));
@@ -465,30 +503,37 @@ final class TideChecks {
             q.sneak(q.one, true);
             q.require(q.active("TideParcel") instanceof WaterAbility cast
                     && q.b(6, 0, 9).equals(cast.getSourceBlock()), "hold did not use the deliberate grass selection");
-            draw.pending("TideParcel");
-            freeParcel();
+            draw.beginParcel(q.b(6, 1, 9));
             driedTurf(0);
         });
         q.until("only arrival dries the marked turf and reserves the drop", 5, () -> {
-            q.active("TideParcel");
+            var cast = q.active("TideParcel");
             if (parcel.hasGravity()) {
-                draw.pending("TideParcel");
-                freeParcel();
+                draw.parcelMoving();
                 driedTurf(0);
                 return false;
             }
             draw.released();
-            q.require(!PhysicalObjects.free(parcel) && q.bp(q.one).isOnCooldown("TideParcel"),
+            q.require(WaterIntake.head(cast) == null && !PhysicalObjects.free(parcel) && q.bp(q.one).isOnCooldown("TideParcel"),
                     "marked parcel did not reserve the item and start recovery together");
             paid("marked TideParcel", 60);
+            q.require(q.b(6, 0, 9).getType() == Material.DIRT && turfCue(q.b(6, 0, 9)), "missing marked turf extraction");
             driedTurf(2);
             return true;
         });
         q.once("release the original drop", () -> {
             q.sneak(q.one, false);
-            q.require(!q.live("TideParcel") && q.displays() == 0 && parcel.isValid() && parcel.hasGravity() && PhysicalObjects.free(parcel)
+            q.require(!q.live("TideParcel") && parcel.isValid() && parcel.hasGravity() && PhysicalObjects.free(parcel)
                     && parcel.getItemStack().equals(new ItemStack(Material.EMERALD, 3)), "lost marked parcel");
         });
+        q.until("the drying cue expires", 8, () -> q.displays() == 0);
+    }
+
+    private void fullBottle() {
+        q.require(WaterReturn.firstWaterBottle(q.one.getInventory()) == 6
+                && !q.one.getInventory().contains(Material.GLASS_BOTTLE)
+                && q.one.getInventory().all(Material.POTION).size() == 1, "expected the original full bottle");
+        driedTurf(0);
     }
 
     private void parcel(boolean bottle) {
@@ -503,31 +548,27 @@ final class TideChecks {
             else q.aim(q.one, parcel.getLocation().add(0, .24, 0));
             before = Stamina.remaining(q.one);
             q.sneak(q.one, true);
-            var cast = q.active("TideParcel");
-            if (bottle) {
-                paid("TideParcel", 60);
-                q.require(!parcel.hasGravity() && !PhysicalObjects.free(parcel), "drop not reserved");
-                q.require(WaterIntake.head(cast) == null && q.displays() == 0 && q.one.getInventory().contains(Material.GLASS_BOTTLE)
-                        && !WaterReturn.hasWaterBottle(q.one), "did not borrow bottle water");
-                driedTurf(0);
-            } else {
-                source("TideParcel", 9);
-                draw.pending("TideParcel");
-                q.require(draw.cells.getFirst().equals(q.b(7, 1, 9)), "water did not lift over the selected pool");
-                freeParcel();
-            }
+            if (bottle) fullBottle();
+            else source("TideParcel", 9);
+            draw.beginParcel(bottle ? null : q.b(7, 1, 9));
             south();
         });
-        if (!bottle) q.until("lift from the selected pool before taking the drop", 4, () -> {
+        q.until("water reaches the drop before payment", bottle ? 14 : 4, () -> {
             var cast = q.active("TideParcel");
             if (parcel.hasGravity()) {
-                draw.pending("TideParcel");
-                freeParcel();
+                draw.parcelMoving();
+                if (bottle) fullBottle();
                 return false;
             }
             draw.released();
-            q.require(WaterIntake.head(cast) == null && !PhysicalObjects.free(parcel), "drop not reserved on arrival");
+            q.require(WaterIntake.head(cast) == null && q.displays() == 0 && !PhysicalObjects.free(parcel), "drop not reserved on arrival");
             paid("TideParcel", 60);
+            if (bottle) {
+                q.require(q.elapsed + 1 >= 10 && draw.cells.size() >= 5, "five-block bottle draw skipped travel");
+                q.require(q.one.getInventory().contains(Material.GLASS_BOTTLE) && !WaterReturn.hasWaterBottle(q.one),
+                        "did not borrow bottle water");
+                driedTurf(0);
+            } else q.require(draw.cells.getFirst().equals(q.b(7, 1, 9)), "water did not lift over the selected pool");
             return true;
         });
         q.until("guide the drop back toward the hand", 18, () -> {
@@ -543,12 +584,8 @@ final class TideChecks {
                     && parcel.getItemStack().equals(new ItemStack(Material.EMERALD, 3))
                     && q.world.getNearbyEntities(q.at(7.5, 2, 8), 4, 4, 6, e -> e instanceof Item item
                     && item.getItemStack().getType() == Material.EMERALD).size() == 1, "parcel lost, duplicated or suspended");
-            if (bottle) {
-                q.require(WaterReturn.firstWaterBottle(q.one.getInventory()) == 6
-                        && !q.one.getInventory().contains(Material.GLASS_BOTTLE)
-                        && q.one.getInventory().all(Material.POTION).size() == 1, "incorrect bottle recovery");
-                driedTurf(0);
-            } else q.require(parcel.getVelocity().getZ() > .5 && q.b(7, 0, 9).getType() == Material.WATER,
+            if (bottle) fullBottle();
+            else q.require(parcel.getVelocity().getZ() > .5 && q.b(7, 0, 9).getType() == Material.WATER,
                     "parcel was not launched or spent the pool");
         });
     }

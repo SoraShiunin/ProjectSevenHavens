@@ -1,0 +1,134 @@
+// Earth input routes are immutable by name. Live cast state is never
+// cached. The first field is the reservation id consumed by shell_reserved
+// and binds_earth. Only reservations and shell gestures ignore case.
+priv fn rockcast_selection(word: [i32]) -> i32 {
+    if tools_name(word,"catapult") { return 1 }
+    if tools_name(word,"eartharmor") { return 2 }
+    if tools_name(word,"earthsmash") { return 3 }
+    if tools_name(word,"earthsurf") { return 4 }
+    if tools_name(word,"shockwave") { return 5 }
+    if tools_name(word,"earthgrab") { return 6 }
+    if tools_name(word,"earthtunnel") { return 7 }
+    if tools_name(word,"lavaflow") { return 8 }
+    if tools_name(word,"pull") { return 9 }
+    if tools_name(word,"metalclips") { return 10 }
+    if tools_name(word,"earthblast") { return 11 }
+    0
+}
+
+priv const rockcast_op_forget: i32 = 1
+priv const rockcast_op_collapse: i32 = 2
+priv const rockcast_op_sphere: i32 = 3
+priv const rockcast_op_existing: i32 = 4
+priv const rockcast_op_steer: i32 = 5
+priv const rockcast_op_backward: i32 = 6
+priv const rockcast_op_overlay: i32 = 7
+priv const rockcast_op_ground: i32 = 8
+
+// Each row holds technique+1, the ordered host queries and four possible
+// intents indexed by live and alternate flags. Retain the shared gesture
+// rules for translating a live query result to a cast operation.
+priv fn rockcast_row(offset: u64, technique: i32, gesture: i32, queries: i32, mut rows: [i32]) -> bool {
+    if offset + 6 > rows.len() { return false }
+    rows[offset] = technique+1
+    rows[offset+1] = queries
+    for i in 0..4 {
+        rows[offset+2+i] = shell_gesture(technique,gesture,i%2 == 1,i >= 2)
+    }
+    true
+}
+
+pub fn rockcast_routes(name: [i32], folded: [i32], mut rows: [i32]) -> bool {
+    if rows.len() != 97 { return false }
+    rows[0] = rockcast_selection(folded)
+    let defense: i32 = -1
+    if tools_name(folded,"sanddome") { defense = 20 }
+    if tools_name(folded,"sandsurge") { defense = 21 }
+    let mining: i32 = -1
+    if tools_name(name,"Shockwave") { mining = 16 }
+    if tools_name(name,"Bulldoze") { mining = 17 }
+    if tools_name(name,"Dig") { mining = 18 }
+    if tools_name(name,"EarthMole") { mining = 19 }
+    let shape: i32 = -1
+    if tools_name(name,"Repressure") { shape = 13 }
+    if tools_name(name,"ShapeIce") { shape = 14 }
+    if tools_name(name,"ShapeEarth") { shape = 15 }
+    let stone: i32 = -1
+    if tools_name(name,"EarthKick") { stone = 0 }
+    if tools_name(name,"EarthLaunch") { stone = 1 }
+    if tools_name(name,"EarthLine") { stone = 2 }
+    if tools_name(name,"EarthShard") { stone = 3 }
+
+    for i in 0..4 {
+        let p: u64 = 1 + 6*i
+        let action = i.to_i32()
+        let down = action == 2
+        let up = action == 3
+        // Every release forgets the grounded press and checks the dome
+        // regardless of the binding. A sphere owns a new press first.
+        let shell = defense
+        let checks: i32 = 0
+        if up {
+            shell = -1
+            checks = rockcast_op_forget + 16*rockcast_op_collapse
+        } else if down {
+            checks = rockcast_op_forget + 16*rockcast_op_sphere
+            if rows[0] == 4 {
+                shell = 22
+                checks += 256*rockcast_op_ground
+            }
+        } else if shell >= 0 { checks = rockcast_op_existing }
+        let shell_row = rockcast_row(p,shell,action,checks,mut rows)
+        let tunnel = if down || up { mining } else { -1 }
+        checks = if up && tunnel >= 0 { rockcast_op_existing } else { 0 }
+        let tunnel_row = rockcast_row(p+24,tunnel,action,checks,mut rows)
+        checks = if shape == 14 || shape == 15 { rockcast_op_overlay } else { 0 }
+        let shape_row = rockcast_row(p+48,shape,action,checks,mut rows)
+        checks = if stone > 0 { rockcast_op_existing } else { 0 }
+        if down && stone == 2 { checks += 16*rockcast_op_steer }
+        if down && stone == 3 { checks += 16*rockcast_op_backward }
+        let stone_row = rockcast_row(p+72,stone,action,checks,mut rows)
+        if !shell_row || !tunnel_row || !shape_row || !stone_row { return false }
+    }
+    true
+}
+
+
+// Attach ownership policies to the existing ordered cast visits. Edits
+// target the same slot and can interrupt flight. Hotbar changes cancel
+// off-slot holds and read the actual previous hand when releasing clips.
+priv const rockcast_op_same: i32 = 1
+priv const rockcast_op_other: i32 = 2
+priv const rockcast_op_flying: i32 = 4
+priv const rockcast_op_inventory: i32 = 8
+
+pub fn rockcast_rebind(edit: bool, previous: i32, replacement: i32, mut cancel: [i32]) -> i64 {
+    let order = binds_earth(edit,previous,replacement,mut cancel)
+    if order == 0 { return 0 }
+    if edit {
+        if cancel[3] != 0 { cancel[3] = rockcast_op_same + rockcast_op_flying }
+    } else {
+        cancel[4] = rockcast_op_other
+        cancel[11] = rockcast_op_other
+        cancel[3] = rockcast_op_other
+        cancel[10] = rockcast_op_inventory
+    }
+    order
+}
+
+priv const rockcast_op_lookup: i32 = 1
+priv const rockcast_op_real: i32 = 2
+priv const rockcast_op_hostile: i32 = 3
+priv const rockcast_op_projectile: i32 = 4
+priv const rockcast_op_reserve: i32 = 5
+priv const rockcast_op_remember: i32 = 6
+priv const rockcast_op_reduce: i32 = 7
+
+// Only unattributed projectiles use the second opposition check.
+// Save the debit before publishing damage so a later veto can refund it.
+pub fn rockcast_absorb(damage: f64) -> i64 {
+    if !(damage > 0.0) { return 0 }
+    let settle = intent_four(rockcast_op_reserve.to_i64(),rockcast_op_remember.to_i64(),rockcast_op_reduce.to_i64(),0)
+    let verify = intent_four(rockcast_op_lookup.to_i64(),rockcast_op_real.to_i64(),rockcast_op_hostile.to_i64(),rockcast_op_projectile.to_i64())
+    verify + 65536 * settle
+}

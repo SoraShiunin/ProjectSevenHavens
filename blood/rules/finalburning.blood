@@ -1,0 +1,92 @@
+// Fire fields and ongoing burns. Keep each decision on the same side of
+// the live protection, damage, movement and terrain callbacks as its inputs.
+
+// Prepare the branch heading, lifetime and minimum ignition duration
+// together. The configured fire duration is sampled at ignition time.
+pub fn finalburning_arc(speed: f64, x: f64, z: f64, mut direction: [f64], mut timing: [i64]) -> i64 {
+    if timing.len() < 2 { return 0 }
+    timing[0] = 1200
+    timing[1] = 1
+    blazejet_arc(speed, x, z, mut direction)
+}
+
+// A step past the boundary still advances both clocks. Keep the strict
+// outside test so the exact endpoint can ignite.
+pub fn finalburning_branch(age: i64, last: i64, interval: i64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, ox: f64, oy: f64, oz: f64, mut point: [f64]) -> i32 {
+    let action = blazejet_branch(age, last, interval, x, y, z, dx, dy, dz, reach, mut point)
+    if action != 1 { return action }
+    let a = point[0]-ox
+    let b = point[1]-oy
+    let c = point[2]-oz
+    if a*a+b*b+c*c > point[3] { 3 } else { 1 }
+}
+
+// Limit the whole column field to 576 positions, including each base.
+// The extended flame is leased for the same duration as its parent.
+pub fn finalburning_capacity(requested: i32, mut budget: [i32]) -> i32 {
+    let count = std.num.clamp(requested, 1, 64)
+    if budget.len() > 0 { budget[0] = std.num.min(16, 576/count - 1) }
+    count
+}
+
+pub fn finalburning_lease(ticks: i32, mut budget: [i32]) -> i64 {
+    let duration = std.num.clamp(ticks, 1, 2400)
+    if budget.len() > 0 { budget[0] = duration }
+    duration.to_i64()*50
+}
+
+// Compute a full and an obstructed ceiling for each sampled band. Only
+// completed blocks contribute to the damage box. The spark and contact
+// limits follow the fractional tip.
+pub fn finalburning_grow(previous: f64, maximum: f64, growth: f64, base: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 56 { return 0 }
+    let count = oven_column(previous, maximum, growth, mut plan)
+    for i in 0..(count+1).to_u64() {
+        let h = if i == 0 { plan[0] } else { plan[2+i] }
+        plan[20+i] = std.f64.floor(h)
+        plan[38+i] = base.to_f64()+h
+    }
+    count
+}
+
+// Spark range is measured from the launch point even after steering
+// changes the accumulated path length.
+pub fn finalburning_spark(speed: f64, traveled: f64, ox: f64, oy: f64, oz: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, hx: f64, hy: f64, hz: f64, mut path: [f64]) -> i32 {
+    let a = x-ox
+    let b = y-oy
+    let c = z-oz
+    oven_spark(speed, traveled, a*a+b*b+c*c, x,y,z, tx,ty,tz, hx,hy,hz, mut path)
+}
+
+// A vetoed wall hit must not free a target or begin a burn. Include
+// absorption in both observations without resampling the pre-event state.
+pub fn finalburning_hit(health: f64, extra: f64, after: f64, remaining: f64) -> f64 {
+    fury_impact(health+extra, after, remaining)
+}
+
+pub fn finalburning_trace(x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, start: i32, mut ray: [f64]) -> i32 {
+    oven_trace(x-ox, y-oy, z-oz, start, mut ray)
+}
+
+// Attribution and permission are distinct. A direct self burn needs
+// explicit permission. An anonymous burn replaces an earlier attribution.
+pub fn finalburning_owner(target: i32, source: i32, allow_self: bool, named: bool) -> i32 {
+    if target == source && !allow_self { return 0 }
+    if named { 2 } else { 1 }
+}
+
+// A valid attribution can be sampled once per server tick. Maintenance
+// retires exhausted burns independently of when their damage last ran.
+pub fn finalburning_timer(maintenance: bool, burning: i32, first: bool, previous: i64, now: i64) -> bool {
+    if maintenance { return burning > 0 }
+    first || previous != now
+}
+
+// The two mining modifiers are fixed for the stance. Block tags and
+// tool preference remain live for each block.
+pub fn finalburning_weld(haste: i32, cost: f64, mut limits: [f64]) -> i32 {
+    if limits.len() < 5 { return 0 }
+    limits[3] = fire_mining(false)-1.0
+    limits[4] = fire_mining(true)-1.0
+    blazejet_welding(haste, cost, mut limits)
+}

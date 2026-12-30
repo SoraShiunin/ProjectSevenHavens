@@ -1,0 +1,159 @@
+// Held fireball volleys, sustained jets and the transition from a charged
+// FlameRush to a moving ring. All callback-dependent inputs stay live.
+
+// Normalize once, retaining long-valued preparation and recovery timers.
+pub fn airjet_volley(count: i32, damage: f64, radius: f64, fire: i32, prep: i64, maximum: i64, cooldown: i64, mut limits: [i64], mut impact: [f64]) -> i32 {
+    if limits.len() < 3 || impact.len() < 2 { return 0 }
+    limits[0] = std.num.clamp(fire,0,1200).to_i64()
+    limits[1] = std.num.clamp(prep,1,maximum)
+    limits[2] = std.num.max(cooldown,0)
+    impact[0] = if damage <= 0.0 { 0.0 } else { damage }
+    impact[1] = fire_bound(radius,0.05,8.0)
+    std.num.clamp(count,1,32)
+}
+
+// These queries may stop early. Resolve them in order even when
+// protection or permission hooks change the cast during evaluation.
+priv const airjet_op_slot: i32 = 1
+priv const airjet_op_bend: i32 = 2
+priv const airjet_op_weapons: i32 = 3
+priv const airjet_op_allowed: i32 = 4
+priv const airjet_op_available: i32 = 5
+priv const airjet_op_bound: i32 = 6
+priv const airjet_op_maintain: i32 = 7
+priv const airjet_op_pay: i32 = 8
+priv const airjet_op_powered: i32 = 9
+
+pub fn airjet_prepare(remaining: i32, age: i64, maximum: i64) -> i32 {
+    if remaining <= 0 || age > maximum { return 0 }
+    airjet_op_slot + 16*airjet_op_bend + 256*airjet_op_weapons + 4096*airjet_op_allowed
+}
+
+pub fn airjet_motion(held: bool, speed: f64, spacing: f64, reach: f64, traveled: f64, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 3 { return 0 }
+    if held {
+        plan[0] = x*0.8
+        plan[1] = y*0.8
+        plan[2] = z*0.8
+        return 3
+    }
+    let norm = volt_distance(x,y,z)
+    let dx = x/norm
+    let dy = y/norm
+    let dz = z/norm
+    let end = torch_shot(speed, spacing, reach, traveled, dx, dy, dz, mut plan)
+    if end <= 0 || end.to_u64()+3 > plan.len() { return 0 }
+    plan[end.to_u64()] = dx
+    plan[end.to_u64()+1] = dy
+    plan[end.to_u64()+2] = dz
+    end
+}
+
+// A contact can cancel a shot without damaging a target. Preserve both
+// the raw displacement used for chunk checks and the normalized sight ray.
+pub fn airjet_contact(x: f64, y: f64, z: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, radius: f64, damage: f64, fire: i32, mut point: [f64]) -> i32 {
+    if point.len() < 8 { return -1 }
+    let squared = embers_contact(x,y,z,lx,ly,lz,hx,hy,hz,radius,mut point)
+    if squared < 0.0 { return -1 }
+    let action: i32 = 0
+    if squared > 0.00000001 {
+        let length = std.f64.sqrt(squared)
+        point[3] = point[0]/length
+        point[4] = point[1]/length
+        point[5] = point[2]/length
+        point[6] = length
+        action |= 1
+    }
+    if damage > 0.0 { action |= 2 }
+    if fire > 0 { action |= 4 }
+    point[7] = 0.000001
+    action
+}
+
+// Recheck the combined pool only after a nonzero, attempted damage event.
+pub fn airjet_debit(health: f64, shield: f64, before: f64, protection: f64) -> bool {
+    !(health + shield >= before + protection)
+}
+
+// JetInputs may veto a thrust. Stamina is charged inside its callback only
+// after checking the world, slot and weapons. Later thrusts recheck power.
+pub fn airjet_force(committed: bool, speed: f64, x: f64, y: f64, z: f64, mut vector: [f64]) -> i32 {
+    if !combojet_force(fire_bound(speed,0.0,3.0),x,y,z,mut vector) { return 0 }
+    let debit = if committed { airjet_op_powered } else { airjet_op_pay }
+    airjet_op_bound + 16*airjet_op_weapons + 256*debit
+}
+
+pub fn airjet_power(tick: i64, expiry: i64, sneaking: bool, same: bool, riding: bool) -> i32 {
+    if !fire_powered(tick,expiry,sneaking,same,riding) { return 0 }
+    airjet_op_available + 16*airjet_op_bound + 256*airjet_op_weapons + 4096*airjet_op_maintain
+}
+
+pub fn airjet_plume(after: i32, valid: bool, age: i64, mut plume: [f64]) -> i32 {
+    let action = combojet_jets(after,valid,age)
+    if action == combojet_op_plume && plume.len() >= 3 {
+        plume[0] = 0.4
+        plume[1] = 3.0
+        plume[2] = 0.15
+    }
+    action
+}
+
+// FlameRush. Its preparation can debit on contact, even before launch.
+// An already paid cast must still pass the live active guard every time.
+pub fn airjet_commit(paid: bool) -> i32 {
+    if paid { return 1 }
+    2 + 16*3 + 256*1
+}
+
+pub fn airjet_rush_open(formation: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 9 { return 0 }
+    plan[5] = 0.05
+    plan[6] = 2400.0
+    plan[7] = 4.0
+    plan[8] = 2.0
+    std.num.clamp(formation,1,2400)
+}
+
+// Place the unlaunched orbits just ahead of the eye. Direction is sampled
+// before weapon and region callbacks, which may invalidate a launch.
+pub fn airjet_rush_eye(launched: bool, x: f64, y: f64, z: f64, mut offset: [f64]) -> bool {
+    if launched || offset.len() < 3 { return false }
+    offset[0] = x*0.02
+    offset[1] = y*0.02
+    offset[2] = z*0.02
+    true
+}
+
+pub fn airjet_rush_phase(age: i64, reach: f64, distance: f64, requested: bool, mut state: [f64]) -> i32 {
+    if state.len() < 10 { return -1 }
+    let phase = blazejet_rush(age,reach,distance,requested,mut state)
+    state[9] = age.to_f64()*3.141592653589793/24.0
+    phase
+}
+
+// Generate all angular samples at the post-movement radius. The JVM
+// supplies the matching sine/cosine pairs for the existing swirl kernel.
+pub fn airjet_flight(age: i64, formed: i32, radius: f64, distance: f64, flight: i32, mut angles: [f64]) -> i32 {
+    if angles.len() < 21 { return flight }
+    let frame = flight.wrapping_add(1)
+    let phase = frame.to_f64()*3.141592653589793/20.0
+    for i in 0..20 {
+        angles[i] = phase+i.to_f64()*3.141592653589793/10.0
+    }
+    angles[20] = fire_rush_radius(true,radius,age,formed,distance)
+    frame
+}
+
+pub fn airjet_rush_area(launched: bool, radius: f64) -> f64 {
+    if launched { 1.5 + radius } else { std.f64.maximum(0.25,radius) }
+}
+
+// Trail callbacks can change the active radius between pages. Refresh
+// the volume on each continuation without resetting the search cursor.
+pub fn airjet_trail(enabled: bool, removed: bool, placed: i32, capacity: f64) -> bool {
+    enabled && !removed && placed.to_f64() < capacity
+}
+
+pub fn airjet_cells(spread: f64, radius: f64, cx: f64, cy: f64, cz: f64, x: f64, y: f64, z: f64, mut cells: [i32]) -> i32 {
+    torches_cells(spread+radius,cx,cy,cz,x,y,z,false,0.0,0.0,0.0,mut cells)
+}

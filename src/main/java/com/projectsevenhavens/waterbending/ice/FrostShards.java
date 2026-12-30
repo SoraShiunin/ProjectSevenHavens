@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.util.Collision;
@@ -9,7 +14,6 @@ import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.spirit.utilities.SpiritDisplayParts;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.ProjectileContact;
-import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.waterbending.WaterSpout;
 import com.projectsevenhavens.wilds.Wilds;
 import java.util.ArrayList;
@@ -32,15 +36,15 @@ import org.joml.Quaternionf;
 
 /** Each piece has a separate swept path and clash lifetime. A volley can strike a body only once. */
 final class FrostShards implements AutoCloseable {
-    static final int WALL_LIMIT = 32;
-    static final double CLAW_RADIUS = .06, WALL_RADIUS = .11;
-    private static final int DISPLAY_LIMIT = 256;
+    static final int WALL_LIMIT = BloodTuning.Constant_FrostShards_WALL_LIMIT;
+    static final double CLAW_RADIUS = BloodTuning.Constant_FrostShards_CLAW_RADIUS, WALL_RADIUS = BloodTuning.Constant_FrostShards_WALL_RADIUS;
+    private static final int DISPLAY_LIMIT = BloodTuning.Constant_FrostShards_DISPLAY_LIMIT;
     private static int activeDisplays;
 
     private final IceAbility owner;
     private final boolean claws;
     private final double damage, speed, radius, halfShaft;
-    private final int slow;
+    private final int slow, contact;
     private final SpiritDisplayParts model;
     private final Quaternionf[] renderedAxes;
     private final Set<Integer> displays = new HashSet<>();
@@ -51,12 +55,16 @@ final class FrostShards implements AutoCloseable {
     FrostShards(IceAbility owner, boolean claws, double damage, int slow) {
         this.owner = owner;
         this.claws = claws;
-        this.damage = Math.clamp(damage, 0, 100);
+        double[] shape = new double[5];
+        int parts = BloodRules.finalchilling_volley(claws, damage, slow, CLAW_RADIUS, WALL_RADIUS,
+                WALL_LIMIT, BloodTuning.Water_AttackRate, shape);
         this.slow = slow;
-        this.speed = WaterPace.ATTACK.scale(claws ? 1.2 : .8);
-        this.radius = claws ? CLAW_RADIUS : WALL_RADIUS;
-        this.halfShaft = (claws ? .275 : .25) - radius;
-        renderedAxes = new Quaternionf[claws ? 3 : WALL_LIMIT];
+        this.radius = shape[0];
+        this.halfShaft = shape[1];
+        this.speed = shape[2];
+        this.damage = shape[3];
+        this.contact = (int) shape[4];
+        renderedAxes = new Quaternionf[parts];
         model = new SpiritDisplayParts(renderedAxes.length);
     }
 
@@ -86,11 +94,15 @@ final class FrostShards implements AutoCloseable {
         Location at = center.clone();
         at.setYaw(0);
         at.setPitch(0);
-        if (!displays.contains(index) && activeDisplays < DISPLAY_LIMIT) {
+        var gate2786 = BloodGate.FrostShards_show_gate1.observe(displays.contains(index));
+        if (gate2786.probe == 2) gate2786 = gate2786.observe(activeDisplays < DISPLAY_LIMIT);
+        if (gate2786.accept()) {
             displays.add(index);
             activeDisplays++;
         }
-        if (displays.contains(index) && !model.due(index)) return;
+        var gate2787 = BloodGate.FrostShards_show_gate2.observe(displays.contains(index));
+        if (gate2787.probe == 2) gate2787 = gate2787.observe(model.due(index));
+        if (gate2787.accept()) return;
         var axis = new Quaternionf().rotationTo(0, 0, 1, (float) direction.getX(),
                 (float) direction.getY(), (float) direction.getZ());
         if (!claws) axis.rotateZ((float) Math.PI / 4);
@@ -129,10 +141,22 @@ final class FrostShards implements AutoCloseable {
     }
 
     void launch(int index, Location origin, Vector direction, double range) {
-        if (closed || !CastChecks.permitted(owner, origin)) return;
-        Location head = origin.clone().add(direction.clone().multiply(halfShaft));
-        if (!CastChecks.permitted(owner, head)) return;
-        shots.add(new Shot(index, head, direction.clone(), range - halfShaft));
+        var gate2788 = BloodGate.FrostShards_launch_gate1.observe(closed);
+        if (gate2788.probe == 2) gate2788 = gate2788.observe(CastChecks.permitted(owner, origin));
+        if (gate2788.accept()) {
+            // A held claw already owns a display. Retire that blade even if its siblings launch.
+            if (!closed && displays.contains(index)) hide(index);
+            return;
+        }
+        double[] offset = new double[3];
+        double remaining = BloodRules.finalchilling_tip(direction.getX(), direction.getY(), direction.getZ(),
+                halfShaft, range, offset);
+        Location head = origin.clone().add(offset[0], offset[1], offset[2]);
+        if (!CastChecks.permitted(owner, head)) {
+            if (!closed && displays.contains(index)) hide(index);
+            return;
+        }
+        shots.add(new Shot(index, head, direction.clone(), remaining));
         show(index, origin, direction);
     }
 
@@ -164,24 +188,37 @@ final class FrostShards implements AutoCloseable {
     private boolean move(Shot shot) {
         // Sweep the entire model on its first step, then only newly visited space at the tip.
         Location head = shot.head.clone();
-        if (shot.first) head.subtract(shot.direction.clone().multiply(halfShaft * 2));
-        if (!CastChecks.permitted(owner, head) || AirShield.blocksAttack(owner, head)) return false;
-        double distance = Math.min(speed, shot.remaining);
-        double sweep = distance + (shot.first ? halfShaft * 2 : 0);
-        int steps = (int) Math.ceil(sweep / .16);
-        Vector motion = shot.direction.clone().multiply(sweep / steps);
+        double[] plan = new double[13];
+        int steps = BloodRules.finalchilling_shard(shot.first, speed, shot.remaining, halfShaft,
+                shot.direction.getX(), shot.direction.getY(), shot.direction.getZ(), plan);
+        if (shot.first) head.subtract(plan[2], plan[3], plan[4]);
+        var gate2789 = BloodGate.FrostShards_move_gate1.observe(CastChecks.permitted(owner, head));
+        if (gate2789.probe == 2) gate2789 = gate2789.observe(AirShield.blocksAttack(owner, head));
+        if (gate2789.accept()) return false;
+        Vector motion = new Vector(plan[5], plan[6], plan[7]);
         for (int i = 0; i < steps; i++) {
             Location next = head.clone().add(motion);
-            if (!CastChecks.permitted(owner, next) || AirShield.blocksAttack(owner, head, next)
-                    || !WaterSpout.clearTravelPath(head, motion, radius)
-                    || owner.reactAt(next, ElementalPart.ICE_SHOT, motion) || closed) return false;
+            var gate2790 = BloodGate.FrostShards_move_gate2.observe(CastChecks.permitted(owner, next));
+            if (gate2790.probe == 2) gate2790 = gate2790.observe(AirShield.blocksAttack(owner, head, next));
+            if (gate2790.probe == 3) gate2790 = gate2790.observe(WaterSpout.clearTravelPath(head, motion, radius));
+            if (gate2790.probe == 4) gate2790 = gate2790.observe(owner.reactAt(next, ElementalPart.ICE_SHOT, motion));
+            if (gate2790.probe == 5) gate2790 = gate2790.observe(closed);
+            if (gate2790.accept()) return false;
             for (Entity entity : ProjectileContact.between(owner, head, next, radius)) {
                 if (!(entity instanceof LivingEntity target) || !Wilds.hostile(owner, target)) continue;
-                if (closed || !struck.add(target.getUniqueId())) return false;
-                if (damage > 0 && DamageHandler.damageEntityConfirmed(target, damage, owner) && !closed) {
+                var gate2791 = BloodGate.FrostShards_move_gate3.observe(closed);
+                if (gate2791.probe == 2) gate2791 = gate2791.observe(struck.add(target.getUniqueId()));
+                if (gate2791.accept()) return false;
+                var gate2792 = BloodGate.FrostShards_move_gate4.observe(contact != 0);
+                if (gate2792.probe == 2) gate2792 = gate2792.observe(DamageHandler.damageEntityConfirmed(target, damage, owner));
+                if (gate2792.probe == 3) gate2792 = gate2792.observe(closed);
+                if (gate2792.accept()) {
                     next.getWorld().spawnParticle(Particle.BLOCK, next, 6, .13, .13, .13, .02,
                             Material.PACKED_ICE.createBlockData());
-                    if (slow > 0 && Wilds.hostile(owner, target) && !target.hasMetadata("BendingMovementImmunity"))
+                    var effectGate529 = BloodGate.FrostShards_move_effect1.observe(contact == 2);
+                    if (effectGate529.probe == 2) effectGate529 = effectGate529.observe(Wilds.hostile(owner, target));
+                    if (effectGate529.probe == 3) effectGate529 = effectGate529.observe(target.hasMetadata("BendingMovementImmunity"));
+                    if (effectGate529.accept())
                         target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slow, 2));
                 }
                 return false;
@@ -190,11 +227,13 @@ final class FrostShards implements AutoCloseable {
         }
         shot.first = false;
         shot.head = head;
-        shot.remaining -= distance;
-        if (shot.remaining <= 0) return false;
-        Location center = head.clone().subtract(shot.direction.clone().multiply(halfShaft));
+        shot.remaining = plan[11];
+        if (plan[12] == 0) return false;
+        Location center = head.clone().subtract(plan[8], plan[9], plan[10]);
         show(shot.index, center, shot.direction);
-        if (!closed && claws) center.getWorld().spawnParticle(Particle.SNOWFLAKE, center, 1, .025, .025, .025, .01);
+        var effectGate530 = BloodGate.FrostShards_move_effect2.observe(closed);
+        if (effectGate530.probe == 2) effectGate530 = effectGate530.observe(claws);
+        if (effectGate530.accept()) center.getWorld().spawnParticle(Particle.SNOWFLAKE, center, 1, .025, .025, .025, .01);
         return !closed;
     }
 

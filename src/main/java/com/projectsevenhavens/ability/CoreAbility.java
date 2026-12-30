@@ -1,5 +1,10 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.io.File;
@@ -87,7 +92,7 @@ public abstract class CoreAbility implements Ability {
 	private static final Map<Class<? extends CoreAbility>, Set<CoreAbility>> INSTANCES_BY_CLASS = new ConcurrentHashMap<>();
 	private static final Map<String, CoreAbility> ABILITIES_BY_NAME = new ConcurrentSkipListMap<>(); // preserves ordering.
 	private static final Map<Class<? extends CoreAbility>, CoreAbility> ABILITIES_BY_CLASS = new ConcurrentHashMap<>();
-	private static final double DEFAULT_COLLISION_RADIUS = 0.3;
+	private static final double DEFAULT_COLLISION_RADIUS = BloodTuning.Constant_CoreAbility_DEFAULT_COLLISION_RADIUS;
 	private static final List<String> ADDON_PLUGINS = new ArrayList<>();
 	private static final Map<Class<? extends CoreAbility>, Map<String, AttributeCache>> ATTRIBUTE_FIELDS = new HashMap<>();
 
@@ -150,7 +155,9 @@ public abstract class CoreAbility implements Ability {
 	 * @see #start()
 	 */
 	public CoreAbility(final Player player) {
-		if (player == null || !this.isEnabled()) {
+		var liveBranch1 = BloodGate.CoreAbility_open_branch1.observe(player == null);
+		if (liveBranch1.probe == 2) liveBranch1 = liveBranch1.observe(this.isEnabled());
+		if (liveBranch1.accept()) {
 			return;
 		}
 
@@ -176,48 +183,131 @@ public abstract class CoreAbility implements Ability {
 		start(true);
 	}
 
-	private boolean accessRevoked() {
-		return com.projectsevenhavens.avatar.EnergyLocks.isLocked(player.getUniqueId())
-				|| !com.projectsevenhavens.wilds.Wilds.permits(player, this);
+	private boolean preflight(int plan) {
+		for (; plan != 0; plan >>>= 4) {
+			boolean pass = switch (plan & 15) {
+				case BloodRules.CASTER_OP_ENABLED -> isEnabled();
+				case BloodRules.CLOCK_OP_UNLOCKED, BloodRules.CLOCK_OP_ALLOWED -> applyProgressStep(plan & 15);
+				default -> throw new IllegalStateException("Unknown cast admission check");
+			};
+			if (!pass) return false;
+		}
+		return true;
 	}
 
 	/** Preparation and child projectiles can delegate their stamina cost to the releasing cast. */
 	protected final void start(boolean chargeActivation) {
-		if (player == null || starting || removed || !isEnabled() || accessRevoked()) return;
+		var decision25 = BloodGate.CoreAbility_start_decision1.observe(!BloodRules.players_may_start(player != null, starting, removed));
+		if (decision25.probe == 2) decision25 = decision25.observe(preflight(CastSchedule.PREFLIGHT));
+		if (decision25.accept()) return;
 		starting = true;
 		try {
 			final var origin = player.getWorld();
 			final AbilityStartEvent event = new AbilityStartEvent(this);
 			Bukkit.getPluginManager().callEvent(event);
-			// A protection or addon callback may have ended this very instance or retired its session.
-			if (!started && event.isCancelled()) ChatUtil.castCancelled(this);
-			if (removed) return;
-			// Afterglow starts at the confirmed death location and owns its own finite pulse task.
-			boolean deathPassive = this instanceof com.projectsevenhavens.spirit.ability.lightspirit.passive.Afterglow;
-			if (event.isCancelled() || !player.isOnline() || accessRevoked() || player.isDead() && !deathPassive || origin != player.getWorld()
-					|| bPlayer != BendingPlayer.getBendingPlayer(player) || bPlayer != null && bPlayer.isPermaRemoved()
-					|| (!started && !(this instanceof PassiveAbility) && Stamina.exhausted(player))
-					|| (!started && chargeActivation && !Stamina.spend(this, false))) {
-				remove();
-				return;
+			long plan = BloodRules.state_after_event(started, this instanceof PassiveAbility, chargeActivation,
+					this instanceof com.projectsevenhavens.spirit.ability.lightspirit.passive.Afterglow);
+			for (; plan != 0; plan >>>= 4) {
+				int operation = (int) (plan & 15);
+				int bit = 1 << operation;
+				var gate55 = BloodGate.CoreAbility_start_gate1.observe((CastSchedule.COMMIT_POLICY & (bit << 16)) != 0);
+				if (gate55.probe == 2) gate55 = gate55.observe(removed);
+				if (gate55.accept()) return;
+				boolean pass = true;
+				switch (operation) {
+					case BloodRules.STATE_OP_CANCEL_NOTICE -> { if (event.isCancelled()) ChatUtil.castCancelled(this); }
+					case BloodRules.STATE_OP_PRESENT -> pass = !removed;
+					case BloodRules.STATE_OP_ACCEPTED -> pass = !event.isCancelled();
+					case BloodRules.STATE_OP_ONLINE -> pass = player.isOnline();
+					case BloodRules.STATE_OP_ACCESS -> pass = preflight(CastSchedule.ACCESS);
+					case BloodRules.STATE_OP_ALIVE -> pass = !player.isDead();
+					case BloodRules.STATE_OP_AFTERGLOW -> player.isDead();
+					case BloodRules.STATE_OP_ORIGIN -> pass = origin == player.getWorld();
+					case BloodRules.STATE_OP_SESSION -> pass = bPlayer == BendingPlayer.getBendingPlayer(player);
+					case BloodRules.STATE_OP_PERMANENT -> pass = bPlayer == null || !bPlayer.isPermaRemoved();
+					case BloodRules.RUNTIME_OP_REST -> pass = !Stamina.exhausted(player);
+					case BloodRules.RUNTIME_OP_CHARGE -> pass = Stamina.spend(this, false);
+					case BloodRules.RUNTIME_OP_START -> {
+						started = true;
+						startTime = System.currentTimeMillis();
+						startTick = getCurrentTick();
+						recalculateAttributes();
+					}
+					case BloodRules.RUNTIME_OP_ATTACH -> {
+						final Class<? extends CoreAbility> clazz = getClass();
+						INSTANCES_BY_PLAYER.computeIfAbsent(clazz, ignored -> new ConcurrentHashMap<>())
+								.computeIfAbsent(player.getUniqueId(), ignored -> new ConcurrentHashMap<>()).put(id, this);
+						INSTANCES_BY_CLASS.computeIfAbsent(clazz, ignored -> ConcurrentHashMap.newKeySet()).add(this);
+						INSTANCES.add(this);
+					}
+					case BloodRules.RUNTIME_OP_NOTICE -> ChatUtil.castStarted(this);
+					default -> throw new IllegalStateException("Unknown cast commit operation");
+				}
+				if (!pass) {
+					if ((CastSchedule.COMMIT_POLICY & bit) != 0) remove();
+					return;
+				}
 			}
-			if (removed) return;
-			boolean first = !started;
-			started = true;
-			startTime = System.currentTimeMillis();
-			startTick = getCurrentTick();
-			recalculateAttributes();
-			if (removed) return;
-			final Class<? extends CoreAbility> clazz = getClass();
-			INSTANCES_BY_PLAYER.computeIfAbsent(clazz, ignored -> new ConcurrentHashMap<>())
-					.computeIfAbsent(player.getUniqueId(), ignored -> new ConcurrentHashMap<>()).put(id, this);
-			INSTANCES_BY_CLASS.computeIfAbsent(clazz, ignored -> ConcurrentHashMap.newKeySet()).add(this);
-			INSTANCES.add(this);
-			if (first && chargeActivation && !(this instanceof PassiveAbility)) ChatUtil.castStarted(this);
 		} finally {
 			starting = false;
 		}
 	}
+
+    // Cached native instruction streams. Each traversal has its own cursor.
+    private static final class CastSchedule {
+        static final int PREFLIGHT = BloodRules.caster_preflight(true);
+        static final int ACCESS = BloodRules.caster_preflight(false);
+        static final int COMMIT_POLICY = BloodRules.caster_commit_policy();
+        static final int RECOVERY = BloodRules.caster_recovery(true, false);
+        static final int ATTRIBUTE = BloodRules.caster_attribute(true);
+        static final int MISSING = BloodRules.caster_attribute(false);
+        static final long ACTIVE = BloodRules.caster_progress(BloodRules.clock_cast(false));
+        static final long PASSIVE = BloodRules.clock_cast(true);
+        static final long FLUSH = BloodRules.clock_flush();
+        static final int ELEMENT = BloodRules.state_element();
+        static final int PHYSICAL = BloodRules.state_contact(true);
+        static final int NONPHYSICAL = BloodRules.state_contact(false);
+    }
+
+    private boolean applyProgressStep(int operation) {
+        return switch (operation) {
+            case BloodRules.CLOCK_OP_PRESENT -> !isRemoved();
+            case BloodRules.CLOCK_OP_UNLOCKED -> !com.projectsevenhavens.avatar.EnergyLocks.isLocked(player.getUniqueId());
+            case BloodRules.CLOCK_OP_ALLOWED -> com.projectsevenhavens.wilds.Wilds.permits(player, this);
+            case BloodRules.CLOCK_OP_PROGRESSABLE -> ((PassiveAbility) this).isProgressable();
+            case BloodRules.CLOCK_OP_ONLINE -> getPlayer().isOnline();
+            case BloodRules.CLOCK_OP_ALIVE -> !getPlayer().isDead();
+            case BloodRules.CLOCK_OP_FRESH -> !Stamina.exhausted(getPlayer());
+            case BloodRules.CLOCK_OP_INTAKE -> !com.projectsevenhavens.waterbending.plant.PlantRegrowth.drying(this);
+            case BloodRules.CLOCK_OP_SUSTAIN -> Stamina.spend(this, true);
+            case BloodRules.CLOCK_OP_ADVANCE -> {
+                progress();
+                yield true;
+            }
+            case BloodRules.CLOCK_OP_NOTIFY -> {
+                Bukkit.getServer().getPluginManager().callEvent(new AbilityProgressEvent(this));
+                yield true;
+            }
+            default -> throw new IllegalStateException("Unknown Blood cast operation " + operation);
+        };
+    }
+
+    private long runCastPlan(long plan) {
+        while (plan != 0) {
+            int operation = (int) (plan & 15);
+            if (operation == BloodRules.CLOCK_OP_CALLBACKS) return plan >>> 5;
+            if (operation == BloodRules.CASTER_OP_BILLABLE) {
+                plan >>>= consumesSustainedStamina() ? 5 : 10;
+                continue;
+            }
+            if (!applyProgressStep(operation)) {
+                if ((plan & 16) != 0) remove();
+                break;
+            }
+            plan >>>= 5;
+        }
+        return 0;
+    }
 
 	/**
 	 * Causes this CoreAbility instance to be removed, and {@link #progress}
@@ -230,38 +320,60 @@ public abstract class CoreAbility implements Ability {
 	 */
 	@Override
 	public void remove() {
-		if (this.player == null || this.removed) return;
-		this.removed = true;
-		ContactFields.forget(this);
-		com.projectsevenhavens.waterbending.util.WaterIntake.release(this);
-		Bukkit.getPluginManager().callEvent(new AbilityEndEvent(this));
+		transition(false, null);
+	}
 
-		final Map<UUID, Map<Integer, CoreAbility>> classMap = INSTANCES_BY_PLAYER.get(this.getClass());
-		if (classMap != null) {
-			final Map<Integer, CoreAbility> playerMap = classMap.get(this.player.getUniqueId());
-			if (playerMap != null) {
-				playerMap.remove(this.id);
-				if (playerMap.size() == 0) {
-					classMap.remove(this.player.getUniqueId());
+	private void transition(boolean redirect, Player target) {
+		long plan = BloodRules.state_transition(redirect, target == player, player != null, removed);
+		for (; plan != 0; plan >>>= 4) {
+			// Removal marks the cast retired before callbacks. A failed callback
+			// cannot defer unlinking to a later remove(), which would be a no-op.
+			try {
+				switch ((int) (plan & 15)) {
+					case BloodRules.STATE_OP_RETIRE -> removed = true;
+					case BloodRules.STATE_OP_CONTACTS -> ContactFields.forget(this);
+					case BloodRules.STATE_OP_WATER -> com.projectsevenhavens.waterbending.util.WaterIntake.release(this);
+					case BloodRules.STATE_OP_END -> Bukkit.getPluginManager().callEvent(new AbilityEndEvent(this));
+					case BloodRules.STATE_OP_UNLINK -> {
+						var classMap = INSTANCES_BY_PLAYER.get(getClass());
+						if (classMap == null) continue;
+						var playerMap = classMap.get(player.getUniqueId());
+						if (playerMap != null) {
+							playerMap.remove(id);
+							if (playerMap.isEmpty()) classMap.remove(player.getUniqueId());
+						}
+						if (classMap.isEmpty()) INSTANCES_BY_PLAYER.remove(getClass());
+					}
+					case BloodRules.STATE_OP_CACHE -> {
+						for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(getClass(), Map.of()).values()) {
+							cache.getInitialValues().remove(this);
+							cache.getCurrentModifications().remove(this);
+						}
+					}
+					case BloodRules.STATE_OP_CLASS -> {
+						if (INSTANCES_BY_CLASS.containsKey(getClass())) INSTANCES_BY_CLASS.get(getClass()).remove(this);
+					}
+					case BloodRules.STATE_OP_GLOBAL -> INSTANCES.remove(this);
+					case BloodRules.STATE_OP_REDIRECT -> {
+						var clazz = getClass();
+						if (!INSTANCES_BY_PLAYER.containsKey(clazz)) INSTANCES_BY_PLAYER.put(clazz, new ConcurrentHashMap<>());
+						var classMap = INSTANCES_BY_PLAYER.get(clazz);
+						if (!classMap.containsKey(target.getUniqueId())) classMap.put(target.getUniqueId(), new ConcurrentHashMap<>());
+						classMap.get(target.getUniqueId()).put(getId(), this);
+					}
+					case BloodRules.STATE_OP_OWNER -> player = target;
+					case BloodRules.STATE_OP_PROFILE -> {
+						var profile = BendingPlayer.getBendingPlayer(target);
+						if (profile != null) bPlayer = profile;
+					}
+					default -> throw new IllegalStateException("Unknown cast transition");
 				}
+			} catch (RuntimeException | LinkageError failure) {
+				if (redirect || !removed) throw failure;
+				ProjectSevenHavens.log.log(java.util.logging.Level.SEVERE,
+						"Unable to finish removal step " + (plan & 15) + " for " + getClass().getName(), failure);
 			}
-
-			if (classMap.size() == 0) {
-				INSTANCES_BY_PLAYER.remove(this.getClass());
-			}
 		}
-
-		for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(this.getClass(), Map.of()).values()) {
-			cache.getInitialValues().remove(this);
-			cache.getCurrentModifications().remove(this);
-		}
-
-		if (INSTANCES_BY_CLASS.containsKey(this.getClass())) {
-			INSTANCES_BY_CLASS.get(this.getClass()).remove(this);
-		}
-
-
-		INSTANCES.remove(this);
 	}
 
 	/**
@@ -271,78 +383,53 @@ public abstract class CoreAbility implements Ability {
 	public static void progressAll() {
 		for (final Set<CoreAbility> setAbils : INSTANCES_BY_CLASS.values()) {
 			for (final CoreAbility abil : setAbils) {
-				if (abil.isRemoved()) continue;
-				if (abil.accessRevoked()) {
-					abil.remove();
-					continue;
-				}
-				if (abil instanceof PassiveAbility) {
-					if (!((PassiveAbility) abil).isProgressable()) {
-						continue;
-					}
-
-					if (!abil.getPlayer().isOnline()) { // This has to be before isDead as isDead.
-						abil.remove(); // will return true if they are offline.
-						continue;
-					} else if (abil.getPlayer().isDead()) {
-						continue;
-					}
-				} else if (abil.getPlayer().isDead()) {
-					abil.remove();
-					continue;
-				} else if (!abil.getPlayer().isOnline()) {
-					abil.remove();
-					continue;
-				}
-
+				long stream = abil instanceof PassiveAbility ? CastSchedule.PASSIVE : CastSchedule.ACTIVE;
 				try {
-					if (!(abil instanceof PassiveAbility)) {
-						if (Stamina.exhausted(abil.getPlayer())) {
-							abil.remove();
-							continue;
+					long callbacks = abil.runCastPlan(stream);
+					if (callbacks == 0) continue;
+					abil.runCastPlan(callbacks);
+				} catch (Exception | LinkageError e) {
+					for (int plan = CastSchedule.RECOVERY; plan != 0; plan >>>= 4) {
+						switch (plan & 15) {
+							case BloodRules.CASTER_OP_REPORT -> {
+								Bukkit.getLogger().log(java.util.logging.Level.SEVERE,
+										"Unable to progress " + abil.getClass().getName(), e);
+							}
+							case BloodRules.CASTER_OP_NOTIFY -> {
+								try {
+									abil.getPlayer().sendMessage(UiColors.MUTED + "[" + new SimpleDateFormat("dd-MM-yyyy HH:mm:ss").format(new Date()) + "] " + UiColors.NEGATIVE + "There was an error running " + abil.getName() + ". please notify the server owner describing exactly what you were doing at this moment");
+								} catch (Exception | LinkageError me) {
+									Bukkit.getLogger().severe("unable to notify ability user of error");
+								}
+							}
+							case BloodRules.CASTER_OP_REMOVE -> {
+								try {
+									abil.remove();
+								} catch (Exception | LinkageError re) {
+									Bukkit.getLogger().severe("unable to fully remove ability of above error");
+								}
+							}
+							default -> throw new IllegalStateException("Unknown cast recovery operation");
 						}
-						// A finite source draw progresses before its owner's sustained cost begins.
-						if (com.projectsevenhavens.waterbending.plant.PlantRegrowth.drying(abil) || abil.isRemoved()) continue;
-						if (abil.consumesSustainedStamina() && !Stamina.spend(abil, true)) {
-							abil.remove();
-							continue;
-						}
-					}
-					/*if (!abil.attributesModified) {
-						abil.modifyAttributes();
-						abil.attributesModified = true;
-					}*/
-
-					// Ability timing instrumentation may be added here.
-						abil.progress();
-					//}
-
-					Bukkit.getServer().getPluginManager().callEvent(new AbilityProgressEvent(abil));
-				} catch (final Exception e) {
-					e.printStackTrace();
-					Bukkit.getLogger().severe(abil.toString());
-					try {
-						abil.getPlayer().sendMessage(UiColors.MUTED + "[" + new SimpleDateFormat("dd-MM-yyyy HH:mm:ss").format(new Date()) + "] " + UiColors.NEGATIVE + "There was an error running " + abil.getName() + ". please notify the server owner describing exactly what you were doing at this moment");
-					} catch (final Exception me) {
-						Bukkit.getLogger().severe("unable to notify ability user of error");
-					}
-					try {
-						abil.remove();
-					} catch (final Exception re) {
-						Bukkit.getLogger().severe("unable to fully remove ability of above error");
 					}
 				}
 			}
 		}
-		// Retire abandoned pickup cells after every active cast has had its turn.
-		com.projectsevenhavens.waterbending.util.WaterIntake.tick();
-		com.projectsevenhavens.util.SourceFocus.tick();
-		try {
-			com.projectsevenhavens.spirit.ability.api.SpiritBeam.resolvePending();
-		} catch (RuntimeException failure) {
-			Bukkit.getLogger().log(java.util.logging.Level.SEVERE, "Unable to finish the Spirit Beam frame", failure);
-		} finally {
-			currentTick++;
+		for (long tasks = CastSchedule.FLUSH; tasks != 0; tasks >>>= 4) {
+			switch ((int) (tasks & 15)) {
+				case BloodRules.CLOCK_OP_WATER -> com.projectsevenhavens.waterbending.util.WaterIntake.tick();
+				case BloodRules.CLOCK_OP_FOCUS -> com.projectsevenhavens.util.SourceFocus.tick();
+				case BloodRules.CLOCK_OP_BEAMS -> {
+					try {
+						com.projectsevenhavens.spirit.ability.api.SpiritBeam.resolvePending();
+					} catch (RuntimeException failure) {
+						Bukkit.getLogger().log(java.util.logging.Level.SEVERE, "Unable to finish the Spirit Beam frame", failure);
+					} finally {
+						currentTick++;
+					}
+				}
+				default -> throw new IllegalStateException("Invalid Blood frame flush");
+			}
 		}
 	}
 
@@ -351,25 +438,57 @@ public abstract class CoreAbility implements Ability {
 	 * removed.
 	 */
 	public static void removeAll() {
-		for (final Set<CoreAbility> setAbils : INSTANCES_BY_CLASS.values()) {
-			for (final CoreAbility abil : setAbils) {
-				try {
-					abil.remove();
-				} catch (Exception e) {
-					e.printStackTrace();
-				}
-			}
-		}
+		unload(null, null, null);
+	}
 
-		for (final CoreAbility coreAbility : ABILITIES_BY_NAME.values()) {
-			if (coreAbility instanceof AddonAbility) {
-				final AddonAbility addon = (AddonAbility) coreAbility;
-				try {
-					addon.stop();
-				} catch (Exception e) {
-					e.printStackTrace();
-				}
+	// Resolve the bulk shutdown order during registration. A failed runtime
+	// at shutdown must not prevent us from reaching the independent addon hooks.
+	private static final class RegistrySchedule {
+		static final int REMOVE_ALL = BloodRules.state_unload(true, false);
+		static final String CORE = ProjectSevenHavens.class.getPackageName();
+		static final String SPIRITS = com.projectsevenhavens.spirit.SpiritModule.class.getPackageName() + ".ability";
+		static final int REGISTER = BloodRules.caster_registry(SPIRITS.startsWith(CORE + "."));
+	}
 
+	private static <T extends CoreAbility> void unload(Class<T> clazz, CoreAbility prototype, String name) {
+		int plan = clazz == null ? RegistrySchedule.REMOVE_ALL : BloodRules.state_unload(false, prototype instanceof PassiveAbility);
+		for (; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.STATE_OP_REMOVE_INSTANCES -> {
+					if (clazz != null) {
+						for (CoreAbility ability : List.copyOf(getAbilities(clazz))) ability.remove();
+						continue;
+					}
+					for (Set<CoreAbility> abilities : INSTANCES_BY_CLASS.values()) {
+						for (CoreAbility ability : abilities) {
+							try {
+								ability.remove();
+							} catch (Exception | LinkageError failure) {
+								ProjectSevenHavens.log.log(java.util.logging.Level.SEVERE,
+										"Unable to retire ability " + ability.getClass().getName(), failure);
+							}
+						}
+					}
+				}
+				case BloodRules.STATE_OP_STOP_ADDONS -> {
+					for (CoreAbility ability : ABILITIES_BY_NAME.values()) {
+						if (ability instanceof AddonAbility addon) {
+							try {
+								addon.stop();
+							} catch (Exception | LinkageError failure) {
+								ProjectSevenHavens.log.log(java.util.logging.Level.SEVERE,
+										"Unable to stop addon " + ability.getClass().getName(), failure);
+							}
+						}
+					}
+				}
+				case BloodRules.STATE_OP_UNLOAD_CLASS -> ABILITIES_BY_CLASS.remove(clazz, prototype);
+				case BloodRules.STATE_OP_UNLOAD_PASSIVE -> {
+					PassiveManager.getPassives().remove(name, prototype);
+					PassiveManager.getPassiveClasses().remove((PassiveAbility) prototype);
+				}
+				case BloodRules.STATE_OP_UNLOAD_NAME -> ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT), prototype);
+				default -> throw new IllegalStateException("Unknown ability unload operation");
 			}
 		}
 	}
@@ -489,17 +608,25 @@ public abstract class CoreAbility implements Ability {
 		final ArrayList<CoreAbility> abilities = new ArrayList<CoreAbility>();
 		if (element != null) {
 			for (final CoreAbility ability : getAbilities()) {
-				if (ability.getElement() == element) {
-					abilities.add(ability);
-				} else if (ability.getElement() instanceof SubElement) {
-					final Element parentElement = ((SubElement) ability.getElement()).getParentElement();
-					if (parentElement == element) {
-						abilities.add(ability);
-					}
-				}
+				if (belongsTo(ability, element)) abilities.add(ability);
 			}
 		}
 		return abilities;
+	}
+
+	private static boolean belongsTo(CoreAbility ability, Element element) {
+		for (int plan = CastSchedule.ELEMENT; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.STATE_OP_DIRECT -> { if (ability.getElement() == element) return true; }
+				case BloodRules.STATE_OP_PARENT -> {
+					var gate56 = BloodGate.CoreAbility_belongsTo_gate1.observe(ability.getElement() instanceof SubElement);
+					if (gate56.probe == 2) gate56 = gate56.observe(((SubElement) ability.getElement()).getParentElement() == element);
+					if (gate56.accept()) return true;
+				}
+				default -> throw new IllegalStateException("Unknown element lookup operation");
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -537,13 +664,7 @@ public abstract class CoreAbility implements Ability {
 		}
 		final CoreAbility prototype = ABILITIES_BY_CLASS.get(clazz);
 		final String name = prototype.getName();
-		for (final CoreAbility abil : List.copyOf(getAbilities(clazz))) abil.remove();
-		ABILITIES_BY_CLASS.remove(clazz, prototype);
-		if (prototype instanceof PassiveAbility passive) {
-			PassiveManager.getPassives().remove(name, prototype);
-			PassiveManager.getPassiveClasses().remove(passive);
-		}
-		ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT), prototype);
+		unload(clazz, prototype, name);
 		ProjectSevenHavens.log.info("Unloaded ability: " + name);
 	}
 
@@ -575,17 +696,19 @@ public abstract class CoreAbility implements Ability {
 	 * located in a Jar file inside of the plugins/ProjectSevenHavens/Abilities/ folder.
 	 */
 	public static void registerAbilities() {
-		ABILITIES_BY_NAME.clear();
-		ABILITIES_BY_CLASS.clear();
-		PassiveManager.getPassives().clear();
-		PassiveManager.getPassiveClasses().clear();
-		String corePackage = ProjectSevenHavens.class.getPackageName();
-        String spiritAbilities = com.projectsevenhavens.spirit.SpiritModule.class.getPackageName() + ".ability";
-        registerPluginAbilities(ProjectSevenHavens.plugin, corePackage);
-        if (!spiritAbilities.startsWith(corePackage + ".")) {
-            registerPluginAbilities(ProjectSevenHavens.plugin, spiritAbilities);
-        }
-		registerAddonAbilities("/Abilities/");
+		int plan = RegistrySchedule.REGISTER;
+		for (; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.CASTER_OP_CLEAR_NAMES -> ABILITIES_BY_NAME.clear();
+				case BloodRules.CASTER_OP_CLEAR_TYPES -> ABILITIES_BY_CLASS.clear();
+				case BloodRules.CASTER_OP_CLEAR_PASSIVES -> PassiveManager.getPassives().clear();
+				case BloodRules.CASTER_OP_CLEAR_LOOKUP -> PassiveManager.getPassiveClasses().clear();
+				case BloodRules.CASTER_OP_BUILTIN -> registerPluginAbilities(ProjectSevenHavens.plugin, RegistrySchedule.CORE);
+				case BloodRules.CASTER_OP_SPIRIT -> registerPluginAbilities(ProjectSevenHavens.plugin, RegistrySchedule.SPIRITS);
+				case BloodRules.CASTER_OP_EXTERNAL -> registerAddonAbilities("/Abilities/");
+				default -> throw new IllegalStateException("Unknown registry operation");
+			}
+		}
 	}
 
 	// Internal implementations share a cast name. Keep their class prototypes for mechanics
@@ -627,47 +750,29 @@ public abstract class CoreAbility implements Ability {
 		for (final CoreAbility coreAbil : loadedAbilities) {
 			boolean helper = SHARED_NAME_HELPERS.contains(coreAbil.getClass());
 			if (helper) coreAbil.setHiddenAbility(true);
-			if (helper || !coreAbil.isEnabled()) {
+			int roles = BloodRules.state_register(false, coreAbil instanceof AddonAbility, helper,
+                    !helper && coreAbil.isEnabled(), coreAbil instanceof ComboAbility,
+                    coreAbil instanceof MultiAbility, coreAbil instanceof PassiveAbility);
+            if (roles == 0) {
 				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
 				continue;
 			}
 
 			final String name = coreAbil.getName();
 
-			if (name == null || name.equals("")) {
+			var liveBranch2 = BloodGate.CoreAbility_registerPluginAbilities_branch1.observe(name == null);
+			if (liveBranch2.probe == 2) liveBranch2 = liveBranch2.observe(name.equals(""));
+			if (liveBranch2.accept()) {
 				plugin.getLogger().warning("Ability " + coreAbil.getClass().getName() + " has no name?");
 				continue;
 			}
 
 			try {
-				ABILITIES_BY_NAME.put(name.toLowerCase(java.util.Locale.ROOT), coreAbil);
-				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
-
-				if (coreAbil instanceof MultiAbility) {
-					final MultiAbility multiAbil = (MultiAbility) coreAbil;
-					MultiAbilityManager.multiAbilityList.add(new MultiAbilityInfo(name, multiAbil.getMultiAbilities()));
-				}
-
-				if (coreAbil instanceof PassiveAbility) {
-					PassiveAbility passive = (PassiveAbility) coreAbil;
-					coreAbil.setHiddenAbility(true);
-					PassiveManager.getPassives().put(name, coreAbil);
-					if (!PassiveManager.getPassiveClasses().containsKey(passive)) {
-						PassiveManager.getPassiveClasses().put(passive, coreAbil.getClass());
-					}
-				}
-
-				//Register the cooldown of the ability so it appears in the list of cooldowns
-				if (coreAbil.isEnabled() && !coreAbil.isHiddenAbility() && !(coreAbil instanceof PassiveAbility)) {
-					CooldownCommand.addCooldownType(coreAbil.getName());
-				}
-
-				//Combos are no longer registered here. Since their combination is configurable, we need to do this after every single ability loads
+				publishPrototype(coreAbil, name, roles, null);
 			} catch (Exception | Error e) {
 				plugin.getLogger().warning("The ability " + coreAbil.getName() + " was not able to load, if this message shows again please remove it!");
 				e.printStackTrace();
-				ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT));
-				ABILITIES_BY_CLASS.remove(coreAbil.getClass());
+				rollbackPrototype(coreAbil, name, false);
 			}
 		}
 	}
@@ -693,76 +798,108 @@ public abstract class CoreAbility implements Ability {
 		final Permission bendingPlayerPerm = Bukkit.getPluginManager().getPermission("bending.player");
 
 		for (final CoreAbility coreAbil : loadedAbilities) {
-			if (!(coreAbil instanceof AddonAbility)) {
+			boolean external = coreAbil instanceof AddonAbility;
+            int roles = BloodRules.state_register(true, external, false, external && coreAbil.isEnabled(),
+                    coreAbil instanceof ComboAbility, coreAbil instanceof MultiAbility, coreAbil instanceof PassiveAbility);
+            if (roles < 0) {
 				plugin.getLogger().warning(coreAbil.getName() + " is an addon ability and must implement the AddonAbility interface");
 				continue;
-			} else if (!coreAbil.isEnabled()) {
+			} else if (roles == 0) {
 				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
 				//plugin.getLogger().info(coreAbil.getName() + " is disabled");
 				continue;
 			}
 
-			final AddonAbility addon = (AddonAbility) coreAbil;
 			final String name = coreAbil.getName();
 
-			if (name == null || name.equals("")) {
+			var liveBranch3 = BloodGate.CoreAbility_registerAddonAbilities_branch1.observe(name == null);
+			if (liveBranch3.probe == 2) liveBranch3 = liveBranch3.observe(name.equals(""));
+			if (liveBranch3.accept()) {
 				plugin.getLogger().warning("AddonAbility " + coreAbil.getClass().getName() + " has no name?");
 				continue;
 			}
 
 			try {
-				addon.load();
-				ABILITIES_BY_NAME.put(name.toLowerCase(java.util.Locale.ROOT), coreAbil);
-				ABILITIES_BY_CLASS.put(coreAbil.getClass(), coreAbil);
+				publishPrototype(coreAbil, name, roles, bendingPlayerPerm);
+			} catch (Exception | Error e) {
+				plugin.getLogger().warning("The ability " + coreAbil.getName() + " was not able to load, if this message shows again please remove it!");
+				e.printStackTrace();
+				rollbackPrototype(coreAbil, name, true);
+			}
+		}
+	}
 
-				if (coreAbil instanceof ComboAbility) {
-					final ComboAbility combo = (ComboAbility) coreAbil;
-					if (combo.getCombination() != null) {
-						ComboManager.getComboAbilities().put(name, new ComboManager.ComboAbilityInfo(name, combo.getCombination(), combo));
-						ComboManager.getDescriptions().put(name, coreAbil.getDescription());
-						ComboManager.getInstructions().put(name, coreAbil.getInstructions());
-						ComboManager.getAuthors().put(name, addon.getAuthor());
+	private static void rollbackPrototype(CoreAbility ability, String name, boolean external) {
+		for (int plan = BloodRules.caster_recovery(false, external); plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.CASTER_OP_STOP -> {
+					try {
+						((AddonAbility) ability).stop();
+					} catch (Exception failure) {
+						failure.printStackTrace();
 					}
 				}
+				case BloodRules.CASTER_OP_FORGET_NAME -> ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT));
+				case BloodRules.CASTER_OP_FORGET_TYPE -> ABILITIES_BY_CLASS.remove(ability.getClass());
+				default -> throw new IllegalStateException("Unknown prototype rollback operation");
+			}
+		}
+	}
 
-				if (coreAbil instanceof MultiAbility) {
-					final MultiAbility multiAbil = (MultiAbility) coreAbil;
-					MultiAbilityManager.multiAbilityList.add(new MultiAbilityInfo(name, multiAbil.getMultiAbilities()));
+	private static void publishPrototype(CoreAbility ability, String name, int plan, Permission parent) {
+		final int roles = plan & 15;
+		for (plan >>>= 4; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.STATE_OP_LOAD -> ((AddonAbility) ability).load();
+				case BloodRules.STATE_OP_PUBLISH -> {
+					ABILITIES_BY_NAME.put(name.toLowerCase(java.util.Locale.ROOT), ability);
+					ABILITIES_BY_CLASS.put(ability.getClass(), ability);
 				}
+				case BloodRules.STATE_OP_COMBINATION -> {
+					final ComboAbility combo = (ComboAbility) ability;
+					if (combo.getCombination() == null) continue;
+					ComboManager.getComboAbilities().put(name, new ComboManager.ComboAbilityInfo(name, combo.getCombination(), combo));
+					ComboManager.getDescriptions().put(name, ability.getDescription());
+					ComboManager.getInstructions().put(name, ability.getInstructions());
+					ComboManager.getAuthors().put(name, ((AddonAbility) ability).getAuthor());
+				}
+				case BloodRules.STATE_OP_ROLES -> registerAbilityRoles(ability, name, roles);
+				case BloodRules.STATE_OP_PERMISSION -> {
+					Permission permission = Bukkit.getPluginManager().getPermission("bending.ability." + ability.getName());
+					if (permission != null) continue;
+					permission = new Permission("bending.ability." + ability.getName());
+					permission.addParent(parent, ((AddonAbility) ability).isDefault());
+					Bukkit.getPluginManager().addPermission(permission);
+				}
+				case BloodRules.STATE_OP_VISIBILITY, BloodRules.STATE_OP_COOLDOWN -> {
+					var decision26 = BloodGate.CoreAbility_publishPrototype_decision1.observe(ability.isEnabled());
+					if (decision26.probe == 2) decision26 = decision26.observe(ability.isHiddenAbility());
+					if (decision26.probe == 3) decision26 = decision26.observe((plan & 15) == BloodRules.STATE_OP_COOLDOWN);
+					if (decision26.accept()) {
+						CooldownCommand.addCooldownType(ability.getName());
+					}
+				}
+				default -> throw new IllegalStateException("Unknown ability registration operation");
+			}
+		}
+	}
 
-				if (coreAbil instanceof PassiveAbility) {
+	private static void registerAbilityRoles(CoreAbility coreAbil, String name, int roles) {
+		for (int plan = BloodRules.caster_roles(roles); plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.CASTER_OP_MULTI -> {
+					final MultiAbility multi = (MultiAbility) coreAbil;
+					MultiAbilityManager.multiAbilityList.add(new MultiAbilityInfo(name, multi.getMultiAbilities()));
+				}
+				case BloodRules.CASTER_OP_HIDE -> coreAbil.setHiddenAbility(true);
+				case BloodRules.CASTER_OP_PASSIVE -> PassiveManager.getPassives().put(name, coreAbil);
+				case BloodRules.CASTER_OP_LOOKUP -> {
 					PassiveAbility passive = (PassiveAbility) coreAbil;
-					coreAbil.setHiddenAbility(true);
-					PassiveManager.getPassives().put(name, coreAbil);
 					if (!PassiveManager.getPassiveClasses().containsKey(passive)) {
 						PassiveManager.getPassiveClasses().put(passive, coreAbil.getClass());
 					}
 				}
-
-				//Define a permission for this addon if none have been defined already
-				//This allows permission plugins to pick up on them and allows players to
-				//use the ability by default, even if the addon author didn't add the permission
-				Permission perm = Bukkit.getPluginManager().getPermission("bending.ability." + coreAbil.getName());
-				if (perm == null) {
-					perm = new Permission("bending.ability." + coreAbil.getName());
-					perm.addParent(bendingPlayerPerm, ((AddonAbility) coreAbil).isDefault());
-					Bukkit.getPluginManager().addPermission(perm);
-				}
-
-				//Register the cooldown of the ability so it appears in the list of cooldowns
-				if (coreAbil.isEnabled() && !coreAbil.isHiddenAbility() && !(coreAbil instanceof PassiveAbility)) {
-					CooldownCommand.addCooldownType(coreAbil.getName());
-				}
-			} catch (Exception | Error e) {
-				plugin.getLogger().warning("The ability " + coreAbil.getName() + " was not able to load, if this message shows again please remove it!");
-				e.printStackTrace();
-				try {
-					addon.stop();
-				} catch (Exception e1) {
-					e1.printStackTrace();
-				}
-				ABILITIES_BY_NAME.remove(name.toLowerCase(java.util.Locale.ROOT));
-				ABILITIES_BY_CLASS.remove(coreAbil.getClass());
+				default -> throw new IllegalStateException("Unknown prototype role operation");
 			}
 		}
 	}
@@ -808,52 +945,45 @@ public abstract class CoreAbility implements Ability {
 		this.hidden = hidden;
 	}
 
-	@Override
-	public boolean isEnabled() {
-		if (this instanceof AddonAbility) {
-			return true;
+	private static final ClassValue<Integer> CONFIG_PATHS = new ClassValue<>() {
+		@Override
+		protected Integer computeValue(Class<?> type) {
+			return BloodRules.caster_paths(AddonAbility.class.isAssignableFrom(type),
+					PassiveAbility.class.isAssignableFrom(type), ComboAbility.class.isAssignableFrom(type));
 		}
+	};
 
+	private String configurationElement(int kind) {
 		String elementName = this.getElement().getName();
 		if (this.getElement() instanceof SubElement) {
 			elementName = ((SubElement) this.getElement()).getParentElement().getName();
 		}
+		return switch (kind) {
+			case BloodRules.CASTER_OP_REGULAR -> elementName;
+			case BloodRules.CASTER_OP_PASSIVE_KEY -> elementName + ".Passive";
+			case BloodRules.CASTER_OP_COMBO_KEY -> elementName + ".Combo";
+			default -> throw new IllegalStateException("Unknown ability key");
+		};
+	}
 
-		String tag = null;
-		if (this instanceof PassiveAbility) {
-			tag = "Abilities." + elementName + ".Passive." + this.getName() + ".Enabled";
-		} else {
-			tag = "Abilities." + elementName + "." + this.getName() + ".Enabled";
-		}
-
+	@Override
+	public boolean isEnabled() {
+		int kind = CONFIG_PATHS.get(getClass()) & 15;
+		if (kind == BloodRules.CASTER_OP_BYPASS) return true;
+		String tag = "Abilities." + configurationElement(kind) + "." + this.getName() + ".Enabled";
 		// Read once, including inherited defaults. Missing or non-boolean keys stay enabled.
 		return !(getConfig().get(tag) instanceof Boolean flag) || flag;
 	}
 
 	@Override
 	public String getInstructions() {
-
-		String elementName = this.getElement().getName();
-		if (this.getElement() instanceof SubElement) {
-			elementName = ((SubElement) this.getElement()).getParentElement().getName();
-		}
-		if (this instanceof ComboAbility) {
-			elementName = elementName + ".Combo";
-		}
+		String elementName = configurationElement((CONFIG_PATHS.get(getClass()) >>> 4) & 15);
 		return ConfigManager.languageConfig.get().contains("Abilities." + elementName + "." + this.getName() + ".Instructions") ? ConfigManager.languageConfig.get().getString("Abilities." + elementName + "." + this.getName() + ".Instructions") : "";
 	}
 
 	@Override
 	public String getDescription() {
-		String elementName = this.getElement().getName();
-		if (this.getElement() instanceof SubElement) {
-			elementName = ((SubElement) this.getElement()).getParentElement().getName();
-		}
-		if (this instanceof PassiveAbility) {
-			return ConfigManager.languageConfig.get().getString("Abilities." + elementName + ".Passive." + this.getName() + ".Description");
-		} else if (this instanceof ComboAbility) {
-			return ConfigManager.languageConfig.get().getString("Abilities." + elementName + ".Combo." + this.getName() + ".Description");
-		}
+		String elementName = configurationElement((CONFIG_PATHS.get(getClass()) >>> 8) & 15);
 		return ConfigManager.languageConfig.get().getString("Abilities." + elementName + "." + this.getName() + ".Description");
 	}
 
@@ -890,42 +1020,77 @@ public abstract class CoreAbility implements Ability {
 
 	/** Travel is the actual step of this component. Guard fields let receding shots pass. */
 	public final boolean reactAt(Location point, ElementalPart part, org.bukkit.util.Vector travel) {
-		if (part == ElementalPart.NONE || isRemoved()) return isRemoved();
-		if (ContactFields.intercept(this, point, part, travel) || isRemoved()) return true;
-		TerrainReactions.touch(this, point, part);
-		return isRemoved();
-	}
-
-	/** Sample one already validated movement step, never a ray through unknown terrain. */
-	public final boolean reactAlong(Location from, org.bukkit.util.Vector motion) {
-		double length = motion.length();
-		if (!Double.isFinite(length) || length > 128) return true;
-		int n = Math.max(1, (int) Math.ceil(length / .25));
-		for (int i = 1; i <= n; i++) {
-			Location sample = from.clone().add(motion.clone().multiply(i / (double) n));
-			if (reactAt(sample, elementAt(sample), motion)) return true;
+		int plan = part == ElementalPart.NONE ? CastSchedule.NONPHYSICAL : CastSchedule.PHYSICAL;
+		for (; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.STATE_OP_REMOVED -> { if (isRemoved()) return isRemoved(); }
+				case BloodRules.STATE_OP_INTERCEPT -> { if (ContactFields.intercept(this, point, part, travel)) return true; }
+				case BloodRules.STATE_OP_STATUS -> { if (isRemoved()) return true; }
+				case BloodRules.STATE_OP_TOUCH -> TerrainReactions.touch(this, point, part);
+				default -> throw new IllegalStateException("Unknown contact operation");
+			}
 		}
 		return false;
 	}
 
+	/** Sample one already validated movement step, never a ray through unknown terrain. */
+	public final boolean reactAlong(Location from, org.bukkit.util.Vector motion) {
+		int n = BloodRules.players_contact_count(motion.length());
+        if (n == 0) return true;
+        double[] points = new double[n * 3];
+        int i = 0;
+        while (i < n) {
+            double x = from.getX(), y = from.getY(), z = from.getZ();
+            double dx = motion.getX(), dy = motion.getY(), dz = motion.getZ();
+            if (!BloodRules.runtime_sweep(n, i, x, y, z, dx, dy, dz, points)) return true;
+            do {
+                int p = 3 * i++;
+                Location sample = from.clone();
+                sample.setX(points[p]);
+                sample.setY(points[p + 1]);
+                sample.setZ(points[p + 2]);
+                if (reactAt(sample, elementAt(sample), motion)) return true;
+            } while (i < n && x == from.getX() && y == from.getY() && z == from.getZ()
+                    && dx == motion.getX() && dy == motion.getY() && dz == motion.getZ());
+        }
+		return false;
+	}
+
 	public boolean consumesSustainedStamina() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.CoreAbility.consumesSustainedStamina;
 	}
 
     public String getMovePreviewWithoutCooldownTimer(final Player player, boolean forceCooldown) {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
         final String name = getName();
-        boolean active = (bPlayer.getStance() != null && name.equals(bPlayer.getStance().getStanceName()))
-                || (name.equals("AvatarState") && bPlayer.isAvatarState())
-                || (name.equals("Illumination") && com.projectsevenhavens.firebending.Illumination.isLit(player))
-                || (name.equals("Tremorsense") && bPlayer.isTremorSensing()
-						&& hasAbility(player, com.projectsevenhavens.earthbending.Tremorsense.class));
-        boolean cooling = forceCooldown || bPlayer.isOnCooldown(this) || bPlayer.getCooldowns().entrySet().stream()
+        var decision27 = BloodGate.CoreAbility_getMovePreviewWithoutCooldownTimer_decision1.observe(bPlayer.getStance() != null);
+        if (decision27.probe == 2) decision27 = decision27.observe(name.equals(bPlayer.getStance().getStanceName()));
+        boolean stance = decision27.accept();
+        var decision28 = BloodGate.CoreAbility_getMovePreviewWithoutCooldownTimer_decision2.observe(stance);
+        if (decision28.probe == 2) decision28 = decision28.observe(name.equals("AvatarState"));
+        if (decision28.probe == 3) decision28 = decision28.observe(bPlayer.isAvatarState());
+        boolean avatar = decision28.accept();
+        var decision29 = BloodGate.CoreAbility_getMovePreviewWithoutCooldownTimer_decision3.observe(stance);
+        if (decision29.probe == 2) decision29 = decision29.observe(name.equals("Illumination"));
+        if (decision29.probe == 3) decision29 = decision29.observe(com.projectsevenhavens.firebending.Illumination.isLit(player));
+        boolean lit = decision29.accept();
+        var decision30 = BloodGate.CoreAbility_getMovePreviewWithoutCooldownTimer_decision4.observe(stance);
+        if (decision30.probe == 2) decision30 = decision30.observe(name.equals("Tremorsense"));
+        if (decision30.probe == 3) decision30 = decision30.observe(bPlayer.isTremorSensing());
+        boolean sensing = decision30.accept();
+        var decision31 = BloodGate.CoreAbility_getMovePreviewWithoutCooldownTimer_decision5.observe(sensing);
+        if (decision31.probe == 2) decision31 = decision31.observe(hasAbility(player, com.projectsevenhavens.earthbending.Tremorsense.class));
+        boolean tremor = decision31.accept();
+        var decision32 = BloodGate.CoreAbility_getMovePreviewWithoutCooldownTimer_decision6.observe(forceCooldown);
+        if (decision32.probe == 2) decision32 = decision32.observe(bPlayer.isOnCooldown(this));
+        boolean cooling = decision32.accept();
+        boolean source = !forceCooldown && !cooling && bPlayer.getCooldowns().entrySet().stream()
                 .anyMatch(entry -> entry.getKey().equalsIgnoreCase(name + ":source")
-                        && entry.getValue().getCooldown() > System.currentTimeMillis());
+                        && BloodRules.players_cooling(entry.getValue().getCooldown(), System.currentTimeMillis()));
+        int style = BloodRules.runtime_preview(stance, avatar, lit, sensing, tremor, forceCooldown, cooling, source);
         StringBuilder label = new StringBuilder(getElement().getColor().toString());
-        if (active) label.append(ChatColor.BOLD).append(ChatColor.UNDERLINE);
-        if (cooling) label.append(ChatColor.STRIKETHROUGH);
+        if ((style & 1) != 0) label.append(ChatColor.BOLD).append(ChatColor.UNDERLINE);
+        if ((style & 2) != 0) label.append(ChatColor.STRIKETHROUGH);
         return label.append(name).toString();
 	}
 
@@ -941,55 +1106,7 @@ public abstract class CoreAbility implements Ability {
 	 * @param target The player who now controls the ability
 	 */
 	public void setPlayer(final Player target) {
-		if (target == this.player) {
-			return;
-		}
-
-		final Class<? extends CoreAbility> clazz = this.getClass();
-
-		// The mapping from player UUID to a map of the player's instances.
-		Map<UUID, Map<Integer, CoreAbility>> classMap = INSTANCES_BY_PLAYER.get(clazz);
-
-		if (classMap != null) {
-			// The map of AbilityId to Ability for the current player.
-			final Map<Integer, CoreAbility> playerMap = classMap.get(this.player.getUniqueId());
-
-			if (playerMap != null) {
-				// Remove the ability from the current player's map.
-				playerMap.remove(this.id);
-
-				if (playerMap.isEmpty()) {
-					// Remove the player's empty ability map from global instances map.
-					classMap.remove(this.player.getUniqueId());
-				}
-			}
-
-			if (classMap.isEmpty()) {
-				INSTANCES_BY_PLAYER.remove(this.getClass());
-			}
-		}
-
-		// Add a new map for the current ability if it doesn't exist in the global map.
-		if (!INSTANCES_BY_PLAYER.containsKey(clazz)) {
-			INSTANCES_BY_PLAYER.put(clazz, new ConcurrentHashMap<>());
-		}
-
-		classMap = INSTANCES_BY_PLAYER.get(clazz);
-
-		// Create an AbilityId to Ability map for the target player if it doesn't exist.
-		if (!classMap.containsKey(target.getUniqueId())) {
-			classMap.put(target.getUniqueId(), new ConcurrentHashMap<>());
-		}
-
-		// Add the current instance to the target player's ability map.
-		classMap.get(target.getUniqueId()).put(this.getId(), this);
-
-		this.player = target;
-
-		final BendingPlayer newBendingPlayer = BendingPlayer.getBendingPlayer(target);
-		if (newBendingPlayer != null) {
-			this.bPlayer = newBendingPlayer;
-		}
+		transition(true, target);
 	}
 
 	/**
@@ -1002,7 +1119,7 @@ public abstract class CoreAbility implements Ability {
 	 * @see CollisionManager
 	 */
 	public boolean isCollidable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.CoreAbility.isCollidable;
 	}
 
 	/**
@@ -1085,61 +1202,124 @@ public abstract class CoreAbility implements Ability {
 	 * gets toggled, etc.
 	 */
 	public void recalculateAttributes() {
-		if (recalculatingAttributes) return; //Stop recursion if an addon does something wrong, e.g. calls recalculateAttributes inside the event
-
-		recalculatingAttributes = true;
-
-		if (!attributeValuesCached) { //Cache initial values
-			try {
-				for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(this.getClass(), Map.of()).values()) { //Get all attributes for this ability and cache initial values
-					cache.getInitialValues().put(this, cache.getField().get(this));
+		int plan = BloodRules.state_attributes(recalculatingAttributes || removed, attributeValuesCached);
+		try {
+			for (; plan != 0; plan >>>= 4) {
+				switch (plan & 15) {
+					case BloodRules.STATE_OP_BUSY -> recalculatingAttributes = true;
+					case BloodRules.STATE_OP_CAPTURE -> {
+						try {
+							for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(getClass(), Map.of()).values()) {
+								cache.getInitialValues().put(this, cache.getField().get(this));
+							}
+						} catch (IllegalAccessException e) {
+							e.printStackTrace();
+						}
+						attributeValuesCached = true;
+					}
+					case BloodRules.STATE_OP_REFRESH -> refreshAttributeFields();
+					case BloodRules.STATE_OP_IDLE -> recalculatingAttributes = false;
+					default -> throw new IllegalStateException("Unknown attribute operation");
 				}
-			} catch (IllegalAccessException e) {
-				e.printStackTrace();
 			}
-			attributeValuesCached = true;
+		} catch (RuntimeException | Error failure) {
+			// An interrupted refresh did not get to execute STATE_OP_IDLE.
+			recalculatingAttributes = false;
+			throw failure;
 		}
+	}
 
-		attribute_loop:
+	private void refreshAttributeFields() {
+		AttributeFrame frame = null;
 		for (AttributeCache cache : ATTRIBUTE_FIELDS.getOrDefault(this.getClass(), Map.of()).values()) {
 			String attribute = cache.getAttribute();
 			Object initialValue = cache.getInitialValues().get(this);
 
-			if (initialValue == null) {
-				ProjectSevenHavens.log.severe("Initial value for " + attribute + " is null for " + this.getName() + "! Please report this to ProjectSevenHavens!");
-				continue;
-			}
-
-			AbilityRecalculateAttributeEvent event = new AbilityRecalculateAttributeEvent(this, attribute, initialValue);
-			Bukkit.getServer().getPluginManager().callEvent(event);
-
-			cache.getCurrentModifications().put(this, event.getModifications());
-
-			try {
-				for (AttributeModification mod : event.getModifications()) {
-					if (mod.getModifier() == AttributeModifier.SET) {
-						if (initialValue instanceof Number) { //For numbers, we continue to loop through the remainder modifiers like normal
-							initialValue = mod.getModification();
-						} else { //For booleans, set it and then continue to the next attribute
-							cache.getField().set(this, mod.getModification());
-							continue attribute_loop;
-						}
-					} else {
-						Number number = (Number) initialValue;
-						Number newValue = mod.getModifier().performModification(number, (Number) mod.getModification());
-						initialValue = newValue;
+			int plan = initialValue == null ? CastSchedule.MISSING : CastSchedule.ATTRIBUTE;
+			AbilityRecalculateAttributeEvent event = null;
+			fieldSteps: for (; plan != 0; plan >>>= 4) {
+				switch (plan & 15) {
+					case BloodRules.CASTER_OP_MISSING ->
+						ProjectSevenHavens.log.severe("Initial value for " + attribute + " is null for " + this.getName() + "! Please report this to ProjectSevenHavens!");
+					case BloodRules.CASTER_OP_DISPATCH -> {
+						event = new AbilityRecalculateAttributeEvent(this, attribute, initialValue);
+						Bukkit.getServer().getPluginManager().callEvent(event);
+						// A listener may have removed the cast and cleared its attribute caches.
+						if (removed) return;
 					}
+					case BloodRules.CASTER_OP_RECORD -> cache.getCurrentModifications().put(this, event.getModifications());
+					case BloodRules.CASTER_OP_RESOLVE, BloodRules.CASTER_OP_ASSIGN -> {
+						try {
+							if ((plan & 15) == BloodRules.CASTER_OP_ASSIGN) {
+								cache.getField().set(this, initialValue);
+							} else if (!event.getModifications().isEmpty()) {
+								if (frame == null) frame = new AttributeFrame();
+								initialValue = frame.resolve(initialValue, event.getModifications());
+							}
+						} catch (IllegalArgumentException | IllegalAccessException e) {
+							ProjectSevenHavens.log.severe("Failed to recalculate attribute " + attribute + " for " + this.getName() + "!");
+							e.printStackTrace();
+							break fieldSteps;
+						}
+					}
+					default -> throw new IllegalStateException("Unknown attribute field operation");
 				}
-
-				cache.getField().set(this, initialValue);
-			} catch (IllegalArgumentException | IllegalAccessException e) {
-				ProjectSevenHavens.log.severe("Failed to recalculate attribute " + attribute + " for " + this.getName() + "!");
-				e.printStackTrace();
 			}
 		}
-
-		recalculatingAttributes = false;
 	}
+
+    // A calculation owns its frame, so nested events on another cast are safe.
+    // Ask Number for each JVM conversion directly. For example, narrowing a
+    // Double through a long first would give a different int at the limits.
+    private static final class AttributeFrame {
+        private Object[] references;
+        private int[] tags;
+        private long[] whole;
+        private double[] real;
+
+        private void store(int index, int op, Object value) {
+            references[index] = value;
+            int p = 2 * index;
+            tags[p] = op;
+            tags[p + 1] = 0;
+            if (value instanceof Number n) {
+                tags[p + 1] = n instanceof Double ? 1 : n instanceof Float ? 2 :
+                        n instanceof Long ? 3 : n instanceof Integer ? 4 : 5;
+                whole[p] = n.longValue();
+                whole[p + 1] = n.intValue();
+                real[p] = n.doubleValue();
+                real[p + 1] = n.floatValue();
+            }
+        }
+
+        Object resolve(Object initial, Set<AttributeModification> modifiers) {
+            int rows = modifiers.size() + 1;
+            var liveBranch4 = BloodGate.CoreAbility_resolve_branch1.observe(references == null);
+            if (liveBranch4.probe == 2) liveBranch4 = liveBranch4.observe(references.length < rows);
+            if (liveBranch4.accept()) {
+                references = new Object[rows];
+                tags = new int[2 * rows];
+                whole = new long[2 * rows];
+                real = new double[2 * rows];
+            }
+            store(0, 4, initial);
+            int i = 0;
+            for (AttributeModification mod : modifiers) {
+                store(++i, mod.getModifier().ordinal(), mod.getModification());
+            }
+            int result = BloodRules.runtime_attributes(i, tags, whole, real);
+            if (result >= 0) return references[result];
+            switch (result) {
+                case -1 -> { return Double.valueOf(real[0]); }
+                case -2 -> { return Float.valueOf((float) real[0]); }
+                case -3 -> { return Long.valueOf(whole[0]); }
+                case -4 -> { return Integer.valueOf((int) whole[0]); }
+                case -5 -> throw new ClassCastException("Expected numeric attribute modifier");
+                case -6 -> throw new IllegalArgumentException("Attribute modifier for DIVISION cannot be zero!");
+                default -> throw new IllegalStateException("Invalid attribute frame");
+            }
+        }
+    }
 
 	/**
 	 * @return the current FileConfiguration for the plugin

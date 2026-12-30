@@ -1,5 +1,11 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
@@ -53,8 +59,7 @@ public class EarthTunnel extends EarthAbility {
 	private Location origin;
 	private Location location;
 	private Vector direction;
-	private Vector right;
-	private Vector up;
+	private final double[] axes = new double[12];
 	private final Set<Block> examined = new HashSet<>();
 	private boolean committed;
 	final int castSlot;
@@ -72,14 +77,22 @@ public class EarthTunnel extends EarthAbility {
 	private EarthTunnel(final Player player, boolean punch) {
 		super(player);
 		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
-		if (bPlayer == null || hasAbility(player, EarthTunnel.class) || getAbilities(EarthTunnel.class).size() >= 128) return;
+		var decision479 = BloodGate.EarthTunnel_EarthTunnel_decision1.observe(bPlayer == null);
+		if (decision479.probe == 2) decision479 = decision479.observe(hasAbility(player, EarthTunnel.class));
+		if (decision479.probe == 3) decision479 = decision479.observe(BloodTuning.Quota_EarthTunnelCasts.admit(getAbilities(EarthTunnel.class).size()));
+		if (decision479.accept()) return;
 
 		this.cooldown = getConfig().getLong("Abilities.Earth.EarthTunnel.Cooldown");
-		this.maxRadius = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthTunnel.MaxRadius"), .05, 4);
-		this.range = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthTunnel.Range"), 1, 128);
-		this.radius = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthTunnel.Radius"), .05, maxRadius);
+		double maximum = getConfig().getDouble("Abilities.Earth.EarthTunnel.MaxRadius");
+		double reach = getConfig().getDouble("Abilities.Earth.EarthTunnel.Range");
+		double initial = getConfig().getDouble("Abilities.Earth.EarthTunnel.Radius");
 		this.interval = getConfig().getLong("Abilities.Earth.EarthTunnel.Interval");
-		this.aimGrace = punch ? 0 : Math.clamp(getConfig().getInt("Abilities.Earth.EarthTunnel.AimGraceTicks", 6), 0, 40);
+		double[] dial = new double[3];
+		this.aimGrace = BloodRules.tunnels_setup(maximum, reach, initial, punch, punch ? 0 :
+				getConfig().getInt("Abilities.Earth.EarthTunnel.AimGraceTicks", BloodTuning.Read_Earth_EarthTunnel_AimGraceTicks), dial);
+		this.maxRadius = dial[0];
+		this.range = dial[1];
+		this.radius = dial[2];
 		this.blocksPerInterval = getConfig().getInt("Abilities.Earth.EarthTunnel.BlocksPerInterval");
 		this.revert = getConfig().getBoolean("Abilities.Earth.EarthTunnel.Revert");
 		this.dropLootIfNotRevert = getConfig().getBoolean("Abilities.Earth.EarthTunnel.DropLootIfNotRevert");
@@ -88,74 +101,89 @@ public class EarthTunnel extends EarthAbility {
 		this.time = System.currentTimeMillis();
 
 		this.location = GeneralMethods.getBendingEye(player).clone();
-		if (!this.bPlayer.canBend(this) || !EarthAim.loaded(location) || !Double.isFinite(range)
-				|| !Double.isFinite(radius) || !Double.isFinite(maxRadius)) return;
+		var gate772 = BloodGate.EarthTunnel_EarthTunnel_gate1.observe(this.bPlayer.canBend(this));
+		if (gate772.probe == 2) gate772 = gate772.observe(EarthAim.loaded(location));
+		if (gate772.probe == 3) gate772 = gate772.observe(Double.isFinite(range));
+		if (gate772.probe == 4) gate772 = gate772.observe(Double.isFinite(radius));
+		if (gate772.probe == 5) gate772 = gate772.observe(Double.isFinite(maxRadius));
+		if (gate772.accept()) return;
 		Block hit = BlockSource.aimed(player, range);
 		this.block = BlockSource.earthGround(player, hit, range);
 		if (hit != null && block == null) return;
 		this.origin = block == null ? location.clone() : block.getLocation();
-		this.direction = this.location.getDirection().clone().normalize();
-		final Vector axis = Math.abs(direction.getY()) > .95 ? new Vector(1, 0, 0) : new Vector(0, 1, 0);
-		this.right = direction.clone().crossProduct(axis).normalize();
-		this.up = right.clone().crossProduct(direction).normalize();
+		Vector look = this.location.getDirection();
+		BloodRules.deep_basis(look.getX(), look.getY(), look.getZ(), axes);
+		this.direction = new Vector(axes[3], axes[4], axes[5]);
 		this.depth = 0;
 		if (block != null) {
-			if (!block.isPassable() && !mayExcavate(block)) return;
+			var gate773 = BloodGate.EarthTunnel_EarthTunnel_gate2.observe(block.isPassable());
+			if (gate773.probe == 2) gate773 = gate773.observe(mayExcavate(block));
+			if (gate773.accept()) return;
 			if (GeneralMethods.isRegionProtectedFromBuild(this, origin)) return;
-			this.depth = Math.max(0, this.origin.clone().add(.5, .5, .5).distance(this.location) - 1);
+			this.depth = BloodRules.tunnels_reach(this.origin.clone().add(.5, .5, .5).distance(this.location), false);
 		}
 		this.angle = 0;
 
 		this.radiusIncrement = this.radius;
 
-		if (punch && !hasBurstTarget()) return;
+		var gate774 = BloodGate.EarthTunnel_EarthTunnel_gate3.observe(punch);
+		if (gate774.probe == 2) gate774 = gate774.observe(hasBurstTarget());
+		if (gate774.accept()) return;
 		this.start(false);
-		if (punch && isStarted() && !isRemoved()) {
+		var gate775 = BloodGate.EarthTunnel_EarthTunnel_gate4.observe(punch);
+		if (gate775.probe == 2) gate775 = gate775.observe(isStarted());
+		if (gate775.probe == 3) gate775 = gate775.observe(isRemoved());
+		if (gate775.accept()) {
 			burst();
-			if (!player.isSneaking() && !isRemoved()) remove();
+			var effectGate130 = BloodGate.EarthTunnel_EarthTunnel_effect1.observe(player.isSneaking());
+			if (effectGate130.probe == 2) effectGate130 = effectGate130.observe(isRemoved());
+			if (effectGate130.accept()) remove();
 		}
 	}
 
 	@Override
 	public boolean consumesSustainedStamina() {
-		return committed;
+		return BloodGate.EarthTunnel_consumesSustainedStamina.observe(committed).accept();
 	}
 
 	@Override
 	public void progress() {
-		if (!EarthInput.bound(player, castSlot, getName()) || !this.bPlayer.canBendIgnoreBinds(this)
-				|| !player.isSneaking() || player.getWorld() != location.getWorld()) {
+		var gate776 = BloodGate.EarthTunnel_progress_gate1.observe(EarthInput.bound(player, castSlot, getName()));
+		if (gate776.probe == 2) gate776 = gate776.observe(this.bPlayer.canBendIgnoreBinds(this));
+		if (gate776.probe == 3) gate776 = gate776.observe(player.isSneaking());
+		if (gate776.probe == 4) gate776 = gate776.observe(player.getWorld() != location.getWorld());
+		if (gate776.accept()) {
 			finishDrill();
 			return;
 		}
 
 		long tick = getRunningTicks();
-		int activeBoost = tick < boostUntil ? boost : 0;
-		long spacing = Math.max(1L, Math.round(interval / (50.0 * (1 + activeBoost))));
-		if (!aimed()) {
-			if (aimGrace == 0 || !routeOpen() || pausedAt >= 0 && tick - pausedAt >= aimGrace) {
-				finishDrill();
-				return;
-			}
-			if (pausedAt < 0) {
-				pausedAt = tick;
-				if (lastCut != null && com.projectsevenhavens.interaction.SurfaceMark.clear(this,
-						GeneralMethods.getBendingEye(player), lastCut)) lastCut.getWorld().spawnParticle(org.bukkit.Particle.BLOCK,
-						lastCut, 5, .12, .09, .12, .015, cutDust);
-			}
-			if (tick >= nextDrillTick) nextDrillTick = tick + spacing;
-			return;
-		}
-		if (pausedAt >= 0) {
-			if (tick - pausedAt > aimGrace || !routeOpen()) { finishDrill(); return; }
-			pausedAt = -1;
-		}
-		if (tick < nextDrillTick) return;
-		nextDrillTick = tick + spacing;
+		long boosted = boostUntil, period = interval;
+		int power = boost;
+		int aim = checkAim(false);
+		var gate777 = BloodGate.EarthTunnel_progress_gate2.observe(aim < 0);
+		if (gate777.probe == 2) gate777 = gate777.observe(aim == 0);
+		if (gate777.probe == 3) gate777 = gate777.observe(routeOpen());
+		if (gate777.accept()) { finishDrill(); return; }
+		long[] clock = new long[6];
+		int phase = BloodRules.tunnels_step(tick, boosted, power, period, aim == 1, aimGrace,
+				pausedAt, nextDrillTick, blocksPerInterval, clock);
+		var gate778 = BloodGate.EarthTunnel_progress_gate3.observe(phase < 0);
+		if (gate778.probe == 2) gate778 = gate778.observe(clock[5] != 0);
+		if (gate778.probe == 3) gate778 = gate778.observe(routeOpen());
+		if (gate778.accept()) { finishDrill(); return; }
+		pausedAt = clock[1];
+		var effectGate131 = BloodGate.EarthTunnel_progress_effect1.observe(phase == 2);
+		if (effectGate131.probe == 2) effectGate131 = effectGate131.observe(lastCut != null);
+		if (effectGate131.probe == 3) effectGate131 = effectGate131.observe(com.projectsevenhavens.interaction.SurfaceMark.clear(this, GeneralMethods.getBendingEye(player), lastCut));
+		if (effectGate131.accept()) lastCut.getWorld().spawnParticle(org.bukkit.Particle.BLOCK,
+				lastCut, 5, .12, .09, .12, .015, cutDust);
+		nextDrillTick = clock[0];
+		if (phase != 3) return;
 		time = System.currentTimeMillis();
-		int limit = Math.clamp(blocksPerInterval + 2 * activeBoost, 1, 16);
-		for (int scanned = 0, removed = 0; scanned < 512 && removed < limit; scanned++) {
-			if (depth > range || examined.size() >= 8192) {
+		int limit = (int) clock[2];
+		for (int scanned = 0, removed = 0; scanned < clock[3] && removed < limit; scanned++) {
+			if (examined.size() >= clock[4]) {
 				finishDrill();
 				return;
 			}
@@ -164,8 +192,12 @@ public class EarthTunnel extends EarthAbility {
 				finishDrill();
 				return;
 			}
-			if (!examined.add(cell) || shouldIgnoreBlock(cell) || TempBlock.isTempBlock(cell)
-					&& !(revert && EarthLayers.settledSource(cell))) continue;
+			var gate779 = BloodGate.EarthTunnel_progress_gate4.observe(examined.add(cell));
+			if (gate779.probe == 2) gate779 = gate779.observe(shouldIgnoreBlock(cell));
+			if (gate779.probe == 3) gate779 = gate779.observe(TempBlock.isTempBlock(cell));
+			if (gate779.probe == 4) gate779 = gate779.observe(revert);
+			if (gate779.probe == 5) gate779 = gate779.observe(EarthLayers.settledSource(cell));
+			if (gate779.accept()) continue;
 			if (cell.getType() == Material.SNOW) {
 				cell = BlockSource.earthGround(player, cell, range);
 				if (cell == null) { finishDrill(); return; }
@@ -177,7 +209,9 @@ public class EarthTunnel extends EarthAbility {
 			}
 			final var expected = new EarthLayers.Source(cell);
 			final var snow = EarthLayers.snowOver(this, cell);
-			if (snow == null || !commitExcavation()) {
+			var gate780 = BloodGate.EarthTunnel_progress_gate5.observe(snow == null);
+			if (gate780.probe == 2) gate780 = gate780.observe(commitExcavation());
+			if (gate780.accept()) {
 				finishDrill();
 				return;
 			}
@@ -189,37 +223,102 @@ public class EarthTunnel extends EarthAbility {
 		}
 	}
 
-	private boolean aimed() {
-		return GeneralMethods.getBendingEye(player).getDirection().dot(direction) >= Math.cos(Math.toRadians(20));
+	private int checkAim(boolean burst) {
+		long paused = pausedAt;
+		int grace = aimGrace;
+		var effectGate132 = BloodGate.EarthTunnel_checkAim_effect1.observe(burst);
+		if (effectGate132.probe == 2) effectGate132 = effectGate132.observe(paused >= 0);
+		if (effectGate132.probe == 3) effectGate132 = effectGate132.observe(grace <= 0);
+		if (effectGate132.accept())
+			return BloodRules.tunnels_aim(0, 0, 0, 0, 0, 0, 0, grace, paused, true);
+		Vector look = GeneralMethods.getBendingEye(player).getDirection();
+		return BloodRules.tunnels_aim(look.getX(), look.getY(), look.getZ(),
+				direction.getX(), direction.getY(), direction.getZ(), Math.cos(Math.toRadians(20)),
+				burst ? grace : aimGrace, paused, burst);
 	}
 
 	private boolean routeOpen() {
-		if (!EarthAim.loaded(location) || GeneralMethods.isRegionProtectedFromBuild(this, location)) return false;
-		if (lastCut == null && block != null && !mayExcavate(block)) return false;
-		if (lastCut != null && (!EarthAim.loaded(lastCut) || !lastCut.getBlock().isPassable()
-				|| GeneralMethods.isRegionProtectedFromBuild(this, lastCut))) return false;
-		// The last cut may be on the side of the spiral, hidden behind uncut earth.
-		// Preserve the open part of the original drill axis, independently of the dust cue.
-		double limit = lastCut == null ? origin.distance(location) : lastCut.distance(location);
-		if (pausedAt < 0) pausedReach = BlockSource.openReach(location, direction, Math.min(range, limit));
-		return pausedReach <= .001 || com.projectsevenhavens.interaction.SurfaceMark.clear(this, location,
-				location.clone().add(direction.clone().multiply(pausedReach)));
+		var gate781 = BloodGate.EarthTunnel_routeOpen_gate1.observe(EarthAim.loaded(location));
+		if (gate781.probe == 2) gate781 = gate781.observe(GeneralMethods.isRegionProtectedFromBuild(this, location));
+		if (gate781.accept()) return false;
+		double limit = 0;
+		int plan = BloodRules.deepcave_route(lastCut != null, block != null);
+		for (; plan != 0; plan >>>= 4) switch (plan & 15) {
+			case 1 -> { if (!mayExcavate(block)) return false; }
+			case 2 -> {
+				var gate782 = BloodGate.EarthTunnel_routeOpen_gate2.observe(lastCut != null);
+				if (gate782.probe == 2) gate782 = gate782.observe(EarthAim.loaded(lastCut));
+				if (gate782.probe == 3) gate782 = gate782.observe(lastCut.getBlock().isPassable());
+				if (gate782.probe == 4) gate782 = gate782.observe(GeneralMethods.isRegionProtectedFromBuild(this, lastCut));
+				if (gate782.accept()) return false;
+			}
+			// A spiral side cut can be hidden behind uncut earth. Preserve the open drill axis.
+			case 3 -> limit = lastCut == null ? origin.distance(location) : lastCut.distance(location);
+		}
+		double[] ray = new double[3];
+		int probe = routeProbe(limit, false, ray);
+		if (probe == 0) {
+			pausedReach = BlockSource.openReach(location, direction, ray[0]);
+			probe = routeProbe(limit, true, ray);
+		}
+		var decision480 = BloodGate.EarthTunnel_routeOpen_decision1.observe(probe == 1);
+		if (decision480.probe == 2) decision480 = decision480.observe(probe == 2);
+		if (decision480.probe == 3) decision480 = decision480.observe(com.projectsevenhavens.interaction.SurfaceMark.clear(this, location, location.clone().add(ray[0], ray[1], ray[2])));
+		return decision480.accept();
 	}
 
+	private int routeProbe(double limit, boolean sampled, double[] ray) {
+		return BloodRules.tunnels_route(range, limit, pausedAt, sampled, pausedReach,
+				direction.getX(), direction.getY(), direction.getZ(), ray);
+	}
+
+	private final double[] drillPath = new double[18 * 6], drillTrig = new double[18 * 2];
+	private int sample, endSample;
+	private double pathIncrement, pathMaximum, pathReach;
+
 	private Block nextCell() {
-		double radians = Math.toRadians(angle);
-		Location next = location.clone().add(direction.clone().multiply(depth))
-				.add(right.clone().multiply(Math.cos(radians) * radius))
-				.add(up.clone().multiply(Math.sin(radians) * radius));
-		angle += 20;
-		if (angle >= 360) {
-			angle = 0;
-			radius += Math.max(.05, radiusIncrement);
-			if (radius > maxRadius + .0001) {
-				radius = Math.max(.05, radiusIncrement);
-				depth += .5;
+		// Externally adjusted casts discard the unconsumed portion of a revolution.
+		var liveBranch318 = BloodGate.EarthTunnel_nextCell_branch1.observe(sample >= endSample);
+		if (liveBranch318.probe == 2) liveBranch318 = liveBranch318.observe(range != pathReach);
+		if (liveBranch318.probe == 3) liveBranch318 = liveBranch318.observe(angle != drillPath[sample - 3]);
+		if (liveBranch318.probe == 4) liveBranch318 = liveBranch318.observe(radius != drillPath[sample - 2]);
+		if (liveBranch318.probe == 5) liveBranch318 = liveBranch318.observe(depth != drillPath[sample - 1]);
+		if (liveBranch318.probe == 6) liveBranch318 = liveBranch318.observe(radiusIncrement != pathIncrement);
+		if (liveBranch318.probe == 7) liveBranch318 = liveBranch318.observe(maxRadius != pathMaximum);
+		if (liveBranch318.probe == 8) liveBranch318 = liveBranch318.observe(location.getX() != axes[0]);
+		if (liveBranch318.probe == 9) liveBranch318 = liveBranch318.observe(location.getY() != axes[1]);
+		if (liveBranch318.probe == 10) liveBranch318 = liveBranch318.observe(location.getZ() != axes[2]);
+		if (liveBranch318.probe == 11) liveBranch318 = liveBranch318.observe(direction.getX() != axes[3]);
+		if (liveBranch318.probe == 12) liveBranch318 = liveBranch318.observe(direction.getY() != axes[4]);
+		if (liveBranch318.probe == 13) liveBranch318 = liveBranch318.observe(direction.getZ() != axes[5]);
+		if (liveBranch318.accept()) {
+			double theta = angle;
+			for (int i = 0; i < drillTrig.length; i += 2, theta += 20) {
+				double radians = Math.toRadians(theta);
+				drillTrig[i] = Math.cos(radians);
+				drillTrig[i + 1] = Math.sin(radians);
 			}
+			pathIncrement = radiusIncrement;
+			pathMaximum = maxRadius;
+			pathReach = range;
+			axes[0] = location.getX();
+			axes[1] = location.getY();
+			axes[2] = location.getZ();
+			axes[3] = direction.getX();
+			axes[4] = direction.getY();
+			axes[5] = direction.getZ();
+			endSample = BloodRules.finalquake_drill(angle, radius, depth, pathIncrement, pathMaximum, pathReach, drillTrig, axes, drillPath);
+			sample = 0;
+			if (endSample == 0) return null;
 		}
+		Location next = location.clone();
+		next.setX(drillPath[sample]);
+		next.setY(drillPath[sample + 1]);
+		next.setZ(drillPath[sample + 2]);
+		angle = drillPath[sample + 3];
+		radius = drillPath[sample + 4];
+		depth = drillPath[sample + 5];
+		sample += 6;
 		return EarthAim.loaded(next) ? next.getBlock() : null;
 	}
 
@@ -229,36 +328,53 @@ public class EarthTunnel extends EarthAbility {
 	}
 
 	private boolean excavate(final Block cell, final EarthLayers.Source source, EarthLayers.SnowCover snow) {
-		if (isRemoved() || cell.getWorld() != player.getWorld() || cell.getWorld() != location.getWorld()
-				|| !mayExcavate(cell) || isRemoved() || cell.getWorld() != player.getWorld()
-				|| !loaded(cell) || !source.matches(cell)) return false;
+		var gate783 = BloodGate.EarthTunnel_excavate_gate1.observe(isRemoved());
+		if (gate783.probe == 2) gate783 = gate783.observe(cell.getWorld() != player.getWorld());
+		if (gate783.probe == 3) gate783 = gate783.observe(cell.getWorld() != location.getWorld());
+		if (gate783.probe == 4) gate783 = gate783.observe(mayExcavate(cell));
+		if (gate783.probe == 5) gate783 = gate783.observe(isRemoved());
+		if (gate783.probe == 6) gate783 = gate783.observe(cell.getWorld() != player.getWorld());
+		if (gate783.probe == 7) gate783 = gate783.observe(loaded(cell));
+		if (gate783.probe == 8) gate783 = gate783.observe(source.matches(cell));
+		if (gate783.accept()) return false;
 		BlockData expected = source.data();
-		if (!revert) {
+		final long duration = BloodRules.tunnels_cut(revert, revertTime, dropLootIfNotRevert);
+		if (duration <= 0) {
 			if (!snow.clearPermanently(this)) return false;
-			if (dropLootIfNotRevert) return cell.breakNaturally() && !cell.getBlockData().equals(expected);
+			if (duration < 0) return cell.breakNaturally() && !cell.getBlockData().equals(expected);
 			cell.setType(Material.AIR);
 			return !cell.getBlockData().equals(expected);
 		}
 
-		final long duration = Math.clamp(revertTime, 50, 600000);
 		final BlockData air = Material.AIR.createBlockData();
 		var changes = new ArrayList<TempBlock>(2);
 		boolean complete = false;
 		try {
-			if (!snow.borrow(this, changes) || !mayExcavate(cell) || !source.take(this, cell, changes)) return false;
+			var gate784 = BloodGate.EarthTunnel_excavate_gate2.observe(snow.borrow(this, changes));
+			if (gate784.probe == 2) gate784 = gate784.observe(mayExcavate(cell));
+			if (gate784.probe == 3) gate784 = gate784.observe(source.take(this, cell, changes));
+			if (gate784.accept()) return false;
 			for (TempBlock lease : changes.reversed()) lease.setRevertTime(duration);
 			complete = true;
 		} finally {
 			if (!complete) EarthLayers.rollback(changes);
 		}
-		if (isRemoved() || cell.getWorld() != player.getWorld()) return true;
+		var gate785 = BloodGate.EarthTunnel_excavate_gate3.observe(isRemoved());
+		if (gate785.probe == 2) gate785 = gate785.observe(cell.getWorld() != player.getWorld());
+		if (gate785.accept()) return true;
 
 		final Block cover = cell.getRelative(BlockFace.UP);
 		final Block upper = cover.getRelative(BlockFace.UP);
-		if (loaded(cover) && isPlant(cover) && !TempBlock.isTempBlock(cover)
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, cover.getLocation())) {
-			if (loaded(upper) && upper.getType() == Material.TALL_GRASS && !TempBlock.isTempBlock(upper)
-					&& !GeneralMethods.isRegionProtectedFromBuild(this, upper.getLocation()))
+		var gate786 = BloodGate.EarthTunnel_excavate_gate4.observe(loaded(cover));
+		if (gate786.probe == 2) gate786 = gate786.observe(isPlant(cover));
+		if (gate786.probe == 3) gate786 = gate786.observe(TempBlock.isTempBlock(cover));
+		if (gate786.probe == 4) gate786 = gate786.observe(GeneralMethods.isRegionProtectedFromBuild(this, cover.getLocation()));
+		if (gate786.accept()) {
+			var liveBranch319 = BloodGate.EarthTunnel_excavate_branch1.observe(loaded(upper));
+			if (liveBranch319.probe == 2) liveBranch319 = liveBranch319.observe(upper.getType() == Material.TALL_GRASS);
+			if (liveBranch319.probe == 3) liveBranch319 = liveBranch319.observe(TempBlock.isTempBlock(upper));
+			if (liveBranch319.probe == 4) liveBranch319 = liveBranch319.observe(GeneralMethods.isRegionProtectedFromBuild(this, upper.getLocation()));
+			if (liveBranch319.accept())
 				new TempBlock(upper, air, duration, this);
 			new TempBlock(cover, air, duration, this);
 		}
@@ -272,7 +388,7 @@ public class EarthTunnel extends EarthAbility {
 	}
 
 	private Block burstTarget() {
-		return EarthAim.target(player, Math.clamp(range, 1, 8));
+		return EarthAim.target(player, BloodRules.tunnels_reach(range, true));
 	}
 
 	private static boolean loaded(Block block) {
@@ -280,42 +396,63 @@ public class EarthTunnel extends EarthAbility {
 	}
 
 	private boolean mayExcavate(Block cell) {
-		return loaded(cell) && isEarthbendable(cell) && !shouldIgnoreBlock(cell)
-				&& !cell.isLiquid() && !(cell.getState() instanceof org.bukkit.block.TileState)
-				&& (EarthColumnGuard.unclaimed(cell) || revert && EarthLayers.settledSource(cell))
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
+		var policy = BloodGate.EarthTunnel_mayExcavate;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> loaded(cell);
+		        case 2 -> isEarthbendable(cell);
+		        case 3 -> shouldIgnoreBlock(cell);
+		        case 4 -> cell.isLiquid();
+		        case 5 -> cell.getState() instanceof org.bukkit.block.TileState;
+		        case 6 -> EarthColumnGuard.unclaimed(cell);
+		        case 7 -> revert;
+		        case 8 -> EarthLayers.settledSource(cell);
+		        case 9 -> GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean hasBurstTarget() {
 		Block hit = burstTarget();
-		return hit != null && mayExcavate(hit) && !bPlayer.isOnCooldown("EarthTunnel Burst");
+		var decision481 = BloodGate.EarthTunnel_hasBurstTarget_decision1.observe(hit != null);
+		if (decision481.probe == 2) decision481 = decision481.observe(mayExcavate(hit));
+		if (decision481.probe == 3) decision481 = decision481.observe(bPlayer.isOnCooldown("EarthTunnel Burst"));
+		return decision481.accept();
 	}
 
 	private record Excavation(Block cell, EarthLayers.Source before, EarthLayers.SnowCover snow) {}
 
 	private void burst() {
-		if (pausedAt >= 0 || aimGrace > 0 && !aimed()) return;
-		if (isRemoved() || player.getWorld() != location.getWorld() || !bPlayer.canBend(this)
-				|| bPlayer.isOnCooldown("EarthTunnel Burst")) return;
+		if (checkAim(true) < 0) return;
+		var gate787 = BloodGate.EarthTunnel_burst_gate1.observe(isRemoved());
+		if (gate787.probe == 2) gate787 = gate787.observe(player.getWorld() != location.getWorld());
+		if (gate787.probe == 3) gate787 = gate787.observe(bPlayer.canBend(this));
+		if (gate787.probe == 4) gate787 = gate787.observe(bPlayer.isOnCooldown("EarthTunnel Burst"));
+		if (gate787.accept()) return;
 		final Block hit = burstTarget();
-		if (hit == null || !mayExcavate(hit)) return;
+		var gate788 = BloodGate.EarthTunnel_burst_gate2.observe(hit == null);
+		if (gate788.probe == 2) gate788 = gate788.observe(mayExcavate(hit));
+		if (gate788.accept()) return;
 		final Vector look = GeneralMethods.getBendingEye(player).getDirection();
-		final boolean horizontal = Math.abs(look.getY()) > .75;
-		final boolean acrossX = Math.abs(look.getZ()) >= Math.abs(look.getX());
+		int[] offsets = new int[12];
+		int used = com.projectsevenhavens.util.BloodRules.soil_burst(look.getX(), look.getY(), look.getZ(), offsets);
 		final var plan = new ArrayList<Excavation>(4);
-		for (int a = 0; a < 2; a++) {
-			for (int b = 0; b < 2; b++) {
-				final Block cell = hit.getRelative(horizontal || acrossX ? a : 0, horizontal ? 0 : b, horizontal ? b : acrossX ? 0 : a);
-				if (mayExcavate(cell)) {
-					var snow = EarthLayers.snowOver(this, cell);
-					if (snow != null) plan.add(new Excavation(cell, new EarthLayers.Source(cell), snow));
-				}
+		for (int i = 0; i < used; i += 3) {
+			final Block cell = hit.getRelative(offsets[i], offsets[i + 1], offsets[i + 2]);
+			if (mayExcavate(cell)) {
+				var snow = EarthLayers.snowOver(this, cell);
+				if (snow != null) plan.add(new Excavation(cell, new EarthLayers.Source(cell), snow));
 			}
 		}
-		boolean alreadyCommitted = committed;
+		int cost = BloodRules.deep_burst_cost(plan.size(), committed);
 		// PSH stores Burst as the complete repeat cost. An opening punch pays two more activations.
-		if (plan.isEmpty() || !commitExcavation() || !com.projectsevenhavens.ability.util.Stamina.spendForAction(
-				this, alreadyCommitted ? "Burst" : "Activation", alreadyCommitted ? 1 : 2)) return;
+		var liveBranch320 = BloodGate.EarthTunnel_burst_branch1.observe(cost == 0);
+		if (liveBranch320.probe == 2) liveBranch320 = liveBranch320.observe(commitExcavation());
+		if (liveBranch320.probe == 3) liveBranch320 = liveBranch320.observe(com.projectsevenhavens.ability.util.Stamina.spendForAction(
+				this, cost == 1 ? "Burst" : "Activation", cost));
+		if (liveBranch320.accept()) return;
 		final var debris = new ExplosionDebris(this, hit.getLocation().add(.5, .5, .5), hit.getType());
 		boolean changed = false;
 		for (Excavation step : plan) {
@@ -324,23 +461,29 @@ public class EarthTunnel extends EarthAbility {
 			if (!excavate(cell, step.before(), step.snow())) continue;
 			debris.changed(cell, old);
 			changed = true;
-			if (!isRemoved() && loaded(cell)) cell.getWorld().spawnParticle(org.bukkit.Particle.BLOCK,
+			var effectGate133 = BloodGate.EarthTunnel_burst_effect1.observe(isRemoved());
+			if (effectGate133.probe == 2) effectGate133 = effectGate133.observe(loaded(cell));
+			if (effectGate133.accept()) cell.getWorld().spawnParticle(org.bukkit.Particle.BLOCK,
 					cell.getLocation().add(.5, .5, .5), 12, .3, .3, .3, old);
 		}
-		if (!changed || isRemoved() || player.getWorld() != location.getWorld()) return;
+		var gate789 = BloodGate.EarthTunnel_burst_gate3.observe(changed);
+		if (gate789.probe == 2) gate789 = gate789.observe(isRemoved());
+		if (gate789.probe == 3) gate789 = gate789.observe(player.getWorld() != location.getWorld());
+		if (gate789.accept()) return;
 		final long tick = getRunningTicks();
-		boost = tick < boostUntil ? Math.min(4, boost + 1) : 1;
-		boostUntil = tick + 24;
-		nextDrillTick = tick;
+		long[] clock = new long[2];
+		boost = BloodRules.rocks_burst(tick, boostUntil, boost, clock);
+		boostUntil = clock[0];
+		nextDrillTick = clock[1];
 		debris.emit();
-		bPlayer.addCooldown("EarthTunnel Burst", getConfig().getLong("Abilities.Earth.EarthTunnel.BurstCooldown", 150));
+		bPlayer.addCooldown("EarthTunnel Burst", getConfig().getLong("Abilities.Earth.EarthTunnel.BurstCooldown", BloodTuning.Read_Earth_EarthTunnel_BurstCooldown));
 	}
 
 	private static boolean shouldIgnoreBlock(final Block block) {
-		String name = block.getType().name();
-		return name.endsWith("_ORE") || name.equals("ANCIENT_DEBRIS") || name.equals("GILDED_BLACKSTONE")
-				|| name.equals("BEDROCK") || name.equals("BARRIER") || name.equals("STRUCTURE_BLOCK")
-				|| name.equals("JIGSAW") || IGNORED_BLOCKS.contains(name);
+		Material type = block.getType();
+		var decision482 = BloodGate.EarthTunnel_shouldIgnoreBlock_decision1.observe(TunnelCut.restriction(type) != 0);
+		if (decision482.probe == 2) decision482 = decision482.observe(IGNORED_BLOCKS.contains(type.name()));
+		return decision482.accept();
 	}
 
 	@Override
@@ -360,12 +503,12 @@ public class EarthTunnel extends EarthAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.EarthTunnel.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthTunnel.isHarmlessAbility;
 	}
 
 	public long getInterval() {

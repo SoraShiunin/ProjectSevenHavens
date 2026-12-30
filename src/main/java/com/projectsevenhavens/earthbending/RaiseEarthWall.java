@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.GeneralMethods;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
@@ -25,7 +29,7 @@ public class RaiseEarthWall extends EarthAbility {
 	private Location location;
 
 	@Override
-	public boolean consumesSustainedStamina() { return false; }
+	public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.RaiseEarthWall.consumesSustainedStamina; }
 
 	public RaiseEarthWall(final Player player) {
 		super(player);
@@ -34,35 +38,13 @@ public class RaiseEarthWall extends EarthAbility {
 		this.width = getConfig().getInt("Abilities.Earth.RaiseEarth.Wall.Width");
 		this.cooldown = getConfig().getLong("Abilities.Earth.RaiseEarth.Wall.Cooldown");
 
-		if (!this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("RaiseEarthWall")) {
+		var gate850 = BloodGate.RaiseEarthWall_RaiseEarthWall_gate1.observe(this.bPlayer.canBend(this));
+		if (gate850.probe == 2) gate850 = gate850.observe(this.bPlayer.isOnCooldown("RaiseEarthWall"));
+		if (gate850.accept()) {
 			return;
 		}
 
 		this.start(false);
-	}
-
-	private static Vector getDegreeRoundedVector(Vector vec, final double degreeIncrement) {
-		if (vec == null) {
-			return null;
-		}
-		vec = vec.normalize();
-		final double[] dims = { vec.getX(), vec.getY(), vec.getZ() };
-
-		for (int i = 0; i < dims.length; i++) {
-			final double dim = dims[i];
-			final int sign = dim >= 0 ? 1 : -1;
-			final int dimDivIncr = (int) (dim / degreeIncrement);
-
-			final double lowerBound = dimDivIncr * degreeIncrement;
-			final double upperBound = (dimDivIncr + (1 * sign)) * degreeIncrement;
-
-			if (Math.abs(dim - lowerBound) < Math.abs(dim - upperBound)) {
-				dims[i] = lowerBound;
-			} else {
-				dims[i] = upperBound;
-			}
-		}
-		return new Vector(dims[0], dims[1], dims[2]);
 	}
 
 	@Override
@@ -72,20 +54,14 @@ public class RaiseEarthWall extends EarthAbility {
 
 	@Override
 	public void progress() {
-		if (!bPlayer.canBend(this) || bPlayer.isOnCooldown("RaiseEarthWall")) { remove(); return; }
+		var gate851 = BloodGate.RaiseEarthWall_progress_gate1.observe(bPlayer.canBend(this));
+		if (gate851.probe == 2) gate851 = gate851.observe(bPlayer.isOnCooldown("RaiseEarthWall"));
+		if (gate851.accept()) { remove(); return; }
 		final Location eye = GeneralMethods.getBendingEye(player);
 		eye.setPitch(0);
 		final Vector direction = eye.getDirection();
-		double ox, oy, oz;
-		direction.setY(0);
-		ox = -direction.getZ();
-		oy = 0;
-		oz = direction.getX();
-
-		Vector orth = new Vector(ox, oy, oz);
-		if (orth.lengthSquared() < .000001) { remove(); return; }
-		orth = orth.normalize();
-		orth = getDegreeRoundedVector(orth, 0.25);
+		double x = direction.getX(), z = direction.getZ();
+		if (z * z + x * x < .000001) { remove(); return; }
 
 		final Block sblock = BlockSource.getEarthSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN, false);
 
@@ -99,26 +75,34 @@ public class RaiseEarthWall extends EarthAbility {
 		if (!EarthColumnGuard.canCaptureDrySource(this, location.getBlock())) { remove(); return; }
 
 		var seeds = new java.util.LinkedHashSet<Block>();
-		int count = Math.clamp(width, 1, 16);
+		double[] offsets = new double[16 * 3 + 1];
+		int count = BloodRules.pillars_wall(x, z, width, offsets);
 		for (int i = 0; i < count; i++) {
-			Block block = location.clone().add(orth.clone().multiply(i - count / 2.0)).getBlock();
+			int p = i * 3;
+			Block block = location.clone().add(offsets[p], offsets[p + 1], offsets[p + 2]).getBlock();
 			if (!EarthColumnGuard.canReadRisingCell(this, block)) continue;
-			if (block.getType() == org.bukkit.Material.SNOW || block.isPassable() && isTransparent(block)) {
-				for (int depth = 1; depth < Math.min(16, height); depth++) {
-					final Block below = block.getRelative(BlockFace.DOWN);
-					if (!EarthColumnGuard.canReadRisingCell(this, below)) break;
-					block = below;
-					if (EarthColumnGuard.canCaptureRisingSource(this, block)
-							|| block.getType() != org.bukkit.Material.SNOW && (!block.isPassable() || !isTransparent(block))) break;
-				}
-			} else if (EarthColumnGuard.canCaptureRisingSource(this, block)) {
-				for (int rise = 1; rise < Math.min(16, height); rise++) {
-					final Block above = block.getRelative(BlockFace.UP);
-					if (!EarthColumnGuard.canCaptureRisingSource(this, above)) break;
-					block = above;
-				}
+			boolean open = openRisingCell(block);
+			var decision505 = BloodGate.RaiseEarthWall_progress_decision1.observe(open);
+			if (decision505.probe == 2) decision505 = decision505.observe(EarthColumnGuard.canCaptureRisingSource(this, block));
+			boolean captured = decision505.accept();
+			int travel = 0;
+			for (int step; (step = BloodRules.pillars_seek(true, height, travel, open, captured)) != 0;) {
+				Block next = block.getRelative(step < 0 ? BlockFace.DOWN : BlockFace.UP);
+				var gate852 = BloodGate.RaiseEarthWall_progress_gate2.observe(step < 0);
+				if (gate852.probe == 2) gate852 = gate852.observe(EarthColumnGuard.canReadRisingCell(this, next));
+				if (gate852.accept()) break;
+				captured = EarthColumnGuard.canCaptureRisingSource(this, next);
+				var gate853 = BloodGate.RaiseEarthWall_progress_gate3.observe(step > 0);
+				if (gate853.probe == 2) gate853 = gate853.observe(captured);
+				if (gate853.accept()) break;
+				block = next;
+				travel += step;
+				var decision506 = BloodGate.RaiseEarthWall_progress_decision2.observe(step < 0);
+				if (decision506.probe == 2) decision506 = decision506.observe(captured);
+				if (decision506.probe == 3) decision506 = decision506.observe(openRisingCell(block));
+				open = decision506.accept();
 			}
-			int depth = EarthColumnGuard.risingDepth(this, block, Math.clamp(height, 1, 16));
+			int depth = EarthColumnGuard.wallDepth(this, block, height);
 			if (EarthColumnGuard.canShift(this, block, BlockFace.UP, depth)) seeds.add(block);
 		}
 		if (!seeds.isEmpty()) {
@@ -128,10 +112,23 @@ public class RaiseEarthWall extends EarthAbility {
 				RaiseEarth column = new RaiseEarth(player, block.getLocation(), height, false,
 						getConfig().getDouble("Abilities.Earth.RaiseEarth.Speed"), cast);
 				column.wallSection(cast);
-				column.setNoiseReduction(Math.max(1, count / 2));
+				column.setNoiseReduction((int) offsets[48]);
 			}
 		}
 		this.remove();
+	}
+
+	private boolean openRisingCell(Block block) {
+		var policy = BloodGate.RaiseEarthWall_openRisingCell;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> block.getType() == org.bukkit.Material.SNOW;
+		        case 2 -> block.isPassable();
+		        case 3 -> isTransparent(block);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	@Override
@@ -146,12 +143,12 @@ public class RaiseEarthWall extends EarthAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.RaiseEarthWall.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.RaiseEarthWall.isHarmlessAbility;
 	}
 
 	public int getRange() {

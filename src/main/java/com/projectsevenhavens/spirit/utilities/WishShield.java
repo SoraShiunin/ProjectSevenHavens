@@ -1,5 +1,11 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +23,7 @@ import com.projectsevenhavens.ability.CoreAbility;
 public final class WishShield {
     private static final Map<Player, WishShield> ACTIVE = new IdentityHashMap<>();
     private static final PotionEffectType TYPE = PotionEffectType.ABSORPTION;
-    private static final double EPSILON = .00001;
+    private static final double EPSILON = BloodTuning.Constant_WishShield_EPSILON;
     private static boolean clearing;
 
     private final Player owner;
@@ -25,6 +31,7 @@ public final class WishShield {
     private final String ability;
     private final PotionEffect grant;
     private final long expires;
+    private final double[] pool = new double[2];
     private final int appliedAt;
     private boolean opening = true;
     private boolean observed;
@@ -32,41 +39,52 @@ public final class WishShield {
     private boolean closed;
     private double remaining;
 
-    private WishShield(CoreAbility cast, double amount, long duration) {
+    private WishShield(CoreAbility cast, int ticks, int amplifier) {
         owner = cast.getPlayer();
         world = owner.getWorld();
         ability = cast.getName();
-        int ticks = Math.clamp(duration, 1, 12000);
-        int amplifier = Math.clamp((int) Math.ceil(amount / 4) - 1, 0, 15);
         // Spigot derives the icon flag from particles in both the potion event and the live snapshot.
         grant = new PotionEffect(TYPE, ticks, amplifier, false, false);
-        expires = CoreAbility.getCurrentTick() + ticks;
+        expires = BloodRules.finalcoronas_grant(CoreAbility.getCurrentTick(), ticks, amplifier, EPSILON, pool);
         appliedAt = owner.getTicksLived();
     }
 
     /** Never borrow or extend an existing pool, even when it is smaller than the reward. */
     public static void install(CoreAbility cast, double amount, long duration) {
         Player target = cast.getPlayer();
-        if (clearing || cast.isRemoved() || !Double.isFinite(amount) || amount <= 0 || amount > 1000
-                || ACTIVE.size() >= 2048 || ACTIVE.containsKey(target)
-                || target.hasPotionEffect(TYPE) || target.getAbsorptionAmount() != 0) return;
-        WishShield shield = new WishShield(cast, amount, duration);
+        int[] plan = new int[2];
+        var decision1036 = BloodGate.WishShield_install_decision1.observe(clearing);
+        if (decision1036.probe == 2) decision1036 = decision1036.observe(cast.isRemoved());
+        if (decision1036.probe == 3) decision1036 = decision1036.observe(BloodRules.soul_wish(amount, duration, ACTIVE.size(), plan));
+        if (decision1036.probe == 4) decision1036 = decision1036.observe(ACTIVE.containsKey(target));
+        if (decision1036.probe == 5) decision1036 = decision1036.observe(target.hasPotionEffect(TYPE));
+        if (decision1036.probe == 6) decision1036 = decision1036.observe(target.getAbsorptionAmount() != 0);
+        if (decision1036.accept()) return;
+        WishShield shield = new WishShield(cast, plan[0], plan[1]);
         ACTIVE.put(target, shield);
         boolean installed = false;
         try {
-            if (!target.addPotionEffect(shield.grant) || !shield.observed || shield.interrupted
-                    || !shield.grant.equals(target.getPotionEffect(TYPE))) return;
+            var gate2203 = BloodGate.WishShield_install_gate1.observe(target.addPotionEffect(shield.grant));
+            if (gate2203.probe == 2) gate2203 = gate2203.observe(shield.observed);
+            if (gate2203.probe == 3) gate2203 = gate2203.observe(shield.interrupted);
+            if (gate2203.probe == 4) gate2203 = gate2203.observe(shield.grant.equals(target.getPotionEffect(TYPE)));
+            if (gate2203.accept()) return;
             shield.opening = false;
             shield.remaining = target.getAbsorptionAmount();
-            if (!Double.isFinite(shield.remaining) || shield.remaining > (shield.grant.getAmplifier() + 1) * 4 + EPSILON) return;
-            if (cast.isRemoved() || !shield.allowed() || shield.closed || shield.remaining <= 0) {
+            int grant = BloodRules.finalcoronas_pool(true, amount, shield.remaining, shield.remaining, shield.pool);
+            if (grant == 0) return;
+            var gate2204 = BloodGate.WishShield_install_gate2.observe(cast.isRemoved());
+            if (gate2204.probe == 2) gate2204 = gate2204.observe(shield.allowed());
+            if (gate2204.probe == 3) gate2204 = gate2204.observe(shield.closed);
+            if (gate2204.probe == 4) gate2204 = gate2204.observe(grant == 1);
+            if (gate2204.accept()) {
                 shield.close();
                 return;
             }
             if (!shield.owns()) return;
             // Only reduce the absorption granted by vanilla. Never create an attribute modifier.
-            double desired = Math.min(amount, target.getAbsorptionAmount());
-            if (desired < target.getAbsorptionAmount()) target.setAbsorptionAmount(desired);
+            if (BloodRules.finalcoronas_pool(false, amount, target.getAbsorptionAmount(),
+                    target.getAbsorptionAmount(), shield.pool) == 3) target.setAbsorptionAmount(shield.pool[1]);
             shield.remaining = target.getAbsorptionAmount();
             installed = true;
         } finally {
@@ -79,43 +97,66 @@ public final class WishShield {
     public static void potionChanged(EntityPotionEffectEvent event) {
         if (!(event.getEntity() instanceof Player target) || !TYPE.equals(event.getModifiedType())) return;
         WishShield shield = ACTIVE.get(target);
-        if (shield == null || event.getAction() == EntityPotionEffectEvent.Action.CHANGED && !event.isOverride()) return;
-        if (shield.opening && !shield.observed && event.getOldEffect() == null && shield.grant.equals(event.getNewEffect())) {
+        if (shield == null) return;
+        int action = BloodRules.spirits_potion(event.getAction() == EntityPotionEffectEvent.Action.CHANGED,
+                event.isOverride(), shield.opening, shield.observed,
+                event.getOldEffect() == null && shield.grant.equals(event.getNewEffect()), false);
+        if (action == 0) return;
+        if (action == 1) {
             shield.observed = true;
             return;
         }
         shield.interrupted = true;
-        if (!shield.opening) ACTIVE.remove(target, shield);
+        if (action == 3) ACTIVE.remove(target, shield);
     }
 
     private boolean allowed() {
-        if (!owner.isOnline() || !owner.isValid() || owner.isDead() || owner.getWorld() != world) return false;
+        var gate2205 = BloodGate.WishShield_allowed_gate1.observe(owner.isOnline());
+        if (gate2205.probe == 2) gate2205 = gate2205.observe(owner.isValid());
+        if (gate2205.probe == 3) gate2205 = gate2205.observe(owner.isDead());
+        if (gate2205.probe == 4) gate2205 = gate2205.observe(owner.getWorld() != world);
+        if (gate2205.accept()) return false;
         var point = owner.getLocation();
-        return point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
-                && world.getWorldBorder().isInside(point) && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
-                && !GeneralMethods.isRegionProtectedFromBuild(owner, ability, point);
+        var decision1037 = BloodGate.WishShield_allowed_decision1.observe(point.getBlockY() >= world.getMinHeight());
+        if (decision1037.probe == 2) decision1037 = decision1037.observe(point.getBlockY() < world.getMaxHeight());
+        if (decision1037.probe == 3) decision1037 = decision1037.observe(world.getWorldBorder().isInside(point));
+        if (decision1037.probe == 4) decision1037 = decision1037.observe(world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4));
+        if (decision1037.probe == 5) decision1037 = decision1037.observe(GeneralMethods.isRegionProtectedFromBuild(owner, ability, point));
+        return decision1037.accept();
     }
 
     private boolean owns() {
-        if (interrupted || owner.getAbsorptionAmount() > remaining + EPSILON) return false;
         var current = owner.getPotionEffect(TYPE);
-        int expected = grant.getDuration() - (owner.getTicksLived() - appliedAt);
-        return current != null && !current.isInfinite() && !current.isAmbient() && !current.hasParticles()
-                && current.hasIcon() == grant.hasIcon()
-                && current.getAmplifier() == grant.getAmplifier() && Math.abs(current.getDuration() - expected) <= 1;
+        if (current == null) return false;
+        var decision1038 = BloodGate.WishShield_owns_decision1.observe(current.isInfinite());
+        if (decision1038.probe == 2) decision1038 = decision1038.observe(current.isAmbient());
+        if (decision1038.probe == 3) decision1038 = decision1038.observe(current.hasParticles());
+        if (decision1038.probe == 4) decision1038 = decision1038.observe(current.hasIcon() == grant.hasIcon());
+        if (decision1038.probe == 5) decision1038 = decision1038.observe(current.getAmplifier() == grant.getAmplifier());
+        boolean signature = decision1038.accept();
+        return BloodRules.soul_owns_wish(interrupted, owner.getAbsorptionAmount(), remaining, signature,
+                current.getDuration(), grant.getDuration(), owner.getTicksLived(), appliedAt);
     }
 
     public static void tick() {
         for (var shield : List.copyOf(ACTIVE.values())) {
-            if (shield.opening || shield.closed) continue;
-            if (CoreAbility.getCurrentTick() >= shield.expires || !shield.allowed() || !shield.owns()) shield.close();
+            var gate2206 = BloodGate.WishShield_tick_gate1.observe(shield.opening);
+            if (gate2206.probe == 2) gate2206 = gate2206.observe(shield.closed);
+            if (gate2206.accept()) continue;
+            var effectGate420 = BloodGate.WishShield_tick_effect1.observe(CoreAbility.getCurrentTick() >= shield.expires);
+            if (effectGate420.probe == 2) effectGate420 = effectGate420.observe(shield.allowed());
+            if (effectGate420.probe == 3) effectGate420 = effectGate420.observe(shield.owns());
+            if (effectGate420.accept()) shield.close();
             else shield.remaining = shield.owner.getAbsorptionAmount();
         }
     }
 
     private void close() {
         closed = true;
-        if (!opening && ACTIVE.remove(owner, this) && owns()) owner.removePotionEffect(TYPE);
+        var effectGate421 = BloodGate.WishShield_close_effect1.observe(opening);
+        if (effectGate421.probe == 2) effectGate421 = effectGate421.observe(ACTIVE.remove(owner, this));
+        if (effectGate421.probe == 3) effectGate421 = effectGate421.observe(owns());
+        if (effectGate421.accept()) owner.removePotionEffect(TYPE);
     }
 
     public static void release(Player player) {

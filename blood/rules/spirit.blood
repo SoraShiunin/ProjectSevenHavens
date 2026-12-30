@@ -1,0 +1,218 @@
+// Shared Spirit links, beam collisions and neutral/primal casts.
+// Bukkit owns identities, region queries and reentrant event callbacks.
+priv fn spirit_bound(v: f64, lo: f64, hi: f64) -> f64 {
+    std.f64.maximum(lo, std.f64.minimum(v, hi))
+}
+
+priv fn spirit_square(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+// Admission is evaluated before selection. Do not query targets for a rejected
+// retarget or for the second sneak that dismisses an area tether.
+pub fn spirit_recast(connected: i32, cleaned: bool, now: i64, until_tick: i64, area: bool) -> i32 {
+    if connected == 0 || cleaned || now < until_tick { return -1 }
+    if area { return 0 }
+    1
+}
+
+// The first ten ticks are locked after each arrival or same-target gesture.
+// -1 refreshes the current lock, zero disconnects, positive starts a new link.
+pub fn spirit_retarget(same: bool, empty: bool, used: i32) -> i32 {
+    if same { return -1 }
+    if empty || used >= 64 { return 0 }
+    used + 1
+}
+
+// Growth and sampling are per recipient. The frame holds the displacement,
+// actual clipped length, landing, publish flag, lane offset, then fractions.
+pub fn spirit_strand(age: i64, cadence: i32, arrived: bool, health: bool, light: bool, reach: f64, mut frame: [f64]) -> i32 {
+    let budget = if age <= 0 { 0.0 } else { std.f64.minimum(reach + 2.0, age.to_f64() * 0.45) }
+    if !arrived && budget == 0.0 { return 0 }
+    let square = spirit_square(frame[0], frame[1], frame[2])
+    let landing = !arrived && square <= budget * budget
+    if !arrived && !landing {
+        let size = std.f64.sqrt(square)
+        for i in 0..3 {
+            frame[i] = frame[i] / size * budget
+        }
+    }
+    let length = std.f64.sqrt(spirit_square(frame[0], frame[1], frame[2]))
+    let spacing = std.f64.maximum(0.6, length / 24.0)
+    let ratio = length / spacing
+    let count: i32 = 1
+    while count < 24 && count.to_f64() < ratio { count += 1 }
+    frame[3] = length
+    frame[4] = if landing { 1.0 } else { 0.0 }
+    frame[5] = if landing || (age - 1) % cadence.to_i64() == 0 { 1.0 } else { 0.0 }
+    frame[6] = if health { 0.0 } else if light { 0.14 } else { -0.14 }
+    for i in 0..count.to_u64() {
+        frame[7 + i] = if i + 1 == count.to_u64() { 1.0 } else { (i + 1).to_f64() * spacing / length }
+    }
+    count
+}
+
+// A tether grant can fade but must never override a foreign potion.
+// Return the refresh duration. A negative duration means remove first.
+// Zero means keep the currently-owned grant as it is.
+pub fn spirit_grant(current: i32, remaining: i32, desired: i32, fading: bool, regen: bool, tether: bool) -> i32 {
+    let duration: i32 = if regen { 100 } else if tether { 60 } else { 20 }
+    if fading && current > desired { return 0 }
+    if current != desired { return -duration }
+    let threshold: i32 = if regen { 1 } else { 10 }
+    if remaining > threshold { return 0 }
+    duration
+}
+
+pub fn spirit_beam(age: i32, reach: f64, damage: f64, width: f64, mut frame: [f64]) -> i32 {
+    let growth = std.f64.minimum(1.0, age.to_f64() / 4.0)
+    frame[0] = if std.f64.is_finite(reach) { spirit_bound(reach, 0.0, 64.0) * growth } else { 0.0 }
+    frame[1] = if std.f64.is_finite(damage) { std.f64.maximum(0.0, damage) } else { 0.0 }
+    frame[2] = if std.f64.is_finite(width) { spirit_bound(width, 0.15, 3.0) } else { 0.65 }
+    (frame[0] * 4.0).to_i32()
+}
+
+// Closest points on clipped beam segments. Re-project onto the first segment
+// after clamping the second, including parallel and stopped-origin contacts.
+pub fn spirit_clash(ax: f64, ay: f64, az: f64, a: f64, bx: f64, by: f64, bz: f64, b: f64, mut points: [f64]) -> bool {
+    let dx = points[3] - points[0]
+    let dy = points[4] - points[1]
+    let dz = points[5] - points[2]
+    let along = dx*ax + dy*ay + dz*az
+    let across = dx*bx + dy*by + dz*bz
+    let cosine = ax*bx + ay*by + az*bz
+    let denominator = 1.0 - cosine*cosine
+    let t = if denominator < 1e-9 || a == 0.0 || b == 0.0 { 0.0 } else { spirit_bound((along - cosine*across) / denominator, 0.0, a) }
+    let second = spirit_bound(cosine*t - across, 0.0, b)
+    let first = spirit_bound(along + cosine*second, 0.0, a)
+    points[0] += ax * first
+    points[1] += ay * first
+    points[2] += az * first
+    points[3] += bx * second
+    points[4] += by * second
+    points[5] += bz * second
+    !(spirit_square(points[0] - points[3], points[1] - points[4], points[2] - points[5]) > 0.55 * 0.55)
+}
+
+// Primal and neutral summons use the same facing penalty. The older Calling
+// rejects the exact near boundary, while the charged rift accepts it.
+pub fn spirit_focus(rift: bool, reach: f64, best: f64, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64) -> f64 {
+    let d = std.f64.sqrt(spirit_square(x,y,z))
+    if rift {
+        if d < 0.001 || d > reach || d >= best { return best }
+    } else if d <= 0.001 { return best }
+    let inverse = 1.0 / d
+    let facing = ax*(x*inverse) + ay*(y*inverse) + az*(z*inverse)
+    d + (1.0 - facing)*3.0
+}
+
+// Reservation checks run on each side of the summon event. Payment itself
+// uses the final health snapshot and does not repeat those event checks.
+pub fn spirit_rift_health(charged: bool, large: bool, hp: f64, maximum: f64, base: f64, reserve: bool) -> f64 {
+    if charged {
+        let fee = if large { std.f64.maximum(base, hp*0.6) } else { base }
+        if !reserve || (hp - fee >= 2.0 && (!large || hp >= maximum * 0.75)) { return hp - fee }
+    } else if large {
+        if !reserve || hp >= std.f64.maximum(1.0, maximum - base) { return 1.0 }
+    } else if !reserve || hp - base >= 1.0 { return hp - base }
+    -1.0
+}
+
+pub fn spirit_rift_damage(large: bool, configured: f64, event_damage: f64) -> f64 {
+    let damage = if !large && configured == -1.0 { event_damage } else { configured }
+    if std.f64.is_finite(damage) && damage > 0.0 { std.f64.minimum(20.0, damage) } else { 0.0 }
+}
+
+// Consent must remain reserved for both players until the next tick.
+pub fn spirit_consent(now: i64, accepted: i64, valid: bool) -> i32 {
+    if !valid { return -1 }
+    if now < accepted { return 0 }
+    1
+}
+
+priv fn spirit_limit(mut velocity: [f64], maximum: f64) {
+    let square = spirit_square(velocity[0], velocity[1], velocity[2])
+    if square > maximum * maximum {
+        let length = std.f64.sqrt(square)
+        for i in 0..3 {
+            velocity[i] = velocity[i] / length * maximum
+        }
+    }
+}
+
+// Vortex limits the proposed pull and the listener-adjusted result separately.
+pub fn spirit_vortex(approved: bool, downward: f64, mut v: [f64]) -> bool {
+    if approved {
+        if !std.f64.is_finite(spirit_square(v[0],v[1],v[2])) { return false }
+        v[0] = spirit_bound(v[0], -4.0, 4.0)
+        v[1] = spirit_bound(v[1], -1.5, 4.0)
+        v[2] = spirit_bound(v[2], -4.0, 4.0)
+    } else {
+        v[0] *= 0.95
+        v[1] = std.f64.maximum(-1.5, v[1] - downward)
+        v[2] *= 0.95
+    }
+    spirit_limit(mut v, 5.0)
+    true
+}
+
+pub fn spirit_momentum(maximum: f64, vertical: f64, mut v: [f64]) -> f64 {
+    spirit_limit(mut v, maximum)
+    v[1] = spirit_bound(v[1], -vertical, vertical)
+    v[1]
+}
+
+pub fn spirit_aim(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64) -> bool {
+    let t = spirit_bound(x*ax + y*ay + z*az, 0.0, reach)
+    spirit_square(x - ax*t, y - ay*t, z - az*t) < width*width
+}
+
+pub fn spirit_cone(distance_squared: f64, dot: f64, reach: f64, cosine: f64) -> bool {
+    distance_squared > 1e-12 && distance_squared <= reach * reach && dot >= std.f64.sqrt(distance_squared) * cosine
+}
+
+// Player level plus the exact Java-rounded partial experience in the bar.
+pub fn spirit_experience(raw: i32, progress: i32) -> i32 {
+    let level = std.num.clamp(raw, 0, 21864).to_i64()
+    let base = if level <= 16 {
+        level * (level + 6)
+    } else if level <= 31 {
+        (5 * level * level - 81 * level + 720) / 2
+    } else {
+        (9 * level * level - 325 * level + 4440) / 2
+    }
+    std.num.clamp(base + progress.to_i64(), 0, 2147483647).to_i32()
+}
+
+pub fn spirit_resize(grow: bool, factor: f64, ticks: i32) -> f64 {
+    let tiny: f64 = 1.0 / 7.0
+    if grow { return std.f64.minimum(7.0, factor + 6.0 / ticks.to_f64()) }
+    std.f64.maximum(tiny, factor - (1.0 - tiny) / ticks.to_f64())
+}
+
+// Half health unlocks Wither, two thirds adds Weakness and stronger slows.
+pub fn spirit_struck(hp: f64, maximum: f64) -> i32 {
+    let ratio = hp / std.f64.maximum(1.0, maximum)
+    if ratio >= 2.0 / 3.0 { return 3 }
+    if ratio >= 0.5 { return 1 }
+    0
+}
+
+// All active blasts share a single volley window.
+pub fn spirit_volley(now: i64, opened: i64, duration: i64, count: i32, maximum: i32) -> bool {
+    count >= maximum || (now - opened) * 50 >= duration
+}
+
+pub fn spirit_blast(speed: f64, mut motion: [f64]) -> i32 {
+    let distance = std.f64.minimum(64.0, speed)
+    let ratio = distance / 0.2
+    let steps = ratio.to_i32()
+    if steps.to_f64() < ratio { steps += 1 }
+    if steps < 1 { steps = 1 }
+    let length = distance / steps.to_f64()
+    for i in 0..3 {
+        motion[i] *= length
+    }
+    motion[3] = length
+    steps
+}

@@ -1,7 +1,11 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
 import org.bukkit.Location;
-import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import org.bukkit.entity.Player;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -35,16 +39,30 @@ public class LightBeam extends LightAbility implements SpiritBeam.Held {
 		range = SpiritModule.getConfig().getDouble(path + "Range");
 		damage = SpiritModule.getConfig().getDouble(path + "Damage");
 		
-		if (player != null && player.isSneaking() && beam.retainsOrigin()) {
+		var gate1820 = BloodGate.LightBeam_LightBeam_gate1.observe(player != null);
+		if (gate1820.probe == 2) gate1820 = gate1820.observe(player.isSneaking());
+		if (gate1820.probe == 3) gate1820 = gate1820.observe(beam.retainsOrigin());
+		if (gate1820.accept()) {
 			SpiritBeam.startIfAvailable(this, this::start);
 		}
 	}
 
 	@Override
 	public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.isSneaking() || !beam.retainsOrigin()
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || getRunningTicks() >= CastTiming.ticksFromMillis(duration)) {
+        boolean online = player.isOnline();
+        var decision881 = BloodGate.LightBeam_progress_decision1.observe(online);
+        if (decision881.probe == 2) decision881 = decision881.observe(player.isDead());
+        boolean alive = decision881.accept();
+        var decision882 = BloodGate.LightBeam_progress_decision2.observe(alive);
+        if (decision882.probe == 2) decision882 = decision882.observe(player.isSneaking());
+        boolean held = decision882.accept();
+        var decision883 = BloodGate.LightBeam_progress_decision3.observe(held);
+        if (decision883.probe == 2) decision883 = decision883.observe(beam.retainsOrigin());
+        boolean anchored = decision883.accept();
+        var decision884 = BloodGate.LightBeam_progress_decision4.observe(anchored);
+        if (decision884.probe == 2) decision884 = decision884.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        boolean allowed = decision884.accept();
+        if (!BloodRules.beam_channel(online, alive, held, anchored, allowed, allowed ? getRunningTicks() : 0L, duration)) {
             remove();
             return;
         }
@@ -53,16 +71,19 @@ public class LightBeam extends LightAbility implements SpiritBeam.Held {
 	
 
 	private void createBeam() {
-		beam.advance(range, damage, SpiritModule.getConfig().getDouble(path + "Width", .65));
+		beam.advance(range, damage, SpiritModule.getConfig().getDouble(path + "Width", BloodTuning.Read_LightBeam_Width));
 	}
 
 	@Override
 	public void remove() {
-		if (closing || isRemoved()) return;
+		var gate1821 = BloodGate.LightBeam_remove_gate1.observe(closing);
+		if (gate1821.probe == 2) gate1821 = gate1821.observe(isRemoved());
+		if (gate1821.accept()) return;
 		closing = true;
 		try {
 			beam.close();
-			if (isStarted() && !bPlayer.isOnCooldown(this)) bPlayer.addCooldown(this);
+			boolean started = isStarted();
+			if (BloodRules.beam_charge_exit(started, false, started && bPlayer.isOnCooldown(this))) bPlayer.addCooldown(this);
 		} finally {
 			super.remove();
 		}
@@ -95,21 +116,21 @@ public class LightBeam extends LightAbility implements SpiritBeam.Held {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightBeam.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightBeam.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightBeam.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightBeam.isSneakAbility;
     }
 }

@@ -1,0 +1,337 @@
+// StoneCast activation and paid stone volleys. Recheck activity on both
+// sides of a listener-controlled authorization or stamina payment.
+// 1 check bend, 2 spend, 3 commit, 0 abort.
+pub fn flyrock_payment(stage: i32, active: bool, accepted: bool) -> i32 {
+    if !active || !accepted { return 0 }
+    if stage == 0 { 1 } else if stage == 1 { 2 } else { 3 }
+}
+
+// Contact points and the matching shell tolerance for slabs and thin snow.
+pub fn flyrock_contact(width: f64, x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    if points.len() < 29 { return 0 }
+    points[27] = 0.08
+    points[28] = 0.081
+    rock_footprint(width, x, y, z, mut points)
+}
+
+pub fn flyrock_light(lava: bool, block: i32, sky: i32) -> i32 {
+    let light = if lava { 15 } else { std.num.max(9, block) }
+    light * 16 + std.num.max(8, sky)
+}
+
+// The damage operation and disposition of a veto come from the same
+// sweep plan. An ordinary cast stops on contact even if its damage is zero.
+pub fn flyrock_sweep(x: f64, y: f64, z: f64, damage: f64, rapid: bool, mut plan: [f64]) -> i32 {
+    if plan.len() < 5 { return 0 }
+    let distance = std.f64.sqrt(contact_norm(x, y, z))
+    let count = sand_volley(distance, x, y, z, damage, rapid, mut plan)
+    plan[4] = if plan[3] == 1.0 { 1.0 } else { 0.0 }
+    count
+}
+
+// Compute a single fragment after the two original random draws. A rejected
+// exit or failed display spawn must not consume any future random draws.
+pub fn flyrock_fragment(fx: f64, fz: f64, rx: f64, rz: f64, cosine: f64, sine: f64, draw: f64, pace: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 6 || !soil_fragment(fx, fz, rx, rz, cosine, sine, draw, mut motion) { return false }
+    motion[3] = motion[0] * pace
+    motion[4] = motion[1] * pace
+    motion[5] = motion[2] * pace
+    true
+}
+
+@overflow(wrap)
+pub fn flyrock_fall(x: f64, y: f64, z: f64, age: i32, pace: f64, drag: f64, damage: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 7 { return false }
+    plan[6] = rock_clamp(damage, 0.0, 100.0)
+    rock_fall(x, y, z, age + 1, pace, drag, mut plan)
+}
+
+pub fn flyrock_debris(active: bool, age: i32) -> i32 {
+    if !active { return -4 }
+    if age % 2 == 0 { 2 } else { 0 }
+}
+
+// 0 ignore input, -1 cancel, 1 manipulate held shard, 2 fly. Further
+// draws use the original lifetime count, even after returning a shard.
+pub fn flyrock_shard_input(fired: bool, eligible: bool, age: i64, drawing: bool, drawn: i32, limit: i32) -> i32 {
+    if !eligible { return -1 }
+    if fired { return 2 }
+    if drawing { return if drawn < std.num.clamp(limit, 1, 9) { 1 } else { 0 } }
+    if age >= 400 { -1 } else { 1 }
+}
+
+// Ray in the rotated published model's frame. Rotation coefficients come
+// from the same Java double-precision trig as the display hit test.
+pub fn flyrock_local(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, cosine: f64, sine: f64, mut ray: [f64]) -> bool {
+    if ray.len() < 6 { return false }
+    ray[0] = cosine * x + sine * z
+    ray[1] = y
+    ray[2] = -sine * x + cosine * z
+    ray[3] = cosine * dx + sine * dz
+    ray[4] = dy
+    ray[5] = -sine * dx + cosine * dz
+    true
+}
+
+@overflow(wrap)
+pub fn flyrock_raise(height: f64, current: f64, age: i32, mut pose: [f64]) -> bool {
+    if pose.len() < 2 { return false }
+    pose[0] = rock_clamp(height - current, -0.25, 0.25)
+    let angle: f32 = (age + 1).to_f32() * 0.025
+    pose[1] = angle.to_f64()
+    stone_abs(current - height) < 0.001
+}
+
+// Compute outgoing clearance and the actual velocity independently, retaining
+// the two multiplication orders. The projectile is not launched until paid.
+pub fn flyrock_release(x: f64, y: f64, z: f64, range: f64, speed: f64, pace: f64, mut plan: [f64]) -> f64 {
+    if plan.len() < 6 { return 0.0 }
+    let length = std.f64.sqrt(contact_norm(x, y, z))
+    let step = speed * pace
+    plan[0] = x / length * step
+    plan[1] = y / length * step
+    plan[2] = z / length * step
+    plan[3] = x / length * speed
+    plan[4] = y / length * speed
+    plan[5] = z / length * speed
+    let reach = rock_clamp(range, 1.0, 64.0)
+    reach * reach
+}
+
+pub fn flyrock_shard(range: f64, traveled: f64, speed: f64, pace: f64, x: f64, y: f64, z: f64, metal: bool, bonus: f64, damage: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 7 { return 0 }
+    let state = rock_shard(range, traveled, speed, pace, y, metal, bonus, damage, mut motion)
+    if state == 0 { return 0 }
+    let length = std.f64.sqrt(contact_norm(x, motion[0], z))
+    motion[4] = x / length * motion[1]
+    motion[5] = motion[0] / length * motion[1]
+    motion[6] = z / length * motion[1]
+    state
+}
+
+// Pull retries the same lane after losing a secondary stone. A missed central
+// lane aborts the whole retrieval. Each aim carries its ray and exact length.
+pub fn flyrock_hands(x: f64, y: f64, z: f64, fx: f64, fz: f64, lane: i32, mut goals: [f64]) -> i32 {
+    if goals.len() < 21 { return 0 }
+    let count = rock_hands(x, y, z, fx, fz, lane, mut goals)
+    let i: u64 = 0
+    while i < count.to_u64() {
+        let p = 9 + i * 4
+        let dx = goals[i * 3] - x
+        let dy = goals[i * 3 + 1] - y
+        let dz = goals[i * 3 + 2] - z
+        let length = std.f64.sqrt(contact_norm(dx, dy, dz))
+        goals[p] = dx / length
+        goals[p+1] = dy / length
+        goals[p+2] = dz / length
+        goals[p+3] = length
+        i += 1
+    }
+    count
+}
+
+// 0 retire, 1 continue, 2 enter hold. The three lanes are indexed by
+// successful retrievals, independent of the order stones later arrive.
+pub fn flyrock_pull(complete: bool, eligible: bool, ready: bool, settled: bool, tick: i64, since: i64, duration: i32) -> i32 {
+    if !eligible { return 0 }
+    if complete { return if settled && !ready { 2 } else { 1 } }
+    if rock_hold(ready, tick, since, duration) { return 0 }
+    1
+}
+
+pub fn flyrock_blocks(pull: bool, requested: i32, mut lanes: [i32]) -> i32 {
+    if !pull { return std.num.clamp(requested, 1, 5) }
+    if lanes.len() < 3 { return 0 }
+    lanes[0] = 0
+    lanes[1] = 1
+    lanes[2] = -1
+    std.num.clamp(requested, 1, 3)
+}
+
+pub fn flyrock_retrieval(range: f64, squared: f64) -> bool {
+    let leash = range + 3.0
+    !(squared > leash * leash)
+}
+
+// A push may ascend, leave through a stone's own waypoint or continue
+// straight ahead. Leaving through a waypoint clips only this stone's stride.
+// A held patch retains its full inventory until payment and transfers only
+// after success. Newly extracted stones without an exit return immediately.
+pub fn flyrock_launch(held: bool, speed: f64, range: f64, damage: f64, push: f64, mut limits: [f64]) -> i32 {
+    if !cliffs_push_limits(speed, range, damage, push, mut limits) { return 0 }
+    if held { 2 } else { 1 }
+}
+
+pub fn flyrock_push(active: bool, count: i32, lift: f64, traveled: f64, speed: f64, range: f64, mut plan: [f64]) -> i32 {
+    if !active || count == 0 { return -1 }
+    if rock_push(lift, traveled, speed, range, mut plan) { 1 } else { 0 }
+}
+
+pub fn flyrock_exit(x: f64, y: f64, z: f64, step: f64, mut plan: [f64]) -> f64 {
+    if plan.len() < 3 { return 0.0 }
+    let length = std.f64.sqrt(contact_norm(x, y, z))
+    plan[0] = x / length
+    plan[1] = y / length
+    plan[2] = z / length
+    rock_min(length, step)
+}
+
+pub fn flyrock_push_hit(previous: f64, current: f64, push: f64, x: f64, y: f64, z: f64, mut motion: [f64]) -> bool {
+    if !(current < previous && push > 0.0) || motion.len() < 3 { return false }
+    motion[0] = x * push
+    motion[1] = y * push
+    motion[2] = z * push
+    true
+}
+
+// A blocked sweep can still contact a closer body. Unfinished steps retire
+// only after committing the valid partial endpoint.
+pub fn flyrock_resolve(squared: f64, step: f64) -> bool {
+    squared + 0.00000001 >= step * step
+}
+
+// Toss: right before launch, compute the impulse from the current target
+// feet and protect both vertical reach and the original full vector cap.
+pub fn flyrock_toss(dx: f64, dy: f64, dz: f64, mut velocity: [f64]) -> bool {
+    if velocity.len() < 3 { return false }
+    if soil_toss(dx, dy, dz, mut velocity) {
+        let length = std.f64.sqrt(contact_norm(velocity[0], velocity[1], velocity[2]))
+        velocity[0] = velocity[0] / length * 6.5
+        velocity[1] = velocity[1] / length * 6.5
+        velocity[2] = velocity[2] / length * 6.5
+    }
+    true
+}
+
+pub fn flyrock_warning(radius: f64, trig: [f64], mut ring: [f64]) -> f64 {
+    if trig.len() < 20 || ring.len() < 20 { return 0.0 }
+    for i in 0..20 { ring[i] = trig[i] * 0.43 }
+    rock_clamp(radius, 1.0, 16.0)
+}
+
+pub fn flyrock_mark(radius: f64, squared: f64) -> bool {
+    let reach = rock_clamp(radius, 1.0, 16.0)
+    !(squared > reach * reach)
+}
+
+// Spend once on the first accepted velocity. Only committed throws receive a
+// cooldown and only throws with a live ramp need a sustained phase.
+pub fn flyrock_throw(committed: bool, ramps: i32, complete: bool) -> i32 {
+    if !complete { return if committed { 2 } else { 1 } }
+    if !committed { return 0 }
+    if ramps == 0 { -1 } else { 3 }
+}
+
+// Repressure pays for the center alone, admitting neighbors only after
+// the center was actually replaced. Do not lose partial edits on removal.
+pub fn flyrock_erosion(area: bool, range: f64, mut cells: [i32], mut plan: [f64]) -> i32 {
+    if plan.len() < 3 { return 0 }
+    plan[0] = rock_clamp(range, 1.0, 32.0)
+    plan[1] = plan[0] + 1.0
+    plan[2] = if area { 1.1 } else { 0.25 }
+    if area { soil_patch(true, mut cells) } else { 0 }
+}
+
+pub fn flyrock_erode(center: bool, placed: bool, removed: bool) -> i32 {
+    if center && !placed { return -1 }
+    let result: i32 = if placed { 1 } else { 0 }
+    if removed { result += 2 }
+    result
+}
+
+// Fracture patch selection rejects by squared distance. The advancing front
+// instead compares actual distance and drains the tail on its final tick.
+// -1 pending, 0 too close, 1 host must check the block face and clear aim.
+pub fn flyrock_face(selecting: bool, x: f64, y: f64, z: f64, reached: f64, range: f64, mut ray: [f64]) -> i32 {
+    if ray.len() < 3 { return 0 }
+    let square = contact_norm(x, y, z)
+    let length = std.f64.sqrt(square)
+    if !selecting && length > reached && reached < range { return -1 }
+    if (selecting && square < 0.001) || (!selecting && length < 0.001) { return 0 }
+    ray[0] = x / length
+    ray[1] = y / length
+    ray[2] = z / length
+    1
+}
+
+pub fn flyrock_fracture(x: f64, y: f64, z: f64, reached: f64, fx: f64, fy: f64, fz: f64) -> bool {
+    let square = contact_norm(x, y, z)
+    let length = if square >= 0.01 { std.f64.sqrt(square) } else { 1.0 }
+    rock_fracture(square, reached, x / length, y / length, z / length, fx, fy, fz)
+}
+
+// Compare with the front after maintain hooks, which may have advanced it.
+pub fn flyrock_front(reached: f64, prior: f64, active: bool) -> i32 {
+    if reached < 0.0 || !active { return -1 }
+    if reached > 0.0 && reached > prior { 1 } else { 0 }
+}
+
+// SandSurge uses the same range and speed limits at setup and launch.
+// Store the source search order once, centered first, alternating above/below.
+pub fn flyrock_sand(mut values: [f64], mut sizes: [i32]) -> bool {
+    if values.len() < 5 || sizes.len() < 11 { return false }
+    values[0] = rock_clamp(values[0] - 0.15, 0.1, 4.0)
+    values[1] = rock_clamp(values[1], 0.1, 4.0)
+    values[2] = rock_clamp(values[2], 0.1, 128.0)
+    values[3] = rock_clamp(values[3], 0.0, 1000.0)
+    values[4] = rock_clamp(values[4], 0.01, 4.0)
+    sizes[0] = std.num.clamp(sizes[0], 1, 8)
+    sizes[1] = std.num.clamp(sizes[1], 1, 8)
+    sizes[2] = std.num.clamp(sizes[2], 0, 2400)
+    sizes[3] = std.num.clamp(sizes[3], 1, 2400)
+    sizes[4] = 0
+    for i in 1..4 {
+        sizes[3+i*2] = i.to_i32()
+        sizes[4+i*2] = -i.to_i32()
+    }
+    true
+}
+
+// Initial eruption normalizes a random vector. Punching redirects all
+// surviving grains to the unnormalized eye direction without resetting age.
+pub fn flyrock_redirect(launch: bool, x: f64, y: f64, z: f64, speed: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    if launch {
+        let scale = rock_clamp(speed, 0.1, 4.0)
+        motion[0] = x * scale
+        motion[1] = y * scale
+        motion[2] = z * scale
+        let square = contact_norm(motion[0], motion[1], motion[2])
+        return std.f64.is_finite(square) && square >= 0.000001
+    }
+    let up = if contact_norm(x, y, z) < 0.000001 { 1.0 } else { y }
+    let length = std.f64.sqrt(contact_norm(x, up, z))
+    motion[0] = x / length * speed
+    motion[1] = up / length * speed
+    motion[2] = z / length * speed
+    true
+}
+
+// A partial advance can hit before retiring. The phase check is deliberately
+// after damage, since a listener can redirect or remove the remaining grains.
+@overflow(wrap)
+pub fn flyrock_grain(removed: bool, display: i32, tick: i64, clear: bool, traveled: f64, range: f64) -> i32 {
+    let action: i32 = if clear && traveled + 0.000001 < range { 1 } else { 0 }
+    if !removed && (display.to_i64() + tick) % 3 == 0 { action += 2 }
+    action
+}
+
+// Heavy fields disperse a local group. A regular projectile collides with
+// one body, and a coincident point needs no normalized line of sight.
+pub fn flyrock_contact_ray(heavy: bool, radius: f64, extent: f64, x: f64, y: f64, z: f64, mut ray: [f64]) -> i32 {
+    if ray.len() < 4 { return 0 }
+    let length = std.f64.sqrt(contact_norm(x, y, z))
+    let maximum = if heavy { extent } else { radius }
+    if !(length <= maximum) { return 0 }
+    if length < 0.001 { return 1 }
+    ray[0] = x / length
+    ray[1] = y / length
+    ray[2] = z / length
+    ray[3] = length
+    2
+}
+
+pub fn flyrock_barrier(active: bool, empty: bool, age: i64, launched: i64, duration: i32) -> i32 {
+    if !active || empty || !cliffs_surge_active(age, launched, duration) { return -1 }
+    if launched < 0 { 0 } else { 1 }
+}

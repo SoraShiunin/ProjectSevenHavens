@@ -1,0 +1,156 @@
+// Spirit channels, Primal leases, paired movement and transient element loans.
+// After selection, callbacks may have changed the slot or invalidated payment.
+// Only a paid channel announces its start, which can itself end that channel.
+priv const connected_op_no_screech: i32 = 1
+priv const connected_op_preflight: i32 = 2
+priv const connected_op_select: i32 = 3
+priv const connected_op_ready: i32 = 4
+priv const connected_op_live: i32 = 5
+priv const connected_op_spend: i32 = 6
+priv const connected_op_announce: i32 = 7
+
+pub fn connected_channel(sap: bool, mut steps: [i32]) -> i32 {
+    if sap || steps.len() < 8 { return 0 }
+    steps[0] = connected_op_no_screech
+    steps[1] = connected_op_preflight
+    steps[2] = connected_op_select
+    steps[3] = connected_op_ready
+    steps[4] = connected_op_live
+    steps[5] = connected_op_spend
+    steps[6] = connected_op_announce
+    steps[7] = connected_op_live
+    8
+}
+
+// A ride needs mutual stance and sight checks. Both modes reserve the
+// participants before closing inventory, then validate the transition.
+priv const connected_op_available: i32 = 1
+priv const connected_op_hands_free: i32 = 2
+priv const connected_op_caster_upright: i32 = 3
+priv const connected_op_target_upright: i32 = 4
+priv const connected_op_visible: i32 = 5
+priv const connected_op_reserve: i32 = 6
+priv const connected_op_close_inventory: i32 = 7
+priv const connected_op_transition: i32 = 8
+
+pub fn connected_lease(passenger: bool, follow_spell: bool, ride_spell: bool, mut steps: [i32]) -> i32 {
+    if steps.len() < 8 || (passenger && !ride_spell) || (!passenger && !follow_spell) { return 0 }
+    steps[0] = connected_op_available
+    steps[1] = connected_op_hands_free
+    let at: u64 = 2
+    if passenger {
+        steps[2] = connected_op_caster_upright
+        steps[3] = connected_op_target_upright
+        steps[4] = connected_op_visible
+        at = 5
+    }
+    steps[at] = connected_op_reserve
+    steps[at+1] = connected_op_close_inventory
+    steps[at+2] = connected_op_transition
+    at.to_i32()+3
+}
+
+// One search policy for every charged owner on this pulse. A real consent
+// offer reserves either participant. Automatic links always use follow mode.
+priv const connected_op_free: i32 = 1
+priv const connected_op_no_offer: i32 = 2
+priv const connected_op_profile: i32 = 3
+priv const connected_op_authorized: i32 = 4
+priv const connected_op_nearest: i32 = 5
+priv const connected_op_follow: i32 = 6
+
+pub fn connected_automatic(owners: i32, mut steps: [i32]) -> i32 {
+    if owners <= 0 || steps.len() < 7 { return 0 }
+    steps[0] = connected_op_free
+    steps[1] = connected_op_no_offer
+    steps[2] = connected_op_profile
+    steps[3] = connected_op_authorized
+    steps[4] = connected_op_nearest
+    steps[5] = connected_op_follow
+    steps[6] = 48
+    6
+}
+
+// Keep the first selection on a miss. A real second pick makes this a
+// single attempt even if either of the two event handlers vetoes it.
+// Check both event results again after the second hook, then re-clamp.
+priv const connected_op_end: i32 = 1
+priv const connected_op_snapshot: i32 = 2
+priv const connected_op_first_route: i32 = 3
+priv const connected_op_second_route: i32 = 4
+priv const connected_op_first_hook: i32 = 5
+priv const connected_op_first_result: i32 = 6
+priv const connected_op_pair: i32 = 7
+priv const connected_op_present: i32 = 8
+priv const connected_op_second_hook: i32 = 9
+priv const connected_op_both_results: i32 = 10
+priv const connected_op_bound: i32 = 11
+priv const connected_op_pay: i32 = 12
+priv const connected_op_apply: i32 = 13
+priv const connected_op_cooldown: i32 = 14
+priv const connected_op_draw: i32 = 15
+
+pub fn connected_exchange(live: bool, selected: bool, mut steps: [i32], mut trail: [f64]) -> i32 {
+    if steps.len() < 18 || trail.len() < 6 { return 0 }
+    if !live {
+        steps[0] = connected_op_end
+        return 1
+    }
+    if !selected { return 0 }
+    steps[0] = connected_op_snapshot
+    steps[1] = connected_op_first_route
+    steps[2] = connected_op_second_route
+    steps[3] = connected_op_first_hook
+    steps[4] = connected_op_first_result
+    steps[5] = connected_op_pair
+    steps[6] = connected_op_present
+    steps[7] = connected_op_second_hook
+    steps[8] = connected_op_both_results
+    steps[9] = connected_op_bound
+    steps[10] = connected_op_pair
+    steps[11] = connected_op_first_route
+    steps[12] = connected_op_second_route
+    steps[13] = connected_op_present
+    steps[14] = connected_op_pay
+    steps[15] = connected_op_apply
+    steps[16] = connected_op_cooldown
+    steps[17] = connected_op_draw
+    for i in 0..6 { trail[i] = (i+1).to_f64()/6.0 }
+    18
+}
+
+// Element listing may inspect an existing loan, but only a real bind
+// or cast may admit the recipient. Discard a lookup invalidated by clear.
+priv const connected_op_lookup: i32 = 1
+priv const connected_op_admit: i32 = 2
+
+pub fn connected_loan(mask: i32, paired: bool, generation: i64, current: i64, admit: bool) -> i32 {
+    if mask == 0 || !paired || generation != current { return 0 }
+    if admit { return connected_op_admit }
+    connected_op_lookup
+}
+
+// Revoke stale connections before filling available slots. In particular,
+// losing the last pair must not strand its loan or the recipient's glow.
+priv const connected_op_revoke_all: i32 = 1
+priv const connected_op_collect: i32 = 2
+priv const connected_op_expire: i32 = 3
+priv const connected_op_renew: i32 = 4
+
+pub fn connected_pulse(mask: i32, recipients: i32, loans: i32, mut steps: [i32]) -> i32 {
+    if steps.len() < 3 { return 0 }
+    if mask == 0 {
+        if loans == 0 { return 0 }
+        steps[0] = connected_op_revoke_all
+        return 1
+    }
+    if recipients == 0 {
+        if loans == 0 { return 0 }
+        steps[0] = connected_op_expire
+        return 1
+    }
+    steps[0] = connected_op_collect
+    steps[1] = connected_op_expire
+    steps[2] = connected_op_renew
+    3
+}

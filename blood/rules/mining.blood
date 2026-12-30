@@ -1,0 +1,76 @@
+// Mining source selection. A physical face consumes the aim even if the
+// ground below it is rejected. Only an empty ray can trigger a paid draw.
+pub fn mining_aim(face: bool, reverting: bool) -> i32 {
+    if face { return 1 }
+    if reverting { 2 } else { 0 }
+}
+
+// Journal phase ids follow PREPARED, DEBITED, COMMITTED, FORFEITED.
+// A successor's marker outranks the clock when a crash leaves two files.
+pub fn mining_successor(first_follows: bool, second_follows: bool, first_time: i64, second_time: i64) -> bool {
+    if first_follows { return true }
+    if second_follows { return false }
+    first_time >= second_time
+}
+
+pub fn mining_donor(previous: i32, empty: bool, marker_matches: bool) -> bool {
+    if previous < 0 { return empty }
+    previous == 2 && marker_matches
+}
+
+// Once a debit is committed a restored ore or a golem missing the
+// committed marker must still be fenced. Forfeit never frees the source.
+pub fn mining_fenced(phase: i32, donor: bool, marker_matches: bool) -> bool {
+    if phase != 2 { return true }
+    if donor { !marker_matches } else { marker_matches }
+}
+
+// Journal transitions, reentered only after the requested host operation.
+// 1 prepare and pay, 2 debit, 3 persist debit and validate recipient,
+// 4 write inventory, 5 save and commit, 6 abort, 7 retain. No writes may
+// occur between checking slot ownership and applying the authorized edit.
+pub fn mining_step(stage: i32, accepted: bool, intact: bool) -> i32 {
+    if stage == 0 { return if accepted && intact { 1 } else { 0 } }
+    if stage == 1 { return if accepted && intact { 2 } else { 6 } }
+    if stage == 2 {
+        if accepted { return 3 }
+        return if intact { 6 } else { 7 }
+    }
+    if stage == 3 && accepted && intact { return 4 }
+    if stage == 4 && accepted && intact { return 5 }
+    7
+}
+
+// Reconciliation is deliberately unable to issue a reward. Untouched
+// source and slots roll back together. Confirm only a complete delivery.
+pub fn mining_reconcile(source_before: bool, slots_before: bool, source_after: bool, slots_after: bool) -> i32 {
+    if source_before && slots_before { return 1 }
+    if source_after && slots_after { return 2 }
+    0
+}
+
+// Choose an administrative action only after the host has checked the
+// revision and run its protection callbacks. Failure ids select messages.
+pub fn mining_review(operation: i32, phase: i32, donor: bool, connected: bool, block: bool, loaded: bool, current: bool) -> i32 {
+    let pending = phase == 0 || phase == 1
+    if operation == 1 { return if pending && connected { 1 } else { -1 } }
+    if operation == 2 {
+        if !donor || pending || (phase == 2 && (!loaded || current)) { return -2 }
+        return if loaded { 2 } else { -3 }
+    }
+    if pending { return if connected && (block || loaded) { 3 } else { -4 } }
+    if block { 4 } else { -5 }
+}
+
+// Hotbar changes cancel a shape preview only on leaving the preview
+// slot. Prepared stone casts track their own slot. A tunnel switch
+// surfaces the mole, while teleporting or leaving interrupts directly.
+pub fn mining_slot(kind: i32, previous: i32, fresh: i32) -> bool {
+    if kind == 1 && previous != 6 { return false }
+    previous != fresh
+}
+
+pub fn mining_stop(surface: bool) -> i64 {
+    let mole: i64 = if surface { 3 } else { 4 }
+    intent_four(1, 2, mole, 0)
+}

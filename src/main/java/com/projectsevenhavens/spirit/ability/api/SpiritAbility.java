@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.ability.api;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -55,17 +59,33 @@ public abstract class SpiritAbility extends ElementalAbility implements AddonAbi
         if (!STARTING_CHANNELS.add(id)) return false;
         boolean paid = false;
         try {
-            if (hasAbility(player, com.projectsevenhavens.spirit.ability.dark.Sap.class)
-                    || hasAbility(player, com.projectsevenhavens.spirit.ability.spirit.EnergyScreech.class)) return false;
-            if (!preflight.getAsBoolean() || !beginSelection()) return false;
-            // A start listener can change the selected slot or invalidate a reserved food payment.
-            if (!ready.getAsBoolean() || isRemoved() || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return false;
-            paid = true;
-            com.projectsevenhavens.util.ChatUtil.castStarted(this);
-            return !isRemoved();
+            int[] steps = new int[8];
+            int count = BloodRules.connected_channel(
+                    hasAbility(player, com.projectsevenhavens.spirit.ability.dark.Sap.class), steps);
+            for (int i = 0; i < count; i++) {
+                boolean accepted = switch (steps[i]) {
+                    case BloodRules.CONNECTED_OP_NO_SCREECH ->
+                            !hasAbility(player, com.projectsevenhavens.spirit.ability.spirit.EnergyScreech.class);
+                    case BloodRules.CONNECTED_OP_PREFLIGHT -> preflight.getAsBoolean();
+                    case BloodRules.CONNECTED_OP_SELECT -> beginSelection();
+                    case BloodRules.CONNECTED_OP_READY -> ready.getAsBoolean();
+                    case BloodRules.CONNECTED_OP_LIVE -> !isRemoved();
+                    case BloodRules.CONNECTED_OP_SPEND -> paid = com.projectsevenhavens.ability.util.Stamina.spend(this, false);
+                    case BloodRules.CONNECTED_OP_ANNOUNCE -> {
+                        com.projectsevenhavens.util.ChatUtil.castStarted(this);
+                        yield true;
+                    }
+                    default -> throw new IllegalStateException("Unknown channel action");
+                };
+                if (!accepted) return false;
+            }
+            return paid;
         } finally {
             try {
-                if (!paid && isStarted() && !isRemoved()) remove();
+                var effectGate278 = BloodGate.SpiritAbility_beginChannel_effect1.observe(paid);
+                if (effectGate278.probe == 2) effectGate278 = effectGate278.observe(isStarted());
+                if (effectGate278.probe == 3) effectGate278 = effectGate278.observe(isRemoved());
+                if (effectGate278.accept()) remove();
             } finally {
                 STARTING_CHANNELS.remove(id);
             }
@@ -81,10 +101,14 @@ public abstract class SpiritAbility extends ElementalAbility implements AddonAbi
         var type = getClass();
         var opening = OPENING.computeIfAbsent(type, ignored -> new HashSet<>());
         var id = player.getUniqueId();
-        if ((uniquePerPlayer && hasAbility(player, type)) || getAbilities(type).size() + opening.size() >= 256 || !opening.add(id)) return false;
+        var decision820 = BloodGate.SpiritAbility_beginSelection_decision1.observe(BloodRules.tether_reserve(uniquePerPlayer, uniquePerPlayer && hasAbility(player, type), getAbilities(type).size(), opening.size(), opening.contains(id)));
+        if (decision820.probe == 2) decision820 = decision820.observe(opening.add(id));
+        if (decision820.accept()) return false;
         try {
             start(false);
-            return isStarted() && !isRemoved();
+            var decision821 = BloodGate.SpiritAbility_beginSelection_decision2.observe(isStarted());
+            if (decision821.probe == 2) decision821 = decision821.observe(isRemoved());
+            return decision821.accept();
         } finally {
             opening.remove(id);
             if (opening.isEmpty()) OPENING.remove(type);
@@ -92,9 +116,10 @@ public abstract class SpiritAbility extends ElementalAbility implements AddonAbi
     }
 
     protected final boolean selectedAtOrigin(org.bukkit.World world) {
-        return !isRemoved() && bPlayer != null && player.isOnline() && player.isValid() && !player.isDead()
-                && player.getWorld() == world && player.getInventory().getHeldItemSlot() + 1 == inputSlot
-                && getName().equalsIgnoreCase(bPlayer.getAbilities().get(inputSlot));
+        var decision822 = BloodGate.SpiritAbility_selectedAtOrigin_decision1.observe(isRemoved());
+        if (decision822.probe == 2) decision822 = decision822.observe(bPlayer != null);
+        if (decision822.probe == 3) decision822 = decision822.observe(BloodRules.spirits_origin(player.isOnline(), player.isValid(), player.isDead(), player.getWorld() == world, player.getInventory().getHeldItemSlot(), inputSlot, getName().equalsIgnoreCase(bPlayer.getAbilities().get(inputSlot))));
+        return decision822.accept();
     }
 
     @Override

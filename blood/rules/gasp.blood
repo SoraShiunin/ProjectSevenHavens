@@ -1,0 +1,96 @@
+// Suffocate. The charged radius, animation limits and target budget are
+// fixed on cast. Avatar State switches the acquisition method to an area.
+pub fn gasp_cast(avatar: bool, charge: i64, mut setup: [f64]) -> i64 {
+    setup[0] = if setup[0] <= 0.0 { 0.0 } else { gust_limit(setup[0],0.0,20.0) }
+    setup[1] = if setup[1] <= 0.0 { 0.0 } else { gust_limit(setup[1],0.0,128.0) }
+    setup[2] = gust_limit(setup[2],0.05,8.0)
+    setup[3] = gust_limit(setup[3],0.0,255.0)
+    setup[4] = gust_limit(setup[4],1.0,2.0)
+    setup[5] = if avatar { 16.0 } else { 1.0 }
+    std.num.clamp(charge,0,600000)
+}
+
+pub fn gasp_interrupt(cooldown: i64, interrupted: i64) -> i64 {
+    std.num.max(cooldown,interrupted)
+}
+
+pub fn gasp_finish(started: bool, interrupted: bool) -> bool {
+    started || interrupted
+}
+
+// Resolve the moving target every tick until the front actually reaches it.
+// Keep the original target location for the snapped tip.
+pub fn gasp_front(tick: i32, reach: f64, ex: f64, ey: f64, ez: f64, x: f64, y: f64, z: f64, mut tip: [f64]) -> i32 {
+    tip[0] = x-ex
+    tip[1] = y-ey
+    tip[2] = z-ez
+    let phase = flight_arrival(tick,reach,mut tip)
+    if (phase & 1) == 0 {
+        tip[0] += ex
+        tip[1] += ey
+        tip[2] += ez
+    }
+    phase
+}
+
+// Select each spiral's height drift alongside its lifetime.
+pub fn gasp_spirals(active: i32, density: i32, tick: i32, arrived: i32, speed: f64, radius: f64, mut shape: [f64], mut schedule: [i32]) -> i32 {
+    let end = vacuum_spirals(active,density,tick,arrived,speed,radius,mut shape,mut schedule)
+    let i: u64 = 1
+    while i < end.to_u64() {
+        shape[i+1] = if schedule[i] < 2 { shape[1] } else { 0.0 }
+        i += 2
+    }
+    end
+}
+
+// AirShield. A point query includes the surface. The body sweep rejects
+// only distances strictly outside, matching the original NaN behavior.
+pub fn gasp_volume(square: f64, radius: f64) -> bool {
+    square <= radius * radius
+}
+
+pub fn gasp_segment(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut delta: [f64]) -> bool {
+    delta[0] = tx-x
+    delta[1] = ty-y
+    delta[2] = tz-z
+    !(wind_size(delta[0],delta[1],delta[2]) < 0.000001)
+}
+
+// The scan budget covers all nearby bodies, including the caster and
+// rejected contacts. Callbacks can resize the shield between bodies.
+pub fn gasp_sweep(radius: f64, mut search: [f64]) -> i32 {
+    search[0] = radius + 1.0
+    search[1] = 4.0
+    search[2] = 0.000001
+    search[3] = 50.0
+    128
+}
+
+pub fn gasp_body(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, radius: f64, living: bool, projectile: bool) -> i32 {
+    if wind_size(x-cx,y-cy,z-cz) > radius*radius { return 0 }
+    if living { return 1 }
+    if projectile { return 2 }
+    0
+}
+
+// Freeze the scan's cube for this tick. Refiltering after a resize still
+// uses relative cell coordinates, while Bukkit consumes absolute blocks.
+pub fn gasp_fire(cursor: i32, radius: f64, x: i32, y: i32, z: i32, mut cells: [i32], mut inside: [i32], mut blocks: [i32]) -> i32 {
+    let end = vacuum_fire(cursor,radius,0,mut cells,mut inside)
+    let i: u64 = 0
+    while i < end.to_u64() {
+        blocks[i] = x.wrapping_add(cells[i])
+        blocks[i+1] = y.wrapping_add(cells[i+1])
+        blocks[i+2] = z.wrapping_add(cells[i+2])
+        blocks[i+3] = cells[i+3]
+        i += 4
+    }
+    end
+}
+
+// The sound clock advances only after the fire sweep survives callbacks.
+pub fn gasp_pulse(ticks: i32, mut clock: [i32]) -> bool {
+    clock[0] = ticks.wrapping_add(1)
+    clock[0] % 10 == 0
+}

@@ -17,7 +17,6 @@ import com.projectsevenhavens.configuration.ConfigManager;
 
 /** Inspect loaded terrain on the main thread. A replacement must earn its own revert time. */
 public class RevertChecker implements Runnable {
-    private static final int WRITES_PER_TICK = 256;
     private final ProjectSevenHavens plugin;
     public static Map<Block, Block> earthRevertQueue = new ConcurrentHashMap<>();
     static Map<Integer, Integer> airRevertQueue = new ConcurrentHashMap<>();
@@ -30,9 +29,24 @@ public class RevertChecker implements Runnable {
     }
 
     private record Pending(Information info, long time) {
-        boolean matches(Information current) {
-            return current == info && current.getTime() == time;
+        boolean ready(Information current, Block moved, Set<Chunk> occupied) {
+            boolean same = current != null && current == info;
+            int plan = BloodRules.recover_shift(same, time, same ? current.getTime() : 0L, moved != null);
+            return endpoints(plan, current, moved, null, occupied);
         }
+    }
+
+    private static boolean endpoints(int plan, Information info, Block moved, Block source, Set<Chunk> occupied) {
+        if (plan == 0) return false;
+        for (; plan != 0; plan >>>= 4) {
+            Block endpoint = switch (plan & 15) {
+                case BloodRules.RECOVER_OP_MOVED -> moved;
+                case BloodRules.RECOVER_OP_ORIGIN -> source == null ? info.getState().getBlock() : source;
+                default -> throw new IllegalStateException("Unknown recovery endpoint");
+            };
+            if (!available(endpoint, occupied)) return false;
+        }
+        return true;
     }
 
     public RevertChecker(final ProjectSevenHavens bending) {
@@ -54,54 +68,74 @@ public class RevertChecker implements Runnable {
     }
 
     private static boolean available(Block block, Set<Chunk> occupied) {
-        return TempBlock.loaded(block) && (occupied.isEmpty() || !occupied.contains(Chunk.at(block.getLocation())));
+        var policy = BloodGate.RevertChecker_available;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> TempBlock.loaded(block);
+                case 2 -> occupied.isEmpty();
+                case 3 -> occupied.contains(Chunk.at(block.getLocation()));
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static void revertAirBlocks() {
-        if (airRevertQueue.isEmpty() || !ConfigManager.ownerSettings().getBoolean("Properties.Earth.RevertEarthbending")) return;
+        if (airRevertQueue.isEmpty()) return;
+        int budget = BloodRules.recover_budget(BloodRules.RECOVER_OP_EARTH, airRevertQueue.size(),
+                ConfigManager.ownerSettings().getBoolean("Properties.Earth.RevertEarthbending"), 0, 0);
+        if (budget == 0) return;
         // A player can enter either chunk after the periodic scan and before its queued write.
         Set<Chunk> occupied = occupiedChunks();
-        int budget = WRITES_PER_TICK;
         for (int id : airRevertQueue.keySet()) {
             if (budget-- == 0) break;
             airRevertQueue.remove(id);
             Pending pending = air.remove(id);
             Information current = EarthAbility.getTempAirLocations().get(id);
-            if (current != null && pending != null && pending.matches(current)
-                    && available(current.getState().getBlock(), occupied)) EarthAbility.revertAirBlock(id);
+            var liveBranch668 = BloodGate.RevertChecker_revertAirBlocks_branch1.observe(pending != null);
+            if (liveBranch668.probe == 2) liveBranch668 = liveBranch668.observe(pending.ready(current, null, occupied));
+            if (liveBranch668.accept()) EarthAbility.revertAirBlock(id);
         }
     }
 
     public static void revertEarthBlocks() {
-        if (earthRevertQueue.isEmpty() || !ConfigManager.ownerSettings().getBoolean("Properties.Earth.RevertEarthbending")) return;
+        if (earthRevertQueue.isEmpty()) return;
+        int budget = BloodRules.recover_budget(BloodRules.RECOVER_OP_EARTH, earthRevertQueue.size(),
+                ConfigManager.ownerSettings().getBoolean("Properties.Earth.RevertEarthbending"), 0, 0);
+        if (budget == 0) return;
         Set<Chunk> occupied = occupiedChunks();
-        int budget = WRITES_PER_TICK;
         for (Block block : earthRevertQueue.keySet()) {
             if (budget-- == 0) break;
             earthRevertQueue.remove(block);
             Pending pending = earth.remove(block);
             Information current = EarthAbility.getMovedEarth().get(block);
-            if (current != null && pending != null && pending.matches(current)
-                    && available(block, occupied) && available(current.getState().getBlock(), occupied)) EarthAbility.revertBlock(block);
+            var effectGate450 = BloodGate.RevertChecker_revertEarthBlocks_effect1.observe(pending != null);
+            if (effectGate450.probe == 2) effectGate450 = effectGate450.observe(pending.ready(current, block, occupied));
+            if (effectGate450.accept()) EarthAbility.revertBlock(block);
         }
     }
 
     @Override
     public void run() {
         var config = ConfigManager.ownerSettings();
-        if (!plugin.isEnabled() || !config.getBoolean("Properties.Earth.RevertEarthbending")) return;
-        long delay = Math.max(0, config.getLong("Properties.Earth.RevertCheckTime"));
+        if (!plugin.isEnabled()) return;
+        boolean enabled = config.getBoolean("Properties.Earth.RevertEarthbending");
+        int[] paths = new int[2];
+        long delay = BloodRules.bedrock_scan(enabled, enabled ? config.getLong("Properties.Earth.RevertCheckTime") : 0L, paths);
+        if (delay < 0) return;
         Set<Chunk> occupied = occupiedChunks();
         EarthAbility.getMovedEarth().forEach((block, info) -> {
-            if (!EarthAbility.readyToRestore(info, delay) || !available(block, occupied)) return;
-            Block original = info.getState().getBlock();
-            if (!available(original, occupied)) return;
+            var gate2347 = BloodGate.RevertChecker_run_gate1.observe(EarthAbility.readyToRestore(info, delay));
+            if (gate2347.probe == 2) gate2347 = gate2347.observe(endpoints(paths[0], info, block, null, occupied));
+            if (gate2347.accept()) return;
             earth.put(block, new Pending(info, info.getTime()));
             earthRevertQueue.put(block, block);
         });
         EarthAbility.getTempAirLocations().forEach((id, info) -> {
             Block block = info.getState().getBlock();
-            if (!EarthAbility.readyToRestore(info, delay) || !available(block, occupied)) return;
+            var gate2348 = BloodGate.RevertChecker_run_gate2.observe(EarthAbility.readyToRestore(info, delay));
+            if (gate2348.probe == 2) gate2348 = gate2348.observe(endpoints(paths[1], info, null, block, occupied));
+            if (gate2348.accept()) return;
             air.put(id, new Pending(info, info.getTime()));
             airRevertQueue.put(id, id);
         });

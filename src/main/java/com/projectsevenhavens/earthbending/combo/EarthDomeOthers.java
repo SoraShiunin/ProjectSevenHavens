@@ -1,5 +1,8 @@
 package com.projectsevenhavens.earthbending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.ProjectileContact;
 
 import com.projectsevenhavens.board.BendingBoardManager;
@@ -40,7 +43,10 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 	public EarthDomeOthers(final Player player) {
 		super(player);
 
-		if (bPlayer == null || EarthDome.atCapacity() || !bPlayer.canBendIgnoreBinds(this)) {
+		var gate992 = BloodGate.EarthDomeOthers_EarthDomeOthers_gate1.observe(bPlayer == null);
+		if (gate992.probe == 2) gate992 = gate992.observe(EarthDome.atCapacity());
+		if (gate992.probe == 3) gate992 = gate992.observe(bPlayer.canBendIgnoreBinds(this));
+		if (gate992.accept()) {
 			return;
 		}
 
@@ -52,30 +58,45 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 
 		this.range = 0;
 		this.direction = this.loc.getDirection().setY(0);
-		this.maxRange = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthDome.Range"), 1, 64);
-		if (!Double.isFinite(this.maxRange) || direction.lengthSquared() < 1E-8 || bPlayer.isOnCooldown("EarthDome")) return;
-		this.direction.normalize();
+		double[] aim = new double[2];
+		this.maxRange = BloodRules.sand_dome(getConfig().getDouble("Abilities.Earth.EarthDome.Range"),
+				direction.getX(), direction.getZ(), direction.lengthSquared(), direction.length(), aim);
+		var gate993 = BloodGate.EarthDomeOthers_EarthDomeOthers_gate2.observe(maxRange < 0);
+		if (gate993.probe == 2) gate993 = gate993.observe(bPlayer.isOnCooldown("EarthDome"));
+		if (gate993.accept()) return;
+		this.direction.setX(aim[0]).setZ(aim[1]);
 		this.start(false);
-		if (!isStarted() || isRemoved()) return;
-		if (bPlayer.isOnCooldown("EarthDome") || !bPlayer.canBendIgnoreBinds(this)
-				|| !expected.equals(openingState(source))
-				|| !com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "EarthDomeOthers")) {
-			remove(false);
-			return;
+		boolean started = isStarted();
+		int launch = BloodRules.barrier_launch(started, started && isRemoved());
+		for (; launch != 0; launch >>>= 4) {
+			boolean ok = switch (launch & 15) {
+				case BloodRules.BARRIER_OP_COOLDOWN -> !bPlayer.isOnCooldown("EarthDome");
+				case BloodRules.BARRIER_OP_PERMISSION -> bPlayer.canBendIgnoreBinds(this);
+				case BloodRules.BARRIER_OP_SNAPSHOT -> expected.equals(openingState(source));
+				case BloodRules.BARRIER_OP_PAY -> com.projectsevenhavens.ability.util.Stamina.spendCombo(player, "EarthDomeOthers");
+				case BloodRules.BARRIER_OP_RECOVER -> {
+					bPlayer.addCooldown("EarthDome", getConfig().getLong("Abilities.Earth.EarthDome.Cooldown"));
+					yield true;
+				}
+				default -> throw new IllegalStateException("Unknown dome launch action");
+			};
+			if (!ok) { remove(false); return; }
 		}
-		bPlayer.addCooldown("EarthDome", getConfig().getLong("Abilities.Earth.EarthDome.Cooldown"));
 	}
 
 	private BlockData openingState(final Location source) {
 		final var world = source.getWorld();
 		final Location feet = player.getLocation();
-		if (!player.isOnline() || player.isDead() || world == null || feet.getWorld() != world
-				|| feet.getBlockX() != source.getBlockX() || feet.getBlockY() - 1 != source.getBlockY()
-				|| feet.getBlockZ() != source.getBlockZ() || !world.getWorldBorder().isInside(source)
-				|| source.getBlockY() < world.getMinHeight() || source.getBlockY() >= world.getMaxHeight()
-				|| !world.isChunkLoaded(source.getBlockX() >> 4, source.getBlockZ() >> 4)
-				|| RegionProtection.isRegionProtected(player, feet)
-				|| GeneralMethods.isRegionProtectedFromBuild(this, source)) return null;
+		var decision566 = BloodGate.EarthDomeOthers_openingState_decision1.observe(player.isOnline());
+		if (decision566.probe == 2) decision566 = decision566.observe(player.isDead());
+		if (decision566.probe == 3) decision566 = decision566.observe(world == null);
+		if (decision566.probe == 4) decision566 = decision566.observe(feet.getWorld() != world);
+		if (decision566.probe == 5) decision566 = decision566.observe(com.projectsevenhavens.util.BloodRules.soil_projection(feet.getBlockX(), feet.getBlockY(), feet.getBlockZ(), source.getBlockX(), source.getBlockY(), source.getBlockZ(), world.getMinHeight(), world.getMaxHeight()));
+		if (decision566.probe == 6) decision566 = decision566.observe(world.getWorldBorder().isInside(source));
+		if (decision566.probe == 7) decision566 = decision566.observe(!world.isChunkLoaded(source.getBlockX() >> 4, source.getBlockZ() >> 4));
+		if (decision566.probe == 8) decision566 = decision566.observe(RegionProtection.isRegionProtected(player, feet));
+		if (decision566.probe == 9) decision566 = decision566.observe(GeneralMethods.isRegionProtectedFromBuild(this, source));
+		if (decision566.accept()) return null;
 		final Block block = source.getBlock();
 		final BlockData data = block.getBlockData();
 		if (block.isLiquid() || data instanceof Waterlogged wet && wet.isWaterlogged()
@@ -85,46 +106,85 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (!this.player.isOnline() || this.player.isDead() || this.player.getWorld() != this.loc.getWorld()
-				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		var gate994 = BloodGate.EarthDomeOthers_progress_gate1.observe(this.player.isOnline());
+		if (gate994.probe == 2) gate994 = gate994.observe(this.player.isDead());
+		if (gate994.probe == 3) gate994 = gate994.observe(this.player.getWorld() != this.loc.getWorld());
+		if (gate994.probe == 4) gate994 = gate994.observe(this.bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate994.accept()) {
 			this.remove(false);
 			return;
 		}
-		if (this.range >= this.maxRange) {
-			this.remove(false);
-			return;
-		}
-		if (GeneralMethods.isRegionProtectedFromBuild(this.player, this.loc)) {
+		int[] filters = new int[2];
+		int limit = BloodRules.barrier_trail(range, maxRange, filters);
+		var gate995 = BloodGate.EarthDomeOthers_progress_gate2.observe(limit == 0);
+		if (gate995.probe == 2) gate995 = gate995.observe(GeneralMethods.isRegionProtectedFromBuild(this.player, this.loc));
+		if (gate995.accept()) {
 			this.remove(false);
 			return;
 		}
 
-		this.range++;
+		double[] motion = new double[7];
+		BloodRules.barrier_advance(range, loc.getX(), loc.getY(), loc.getZ(),
+				direction.getX(), direction.getY(), direction.getZ(), motion);
+		this.range = motion[0];
 		Location previous = loc.clone();
-		this.loc.add(this.direction);
+		this.loc.setX(motion[1]);
+		this.loc.setY(motion[2]);
+		this.loc.setZ(motion[3]);
 		final Block top = EarthDome.terrainSupport(this, this.loc);
 		if (top == null) {
 			remove(false);
 			return;
 		}
 
-		this.loc.setY(top.getY() + 1);
+		this.loc.setY(top.getY() + (int) motion[4]);
 
 		this.loc.getWorld().spawnParticle(Particle.CRIT, this.loc, 9, 0.4, 0, 0.4, 0.001, null, true);
 		this.loc.getWorld().spawnParticle(Particle.BLOCK, this.loc, 7, 0.2, 0.1, 0.2, 0.001, top.getBlockData(), true);
 
 		int examined = 0;
-		for (final Entity entity : ProjectileContact.between(this, previous, loc, .4)) {
-			if (++examined > 128) break;
-			if (!(entity instanceof LivingEntity living) || !living.isValid() || living.isDead() || living.isInvulnerable()
-					|| entity.hasMetadata("BendingImmunity") || entity.equals(this.player)
-					|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) continue;
-			if (entity instanceof Player target && (!player.getWorld().getPVP() || !player.canSee(target) || target.getGameMode() == GameMode.CREATIVE
-					|| target.getGameMode() == GameMode.SPECTATOR || com.projectsevenhavens.command.Commands.invincible.contains(target.getName()))) continue;
-			if (BendingBoardManager.isTeammate(player, entity)) continue;
-			new EarthDome(this.player, entity.getLocation().clone().subtract(0, 1, 0), true);
-			this.remove(false);
-			return;
+		candidate: for (final Entity entity : ProjectileContact.between(this, previous, loc, motion[5])) {
+			if (++examined > limit) break;
+			Player target = entity instanceof Player p ? p : null;
+			for (int checks = filters[target == null ? 0 : 1]; checks != 0; checks >>>= 4) {
+				switch (checks & 15) {
+					case BloodRules.BARRIER_OP_LIVING -> {
+						if (!(entity instanceof LivingEntity living)) continue candidate;
+						var liveBranch279 = BloodGate.EarthDomeOthers_progress_branch1.observe(living.isValid());
+						if (liveBranch279.probe == 2) liveBranch279 = liveBranch279.observe(living.isDead());
+						if (liveBranch279.probe == 3) liveBranch279 = liveBranch279.observe(living.isInvulnerable());
+						if (liveBranch279.accept()) continue candidate;
+					}
+					case BloodRules.BARRIER_OP_IMMUNITY -> {
+						var gate996 = BloodGate.EarthDomeOthers_progress_gate3.observe(entity.hasMetadata("BendingImmunity"));
+						if (gate996.probe == 2) gate996 = gate996.observe(entity.equals(player));
+						if (gate996.accept()) continue candidate;
+					}
+					case BloodRules.BARRIER_OP_REGION -> {
+						if (GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) continue candidate;
+					}
+					case BloodRules.BARRIER_OP_PVP -> {
+						var gate997 = BloodGate.EarthDomeOthers_progress_gate4.observe(player.getWorld().getPVP());
+						if (gate997.probe == 2) gate997 = gate997.observe(player.canSee(target));
+						if (gate997.accept()) continue candidate;
+					}
+					case BloodRules.BARRIER_OP_MODE -> {
+						var gate998 = BloodGate.EarthDomeOthers_progress_gate5.observe(target.getGameMode() == GameMode.CREATIVE);
+						if (gate998.probe == 2) gate998 = gate998.observe(target.getGameMode() == GameMode.SPECTATOR);
+						if (gate998.probe == 3) gate998 = gate998.observe(com.projectsevenhavens.command.Commands.invincible.contains(target.getName()));
+						if (gate998.accept()) continue candidate;
+					}
+					case BloodRules.BARRIER_OP_TEAM -> {
+						if (BendingBoardManager.isTeammate(player, entity)) continue candidate;
+					}
+					case BloodRules.BARRIER_OP_RAISE -> {
+						new EarthDome(player, entity.getLocation().clone().subtract(0, motion[6], 0), true);
+						remove(false);
+						return;
+					}
+					default -> throw new IllegalStateException("Unknown dome contact probe");
+				}
+			}
 		}
 	}
 
@@ -137,17 +197,17 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthDomeOthers.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthDomeOthers.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.EarthDomeOthers.getCooldown;
 	}
 
 	@Override
@@ -162,7 +222,7 @@ public class EarthDomeOthers extends EarthAbility implements ComboAbility {
 
 	@Override
 	public boolean isHiddenAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.EarthDomeOthers.isHiddenAbility;
 	}
 
 	/**

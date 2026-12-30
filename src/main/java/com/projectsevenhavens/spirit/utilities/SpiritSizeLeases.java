@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,12 +52,26 @@ public final class SpiritSizeLeases implements Listener {
         }
 
         public double factor() { return size.factor(); }
-        public boolean isActive() { return owns(this) && !closing; }
+        public boolean isActive() {
+            var policy = BloodGate.SpiritSizeLeases_isActive;
+            while (policy.probe > 0) {
+                policy = policy.observe(switch (policy.probe) {
+                    case 1 -> owns(this);
+                    case 2 -> closing;
+                    default -> throw new IllegalStateException("Unknown cast observation");
+                });
+            }
+            return policy.accept();
+        }
 
         public boolean resize(double factor) {
-            if (!owns(this) || closing || !Double.isFinite(factor) || !player.isOnline()
-                    || !player.getWorld().getUID().equals(world)) return false;
-            if (factor < 1) {
+            var gate2169 = BloodGate.SpiritSizeLeases_resize_gate1.observe(owns(this));
+            if (gate2169.probe == 2) gate2169 = gate2169.observe(closing);
+            if (gate2169.accept()) return false;
+            boolean online = player.isOnline();
+            int action = BloodRules.tether_resize(factor, online, online && player.getWorld().getUID().equals(world));
+            if (action == 0) return false;
+            if (action == 2) {
                 size.rememberSafePosition();
                 // Mark before shrinking: after an unclean stop a normal body can appear in a tiny tunnel.
                 persistReturn(this);
@@ -64,13 +82,17 @@ public final class SpiritSizeLeases implements Listener {
         }
 
         public void refresh() {
-            if (!owns(this) || closing) return;
+            var gate2170 = BloodGate.SpiritSizeLeases_refresh_gate1.observe(owns(this));
+            if (gate2170.probe == 2) gate2170 = gate2170.observe(closing);
+            if (gate2170.accept()) return;
             size.rememberSafePosition();
             if (size.factor() < 1) persistReturn(this);
         }
 
         public boolean restoreBody() {
-            if (!owns(this) || restoring) return false;
+            var gate2171 = BloodGate.SpiritSizeLeases_restoreBody_gate1.observe(owns(this));
+            if (gate2171.probe == 2) gate2171 = gate2171.observe(restoring);
+            if (gate2171.accept()) return false;
             restoring = true;
             try {
                 boolean success = size.restore();
@@ -87,27 +109,54 @@ public final class SpiritSizeLeases implements Listener {
     }
 
     private boolean owns(Lease lease) {
-        return Bukkit.isPrimaryThread() && active.get(lease.player.getUniqueId()) == lease;
+        var policy = BloodGate.SpiritSizeLeases_owns;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> Bukkit.isPrimaryThread();
+                case 2 -> active.get(lease.player.getUniqueId()) == lease;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     /** A vetoed restoration must not let a still-tiny player attack after the form closes. */
     public boolean awaitingTinyReturn(Player player) {
         var lease = active.get(player.getUniqueId());
-        return lease != null && lease.player == player && lease.closing && lease.factor() <= 1d / 7 + 1e-6;
+        var decision1022 = BloodGate.SpiritSizeLeases_awaitingTinyReturn_decision1.observe(lease != null);
+        if (decision1022.probe == 2) decision1022 = decision1022.observe(lease.player == player);
+        if (decision1022.probe == 3) decision1022 = decision1022.observe(lease.closing);
+        if (decision1022.probe == 4) decision1022 = decision1022.observe(lease.factor() <= 1d / 7 + 1e-6);
+        return decision1022.accept();
     }
 
     public Lease acquire(Player player, Predicate<Location> permit) {
-        if (!Bukkit.isPrimaryThread() || player == null || !player.isOnline()
-                || active.containsKey(player.getUniqueId())) return null;
-        if (pendingReturn(player)) {
-            if (!TemporarySpiritSize.clearAtNormalSize(player, player.getLocation())) return null;
-            clearReturn(player);
+        var gate2172 = BloodGate.SpiritSizeLeases_acquire_gate1.observe(Bukkit.isPrimaryThread());
+        if (gate2172.probe == 2) gate2172 = gate2172.observe(player == null);
+        if (gate2172.probe == 3) gate2172 = gate2172.observe(player.isOnline());
+        if (gate2172.accept()) return null;
+        boolean occupied = active.containsKey(player.getUniqueId());
+        long plan = BloodRules.essence_acquire(occupied, !occupied && pendingReturn(player));
+        TemporarySpiritSize body = null;
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.ESSENCE_OP_CLEARANCE -> {
+                    if (!TemporarySpiritSize.clearAtNormalSize(player, player.getLocation())) return null;
+                }
+                case BloodRules.ESSENCE_OP_CLEAR_RETURN -> clearReturn(player);
+                case BloodRules.ESSENCE_OP_BORROW -> {
+                    body = TemporarySpiritSize.acquire(player, permit);
+                    if (body == null) return null;
+                }
+                case BloodRules.ESSENCE_OP_REGISTER -> {
+                    var lease = new Lease(player, body);
+                    active.put(player.getUniqueId(), lease);
+                    return lease;
+                }
+                default -> throw new IllegalStateException("Unknown size lease operation");
+            }
         }
-        var body = TemporarySpiritSize.acquire(player, permit);
-        if (body == null) return null;
-        var lease = new Lease(player, body);
-        active.put(player.getUniqueId(), lease);
-        return lease;
+        return null;
     }
 
     /** Called every few ticks; blocked/cancelled restorative teleports can be retried safely. */
@@ -141,7 +190,9 @@ public final class SpiritSizeLeases implements Listener {
 
     @EventHandler public void onWorldChange(PlayerChangedWorldEvent event) {
         var lease = active.get(event.getPlayer().getUniqueId());
-        if (lease != null && !lease.restoring) lease.close();
+        var liveBranch630 = BloodGate.SpiritSizeLeases_onWorldChange_branch1.observe(lease != null);
+        if (liveBranch630.probe == 2) liveBranch630 = liveBranch630.observe(lease.restoring);
+        if (liveBranch630.accept()) lease.close();
     }
 
     @EventHandler public void onJoin(PlayerJoinEvent event) {
@@ -181,7 +232,10 @@ public final class SpiritSizeLeases implements Listener {
     }
 
     private void recoverJoin(Player player, int attempt) {
-        if (!player.isOnline() || player.isDead() || !pendingReturn(player)) return;
+        var gate2173 = BloodGate.SpiritSizeLeases_recoverJoin_gate1.observe(player.isOnline());
+        if (gate2173.probe == 2) gate2173 = gate2173.observe(player.isDead());
+        if (gate2173.probe == 3) gate2173 = gate2173.observe(pendingReturn(player));
+        if (gate2173.accept()) return;
         Predicate<Location> permitted = at -> !GeneralMethods.isRegionProtectedFromBuild(player, ABILITY, at);
         Location here = player.getLocation();
         // Cleanup does not require build permission if the unmodified body already fits in place.
@@ -190,22 +244,21 @@ public final class SpiritSizeLeases implements Listener {
             return;
         }
         Location checkpoint = readReturn(player);
-        if (checkpoint != null && permitted.test(checkpoint) && TemporarySpiritSize.clearAtNormalSize(player, checkpoint)
-                && player.teleport(checkpoint, PlayerTeleportEvent.TeleportCause.PLUGIN)
-                && permitted.test(player.getLocation()) && TemporarySpiritSize.clearAtNormalSize(player, player.getLocation())) {
-            clearReturn(player);
-            return;
-        }
-        for (int dy = 1; dy <= 8; dy++) {
-            Location next = here.clone().add(0, dy, 0);
-            if (permitted.test(next) && TemporarySpiritSize.clearAtNormalSize(player, next)
-                    && player.teleport(next, PlayerTeleportEvent.TeleportCause.PLUGIN)
-                    && permitted.test(player.getLocation()) && TemporarySpiritSize.clearAtNormalSize(player, player.getLocation())) {
+        int[] plan = new int[10];
+        int count = BloodRules.tether_recover(checkpoint != null, attempt, plan);
+        for (int i = 0; i < count; i++) {
+            Location next = plan[i] == 0 ? checkpoint : here.clone().add(0, plan[i], 0);
+            var gate2174 = BloodGate.SpiritSizeLeases_recoverJoin_gate2.observe(permitted.test(next));
+            if (gate2174.probe == 2) gate2174 = gate2174.observe(TemporarySpiritSize.clearAtNormalSize(player, next));
+            if (gate2174.probe == 3) gate2174 = gate2174.observe(player.teleport(next, PlayerTeleportEvent.TeleportCause.PLUGIN));
+            if (gate2174.probe == 4) gate2174 = gate2174.observe(permitted.test(player.getLocation()));
+            if (gate2174.probe == 5) gate2174 = gate2174.observe(TemporarySpiritSize.clearAtNormalSize(player, player.getLocation()));
+            if (gate2174.accept()) {
                 clearReturn(player);
                 return;
             }
         }
-        if (attempt < 5) Bukkit.getScheduler().runTaskLater(plugin, () -> recoverJoin(player, attempt + 1), 10L);
+        if (plan[9] > 0) Bukkit.getScheduler().runTaskLater(plugin, () -> recoverJoin(player, attempt + 1), plan[9]);
         else plugin.getLogger().warning("A SelfScale recovery location is obstructed; ask the player to move to open space.");
     }
 }

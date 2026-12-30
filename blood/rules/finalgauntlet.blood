@@ -1,0 +1,97 @@
+// Metal volleys share a hard lifetime and a tolerance for entity motion
+// during event dispatch. Resolve the cast limits once, before any shots.
+pub fn finalgauntlet_limits(mut bounds: [f64]) -> i64 {
+    if bounds.len() < 7 { return 0 }
+    bounds[0] = 0.000001
+    bounds[1] = 1.0
+    bounds[2] = 40.0
+    bounds[3] = 5.0 * 5.0
+    bounds[4] = 100.0
+    bounds[5] = 1.2
+    bounds[6] = 0.5
+    2400
+}
+
+// Recheck the live bounding box after eligibility hooks. The original
+// intersection, not the recheck distance, locates the contact on the shot.
+pub fn finalgauntlet_impact(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, radius: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, infinity: f64, contact: f64, dx: f64, dy: f64, dz: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 || !damage_entry(x,y,z,tx,ty,tz,radius,lx,ly,lz,hx,hy,hz,infinity).is_finite() { return false }
+    let distance = std.f64.sqrt(contact)
+    point[0] = x + dx * distance
+    point[1] = y + dy * distance
+    point[2] = z + dz * distance
+    true
+}
+
+// Read the throw clock again after the shot callbacks. A glove cast can
+// survive without any remaining heads until the next hand becomes ready.
+pub fn finalgauntlet_glove(launch: bool, shots: i32, now: i64, deadline: i64) -> bool {
+    if launch { return ore_ready(true, shots, now, deadline) }
+    shots != 0 || now < deadline
+}
+
+pub fn finalgauntlet_incoming(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, ax: f64, ay: f64, az: f64, cutoff: f64) -> f64 {
+    let square = moving_norm2(x,y,z)
+    magma_incoming(square, dx*x + dy*y + dz*z, ax*x + ay*y + az*z, std.f64.sqrt(square), cutoff)
+}
+
+// Distinguish the launch range from each kind of magnetic leash. Keep the
+// focused timer separate from the idle grace of an ordinary group hold.
+pub fn finalgauntlet_strip(reach: f64, ticks: i32, mut setup: [f64]) -> i32 {
+    if setup.len() < 11 { return 0 }
+    let duration = ore_strip(reach, ticks, mut setup)
+    let grace = setup[0] + 8.0
+    setup[1] = grace * grace
+    setup[2] = 32.0 * 32.0
+    setup[3] = 6.0
+    setup[4] = setup[3] * setup[3]
+    setup[5] = 20.0
+    setup[6] = 1.65
+    setup[7] = 32767.0
+    setup[8] = 2.0
+    setup[9] = 1.0
+    setup[10] = 100.0
+    duration
+}
+
+pub fn finalgauntlet_head(strip: bool, x: f64, y: f64, z: f64, speed: f64, mut plan: [f64]) -> bool {
+    let rate = if strip { rock_clamp(speed, 0.05, 3.0) } else { speed }
+    ore_head(x, y, z, rate, mut plan)
+}
+
+// Pin the incoming body coordinates before eligibility callbacks and sample
+// occupied zones afterwards. Only a new living lease needs the armor timeout.
+pub fn finalgauntlet_band(living: bool, relative_y: f64, height: f64, leased: bool, mut occupied: [i32]) -> i32 {
+    if occupied.len() < 6 { return clips_op_stop }
+    let zone = clips_zone(living, relative_y, height)
+    let action = clips_strip(zone, living, leased, mut occupied)
+    occupied[4] = zone
+    occupied[5] = if action == clips_op_create { 120000 } else { 0 }
+    action
+}
+
+// Both eye cones use the same projection but different rejection boundaries.
+// Return both distances to avoid recomputing them after the sight callbacks.
+pub fn finalgauntlet_target(golem: bool, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, bound: f64, width: f64, mut distances: [f64]) -> bool {
+    if distances.len() < 2 { return false }
+    let square = moving_norm2(x,y,z)
+    let distance = if golem { std.f64.sqrt(square) } else { 0.0 }
+    distances[0] = square
+    distances[1] = distance
+    magma_target(golem, x*ax + y*ay + z*az, square, distance, bound, width)
+}
+
+// These distances come from the second center read, after protection and
+// line of sight. A tie keeps the first donor in the world's iteration order.
+pub fn finalgauntlet_donor(distances: [f64], count: i32, infinity: f64) -> i32 {
+    if count <= 0 || count.to_u64() > distances.len() { return -1 }
+    let nearest = infinity
+    let selected: i32 = -1
+    for i in 0..count.to_u64() {
+        if distances[i] < nearest {
+            nearest = distances[i]
+            selected = i.to_i32()
+        }
+    }
+    selected
+}

@@ -1,0 +1,120 @@
+// SuperHeat uses recipe and inventory snapshots. The actual choice tests,
+// slot writes and cancellable hooks must always run on the server thread.
+
+// Build these policies once. Inputs cannot leave a crafting container or
+// a use remainder. Outputs may leave either, but neither side may contain
+// another inventory, a borrowed tool or loaded projectiles.
+pub fn heated_furnace(input: bool, mut policy: [i32]) -> i32 {
+    if policy.len() < 7 { return 0 }
+    policy[0] = 1
+    policy[1] = 99
+    policy[2] = if input { 1 } else { 0 }
+    policy[3] = 1 // reject block inventories and bundles
+    policy[4] = if input { 2 } else { 3 } // use remainder or metadata
+    policy[5] = if input { 3 } else { 4 } // metadata or components
+    policy[6] = if input { 4 } else { 0 }
+    16384
+}
+
+// A matching exact choice outranks every material match. Only a tie
+// reads the namespaced keys. Equal keys keep the earlier snapshot.
+pub fn heated_prefer(found: bool, exact: bool, prior_exact: bool, ordering: i32) -> bool {
+    if !found { return true }
+    if exact != prior_exact { return exact }
+    ordering < 0
+}
+
+// Before the debit recheck the channel and storage snapshot. The stamina
+// event can replace a recipe, change capacity, or edit unrelated slots.
+// Return the cost and order the checks that must run again after payment.
+pub fn heated_debit(active: bool, unchanged: bool, paid: bool, mut verify: [i32]) -> f64 {
+    if !active || !unchanged || verify.len() < 4 { return -1.0 }
+    verify[0] = 1 // channel
+    verify[1] = 2 // recipe
+    verify[2] = 3 // capacity
+    verify[3] = 4 // storage
+    if paid { 0.6 } else { 0.0 }
+}
+
+// The first write is always the debit. Compact the changed output slots
+// in ascending order, including unwritten slots for partial-failure checks.
+// Reclaim the same list from index one before refunding index zero.
+pub fn heated_writes(hand: i32, changed: [i32], mut order: [i32]) -> i32 {
+    if hand < 0 || hand.to_u64() >= changed.len() || order.len() < changed.len() { return 0 }
+    order[0] = hand
+    let n: u64 = 1
+    for i in 0..changed.len() {
+        if i != hand.to_u64() && changed[i] != 0 {
+            order[n] = i.to_i32()
+            n += 1
+        }
+    }
+    n.to_i32()
+}
+
+// A held release resolves streams and preparation before shots and
+// shields, then breath, combustion and burst. Never snapshot the actual
+// casts here. Earlier release callbacks may create or end later ones.
+// IDs 1..6 share the binding order from heat_reserved.
+pub fn heated_release(mut order: [i32]) -> i32 {
+    if order.len() < 10 { return 0 }
+    order[0] = 1 // stream
+    order[1] = 2 // backdraft
+    order[2] = 7 // heat control
+    order[3] = 6 // lightning
+    order[4] = 5 // manipulation
+    order[5] = 8 // charged blast
+    order[6] = 9 // shield
+    order[7] = 10 // breath
+    order[8] = 3 // combustion
+    order[9] = 4 // burst
+    10
+}
+
+// A fallback fire ability is only permitted for an unattributed burn.
+// Direct self burns have already passed the owner's self-hit check.
+pub fn heated_damage(live: bool, named: bool, fire: bool, self_hit: bool) -> i32 {
+    if !live { return -1 }
+    if !named { return 0 }
+    if fire && !self_hit { return 2 }
+    1
+}
+
+// Stop the tool before removing the held channels. Evaporate only ends
+// on departure, not on an ordinary slot change. IDs match heat_tool_input.
+pub fn heated_end(leaving: bool, mut tools: [i32]) -> i32 {
+    if tools.len() < 6 { return 0 }
+    tools[0] = 5
+    tools[1] = 1
+    tools[2] = 2
+    tools[3] = 4
+    tools[4] = 3
+    if !leaving { return 5 }
+    tools[5] = 6
+    6
+}
+
+// Resolve the deferred break before constructing item entities. Only
+// untouched, unclaimed air or liquid can receive replacement loot.
+pub fn heated_drops(cancelled: bool, native_drops: bool, mut checks: [i32]) -> i32 {
+    if cancelled || native_drops || checks.len() < 4 { return 0 }
+    checks[0] = 1 // loaded
+    checks[1] = 2 // air or liquid
+    checks[2] = 3 // no outstanding terrain claim
+    checks[3] = 4 // loot still enabled
+    4
+}
+
+// Only a free hand in a personal crafting view can spend inventory
+// items. Try Survival before Adventure. No inventory access is permitted
+// while an item is raised, including for a player in an allowed mode.
+pub fn heated_inventory(mut checks: [i32]) -> i32 {
+    if checks.len() < 6 { return 0 }
+    checks[0] = 1 // online
+    checks[1] = 2 // alive
+    checks[2] = 3 // hand free
+    checks[3] = 4 // survival or adventure
+    checks[4] = 5 // personal crafting
+    checks[5] = 6 // cursor clear
+    6
+}

@@ -1,0 +1,105 @@
+// EarthTunnel. Configure the spiral and its off-axis tolerance as a single cast.
+pub fn tunnels_setup(maximum: f64, reach: f64, radius: f64, punch: bool, grace: i32, mut dial: [f64]) -> i32 {
+    if dial.len() < 3 { return 0 }
+    let cap = rock_clamp(maximum, 0.05, 4.0)
+    dial[0] = cap
+    dial[1] = rock_clamp(reach, 1.0, 128.0)
+    dial[2] = rock_clamp(radius, 0.05, cap)
+    if punch { 0 } else { std.num.clamp(grace, 0, 40) }
+}
+
+// Allow a held drill to lose aim only while its open route can be verified.
+// A punch must be on axis unless aim tolerance is disabled.
+pub fn tunnels_aim(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, cosine: f64, grace: i32, paused: i64, burst: bool) -> i32 {
+    let aligned = x*dx + y*dy + z*dz >= cosine
+    if burst {
+        if paused >= 0 || (grace > 0 && !aligned) { return -1 }
+        return 1
+    }
+    if aligned { return 1 }
+    if grace == 0 { -1 } else { 0 }
+}
+
+// The resume probe follows the deadline check, while the pause probe
+// precedes it. A single cut budget spans all revolutions in this tick.
+pub fn tunnels_step(tick: i64, boosted: i64, power: i32, period: i64, aimed: bool, grace: i32, paused: i64, due: i64, blocks: i32, mut clock: [i64]) -> i32 {
+    if clock.len() < 6 { return -1 }
+    let phase = rocks_drill(tick, boosted, power, period, aimed, grace, paused, due, blocks, mut clock)
+    clock[3] = 512
+    clock[4] = 8192
+    clock[5] = if phase >= 0 && aimed && paused >= 0 { 1 } else { 0 }
+    phase
+}
+
+// Actions for the pause/resume corridor. Measure its open part once,
+// freeze that distance, then retest a nonempty ray after each callback.
+pub fn tunnels_route(reach: f64, limit: f64, paused: i64, sampled: bool, distance: f64, x: f64, y: f64, z: f64, mut ray: [f64]) -> i32 {
+    if ray.len() < 3 { return -1 }
+    if !sampled && paused < 0 {
+        ray[0] = rock_min(reach, limit)
+        return 0
+    }
+    if distance <= 0.001 { return 1 }
+    ray[0] = x * distance
+    ray[1] = y * distance
+    ray[2] = z * distance
+    2
+}
+
+// An opening burst digs at most eight blocks away. A selected source
+// begins the spiral one block before its center, never behind the eye.
+pub fn tunnels_reach(distance: f64, punch: bool) -> f64 {
+    if punch { return rock_clamp(distance, 1.0, 8.0) }
+    if distance <= 1.0 { 0.0 } else { distance - 1.0 }
+}
+
+// Temporary cuts carry a positive lease. Permanent cuts either clear or break.
+pub fn tunnels_cut(revert: bool, millis: i64, loot: bool) -> i64 {
+    if revert { return deep_lease(true, millis) }
+    if loot { -1 } else { 0 }
+}
+
+// EarthArmor. The formation plan carries the next shoulder and boot
+// coordinates plus the vertical probe needed for the following advance.
+pub fn tunnels_pair(ex: f64, ey: f64, ez: f64, own: bool, was_open: bool, clear: bool, mut point: [f64]) -> bool {
+    if point.len() < 8 || !grip_pair(ex, ey, ez, own, was_open, clear, mut point) { return false }
+    point[5] = point[0] - 0.0
+    point[6] = point[1] - 1.0
+    point[7] = point[2] - 0.0
+    true
+}
+
+// Select a piece independently for each slot. Only two metal sources use
+// the metal damage reduction, regardless of which one supplied gold.
+pub fn tunnels_material(metal: bool, gold: bool, armor: bool, second_metal: bool) -> i32 {
+    if armor { return if metal && second_metal { 1 } else { 0 } }
+    if !metal { return 0 }
+    if gold { 2 } else { 1 }
+}
+
+// A shield replacement must never be treated as our own absorption.
+// Losing it on refresh exhausts the armor, without touching the foreign pool.
+pub fn tunnels_absorption(added: bool, prior: bool, overrides: bool, replaced: bool) -> bool {
+    if replaced { return true }
+    !added || !prior || overrides
+}
+
+// Do not query reductions until the suit still qualifies after the shield
+// hook. A cancelled event refunds only the debit reserved by that event.
+pub fn tunnels_ward(hearts: f64, installed: bool, owns: bool, visible: bool) -> bool {
+    visible && (!installed || owns) && !(hearts < 0.9)
+}
+
+pub fn tunnels_reserve(before: f64, after: f64, debit: f64, cancelled: bool, removed: bool) -> f64 {
+    if cancelled {
+        if removed { return after }
+        return after + debit
+    }
+    if before > after { before - after } else { 0.0 }
+}
+
+@overflow(wrap)
+pub fn tunnels_wall(tick: i64, cooldown: i64) -> i64 {
+    tick + grip_ticks(cooldown)
+}
+

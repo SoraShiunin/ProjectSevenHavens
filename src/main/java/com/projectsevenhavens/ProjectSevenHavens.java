@@ -1,5 +1,8 @@
 package com.projectsevenhavens;
 
+import com.projectsevenhavens.util.BloodTuning;
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashSet;
 import java.util.logging.Logger;
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -45,25 +48,32 @@ public class ProjectSevenHavens extends JavaPlugin {
 	private static PlaceholderAPIHook papiHook;
 	private boolean initialized;
 
+	public ProjectSevenHavens() {
+		// Spigot can construct dependent plugins before calling any onLoad hook.
+		com.projectsevenhavens.util.BloodGeometry.armStartup(this);
+	}
+
 	@Override
 	public void onEnable() {
 		plugin = this;
 		ProjectSevenHavens.log = this.getLogger();
 
-
-		if (!ConfigManager.preflight()) {
-			getServer().getPluginManager().disablePlugin(this);
-			return;
-		}
 		try {
+			if (!com.projectsevenhavens.util.BloodGeometry.install(this)) {
+				getServer().getPluginManager().disablePlugin(this);
+				return;
+			}
 			new ConfigManager();
 			com.projectsevenhavens.avatar.EnergyLocks.open(this);
-		} catch (IllegalStateException failure) {
-			log.log(java.util.logging.Level.SEVERE, "Unable to initialize the configuration", failure);
+			initialized = true;
+			enableHavens();
+		} catch (RuntimeException | LinkageError failure) {
+			log.log(java.util.logging.Level.SEVERE, "Unable to initialize ProjectSevenHavens", failure);
 			getServer().getPluginManager().disablePlugin(this);
-			return;
 		}
-		initialized = true;
+	}
+
+	private void enableHavens() {
 		com.projectsevenhavens.team.TeamLinks.load();
         SpiritModule.initialize(this);
 		new Commands(this);
@@ -122,38 +132,64 @@ public class ProjectSevenHavens extends JavaPlugin {
 	}
 
 	void scheduleManagers() {
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new BendingManager(), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new AirbendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new WaterbendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new EarthbendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new FirebendingManager(this), 0, 1);
-		this.getServer().getScheduler().scheduleSyncRepeatingTask(this, new ChiblockingManager(this), 0, 1);
-		this.getServer().getScheduler().runTaskTimer(this, new BendingManager.TempElementsRunnable(), 20, 20);
-		this.revertChecker = this.getServer().getScheduler().runTaskTimer(this, new RevertChecker(this), 0, 200);
-		RegionProtection.startCleanCacheTask(ConfigManager.getConfig().getDouble("Properties.RegionProtection.CacheBlockTime", 5000));
+		var scheduler = getServer().getScheduler();
+		int[] tasks = new int[24];
+		int size = BloodRules.foundation_services(tasks);
+		if (size < 0) throw new IllegalStateException("Missing manager schedule");
+		for (int i = 0; i < size; i += 3) {
+			int code = tasks[i], delay = tasks[i + 1], period = tasks[i + 2];
+			Runnable routine = switch (code) {
+				case BloodRules.FOUNDATION_OP_FRAME -> new BendingManager();
+				case BloodRules.FOUNDATION_OP_AIR -> new AirbendingManager(this);
+				case BloodRules.FOUNDATION_OP_WATER -> new WaterbendingManager(this);
+				case BloodRules.FOUNDATION_OP_EARTH -> new EarthbendingManager(this);
+				case BloodRules.FOUNDATION_OP_FIRE -> new FirebendingManager(this);
+				case BloodRules.FOUNDATION_OP_CHI -> new ChiblockingManager(this);
+				case BloodRules.FOUNDATION_OP_EXPIRY -> new BendingManager.TempElementsRunnable();
+				case BloodRules.FOUNDATION_OP_REVERT -> new RevertChecker(this);
+				default -> throw new IllegalStateException("Unknown manager");
+			};
+			if (code == BloodRules.FOUNDATION_OP_REVERT) this.revertChecker = scheduler.runTaskTimer(this, routine, delay, period);
+			else if (code == BloodRules.FOUNDATION_OP_EXPIRY) scheduler.runTaskTimer(this, routine, delay, period);
+			else scheduler.scheduleSyncRepeatingTask(this, routine, delay, period);
+		}
+		RegionProtection.startCleanCacheTask(ConfigManager.getConfig().getDouble("Properties.RegionProtection.CacheBlockTime", BloodTuning.Read_Properties_RegionProtection_CacheBlockTime));
 	}
 
 	@Override
 	public void onDisable() {
+		com.projectsevenhavens.util.BloodGeometry.shutdown(this, this::shutdownHavens);
+	}
+
+	private void shutdownHavens() {
 		if (!initialized) return;
 		initialized = false;
-		com.projectsevenhavens.command.ElementMenu.stop();
-        BendingBoardManager.shutdown();
-		com.projectsevenhavens.ability.util.Stamina.shutdown();
-		if (this.revertChecker != null) this.revertChecker.cancel();
-		GeneralMethods.stopBending();
-		com.projectsevenhavens.team.TeamLinks.shutdown();
-		com.projectsevenhavens.avatar.EnergyLocks.close();
-		com.projectsevenhavens.util.LightManager.get().restart();
-        com.projectsevenhavens.waterbending.util.WaterSourceVolume.clearRecovered();
-		OfflineBendingPlayer.prepareForShutdown();
-		Manager.shutdown();
-		DBConnection.close();
-
-		SpiritModule.shutdown();
+        // A failed native request must never skip independent database,
+        // UI or world cleanup. Do not retry the failed call or replay a cast.
+        cleanup("element menu", com.projectsevenhavens.command.ElementMenu::stop);
+        cleanup("scoreboard", BendingBoardManager::shutdown);
+        cleanup("stamina", com.projectsevenhavens.ability.util.Stamina::shutdown);
+        if (this.revertChecker != null) cleanup("terrain task", this.revertChecker::cancel);
+        cleanup("active abilities", GeneralMethods::stopBending);
+        cleanup("team links", com.projectsevenhavens.team.TeamLinks::shutdown);
+        cleanup("energy locks", com.projectsevenhavens.avatar.EnergyLocks::close);
+        cleanup("lighting", () -> com.projectsevenhavens.util.LightManager.get().restart());
+        cleanup("water sources", com.projectsevenhavens.waterbending.util.WaterSourceVolume::clearRecovered);
+        cleanup("profiles", OfflineBendingPlayer::prepareForShutdown);
+        cleanup("managers", Manager::shutdown);
+        cleanup("database", DBConnection::close);
+        cleanup("spirits", SpiritModule::shutdown);
         if (papiHook != null) {
-            papiHook.unregister();
+            cleanup("placeholders", () -> papiHook.unregister());
             papiHook = null;
+        }
+    }
+
+    static void cleanup(String phase, Runnable step) {
+        try {
+            step.run();
+        } catch (RuntimeException | LinkageError failure) {
+            log.log(java.util.logging.Level.SEVERE, "Unable to clean up " + phase, failure);
         }
 	}
 

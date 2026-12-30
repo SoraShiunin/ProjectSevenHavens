@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.ability.api;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.List;
 
 import org.bukkit.Location;
@@ -76,25 +80,41 @@ public final class SpiritInputs {
     }
 
     public static boolean sneak(Player player) {
-        return PrimalConnectionLease.occupied(player) || PrimalLink2.awaiting(player) || Skyrocket.dive(player)
-                || Possess.sneak(player) || Phase.finish(player);
+        var policy = BloodGate.SpiritInputs_sneak;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> PrimalConnectionLease.occupied(player);
+                case 2 -> PrimalLink2.awaiting(player);
+                case 3 -> Skyrocket.dive(player);
+                case 4 -> Possess.sneak(player);
+                case 5 -> Phase.finish(player);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static boolean reserves(Player player, String selected, boolean releasing) {
-        if (PrimalConnectionLease.controlsCaster(player) || TetherAbility.reserves(player, selected)
-                || Methods.agilityReserves(player, releasing) || Skyrocket.flying(player)
-                || CoreAbility.hasAbility(player, Possess.class) || CoreAbility.hasAbility(player, Phase.class)
-                || CoreAbility.hasAbility(player, Levitation.class)
-                || (CoreAbility.hasAbility(player, MomentumExchange.class) && !"MomentumExchange".equalsIgnoreCase(selected))) return true;
-        if (releasing) return false;
-        return SpiritBeam.reserves(player, selected) || CoreAbility.hasAbility(player, Vanish.class)
-                || CoreAbility.hasAbility(player, Alleviate.class) || CoreAbility.hasAbility(player, EnergyTransfer.class)
-                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.water.Purify.class)
-                || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.water.Corrupt.class)
-                || Wish.isPreparing(player) || Wish2.isPreparing(player) || Orb.isPreparing(player)
-                || (CoreAbility.hasAbility(player, EnergyScreech.class) && !"EnergyScreech".equalsIgnoreCase(selected))
-                || (LightBarrier.isPreparing(player) && !"LightBarrier".equalsIgnoreCase(selected))
-                || (Enlightenment.isPreparing(player) && !"Enlightenment".equalsIgnoreCase(selected));
+        var gate1630 = BloodGate.SpiritInputs_reserves_gate1.observe(PrimalConnectionLease.controlsCaster(player));
+        if (gate1630.probe == 2) gate1630 = gate1630.observe(TetherAbility.reserves(player, selected));
+        if (gate1630.probe == 3) gate1630 = gate1630.observe(Methods.agilityReserves(player, releasing));
+        if (gate1630.probe == 4) gate1630 = gate1630.observe(Skyrocket.flying(player));
+        if (gate1630.accept()) return true;
+        var decision827 = BloodGate.SpiritInputs_reserves_decision1.observe(CoreAbility.hasAbility(player, Possess.class));
+        if (decision827.probe == 2) decision827 = decision827.observe(CoreAbility.hasAbility(player, Phase.class));
+        if (decision827.probe == 3) decision827 = decision827.observe(CoreAbility.hasAbility(player, Levitation.class));
+        boolean locked = decision827.accept();
+        return BloodRules.spirits_reserve(releasing, locked,
+                CoreAbility.hasAbility(player, MomentumExchange.class), "MomentumExchange".equalsIgnoreCase(selected),
+                !releasing && SpiritBeam.reserves(player, selected),
+                !releasing && (CoreAbility.hasAbility(player, Vanish.class) || CoreAbility.hasAbility(player, Alleviate.class)
+                        || CoreAbility.hasAbility(player, EnergyTransfer.class)
+                        || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.water.Purify.class)
+                        || CoreAbility.hasAbility(player, com.projectsevenhavens.spirit.ability.water.Corrupt.class)),
+                !releasing && (Wish.isPreparing(player) || Wish2.isPreparing(player) || Orb.isPreparing(player)),
+                !releasing && CoreAbility.hasAbility(player, EnergyScreech.class), "EnergyScreech".equalsIgnoreCase(selected),
+                !releasing && LightBarrier.isPreparing(player), "LightBarrier".equalsIgnoreCase(selected),
+                !releasing && Enlightenment.isPreparing(player), "Enlightenment".equalsIgnoreCase(selected));
     }
 
     /** Apply only after an uncancelled release. Bukkit's sneaking flag can still reflect the previous tick. */
@@ -124,7 +144,9 @@ public final class SpiritInputs {
         SpiritConversion.slotChanged(player, newSlot);
         for (Class<? extends SpiritAbility> type : List.of(EnergyTransfer.class, EnergyScreech.class, MomentumExchange.class)) {
             SpiritAbility active = CoreAbility.getAbility(player, type);
-            if (active != null && active.inputSlot() != newSlot + 1) active.remove();
+            var effectGate285 = BloodGate.SpiritInputs_slotChanged_effect1.observe(active != null);
+            if (effectGate285.probe == 2) effectGate285 = effectGate285.observe(active.inputSlot() != newSlot + 1);
+            if (effectGate285.accept()) active.remove();
         }
     }
 
@@ -132,7 +154,10 @@ public final class SpiritInputs {
         SpiritBeam.bindingChanged(player, slot, replacement);
         for (var type : BOUND) {
             SpiritAbility active = CoreAbility.getAbility(player, type);
-            if (active != null && active.inputSlot() == slot && !active.getName().equalsIgnoreCase(replacement)) active.remove();
+            var effectGate286 = BloodGate.SpiritInputs_bindingChanged_effect1.observe(active != null);
+            if (effectGate286.probe == 2) effectGate286 = effectGate286.observe(active.inputSlot() == slot);
+            if (effectGate286.probe == 3) effectGate286 = effectGate286.observe(active.getName().equalsIgnoreCase(replacement));
+            if (effectGate286.accept()) active.remove();
         }
         Vanish.bindingChanged(player, slot, replacement);
         Possess.bindingChanged(player, slot, replacement);
@@ -149,7 +174,15 @@ public final class SpiritInputs {
     }
 
     public static boolean permitsMove(Player player, Location destination) {
-        return Phase.permitsMove(player, destination) && Levitation.permitsMove(player, destination);
+        var policy = BloodGate.SpiritInputs_permitsMove;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> Phase.permitsMove(player, destination);
+                case 2 -> Levitation.permitsMove(player, destination);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static void gameModeChanged(Player player) {

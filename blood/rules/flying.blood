@@ -1,0 +1,170 @@
+// Projectile emergence and effect flights. A route is planned before each
+// world query. An unsuccessful clearance never suppresses a later candidate.
+priv const flying_op_lift: i32 = 1
+priv const flying_op_turn: i32 = 2
+priv const flying_op_stem: i32 = 3
+priv const flying_op_ray: i32 = 4
+priv const flying_op_volume: i32 = 5
+priv const flying_op_ice: i32 = 6
+priv const flying_op_light: i32 = 7
+priv const flying_op_dark: i32 = 8
+
+// Pack pending faces in evaluation order. On veto, pop only the head so
+// prior successful probes continue to rule out weaker candidates.
+priv fn flying_queue(mask: i32) -> i32 {
+    let queue: i32 = 0
+    let flag: i32 = 32
+    let face: i32 = 6
+    while face > 0 {
+        if (mask & flag) != 0 { queue = (queue << 3) | face }
+        flag = flag >> 1
+        face -= 1
+    }
+    queue
+}
+
+priv fn flying_offset(x: f64, y: f64, z: f64, radius: f64, cell: bool, slot: u64, mut offsets: [f64]) {
+    let distance = 0.5 + radius
+    if cell { distance += 0.012 }
+    offsets[slot] = x * distance
+    offsets[slot+1] = y * distance
+    offsets[slot+2] = z * distance
+}
+
+// Generic block faces may include non-cardinal direction vectors.
+pub fn flying_depart(x: f64, y: f64, z: f64, radius: f64, cell: bool, mut offsets: [f64]) -> bool {
+    if offsets.len() < 3 { return false }
+    flying_offset(x,y,z,radius,cell,0,mut offsets)
+    true
+}
+
+// UP, NORTH, SOUTH, WEST, EAST, DOWN. Each face supplies a replacement
+// queue for an open turn, admitting only stronger outward projections.
+pub fn flying_faces(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, radius: f64, lifting: bool, mut jumps: [i32], mut offsets: [f64]) -> i32 {
+    if jumps.len() < 7 || offsets.len() < 18 { return 0 }
+    let mask = react_faces(tx-x,ty-y,tz-z,radius,lifting,mut jumps)
+    jumps[6] = if lifting { flying_op_lift } else if radius > 0.0 { flying_op_turn } else { flying_op_stem }
+    for i in 0..6 {
+        let dx: f64 = if i == 3 { -1.0 } else if i == 4 { 1.0 } else { 0.0 }
+        let dy: f64 = if i == 0 { 1.0 } else if i == 5 { -1.0 } else { 0.0 }
+        let dz: f64 = if i == 1 { -1.0 } else if i == 2 { 1.0 } else { 0.0 }
+        flying_offset(dx,dy,dz,radius,true,i*3,mut offsets)
+        jumps[i] = flying_queue(jumps[i])
+    }
+    flying_queue(mask)
+}
+
+// Sample the exit segment in world coordinates after both permission hooks.
+pub fn flying_sweep(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, model: f64, clearance: f64, done: i32, mut sweep: [f64]) -> i32 {
+    let count = react_sweep(dx,dy,dz,model,clearance,done,mut sweep)
+    for i in 0..count.to_u64() {
+        sweep[4*i] = x + sweep[4*i]
+        sweep[4*i+1] = y + sweep[4*i+1]
+        sweep[4*i+2] = z + sweep[4*i+2]
+    }
+    count
+}
+
+// Reject invalid widths. Zero-width paths need a nontrivial ray. A positive
+// radius always checks the starting volume, even for a stationary projectile.
+pub fn flying_clear(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, radius: f64, mut path: [f64]) -> i32 {
+    if path.len() < 4 || !(radius >= 0.0 && radius <= 1.0) { return 0 }
+    path[0] = tx-x
+    path[1] = ty-y
+    path[2] = tz-z
+    if radius > 0.0 { return flying_op_volume }
+    path[3] = std.f64.sqrt(contact_norm(path[0],path[1],path[2]))
+    if path[3] > 0.012 { flying_op_ray } else { 0 }
+}
+
+pub fn flying_reach(ticks: i64, speed: f64, limit: f64) -> f64 {
+    if !speed.is_finite() || !limit.is_finite() { return 0.0 }
+    contact_reach(ticks,speed,limit)
+}
+
+pub fn flying_tip(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, reach: f64, mut delta: [f64]) -> bool {
+    if delta.len() < 3 { return false }
+    delta[0] = tx-x
+    delta[1] = ty-y
+    delta[2] = tz-z
+    contact_tip(reach,mut delta)
+}
+
+// Front state is [last tick spent, arrived]. Spend the tick before the host
+// checks permissions, so a reentrant cast cannot advance the same front twice.
+// The low bit requests endpoint-only permission. Commands 3 and 4 retain
+// the source's orientation. A stopped or cross-world cast cannot move.
+pub fn flying_step(mut clock: [i64], now: i64, speed: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut delta: [f64]) -> i32 {
+    if clock.len() < 2 || delta.len() < 5 { return -1 }
+    let command = react_flight(clock[1] != 0,clock[0],now,speed,x,y,z,tx,ty,tz,mut delta)
+    if command != 0 { clock[0] = now }
+    delta[3] = 0.045
+    delta[4] = 0.002
+    command
+}
+
+// Use the post-permission distance. A channel that could not advance must
+// retire, whereas an ordinary flight just reports its blocked step.
+pub fn flying_finish(mut clock: [i64], step: i32, permitted: bool, distance_squared: f64, channel: bool) -> i32 {
+    if clock.len() < 2 { return 0 }
+    if step < 0 || !permitted {
+        if channel { return -1 }
+        return 0
+    }
+    if step != 0 { clock[1] = if distance_squared < 0.0000000001 { 1 } else { 0 } }
+    if channel { 3 } else { 1 }
+}
+
+// Grid shots use a cell's visible half-width. The spatial query gets an
+// epsilon thickness for a ray but exact body tests keep the original width.
+pub fn flying_bounds(same_world: bool, grid: bool, configured: f64, mut box: [f64]) -> f64 {
+    if box.len() < 6 { return -1.0 }
+    let extent = if grid { damage_radius(configured,0.5) } else { configured }
+    let width = damage_envelope(same_world,extent)
+    if width < 0.0 { return -1.0 }
+    for i in 0..3 {
+        let start = box[i]
+        let end = box[i+3]
+        if start <= end {
+            box[i] = start - width
+            box[i+3] = end + width
+        } else {
+            box[i] = end - width
+            box[i+3] = start + width
+        }
+    }
+    extent
+}
+
+// Extend the rolling projectile poses with local model-origin translations.
+// Keep the original display precision before transforming the corners. The
+// dark core orients directly on the heading and never orbits its satellites.
+pub fn flying_model(shape: i32, frame: i32, dx: f64, dy: f64, dz: f64, launching: bool, mut pose: [f64]) -> i32 {
+    if pose.len() < 44 || !motion_projectile(shape,frame,dx,dy,dz,launching,mut pose) { return 0 }
+    let count: u64 = if shape == 0 { 2 } else { 3 }
+    for i in 0..count {
+        for j in 0..3 {
+            let size = pose[9*i+4+j].to_f32()
+            pose[34+3*i+j] = (-size / 2.0).to_f64()
+        }
+    }
+    pose[43] = if shape == 2 { 1.0 } else { 0.0 }
+    if shape == 0 { flying_op_ice } else if shape == 1 { flying_op_light } else { flying_op_dark }
+}
+
+// Reset spring displacement and velocity without erasing the last stable
+// lateral axis. The host retains the live body reference between samples.
+pub fn flying_follow(reset: bool, previous: bool, x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, dx: f64, dy: f64, dz: f64, mut state: [f64]) -> bool {
+    if state.len() < 9 { return false }
+    if reset {
+        for i in 0..6 { state[i] = 0.0 }
+        return true
+    }
+    moving_follow(previous,x-px,y-py,z-pz,dx,dy,dz,mut state)
+}
+
+// Both standalone rods and path segments share the same tiny-span rule and
+// overlap. Keep the final quaternion rotation in the host's JOML precision.
+pub fn flying_rod(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, width: f32, overlap: f32, mut rod: [f64]) -> bool {
+    visual_rod(tx-x,ty-y,tz-z,width,overlap,mut rod)
+}

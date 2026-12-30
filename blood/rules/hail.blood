@@ -1,0 +1,208 @@
+// IceBlast and IceSpikeBlast share a straight course. Normalize before
+// multiplying, preserving the original order at block and range boundaries.
+priv fn hail_square(x: f64, y: f64, z: f64) -> f64 {
+    x * x + y * y + z * z
+}
+
+pub fn hail_course(dx: f64, dy: f64, dz: f64, reach: f64, steering: bool, spike: bool, mut delta: [f64]) -> bool {
+    let square = hail_square(dx, dy, dz)
+    if steering && !spike && square < 0.001 { return false }
+    let distance = std.f64.sqrt(square)
+    let scale = if spike && steering { reach * 2.0 } else { reach }
+    delta[0] = dx / distance * scale
+    delta[1] = dy / distance * scale
+    delta[2] = dz / distance * scale
+    true
+}
+
+// IceBlast blocking compares the two offset distances, including ties.
+// The returned path is the exact ray the world must check for occlusion.
+pub fn hail_block(x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, vx: f64, vy: f64, vz: f64, reach: f64, width: f64, mut ray: [f64]) -> bool {
+    let dx = x - ox
+    let dy = y - oy
+    let dz = z - oz
+    let square = hail_square(dx, dy, dz)
+    if !(square <= reach * reach && square > 0.001) { return false }
+    if !(general_line_distance(vx, vy, vz, dx, dy, dz) < width) { return false }
+    let front = hail_square(x - (ox + vx), y - (oy + vy), z - (oz + vz))
+    let back = hail_square(x - (ox - vx), y - (oy - vy), z - (oz - vz))
+    if !(front < back) { return false }
+    let distance = std.f64.sqrt(square)
+    ray[0] = dx / distance
+    ray[1] = dy / distance
+    ray[2] = dz / distance
+    ray[3] = distance
+    true
+}
+
+// Initial launch uses a configurable ceiling. On later ticks a shard climbs
+// by at most 0.8 blocks. Recompute the final course from the actual turn,
+// including a mid-lift punch.
+pub fn hail_lift(initial: bool, y: f64, top: f64, dx: f64, aim_y: f64, dz: f64, limit: f64, mut delta: [f64]) -> i32 {
+    if initial {
+        let ceiling = std.num.clamp(limit, 2.0, 128.0)
+        let rise = std.num.clamp(aim_y - y - 1.0, 2.0, ceiling)
+        delta[0] = rise
+        if hail_square(dx, aim_y - (y + rise), dz) < 0.001 { return -1 }
+        return 1
+    }
+    let remaining = top - y
+    if remaining <= 0.3 {
+        if !hail_course(dx, aim_y - y, dz, limit, true, false, mut delta) { return -1 }
+        return 2
+    }
+    delta[0] = std.num.min(0.8, remaining)
+    1
+}
+
+// Prepared blasts bypass the flight clock. Lifting never consumes flight
+// range or a timed movement step. Inactive shots still advance their clock.
+pub fn hail_blast(prepared: bool, ready: bool, age: i64, lifting: bool, flying: bool, now: i64, last: i64, period: i64) -> i32 {
+    if prepared {
+        if !ready { return -1 }
+        if age % 4 == 0 { return 1 }
+        return 0
+    }
+    if lifting { return 2 }
+    if now < last + period { return 0 }
+    if flying { 4 } else { 3 }
+}
+
+// Per tick, plan one full swept step. Pellets use a fixed heading and
+// remaining budget, while a blast tracks its current steering destination.
+// Output is distance, spacing, heading, incremental motion, and new budget.
+pub fn hail_sweep(pellet: bool, x: f64, y: f64, z: f64, speed: f64, reach: f64, used: f64, mut plan: [f64]) -> i32 {
+    let steps: i32 = 0
+    if pellet {
+        steps = frost_sweep(speed, reach, 0.0, 0.15, mut plan)
+        if !(plan[0] > 0.0) { return -1 }
+        plan[2] = x
+        plan[3] = y
+        plan[4] = z
+        plan[8] = reach - plan[0]
+    } else {
+        let square = hail_square(x, y, z)
+        if square < 0.001 || used >= reach { return -1 }
+        let length = std.f64.sqrt(square)
+        let available = reach - used
+        if length < available || length != length { available = length }
+        steps = frost_sweep(speed, available, 0.0, 0.2, mut plan)
+        plan[2] = x / length
+        plan[3] = y / length
+        plan[4] = z / length
+        plan[8] = used + plan[0]
+    }
+    plan[5] = plan[2] * plan[1]
+    plan[6] = plan[3] * plan[1]
+    plan[7] = plan[4] * plan[1]
+    steps
+}
+
+// Spike flight switches away from its setup leg on matching block height.
+// A shot already within two blocks of the destination returns its water.
+pub fn hail_spike(setup: bool, at_height: bool, dx: f64, dy: f64, dz: f64, ax: f64, ay: f64, az: f64, mut step: [f64]) -> i32 {
+    let rising = setup && !at_height
+    if hail_square(dx, dy, dz) <= 4.0 {
+        if rising { return -1 }
+        return 0
+    }
+    if rising {
+        hail_course(ax, ay, az, 1.0, false, false, mut step)
+        return 1
+    }
+    hail_course(dx, dy, dz, 1.0, false, false, mut step)
+    2
+}
+
+// An existing trail can be revisited. A newly spent source can be
+// crossed on ascent only. Same-cell steps never trigger contact effects.
+pub fn hail_trail(own: bool, same: bool, laid: bool, rising: bool, spent: bool, occupied: bool, recovery: bool, passable: bool, liquid: bool, water: bool) -> i32 {
+    if !own && (!same || laid) && !(rising && spent) {
+        if occupied || recovery || !passable || (liquid && !water) { return -1 }
+    }
+    if same {
+        if own { return 1 }
+        return 0
+    }
+    if own { 3 } else { 2 }
+}
+
+// Interception first offers a second aim when the targeted block is
+// the current source. A controller pays once across the hostile shots.
+pub fn hail_redirect(block: bool, close: bool, same: bool, fallback: bool, hostile: bool, paid: bool) -> i32 {
+    if !block {
+        if !fallback && (close || same) { return 0 }
+        if close { return -1 }
+    }
+    if hostile && !paid { 2 } else { 1 }
+}
+
+// The cavern is a partial shell at fractional player coordinates. Use
+// the block origin plus each offset before subtracting the player center.
+// The order determines both the cell budget and the visible construction.
+pub fn hail_cavern(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, radius: f64, mut cells: [i32]) -> i32 {
+    if !(radius > 0.0 && radius <= 4.0) { return -1 }
+    let bound: i32 = 0
+    while bound.to_f64() < radius { bound += 1 }
+    let count: u64 = 0
+    let j: i32 = 0
+    while j <= bound {
+        let i = -bound
+        while i <= bound {
+            let k = -bound
+            while k <= bound {
+                let dx = bx.to_f64() + (i.to_f64() + 0.5) - x
+                let dy = by.to_f64() + (j.to_f64() + 0.5) - y
+                let dz = bz.to_f64() + (k.to_f64() + 0.5) - z
+                let distance = std.f64.sqrt(hail_square(dx, dy, dz))
+                if !(distance < radius - 0.65 || distance > radius + 0.25) {
+                    if count + 3 > cells.len() { return -1 }
+                    cells[count] = i
+                    cells[count + 1] = j
+                    cells[count + 2] = k
+                    count += 3
+                }
+                k += 1
+            }
+            i += 1
+        }
+        j += 1
+    }
+    count.to_i32()
+}
+
+// Preserve both endpoints and the exact launch offsets. The host checks
+// every sample against the live shell, world border, shields and regions.
+pub fn hail_muzzle(x: f64, y: f64, z: f64, start: i64, mut points: [f64]) -> i32 {
+    let length = std.f64.sqrt(hail_square(x, y, z)) / 0.1
+    let steps = length.to_i32()
+    if steps < 1 { steps = 1 }
+    if steps < 2147483647 && steps.to_f64() < length { steps += 1 }
+    let n: u64 = 0
+    while start + n.to_i64() <= steps.to_i64() && n * 3 + 2 < points.len() {
+        let scale = (start + n.to_i64()).to_f64() / steps.to_f64()
+        points[n * 3] = x * scale
+        points[n * 3 + 1] = y * scale
+        points[n * 3 + 2] = z * scale
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Shell construction takes priority over queued clicks. A simultaneous
+// punch and use fires the left pellet and consumes both pending clicks.
+pub fn hail_field(forming: bool, now: i64, ready: i64, duration: f64, millis: i64, left: i32, right: i32) -> i32 {
+    if !forming { return 0 }
+    if ready < 0 { return 1 }
+    if duration <= 0.0 || now - ready >= combo_ticks(millis) { return -1 }
+    if left > 0 { return 2 }
+    if right > 0 { return 3 }
+    4
+}
+
+// Initial and post-muzzle readiness both use the same tick, so protection
+// callbacks cannot silently grant an extra shot or switch firing hand.
+pub fn hail_fire(now: i64, ready: i64, previous: i64, duration: f64, millis: i64, cooldown: i64, same_hand: bool, shots: f64, maximum: f64) -> bool {
+    if duration <= 0.0 { return false }
+    frost_fire(now, ready, previous, combo_ticks(millis), combo_ticks(cooldown), same_hand, shots, maximum)
+}

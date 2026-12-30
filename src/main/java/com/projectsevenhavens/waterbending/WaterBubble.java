@@ -1,5 +1,9 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -31,9 +35,10 @@ public class WaterBubble extends WaterAbility {
 	private boolean isShift;
     private boolean committed;
 	private double radius;
+	private final double[] nextRadius = new double[3];
+	private int[] spans = new int[0];
 	private boolean removing;
 	private boolean detached;
-	private static final int MAX_SHRINKING = 32;
 	private final Map<Block, TempBlock> waterOrigins = new ConcurrentHashMap<>();
 	private Location location;
 	private int preparedSlot;
@@ -44,27 +49,36 @@ public class WaterBubble extends WaterAbility {
 
 		this.setFields();
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+		var gate2555 = BloodGate.WaterBubble_WaterBubble_gate1.observe(this.bPlayer == null);
+		if (gate2555.probe == 2) gate2555 = gate2555.observe(this.bPlayer.canBend(this));
+		if (gate2555.accept()) {
 			return;
 		}
 
 		// A paid, shrinking pocket finishes on its own. Only the live pocket accepts a refresh.
 		WaterBubble bubble = active(player);
-		if (bubble != null && bubble.location.getWorld() == player.getWorld()) {
+		int action = bubble == null ? BloodRules.SPOUT_OP_REPLACE :
+				BloodRules.spout_pocket_open(true, true, bubble.location.getWorld() == player.getWorld(), 0, requireAir);
+		if (action == BloodRules.SPOUT_OP_REFRESH) {
 			bubble.removing = false;
 			bubble.isShift = isShift;
 			bubble.lastActivationTick = bubble.getRunningTicks();
 			bubble.preparedSlot = player.getInventory().getHeldItemSlot() + 1;
 			return;
 		}
-		if (bubble != null) bubble.remove();
-		if (active(player) != null || getAbilities(player, WaterBubble.class).size() >= MAX_SHRINKING) return;
-
-		if (this.requireAir) {
+		var effectGate481 = BloodGate.WaterBubble_WaterBubble_effect1.observe(action == BloodRules.SPOUT_OP_REPLACE);
+		if (effectGate481.probe == 2) effectGate481 = effectGate481.observe(bubble != null);
+		if (effectGate481.accept()) bubble.remove();
+		boolean opened = active(player) != null;
+		action = BloodRules.spout_pocket_open(false, opened, false, opened ? 0 : getAbilities(player, WaterBubble.class).size(), requireAir);
+		if (action == 0) return;
+		if (action == BloodRules.SPOUT_OP_AIR) {
 			final Location eyeLocation = player.getEyeLocation();
 			final var world = player.getWorld();
-			if (eyeLocation.getBlockY() < world.getMinHeight() || eyeLocation.getBlockY() >= world.getMaxHeight()
-					|| !world.isChunkLoaded(eyeLocation.getBlockX() >> 4, eyeLocation.getBlockZ() >> 4)) return;
+			var gate2556 = BloodGate.WaterBubble_WaterBubble_gate2.observe(eyeLocation.getBlockY() < world.getMinHeight());
+			if (gate2556.probe == 2) gate2556 = gate2556.observe(eyeLocation.getBlockY() >= world.getMaxHeight());
+			if (gate2556.probe == 3) gate2556 = gate2556.observe(!world.isChunkLoaded(eyeLocation.getBlockX() >> 4, eyeLocation.getBlockZ() >> 4));
+			if (gate2556.accept()) return;
 			final Block eye = eyeLocation.getBlock();
 			if (!eye.isPassable() || eye.isLiquid() || eye.getBlockData() instanceof Waterlogged wet && wet.isWaterlogged()) return;
 		}
@@ -82,25 +96,37 @@ public class WaterBubble extends WaterAbility {
 
 	private static WaterBubble active(Player player) {
 		for (WaterBubble bubble : getAbilities(player, WaterBubble.class)) {
-			if (!bubble.isRemoved() && !bubble.detached) return bubble;
+			var gate2557 = BloodGate.WaterBubble_active_gate1.observe(bubble.isRemoved());
+			if (gate2557.probe == 2) gate2557 = gate2557.observe(bubble.detached);
+			if (gate2557.accept()) return bubble;
 		}
 		return null;
 	}
 
 	static void release(Player player) {
 		WaterBubble bubble = active(player);
-		if (bubble != null && bubble.isShift) bubble.closePocket();
+		var liveBranch818 = BloodGate.WaterBubble_release_branch1.observe(bubble != null);
+		if (liveBranch818.probe == 2) liveBranch818 = liveBranch818.observe(bubble.isShift);
+		if (liveBranch818.accept()) bubble.closePocket();
 	}
 
 	private void closePocket() {
-		if (!committed || waterOrigins.isEmpty()) { remove(); return; }
+		if (pocketStep(true) == BloodRules.SPOUT_OP_CANCEL) { remove(); return; }
 		detached = true;
 		removing = true;
 	}
 
+	private int pocketStep(boolean release) {
+		return BloodRules.finalnetting_step(release, removing, isShift, !release && player.isSneaking(), committed,
+				(!release || committed) && waterOrigins.isEmpty(), getRunningTicks(), lastActivationTick,
+				clickDuration, radius, maxRadius, speed, nextRadius);
+	}
+
 	private void ripple() {
-		for (int i = 0; i < 10; i++) {
-			double angle = i * Math.PI / 5;
+		double[] angles = new double[10];
+		int count = BloodRules.spout_arcs(false, 0, 0, true, Math.PI, angles);
+		for (int i = 0; i < count; i++) {
+			double angle = angles[i];
 			double x = Math.cos(angle), z = Math.sin(angle);
 			Location edge = location.clone().add(radius * x, 0, radius * z);
 			if (com.projectsevenhavens.interaction.CastChecks.permitted(this, edge))
@@ -110,13 +136,18 @@ public class WaterBubble extends WaterAbility {
 
 	static void bindingChanged(Player player, int slot) {
 		WaterBubble bubble = active(player);
-		if (bubble != null && bubble.preparedSlot == slot) bubble.remove();
+		var effectGate482 = BloodGate.WaterBubble_bindingChanged_effect1.observe(bubble != null);
+		if (effectGate482.probe == 2) effectGate482 = effectGate482.observe(bubble.preparedSlot == slot);
+		if (effectGate482.accept()) bubble.remove();
 	}
 
 	public void setFields() {
 		this.clickDuration = ConfigManager.defaultConfig.get().getLong("Abilities.Water.WaterBubble.ClickDuration");
-		this.maxRadius = Math.clamp(ConfigManager.defaultConfig.get().getDouble("Abilities.Water.WaterBubble.Radius"), .1, 8);
-		this.speed = Math.clamp(ConfigManager.defaultConfig.get().getDouble("Abilities.Water.WaterBubble.Speed"), .05, 2);
+		double[] settings = new double[2];
+		BloodRules.finalnetting_pocket(ConfigManager.defaultConfig.get().getDouble("Abilities.Water.WaterBubble.Radius"),
+				ConfigManager.defaultConfig.get().getDouble("Abilities.Water.WaterBubble.Speed"), settings);
+		this.maxRadius = settings[0];
+		this.speed = settings[1];
 		this.requireAir = ConfigManager.defaultConfig.get().getBoolean("Abilities.Water.WaterBubble.MustStartAboveWater");
 	}
 
@@ -127,73 +158,70 @@ public class WaterBubble extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || this.location.getWorld() != player.getWorld()
-				|| !detached && !getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot))
-				|| !committed && getRunningTicks() > 2400
-				|| !this.bPlayer.canBendIgnoreBindsCooldowns(this) || isRemoved()
-				|| !Double.isFinite(this.maxRadius) || !Double.isFinite(this.speed)) {
+		var decision1214 = BloodGate.WaterBubble_progress_decision1.observe(player.isOnline());
+		if (decision1214.probe == 2) decision1214 = decision1214.observe(player.isDead());
+		if (decision1214.probe == 3) decision1214 = decision1214.observe(location.getWorld() == player.getWorld());
+		boolean valid = decision1214.accept();
+		var decision1215 = BloodGate.WaterBubble_progress_decision2.observe(valid);
+		if (decision1215.probe == 2) decision1215 = decision1215.observe(detached);
+		if (decision1215.probe == 3) decision1215 = decision1215.observe(getName().equalsIgnoreCase(bPlayer.getAbilities().get(preparedSlot)));
+		boolean bound = decision1215.accept();
+		var decision1216 = BloodGate.WaterBubble_progress_decision3.observe(BloodRules.spout_pocket_ready(valid, detached, bound, committed, getRunningTicks()));
+		if (decision1216.probe == 2) decision1216 = decision1216.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (decision1216.probe == 3) decision1216 = decision1216.observe(isRemoved());
+		if (decision1216.accept()) {
 			remove();
 			return;
 		}
-		if (!removing && (isShift && !player.isSneaking()
-				|| !isShift && getRunningTicks() - lastActivationTick > Math.max(0, clickDuration / 50)
-				|| maxRadius < radius)) {
-			closePocket();
+		int phase = pocketStep(false);
+		if (phase == BloodRules.SPOUT_OP_CANCEL) { remove(); return; }
+		if (nextRadius[2] != 0) {
+			detached = true;
+			removing = true;
 			if (isRemoved()) return;
 		}
-
-		if (this.removing) {
-			this.radius -= WaterPace.UTILITY.scale(this.speed);
-
-			if (this.radius <= 0.1) {
-				this.remove();
-				return;
-			}
-		} else {
-			this.radius += WaterPace.UTILITY.scale(this.speed);
-
-			if (this.radius > this.maxRadius) {
-				this.radius = this.maxRadius;
-			}
-		}
-
+		radius = nextRadius[0];
+		if (phase == BloodRules.SPOUT_OP_FINISH) { remove(); return; }
 		if (!detached) location = player.getLocation();
 		final Location center = location;
-		double squared = radius * radius;
+		double squared = nextRadius[1];
 		this.waterOrigins.entrySet().removeIf(entry -> {
 			final Block block = entry.getKey();
 			final TempBlock displacement = entry.getValue();
-			if (!ownsDisplacement(block, displacement) || displacement.forgetIfExternallyChanged()) return true;
-			if (block.getLocation().add(.5, .5, .5).distanceSquared(center) <= squared
-					&& !com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation())) return false;
+			var gate2558 = BloodGate.WaterBubble_progress_gate1.observe(ownsDisplacement(block, displacement));
+			if (gate2558.probe == 2) gate2558 = gate2558.observe(displacement.forgetIfExternallyChanged());
+			if (gate2558.accept()) return true;
+			var gate2559 = BloodGate.WaterBubble_progress_gate2.observe(block.getLocation().add(.5, .5, .5).distanceSquared(center) <= squared);
+			if (gate2559.probe == 2) gate2559 = gate2559.observe(com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation()));
+			if (gate2559.accept()) return false;
 			displacement.revertBlock();
 			return true;
 		});
-		if (detached) {
-			if (waterOrigins.isEmpty()) remove();
-			else if (getRunningTicks() % 2 == 0) ripple();
+		int capacity = BloodRules.spout_pocket_resume(detached, waterOrigins.isEmpty(), getRunningTicks(), radius);
+		if (capacity <= 0) {
+			if (capacity == -1) remove();
+			else if (capacity == -2) ripple();
 			return;
 		}
-		int extent = (int)Math.ceil(radius);
 		var world = center.getWorld();
-		int baseX = center.getBlockX(), baseZ = center.getBlockZ();
-		int bottom = Math.max(world.getMinHeight(), center.getBlockY() - extent);
-		int top = Math.min(world.getMaxHeight() - 1, center.getBlockY() + extent);
-		// Reject outside cell centers before fetching block wrappers. Keep the same
-		// x/z/y visit order and every check on water that could actually be displaced.
-		for (int x = -extent; x <= extent; x++) {
-			double dx = baseX + x + .5 - center.getX();
-			for (int z = -extent; z <= extent; z++) {
-				double dz = baseZ + z + .5 - center.getZ();
-				if (dx * dx + dz * dz > squared || !world.isChunkLoaded((baseX + x) >> 4, (baseZ + z) >> 4)) continue;
-				for (int height = bottom; height <= top; height++) {
-					double dy = height + .5 - center.getY();
-					if (dx * dx + dy * dy + dz * dz > squared) continue;
-					if (isRemoved() || world != player.getWorld()) return;
-					Block block = world.getBlockAt(baseX + x, height, baseZ + z);
-					if (waterOrigins.containsKey(block)
-							|| !isWater(block) || TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.block.TileState
-							|| com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation())) continue;
+		if (spans.length < capacity) spans = new int[capacity];
+		int count = BloodRules.sea_pocket_spans(center.getX(), center.getY(), center.getZ(),
+				center.getBlockX(), center.getBlockY(), center.getBlockZ(), radius, world.getMinHeight(), world.getMaxHeight(), spans);
+		for (int i = 0; i < count; i += 4) {
+			int x = spans[i], z = spans[i + 1];
+			if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+			int bottom = spans[i + 2], top = spans[i + 3];
+			for (int height = bottom; height <= top; height++) {
+					var gate2560 = BloodGate.WaterBubble_progress_gate3.observe(isRemoved());
+					if (gate2560.probe == 2) gate2560 = gate2560.observe(world != player.getWorld());
+					if (gate2560.accept()) return;
+					Block block = world.getBlockAt(x, height, z);
+					var gate2561 = BloodGate.WaterBubble_progress_gate4.observe(waterOrigins.containsKey(block));
+					if (gate2561.probe == 2) gate2561 = gate2561.observe(isWater(block));
+					if (gate2561.probe == 3) gate2561 = gate2561.observe(TempBlock.isTempBlock(block));
+					if (gate2561.probe == 4) gate2561 = gate2561.observe(block.getState() instanceof org.bukkit.block.TileState);
+					if (gate2561.probe == 5) gate2561 = gate2561.observe(com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, block.getLocation()));
+					if (gate2561.accept()) continue;
 					var data = block.getBlockData();
                     if (data instanceof Waterlogged wet && wet.isWaterlogged()) {
                         wet.setWaterlogged(false);
@@ -202,23 +230,25 @@ public class WaterBubble extends WaterAbility {
                     } else {
                         continue;
                     }
-                    if (!committed) {
-                        if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
-                            remove();
-                            return;
-                        }
-						if (isRemoved() || center.getWorld() != player.getWorld()) return;
+					if (!committed) {
+						boolean paid = com.projectsevenhavens.ability.util.Stamina.spend(this, false);
+						int outcome = BloodRules.spout_commit(paid, paid && !isRemoved() && center.getWorld() == player.getWorld(), true);
+						if (outcome == BloodRules.SPOUT_OP_CANCEL) { remove(); return; }
+						if (outcome == 0) return;
 						committed = true;
-                    }
+					}
                     final TempBlock displacement = new TempBlock(block, data, this).setBendableSource(false);
-					if (isRemoved() || center.getWorld() != player.getWorld()) {
+					var gate2562 = BloodGate.WaterBubble_progress_gate5.observe(isRemoved());
+					if (gate2562.probe == 2) gate2562 = gate2562.observe(center.getWorld() != player.getWorld());
+					if (gate2562.accept()) {
 						com.projectsevenhavens.waterbending.util.WaterSourceVolume.releaseLayer(displacement);
 						return;
 					}
-					if (ownsDisplacement(block, displacement) && !displacement.forgetIfExternallyChanged()) {
+					var gate2563 = BloodGate.WaterBubble_progress_gate6.observe(ownsDisplacement(block, displacement));
+					if (gate2563.probe == 2) gate2563 = gate2563.observe(displacement.forgetIfExternallyChanged());
+					if (gate2563.accept()) {
                         waterOrigins.put(block, displacement);
                     }
-				}
 			}
 		}
 	}
@@ -230,17 +260,17 @@ public class WaterBubble extends WaterAbility {
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.WaterBubble.getCooldown;
 	}
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WaterBubble.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WaterBubble.isHarmlessAbility;
 	}
 
 	@Override
@@ -249,7 +279,9 @@ public class WaterBubble extends WaterAbility {
 		super.remove();
 
 		this.waterOrigins.forEach((block, displacement) -> {
-			if (ownsDisplacement(block, displacement) && !displacement.forgetIfExternallyChanged()) {
+			var gate2564 = BloodGate.WaterBubble_remove_gate1.observe(ownsDisplacement(block, displacement));
+			if (gate2564.probe == 2) gate2564 = gate2564.observe(displacement.forgetIfExternallyChanged());
+			if (gate2564.accept()) {
 				displacement.revertBlock();
 			}
 		});
@@ -258,12 +290,23 @@ public class WaterBubble extends WaterAbility {
 
     @Override
     public boolean consumesSustainedStamina() {
-        return committed && !removing;
+        var policy = BloodGate.WaterBubble_consumesSustainedStamina;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> committed;
+                case 2 -> removing;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
 	private static boolean ownsDisplacement(final Block block, final TempBlock displacement) {
 		final var leases = TempBlock.getAll(block);
-		return !displacement.isReverted() && leases != null && leases.contains(displacement);
+		var decision1217 = BloodGate.WaterBubble_ownsDisplacement_decision1.observe(displacement.isReverted());
+		if (decision1217.probe == 2) decision1217 = decision1217.observe(leases != null);
+		if (decision1217.probe == 3) decision1217 = decision1217.observe(leases.contains(displacement));
+		return decision1217.accept();
 	}
 
 	/**
@@ -276,7 +319,9 @@ public class WaterBubble extends WaterAbility {
 		if (block == null) return false;
 		for (final WaterBubble bubble : CoreAbility.getAbilities(WaterBubble.class)) {
 			final TempBlock displacement = bubble.waterOrigins.get(block);
-			if (displacement != null && displacement.isExposed()) {
+			var liveBranch819 = BloodGate.WaterBubble_isAir_branch1.observe(displacement != null);
+			if (liveBranch819.probe == 2) liveBranch819 = liveBranch819.observe(displacement.isExposed());
+			if (liveBranch819.accept()) {
 				return true;
 			}
 		}

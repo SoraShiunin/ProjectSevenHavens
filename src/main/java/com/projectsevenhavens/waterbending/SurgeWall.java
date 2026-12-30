@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+import static com.projectsevenhavens.util.BloodRules.TSUNAMI_OP_CANCEL;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,6 +35,7 @@ import com.projectsevenhavens.interaction.ContactFields;
 import com.projectsevenhavens.interaction.ElementalPart;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
+import com.projectsevenhavens.util.SurgeGeometry;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.util.WaterReturn;
 
@@ -103,76 +109,107 @@ public class SurgeWall extends WaterAbility {
             return;
         }
 
-        SurgeWave wave = SurgeWave.active(player);
-		if (wave != null && !wave.isProgressing() && !this.bPlayer.isOnCooldown("SurgeWave")) {
-			wave.moveWater();
-			return;
-		}
-
-        final SurgeWall wall = getAbility(player, SurgeWall.class);
-        if (wall != null) {
-            if (wall.progressing) wall.freezeThaw();
-            return;
-        }
-        if (wave != null || bPlayer.isOnCooldown("SurgeWall")) return;
+		SurgeWave wave = SurgeWave.active(player);
+		final SurgeWall wall = getAbility(player, SurgeWall.class);
+		boolean moving = wave != null && wave.isProgressing();
+		int punch = BloodRules.surge_punch(wave != null, moving,
+				wave != null && !moving && bPlayer.isOnCooldown("SurgeWave"),
+				wall != null, wall != null && wall.progressing,
+				wave == null && wall == null && bPlayer.isOnCooldown("SurgeWall"));
+		if (punch == 1) { wave.moveWater(); return; }
+		if (punch == 2) { wall.freezeThaw(); return; }
+		if (punch != 3) return;
         // Punch selects a wall regardless of whether the supply is terrain or portable.
-        if (!WaterSourceVolume.hasRecovered(this) && prepare()) {
-            start(false);
-            time = System.currentTimeMillis();
-            return;
-        }
-        if (shortSupply) return;
-        if (WaterReturn.hasPortableWater(player) || WaterSourceVolume.hasRecovered(this)) {
-            Location eye = GeneralMethods.getBendingEye(player);
-            Block block = eye.clone().add(eye.getDirection()).getBlock();
-            if (block.isPassable() && !RegionProtection.isRegionProtected(this, block.getLocation())
-                    && WaterSourceVolume.selectPortable(this)) {
+        boolean prepared = !WaterSourceVolume.hasRecovered(this) && prepare();
+        int source = BloodRules.rivers_source(prepared || shortSupply, prepared, !prepared && !shortSupply
+                && (WaterReturn.hasPortableWater(player) || WaterSourceVolume.hasRecovered(this)));
+        switch (source) {
+            case TSUNAMI_OP_CANCEL -> { return; }
+            case BloodRules.TSUNAMI_OP_FOCUS -> { /* prepare has already captured the selection */ }
+            case BloodRules.TSUNAMI_OP_PORTABLE -> {
+                Location eye = GeneralMethods.getBendingEye(player);
+                Block block = eye.clone().add(eye.getDirection()).getBlock();
+                var gate2460 = BloodGate.SurgeWall_SurgeWall_gate1.observe(block.isPassable());
+                if (gate2460.probe == 2) gate2460 = gate2460.observe(RegionProtection.isRegionProtected(this, block.getLocation()));
+                if (gate2460.probe == 3) gate2460 = gate2460.observe(WaterSourceVolume.selectPortable(this));
+                if (gate2460.accept()) return;
                 portable = true;
                 sourceBlock = block;
                 focusBlock();
-                start(false);
-                time = System.currentTimeMillis();
             }
-        } else WaterSourceVolume.missingSource(this, selectRange);
+            default -> { WaterSourceVolume.missingSource(this, selectRange); return; }
+        }
+        start(false);
+        time = System.currentTimeMillis();
     }
 
     private boolean shortSupply;
 
     private void freezeThaw() {
-        if (isRemoved() || !this.progressing || !this.forming || !player.isOnline() || player.isDead()
-                || !player.isSneaking() || this.location == null || this.location.getWorld() != player.getWorld()
-                || !this.getName().equals(this.bPlayer.getBoundAbilityName())
-                || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.bPlayer.canIcebend()) return;
+        var gate2461 = BloodGate.SurgeWall_freezeThaw_gate1.observe(isRemoved());
+        if (gate2461.probe == 2) gate2461 = gate2461.observe(this.progressing);
+        if (gate2461.probe == 3) gate2461 = gate2461.observe(this.forming);
+        if (gate2461.probe == 4) gate2461 = gate2461.observe(player.isOnline());
+        if (gate2461.probe == 5) gate2461 = gate2461.observe(player.isDead());
+        if (gate2461.probe == 6) gate2461 = gate2461.observe(player.isSneaking());
+        if (gate2461.probe == 7) gate2461 = gate2461.observe(this.location == null);
+        if (gate2461.probe == 8) gate2461 = gate2461.observe(this.location.getWorld() != player.getWorld());
+        if (gate2461.probe == 9) gate2461 = gate2461.observe(this.getName().equals(this.bPlayer.getBoundAbilityName()));
+        if (gate2461.probe == 10) gate2461 = gate2461.observe(this.bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (gate2461.probe == 11) gate2461 = gate2461.observe(this.bPlayer.canIcebend());
+        if (gate2461.accept()) return;
 
-        this.frozen = !this.frozen;
-        phases.clear();
-        for (final Block block : List.copyOf(this.tempBlocks.keySet())) {
-            if (isRemoved()) return;
-            updateWallMaterial(block);
+        for (int plan = BloodRules.rivers_toggle(frozen); plan != 0; plan >>>= 4) {
+            switch (plan & 15) {
+                case 1 -> frozen = false;
+                case 2 -> frozen = true;
+                case 3 -> phases.clear();
+                case 4 -> {
+                    for (Block block : List.copyOf(tempBlocks.keySet())) {
+                        if (isRemoved()) return;
+                        updateWallMaterial(block);
+                    }
+                }
+            }
         }
     }
 
     private boolean mayEditWallCell(final Block block) {
         final var world = block.getWorld();
-        return world == player.getWorld() && block.getY() >= world.getMinHeight() && block.getY() < world.getMaxHeight()
-                && world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
-                && !RegionProtection.isRegionProtected(this, block.getLocation());
+        var decision1181 = BloodGate.SurgeWall_mayEditWallCell_decision1.observe(world == player.getWorld());
+        if (decision1181.probe == 2) decision1181 = decision1181.observe(block.getY() >= world.getMinHeight());
+        if (decision1181.probe == 3) decision1181 = decision1181.observe(block.getY() < world.getMaxHeight());
+        if (decision1181.probe == 4) decision1181 = decision1181.observe(world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4));
+        if (decision1181.probe == 5) decision1181 = decision1181.observe(RegionProtection.isRegionProtected(this, block.getLocation()));
+        return decision1181.accept();
     }
 
     private void updateWallMaterial(final Block block) {
-        if (isRemoved() || WALL_BLOCKS.get(block) != this.player || !mayEditWallCell(block)) return;
+        var gate2462 = BloodGate.SurgeWall_updateWallMaterial_gate1.observe(isRemoved());
+        if (gate2462.probe == 2) gate2462 = gate2462.observe(WALL_BLOCKS.get(block) != this.player);
+        if (gate2462.probe == 3) gate2462 = gate2462.observe(mayEditWallCell(block));
+        if (gate2462.accept()) return;
         final TempBlock owned = this.tempBlocks.get(block);
-        if (owned == null || TempBlock.get(block) != owned || !block.getBlockData().equals(owned.getBlockData())) return;
+        var gate2463 = BloodGate.SurgeWall_updateWallMaterial_gate2.observe(owned == null);
+        if (gate2463.probe == 2) gate2463 = gate2463.observe(TempBlock.get(block) != owned);
+        if (gate2463.probe == 3) gate2463 = gate2463.observe(block.getBlockData().equals(owned.getBlockData()));
+        if (gate2463.accept()) return;
         final Material oldMaterial = owned.getBlockData().getMaterial();
-        if (oldMaterial != Material.WATER && oldMaterial != Material.ICE) return;
-        final Material wanted = phases.getOrDefault(block, frozen ? Material.ICE : Material.WATER);
-        if (oldMaterial == wanted) return;
-        if (wanted == Material.ICE && occupied(block)) return;
+        Material local = phases.get(block);
+        int change = BloodRules.tsunami_phase(oldMaterial == Material.WATER, oldMaterial == Material.ICE,
+                local == Material.WATER, local == Material.ICE, frozen);
+        if (change == 0) return;
+        final Material wanted = change > 0 ? Material.ICE : Material.WATER;
+        var gate2464 = BloodGate.SurgeWall_updateWallMaterial_gate3.observe(wanted == Material.ICE);
+        if (gate2464.probe == 2) gate2464 = gate2464.observe(occupied(block));
+        if (gate2464.accept()) return;
 
         // Change the visible owned lease without discarding its original terrain snapshot.
         owned.setCanSuffocate(false);
         owned.setType(wanted.createBlockData());
-        if (!owned.isExposed() || block.getType() != wanted) return;
+        var gate2465 = BloodGate.SurgeWall_updateWallMaterial_gate4.observe(owned.isExposed());
+        if (gate2465.probe == 2) gate2465 = gate2465.observe(block.getType() != wanted);
+        if (gate2465.accept()) return;
         publishPhase(owned);
         if (wanted == Material.ICE) {
             playIcebendingSound(block.getLocation());
@@ -180,20 +217,35 @@ public class SurgeWall extends WaterAbility {
     }
 
 	/** A local thaw or freeze belongs to this part of the wall until it moves or its owner toggles. */
+	private final int[] phasePlans = new int[2];
+
 	private void publishPhase(TempBlock layer) {
-		var part = layer.getBlockData().getMaterial() == Material.ICE ? ElementalPart.HELD_ICE : ElementalPart.HELD_WATER;
+		if (phasePlans[0] == 0) BloodRules.surgebank_phases(phasePlans);
+		int plan = phasePlans[layer.getBlockData().getMaterial() == Material.ICE ? 1 : 0];
+		var part = (plan & 15) == 2 ? ElementalPart.HELD_ICE : ElementalPart.HELD_WATER;
 		layer.surface(part, lease -> {
 			Block cell = lease.getBlock();
-			if (isRemoved() || tempBlocks.get(cell) != lease || !lease.isExposed() || !mayEditWallCell(cell)) return;
-			phases.put(cell, part == ElementalPart.HELD_ICE ? Material.WATER : Material.ICE);
-			updateWallMaterial(cell);
-			if (lease.surface() == part) phases.remove(cell);
+			var gate2466 = BloodGate.SurgeWall_publishPhase_gate1.observe(isRemoved());
+			if (gate2466.probe == 2) gate2466 = gate2466.observe(tempBlocks.get(cell) != lease);
+			if (gate2466.probe == 3) gate2466 = gate2466.observe(lease.isExposed());
+			if (gate2466.probe == 4) gate2466 = gate2466.observe(mayEditWallCell(cell));
+			if (gate2466.accept()) return;
+			for (int reaction = plan >>> 4; reaction != 0; reaction >>>= 4) {
+				switch (reaction & 15) {
+					case 1 -> phases.put(cell, Material.WATER);
+					case 2 -> phases.put(cell, Material.ICE);
+					case 3 -> updateWallMaterial(cell);
+					case 4 -> { if (lease.surface() == part) phases.remove(cell); }
+				}
+			}
 		});
 	}
 
 	@Override public ElementalPart elementAt(Location point) {
 		if (!progressing) return ElementalPart.NONE;
-		if (point != null && point.isWorldLoaded()) {
+		var liveBranch793 = BloodGate.SurgeWall_elementAt_branch1.observe(point != null);
+		if (liveBranch793.probe == 2) liveBranch793 = liveBranch793.observe(point.isWorldLoaded());
+		if (liveBranch793.accept()) {
 			var owned = tempBlocks.get(point.getBlock());
 			if (owned != null) return owned.surface();
 		}
@@ -205,8 +257,10 @@ public class SurgeWall extends WaterAbility {
 		final Block block = WaterSourceVolume.followUp(this, BlockSource.getWaterSourceBlock(this.player,
 				this.selectRange, ClickType.LEFT_CLICK, true, true, this.bPlayer.canPlantbend()), selectRange, WaterSourceVolume.RING_UNITS);
 
-		shortSupply = block != null && !WaterSourceVolume.canSelect(this, block, WaterSourceVolume.RING_UNITS);
-		if (block != null && !shortSupply) {
+		int source = BloodRules.rivers_source(block != null,
+				block != null && WaterSourceVolume.canSelect(this, block, WaterSourceVolume.RING_UNITS), false);
+		shortSupply = source == TSUNAMI_OP_CANCEL;
+		if (source == BloodRules.TSUNAMI_OP_FOCUS) {
 			this.sourceBlock = block;
 			this.focusBlock();
 			return true;
@@ -226,7 +280,7 @@ public class SurgeWall extends WaterAbility {
 	}
 
 	private int ownerSlot;
-	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
+	private final long[] cadence = {19, -1};
 
 	int ownerSlot() {
 		return ownerSlot;
@@ -239,27 +293,44 @@ public class SurgeWall extends WaterAbility {
 	}
 
 	private boolean sourceAvailable() {
-		return sourceBlock != null && sourceBlock.getWorld() == player.getWorld()
-				&& sourceBlock.getWorld().isChunkLoaded(sourceBlock.getX() >> 4, sourceBlock.getZ() >> 4)
-				&& selected != null && selected.matches(sourceBlock) && getRunningTicks() < 1200
-				&& !RegionProtection.isRegionProtected(this, sourceBlock.getLocation())
-				&& (portable ? WaterSourceVolume.available(this)
-					: WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.RING_UNITS));
+		var decision1182 = BloodGate.SurgeWall_sourceAvailable_decision1.observe(sourceBlock != null);
+		if (decision1182.probe == 2) decision1182 = decision1182.observe(sourceBlock.getWorld() == player.getWorld());
+		if (decision1182.probe == 3) decision1182 = decision1182.observe(sourceBlock.getWorld().isChunkLoaded(sourceBlock.getX() >> 4, sourceBlock.getZ() >> 4));
+		if (decision1182.probe == 4) decision1182 = decision1182.observe(selected != null);
+		if (decision1182.probe == 5) decision1182 = decision1182.observe(selected.matches(sourceBlock));
+		boolean matched = decision1182.accept();
+		int route = BloodRules.tsunami_source(matched, matched ? getRunningTicks() : 0, portable);
+		var gate2467 = BloodGate.SurgeWall_sourceAvailable_gate1.observe(route == 0);
+		if (gate2467.probe == 2) gate2467 = gate2467.observe(RegionProtection.isRegionProtected(this, sourceBlock.getLocation()));
+		if (gate2467.accept()) return false;
+		return route == BloodRules.TSUNAMI_OP_PORTABLE ? WaterSourceVolume.available(this)
+				: WaterSourceVolume.canDraw(this, sourceBlock, WaterSourceVolume.RING_UNITS);
 	}
 
 	public void moveWater() {
-		if (!isStarted() || isRemoved() || progressing || gathering || bPlayer.isOnCooldown("SurgeWall")
-				|| !bPlayer.canBendIgnoreBindsCooldowns(this)) return;
+		var gate2468 = BloodGate.SurgeWall_moveWater_gate1.observe(isStarted());
+		if (gate2468.probe == 2) gate2468 = gate2468.observe(isRemoved());
+		if (gate2468.probe == 3) gate2468 = gate2468.observe(progressing);
+		if (gate2468.probe == 4) gate2468 = gate2468.observe(gathering);
+		if (gate2468.probe == 5) gate2468 = gate2468.observe(bPlayer.isOnCooldown("SurgeWall"));
+		if (gate2468.probe == 6) gate2468 = gate2468.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate2468.accept()) return;
 		if (!sourceAvailable()) { remove(); return; }
 		targetDestination = wallTarget();
-		if (targetDestination.distanceSquared(location) <= 1) return;
-		location = sourceBlock.getLocation().add(.5, portable ? .5 : .92, .5);
-		firstDestination = location.clone();
-		firstDestination.setY(targetDestination.getY());
-		settingUp = true;
-		// Bottles are already in hand. A terrain source stays untouched until the wall receives it.
-		if (portable) activate();
-		else gathering = true;
+		double[] anchor = new double[4];
+		int plan = BloodRules.finalafloat_launch(true, portable, targetDestination.distanceSquared(location), anchor);
+		for (; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case 10 -> {
+					location = sourceBlock.getLocation().add(anchor[0], anchor[1], anchor[2]);
+					firstDestination = location.clone();
+					firstDestination.setY(targetDestination.getY());
+					settingUp = true;
+				}
+				case 11 -> activate();
+				case 12 -> gathering = true;
+			}
+		}
 	}
 
 	private Location wallTarget() {
@@ -270,50 +341,71 @@ public class SurgeWall extends WaterAbility {
 		boolean paid = portable
 				? WaterSourceVolume.usePortable(this, () -> Stamina.spend(this, false))
 				: WaterSourceVolume.draw(this, sourceBlock, WaterSourceVolume.RING_UNITS, () -> Stamina.spend(this, false));
-		if (!paid || isRemoved()) { remove(); return false; }
-		gathering = false;
-		returnableWater = true;
-		progressing = true;
-		activatedAt = getCurrentTick();
-		bPlayer.addCooldown("SurgeWall", cooldown);
+		for (int plan = BloodRules.rivers_activate(paid, paid && isRemoved()); plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case 1 -> { remove(); return false; }
+				case 2 -> gathering = false;
+				case 3 -> returnableWater = true;
+				case 4 -> progressing = true;
+				case 5 -> activatedAt = getCurrentTick();
+				case 6 -> bPlayer.addCooldown("SurgeWall", cooldown);
+			}
+		}
 		return !isRemoved();
 	}
 
 	/** Lift clear of the source before crossing to the current shield position. */
 	private boolean gather() {
-		if (!player.isSneaking() || !bPlayer.canCurrentlyBendWithWeapons() || bPlayer.isOnCooldown("SurgeWall")) {
+		var gate2469 = BloodGate.SurgeWall_gather_gate1.observe(player.isSneaking());
+		if (gate2469.probe == 2) gate2469 = gate2469.observe(bPlayer.canCurrentlyBendWithWeapons());
+		if (gate2469.probe == 3) gate2469 = gate2469.observe(bPlayer.isOnCooldown("SurgeWall"));
+		if (gate2469.accept()) {
 			remove();
 			return false;
 		}
 		if (!settingUp) targetDestination = wallTarget();
 		WaterIntake.Status status = WaterIntake.step(this, sourceBlock,
 				settingUp ? firstDestination : targetDestination, !settingUp);
-		if (status == WaterIntake.Status.BLOCKED || isRemoved()) { remove(); return false; }
-		if (status == WaterIntake.Status.MOVING) {
-			location = WaterIntake.head(this);
-			return false;
+		int phase = BloodRules.surge_intake(status == WaterIntake.Status.BLOCKED, isRemoved(),
+				status == WaterIntake.Status.MOVING, settingUp);
+		for (int plan = BloodRules.rivers_delivery(phase); plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case 1 -> remove();
+				case 2 -> location = WaterIntake.head(this);
+				case 3 -> {
+					location = firstDestination.clone();
+					settingUp = false;
+				}
+				case 4 -> location = targetDestination.clone();
+				case 5 -> {
+					var gate2470 = BloodGate.SurgeWall_gather_gate2.observe(sourceAvailable());
+					if (gate2470.probe == 2) gate2470 = gate2470.observe(mayEditWallCell(location.getBlock()));
+					if (gate2470.accept()) { remove(); return false; }
+				}
+				case 6 -> { if (!activate()) return false; }
+				case 7 -> { forming = true; return true; }
+			}
 		}
-		if (settingUp) {
-			location = firstDestination.clone();
-			settingUp = false;
-			return false;
-		}
-		location = targetDestination.clone();
-		if (!sourceAvailable() || !mayEditWallCell(location.getBlock())) { remove(); return false; }
-		if (!activate()) return false;
-		forming = true;
-		return true;
+		return false;
 	}
 
 	@Override
 	public boolean consumesSustainedStamina() {
-		return progressing;
+		return BloodGate.SurgeWall_consumesSustainedStamina.observe(progressing).accept();
 	}
 
 	@Override
 	public boolean isCollidable() {
 		// The intake can be intercepted separately, but only a formed wall can shield the player.
-		return progressing && forming;
+		var policy = BloodGate.SurgeWall_isCollidable;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> progressing;
+		        case 2 -> forming;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
     private Location getToEyeLevel() {
@@ -323,122 +415,141 @@ public class SurgeWall extends WaterAbility {
 	}
 
 	private Vector getDirection(final Location location, final Location destination) {
-		double x1, y1, z1;
-		double x0, y0, z0;
-
-		x1 = destination.getX();
-		y1 = destination.getY();
-		z1 = destination.getZ();
-
-		x0 = location.getX();
-		y0 = location.getY();
-		z0 = location.getZ();
-
-		return new Vector(x1 - x0, y1 - y0, z1 - z0);
+		return destination.toVector().subtract(location.toVector());
 	}
 
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			this.remove();
-			return;
-		} else if (progressing && this.duration > 0 && getCurrentTick() - activatedAt >= Math.max(1L, Math.round(this.duration / 50.0))) {
-			release();
-			return;
-		} else if (!this.progressing && !sourceAvailable()) {
+		int life = BloodRules.finalafloat_wall(bPlayer.canBendIgnoreBindsCooldowns(this), progressing,
+				getCurrentTick(), activatedAt, duration);
+		var decision1183 = BloodGate.SurgeWall_progress_decision1.observe(life == TSUNAMI_OP_CANCEL);
+		if (decision1183.probe == 2) decision1183 = decision1183.observe(life == BloodRules.TSUNAMI_OP_FOCUS);
+		if (decision1183.probe == 3) decision1183 = decision1183.observe(sourceAvailable());
+		if (decision1183.accept()) {
 			remove();
 			return;
 		}
+		if (life == BloodRules.TSUNAMI_OP_RECALL) { release(); return; }
 
-		if (location == null || location.getWorld() != player.getWorld()
-				|| ownerSlot != player.getInventory().getHeldItemSlot() + 1
-				|| !getName().equals(bPlayer.getBoundAbilityName())) { remove(); return; }
-		// The intake advances every server tick. On arrival, hand it to the wall in the same frame.
-		final boolean delivered = gathering;
-		if (delivered && !gather()) return;
-		if (delivered || cadence.due(getRunningTicks(), interval, WaterPace.UTILITY)) {
-			this.time = System.currentTimeMillis();
-			if (this.progressing && !this.player.isSneaking()) {
-				release();
-				return;
-			} else if (!this.progressing) {
-				// Punching a source while already crouched produces no new sneak-down event.
-				if (player.isSneaking() && bPlayer.canCurrentlyBendWithWeapons() && !bPlayer.isOnCooldown("SurgeWall")) {
-					moveWater();
-					return;
+		boolean loaded = location != null && location.getWorld() == player.getWorld();
+		int slot = loaded ? player.getInventory().getHeldItemSlot() : -1;
+		var decision1184 = BloodGate.SurgeWall_progress_decision2.observe(loaded);
+		if (decision1184.probe == 2) decision1184 = decision1184.observe(ownerSlot == slot + 1);
+		if (decision1184.probe == 3) decision1184 = decision1184.observe(getName().equals(bPlayer.getBoundAbilityName()));
+		boolean bound = decision1184.accept();
+		int frame = BloodRules.tsunami_wall_tick(cadence, loaded, slot, ownerSlot, bound, gathering, getRunningTicks(), interval);
+		if (frame == TSUNAMI_OP_CANCEL) { remove(); return; }
+		if (frame == 0) return;
+		// Intake bypasses cadence and hands a delivered source to the shield immediately.
+		boolean delivered = frame == BloodRules.TSUNAMI_OP_GATHER;
+		var gate2471 = BloodGate.SurgeWall_progress_gate1.observe(delivered);
+		if (gate2471.probe == 2) gate2471 = gate2471.observe(gather());
+		if (gate2471.accept()) return;
+		time = System.currentTimeMillis();
+		boolean sneak = player.isSneaking();
+		switch (BloodRules.tsunami_wall(progressing, sneak,
+				!progressing && sneak && bPlayer.canCurrentlyBendWithWeapons() && !bPlayer.isOnCooldown("SurgeWall"), forming)) {
+			case BloodRules.TSUNAMI_OP_FOCUS -> playFocusWaterEffect(player, selected);
+			case BloodRules.TSUNAMI_OP_LAUNCH -> moveWater();
+			case BloodRules.TSUNAMI_OP_RECALL -> release();
+			case BloodRules.TSUNAMI_OP_WALL -> refreshWall(delivered);
+			case BloodRules.TSUNAMI_OP_FLY -> portableFrame();
+		}
+	}
+
+	private void refreshWall(boolean delivered) {
+		this.locations.clear();
+		int[] actions = new int[5];
+		int cuePeriod = BloodRules.rivers_wall_cells(actions);
+		if ((new Random()).nextInt(cuePeriod) == 0) {
+			playWaterbendingSound(this.location);
+		}
+
+		final ArrayList<Block> blocks = new ArrayList<Block>();
+		final Location targetLoc = delivered ? targetDestination : wallTarget();
+		this.location = targetLoc.clone();
+		final Vector eyeDir = GeneralMethods.getBendingEye(this.player).getDirection();
+		Block block;
+		double[] grid = new double[88];
+		int rings = BloodRules.tsunami_grid(radius, 0, 0, false, grid);
+		final SurgeGeometry disk = SurgeGeometry.disk(eyeDir, grid[0]);
+		for (int ring = 0; ring < rings; ring++) {
+			SAMPLES: for (int angle = 0; angle < grid[2]; angle++) {
+				block = disk.sample(targetLoc, eyeDir, grid[3+ring], grid[16+angle]).getBlock();
+
+				var gate2472 = BloodGate.SurgeWall_refreshWall_gate1.observe(blocks.contains(block));
+				if (gate2472.probe == 2) gate2472 = gate2472.observe(mayEditWallCell(block));
+				if (gate2472.accept()) continue;
+				int plan;
+				if (WALL_BLOCKS.get(block) == player) {
+					plan = actions[4];
+				} else {
+					var gate2473 = BloodGate.SurgeWall_refreshWall_gate2.observe(WALL_BLOCKS.containsKey(block));
+					if (gate2473.probe == 2) gate2473 = gate2473.observe(ElementalAbility.isAir(block.getType()));
+					if (gate2473.probe == 3) gate2473 = gate2473.observe(FireAbility.isFire(block.getType()));
+					if (gate2473.probe == 4) gate2473 = gate2473.observe(isWaterbendable(block));
+					if (gate2473.probe == 5) gate2473 = gate2473.observe(isTransparent(block));
+					if (gate2473.probe == 6) gate2473 = gate2473.observe(contactWater(block));
+					if (gate2473.probe == 7) gate2473 = gate2473.observe(TempBlock.isTempBlock(block));
+					if (gate2473.accept()) continue;
+					plan = actions[(isWater(block) ? 1 : 0) | (frozen ? 2 : 0)];
 				}
-				playFocusWaterEffect(player, selected);
-				return;
-			}
-
-			if (this.forming) {
-				this.locations.clear();
-				if ((new Random()).nextInt(7) == 0) {
-					playWaterbendingSound(this.location);
-				}
-
-				final ArrayList<Block> blocks = new ArrayList<Block>();
-				final Location targetLoc = delivered ? targetDestination : wallTarget();
-				this.location = targetLoc.clone();
-				final Vector eyeDir = GeneralMethods.getBendingEye(this.player).getDirection();
-				Vector vector;
-				Block block;
-				for (double i = 0; i <= Math.min(6, this.radius); i += 0.5) {
-					for (double angle = 0; angle < 360; angle += 10) {
-						vector = GeneralMethods.getOrthogonalVector(eyeDir.clone(), angle, i);
-						block = targetLoc.clone().add(vector).getBlock();
-
-						if (blocks.contains(block) || !mayEditWallCell(block)) {
-							continue;
-						} else if (WALL_BLOCKS.get(block) == player) {
+				for (; plan != 0; plan >>>= 4) {
+					switch (plan & 15) {
+						case 1 -> { if (!addWallBlock(block)) continue SAMPLES; }
+						case 2 -> WALL_BLOCKS.put(block, player);
+						case 3 -> {
+							var effectGate470 = BloodGate.SurgeWall_refreshWall_effect1.observe(isWater(block));
+							if (effectGate470.probe == 2) effectGate470 = effectGate470.observe(frozen);
+							if (effectGate470.accept())
+								block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().clone().add(.5, .5, .5), 1, ThreadLocalRandom.current().nextDouble(0, 0.5), ThreadLocalRandom.current().nextDouble(0, 0.5), ThreadLocalRandom.current().nextDouble(0, 0.5), 0, null, true);
+						}
+						case 4 -> {
+							blocks.add(block);
+							locations.add(block.getLocation());
+						}
+						case 5 -> {
 							updateWallMaterial(block);
 							if (isRemoved()) return;
 							TempBlock owned = tempBlocks.get(block);
-							if (owned == null || !owned.isExposed()) continue;
-							blocks.add(block);
-							this.locations.add(block.getLocation());
-						} else if (!WALL_BLOCKS.containsKey(block) && (ElementalAbility.isAir(block.getType()) || FireAbility.isFire(block.getType()) || this.isWaterbendable(block))
-								&& this.isTransparent(block) && contactWater(block) && !TempBlock.isTempBlock(block)) {
-							if (!isWater(block) || frozen) {
-								if (!this.addWallBlock(block)) continue;
-								WALL_BLOCKS.put(block, this.player);
-							} else if (isWater(block) && !frozen) {
-								block.getWorld().spawnParticle(Particle.BUBBLE, block.getLocation().clone().add(.5, .5, .5), 1, ThreadLocalRandom.current().nextDouble(0, 0.5), ThreadLocalRandom.current().nextDouble(0, 0.5), ThreadLocalRandom.current().nextDouble(0, 0.5), 0, null, true);
-							}
-							blocks.add(block);
-							this.locations.add(block.getLocation());
+							var liveBranch794 = BloodGate.SurgeWall_refreshWall_branch1.observe(owned == null);
+							if (liveBranch794.probe == 2) liveBranch794 = liveBranch794.observe(owned.isExposed());
+							if (liveBranch794.accept()) continue SAMPLES;
 						}
 					}
 				}
-
-				for (Block previous : List.copyOf(tempBlocks.keySet())) {
-					if (!blocks.contains(previous)) finalRemoveWater(previous);
-				}
-				ContactFields.waterScreen(this, blocks);
-				if (solidifyLava) {
-					for (Block current : blocks) {
-						if (isRemoved()) return;
-						coolAdjacent(this, current, obsidianDuration);
-					}
-				}
-
-				return;
 			}
-
-			// A portable cast keeps the short, local movement from the player's hand.
-			if (location.distanceSquared(firstDestination) < .25) settingUp = false;
-			Location goal = settingUp ? firstDestination : targetDestination;
-			Vector step = goal.toVector().subtract(location.toVector());
-			if (step.lengthSquared() > 1) step.normalize();
-			for (int i = 0; i <= 10; i++) {
-				Location cell = location.clone().add(step.clone().multiply(i / 10d));
-				if (!mayEditWallCell(cell.getBlock())) { remove(); return; }
-				if (!cell.getBlock().isPassable()) { release(); return; }
-			}
-			if (reactAlong(location, step)) return;
-			location = location.clone().add(step);
-			if (location.distanceSquared(targetDestination) < 1) forming = true;
+			if (grid[1] != radius) rings = BloodRules.tsunami_grid(radius, 0, 0, false, grid);
 		}
+
+		for (Block previous : List.copyOf(tempBlocks.keySet())) {
+			if (!blocks.contains(previous)) finalRemoveWater(previous);
+		}
+		ContactFields.waterScreen(this, blocks);
+		if (solidifyLava) {
+			for (Block current : blocks) {
+				if (isRemoved()) return;
+				coolAdjacent(this, current, obsidianDuration);
+			}
+		}
+
+	}
+
+	private void portableFrame() {
+		double[] delta = new double[36];
+		settingUp = BloodRules.surge_wall_path(settingUp, firstDestination.getX() - location.getX(),
+				firstDestination.getY() - location.getY(), firstDestination.getZ() - location.getZ(),
+				targetDestination.getX() - location.getX(), targetDestination.getY() - location.getY(),
+				targetDestination.getZ() - location.getZ(), delta);
+		Vector step = new Vector(delta[0], delta[1], delta[2]);
+		for (int i = 3; i < delta.length; i += 3) {
+			Location cell = location.clone().add(delta[i], delta[i+1], delta[i+2]);
+			if (!mayEditWallCell(cell.getBlock())) { remove(); return; }
+			if (!cell.getBlock().isPassable()) { release(); return; }
+		}
+		if (reactAlong(location, step)) return;
+		location = location.clone().add(step);
+		forming = BloodRules.tsunami_wall_arrival(location.distanceSquared(targetDestination), forming);
 	}
 
 	static boolean occupied(Block block) {
@@ -453,45 +564,74 @@ public class SurgeWall extends WaterAbility {
 	static void coolAdjacent(WaterAbility owner, Block cell, long duration) {
 		var world = cell.getWorld();
 		for (BlockFace face : CONTACT_FACES) {
-			if (owner.isRemoved() || owner.getPlayer().getWorld() != world) return;
+			var gate2474 = BloodGate.SurgeWall_coolAdjacent_gate1.observe(owner.isRemoved());
+			if (gate2474.probe == 2) gate2474 = gate2474.observe(owner.getPlayer().getWorld() != world);
+			if (gate2474.accept()) return;
 			Block lava = cell.getRelative(face);
 			TerrainReactions.cool(owner, lava, duration);
 		}
 	}
 
+	private final long[] placement = new long[6];
+
 	private boolean addWallBlock(final Block block) {
-        if (isRemoved() || !mayEditWallCell(block) || TempBlock.isTempBlock(block)) return false;
-        final Material wanted = this.frozen ? Material.ICE : Material.WATER;
-		if (block.getState() instanceof org.bukkit.block.TileState || frozen && occupied(block)) return false;
-		final TempBlock wall = new TempBlock(block, wanted.createBlockData(), this).setCanSuffocate(false).setBendableSource(false);
-		if (isRemoved() || !wall.isExposed()) {
-			WaterSourceVolume.releaseLayer(wall);
-			return false;
+		var gate2475 = BloodGate.SurgeWall_addWallBlock_gate1.observe(isRemoved());
+		if (gate2475.probe == 2) gate2475 = gate2475.observe(mayEditWallCell(block));
+		if (gate2475.probe == 3) gate2475 = gate2475.observe(TempBlock.isTempBlock(block));
+		if (gate2475.accept()) return false;
+		Material wanted = null;
+		if (placement[0] == 0) BloodRules.surgebank_cells(placement);
+		TempBlock wall = null;
+		for (long plan = placement[frozen ? 5 : 0]; plan != 0; plan >>>= 4) {
+			switch ((int) plan & 15) {
+				case BloodRules.SURGEBANK_OP_WATER -> wanted = Material.WATER;
+				case BloodRules.SURGEBANK_OP_FREEZE -> wanted = Material.ICE;
+				case BloodRules.SURGEBANK_OP_TILE -> { if (block.getState() instanceof org.bukkit.block.TileState) return false; }
+				case BloodRules.SURGEBANK_OP_SPACE -> { var liveBranch795 = BloodGate.SurgeWall_addWallBlock_branch1.observe(frozen);
+				if (liveBranch795.probe == 2) liveBranch795 = liveBranch795.observe(occupied(block));
+				if (liveBranch795.accept()) return false; }
+				case BloodRules.SURGEBANK_OP_CREATE -> wall = new TempBlock(block, wanted.createBlockData(), this)
+						.setCanSuffocate(false).setBendableSource(false);
+				case BloodRules.SURGEBANK_OP_CONFIRM -> {
+					var gate2476 = BloodGate.SurgeWall_addWallBlock_gate2.observe(isRemoved());
+					if (gate2476.probe == 2) gate2476 = gate2476.observe(wall.isExposed());
+					if (gate2476.accept()) {
+						WaterSourceVolume.releaseLayer(wall);
+						return false;
+					}
+				}
+				case BloodRules.SURGEBANK_OP_STORE -> tempBlocks.put(block, wall);
+				case BloodRules.SURGEBANK_OP_PUBLISH -> { publishPhase(wall); return true; }
+			}
 		}
-        this.tempBlocks.put(block, wall);
-        publishPhase(wall);
-        return true;
-    }
+		return false;
+	}
 
 	@Override
 	public void remove() {
-		if (isRemoved()) return;
-		returnableWater = false;
-		WaterSourceVolume.releasePortable(this);
-		super.remove();
-		for (Block block : List.copyOf(tempBlocks.keySet())) finalRemoveWater(block);
-    }
+		int plan = BloodRules.surgebank_close(false, false, isRemoved(), false);
+		for (; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.SURGEBANK_OP_DISCARD -> returnableWater = false;
+				case BloodRules.SURGEBANK_OP_RELEASE -> WaterSourceVolume.releasePortable(this);
+				case BloodRules.SURGEBANK_OP_REMOVE -> super.remove();
+				case BloodRules.SURGEBANK_OP_WALL -> {
+					for (Block block : List.copyOf(tempBlocks.keySet())) finalRemoveWater(block);
+				}
+			}
+		}
+	}
 
 	private void removeWater(final Block block) {
-		if (block != null) {
-			if (AFFECTED_BLOCKS.containsKey(block)) {
-				if (!GeneralMethods.isAdjacentToThreeOrMoreSources(block)) {
-					TempBlock tb = tempBlocks.get(block);
-					if (tb != null) {
-						tb.revertBlock();
-					}
+		if (block == null || !AFFECTED_BLOCKS.containsKey(block)) return;
+		int plan = BloodRules.surgebank_close(true, false, false, GeneralMethods.isAdjacentToThreeOrMoreSources(block));
+		for (; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.SURGEBANK_OP_REVERT -> {
+					TempBlock layer = tempBlocks.get(block);
+					if (layer != null) layer.revertBlock();
 				}
-				AFFECTED_BLOCKS.remove(block);
+				case BloodRules.SURGEBANK_OP_FORGET -> AFFECTED_BLOCKS.remove(block);
 			}
 		}
 	}
@@ -509,7 +649,9 @@ public class SurgeWall extends WaterAbility {
 		if (RegionProtection.isRegionProtected(this, block.getLocation())) {
 			return;
 		} else if (!TempBlock.isTempBlock(block)) {
-			if (!contactWater(block) || TempBlock.isTempBlock(block)) return;
+			var gate2477 = BloodGate.SurgeWall_addWater_gate1.observe(contactWater(block));
+			if (gate2477.probe == 2) gate2477 = gate2477.observe(TempBlock.isTempBlock(block));
+			if (gate2477.accept()) return;
 			tempBlocks.put(block, new TempBlock(block, Material.WATER.createBlockData(), this));
 			AFFECTED_BLOCKS.put(block, block);
 		}
@@ -517,7 +659,7 @@ public class SurgeWall extends WaterAbility {
 
 	@Override
 	public boolean allowBreakPlants() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.SurgeWall.allowBreakPlants;
 	}
 
 	//TODO Remove this method and use instance based methods instead of static ones
@@ -529,15 +671,13 @@ public class SurgeWall extends WaterAbility {
 
         SurgeWall wall = getAbility(player, SurgeWall.class);
         SurgeWave wave = SurgeWave.active(player);
-        if (wave != null) {
-            if (wave.isProgressing() && !wave.isFreezing() && bPlayer.canIcebend()) wave.setFreezing(true);
-            return;
+        int action = BloodRules.flood_form(wave != null, wave != null && wave.isProgressing(),
+                wave != null && wave.isFreezing(), wall != null, wall != null && wall.progressing);
+        switch (action) {
+            case 1 -> { if (bPlayer.canIcebend()) wave.setFreezing(true); }
+            case 2 -> wall.moveWater();
+            case 3 -> { if (!bPlayer.isOnCooldown("SurgeWave")) new SurgeWave(player); }
         }
-        if (wall != null) {
-            if (!wall.progressing) wall.moveWater();
-            return;
-        }
-        if (!bPlayer.isOnCooldown("SurgeWave")) new SurgeWave(player);
 	}
 
 	public static void removeAllCleanup() {
@@ -565,13 +705,15 @@ public class SurgeWall extends WaterAbility {
 
 	/** Normal release or expiry completes one paid draw. Slot loss and cancellation only remove it. */
 	public void release() {
-		if (gathering) { remove(); return; }
-		if (!progressing || isRemoved()) return;
+		int action = BloodRules.flood_recall(gathering, progressing, isRemoved(), returnableWater);
+		if (action == 0) return;
 		try {
-			if (!returnableWater) return;
+			if (action < 0) return;
 			returnableWater = false;
-			if (ownerSlot == player.getInventory().getHeldItemSlot() + 1
-					&& getName().equals(bPlayer.getBoundAbilityName()) && bPlayer.canBendIgnoreBindsCooldowns(this)) {
+			var gate2478 = BloodGate.SurgeWall_release_gate1.observe(ownerSlot == player.getInventory().getHeldItemSlot() + 1);
+			if (gate2478.probe == 2) gate2478 = gate2478.observe(getName().equals(bPlayer.getBoundAbilityName()));
+			if (gate2478.probe == 3) gate2478 = gate2478.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+			if (gate2478.accept()) {
 				WaterSourceVolume.recallSurge(this, selected, portable, location);
 			}
 		} finally {
@@ -601,12 +743,12 @@ public class SurgeWall extends WaterAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.SurgeWall.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.SurgeWall.isHarmlessAbility;
 	}
 
 	@Override

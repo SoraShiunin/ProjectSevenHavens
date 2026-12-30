@@ -1,5 +1,8 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.avatar.AvatarState;
 
@@ -29,27 +32,30 @@ public abstract class ChiAbility extends ElementalAbility {
 	}
 
 	protected double meleeRange(double configured) {
-		return Math.clamp(AvatarState.referenceValue(bPlayer, "Range", configured), 0, 8);
+		return BloodRules.elementals_melee(AvatarState.referenceValue(bPlayer, "Range", configured));
 	}
 
 	protected boolean canReachMeleeTarget(org.bukkit.entity.Entity target, double range) {
-		if (!canAffectTarget(target) || !player.hasLineOfSight(target)) return false;
+		var gate54 = BloodGate.ChiAbility_canReachMeleeTarget_gate1.observe(canAffectTarget(target));
+		if (gate54.probe == 2) gate54 = gate54.observe(player.hasLineOfSight(target));
+		if (gate54.accept()) return false;
 		org.bukkit.util.BoundingBox box = target.getBoundingBox();
 		org.bukkit.Location eye = player.getEyeLocation();
-		double dx = Math.max(0, Math.max(box.getMinX() - eye.getX(), eye.getX() - box.getMaxX()));
-		double dy = Math.max(0, Math.max(box.getMinY() - eye.getY(), eye.getY() - box.getMaxY()));
-		double dz = Math.max(0, Math.max(box.getMinZ() - eye.getZ(), eye.getZ() - box.getMaxZ()));
-		return dx * dx + dy * dy + dz * dz <= range * range;
+		return BloodRules.element_reach(eye.getX(), eye.getY(), eye.getZ(),
+				box.getMinX(), box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(), box.getMaxZ(), range);
 	}
 
 	protected boolean canAffectTarget(org.bukkit.entity.Entity target) {
-		if (!(target instanceof org.bukkit.entity.LivingEntity) || !target.isValid() || target.isDead() || target.isInvulnerable()
-				|| target.equals(player) || !target.getWorld().equals(player.getWorld()) || target.hasMetadata("BendingImmunity")
-				|| com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
-				|| com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
+		if (!(target instanceof org.bukkit.entity.LivingEntity)) return false;
+		var decision24 = BloodGate.ChiAbility_canAffectTarget_decision1.observe(BloodRules.elementals_target(target.equals(player), target.isValid(), target.isDead(), target.getWorld().equals(player.getWorld()), target.hasMetadata("BendingImmunity"), target.isInvulnerable()));
+		if (decision24.probe == 2) decision24 = decision24.observe(com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+		if (decision24.probe == 3) decision24 = decision24.observe(com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation()));
+		if (decision24.accept()) return false;
 		if (!(target instanceof Player victim)) return true;
-		return victim.isOnline() && player.canSee(victim) && player.getWorld().getPVP() && !BendingBoardManager.isTeammate(player, victim)
-				&& victim.getGameMode() != org.bukkit.GameMode.CREATIVE && victim.getGameMode() != org.bukkit.GameMode.SPECTATOR
-				&& !com.projectsevenhavens.command.Commands.invincible.contains(victim.getName());
+		boolean online = victim.isOnline();
+		return BloodRules.element_pvp(online, online && player.canSee(victim), player.getWorld().getPVP(),
+				BendingBoardManager.isTeammate(player, victim), victim.getGameMode() == org.bukkit.GameMode.SPECTATOR,
+				victim.getGameMode() == org.bukkit.GameMode.CREATIVE,
+				com.projectsevenhavens.command.Commands.invincible.contains(victim.getName()));
 	}
 }

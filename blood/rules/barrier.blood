@@ -1,0 +1,91 @@
+// The dome and its traveling combo share a surface policy. A scan can
+// descend through air, snow and covered floors, but an exposed, unsuitable
+// floor ends it. The ordered probes below run against live Bukkit blocks.
+priv const barrier_op_exposure: i32 = 1
+priv const barrier_op_material: i32 = 2
+priv const barrier_op_leases: i32 = 3
+priv const barrier_op_bend: i32 = 4
+priv const barrier_op_floor: i32 = 5
+priv const barrier_op_above: i32 = 6
+
+// Heights occupy slots 0..6. The last slot carries the checks required
+// for every solid candidate, in order from the low nibble upwards.
+pub fn barrier_support(y: i32, bottom: i32, top: i32, mut heights: [i32]) -> i32 {
+    if heights.len() < 8 { return 0 }
+    let cover = barrier_op_exposure | (barrier_op_material << 4) | (barrier_op_leases << 8)
+    let auth = barrier_op_bend | (barrier_op_floor << 4) | (barrier_op_above << 8)
+    heights[7] = cover | (auth << 12)
+    shape_support(y, bottom, top, mut heights)
+}
+
+// A snow permission callback may have changed the block above the
+// candidate. Read the updated cover only after an accepted snow probe.
+priv const barrier_op_skip: i32 = 1
+priv const barrier_op_test: i32 = 2
+pub fn barrier_surface(snow: bool, accepted: bool, still_snow: bool, passable: bool, wet: bool) -> i32 {
+    if snow && !accepted { return 0 }
+    if (!still_snow && !passable) || wet { return barrier_op_skip }
+    barrier_op_test
+}
+
+// The outer ring must not be sampled until the inner columns have run.
+// A projection has already paid. Self-cast payment belongs to the first
+// column that can actually shift, so both rings share one cast handle.
+pub fn barrier_rings(projected: bool, eligible: bool, cooldown: bool, mut bands: [i32]) -> i32 {
+    if !eligible || (!projected && cooldown) || bands.len() < 4 { return 0 }
+    bands[0] = if projected { 1 } else { 0 }
+    bands[1] = 10
+    bands[2] = 0
+    bands[3] = 1
+    2
+}
+
+priv const barrier_op_cooldown: i32 = 1
+priv const barrier_op_permission: i32 = 2
+priv const barrier_op_snapshot: i32 = 3
+priv const barrier_op_pay: i32 = 4
+priv const barrier_op_recover: i32 = 5
+
+// Starting a projection fires listeners. Verify the opening snapshot a
+// second time just before debiting stamina. No cooldown on refusal.
+pub fn barrier_launch(started: bool, removed: bool) -> i32 {
+    if !started || removed { return 0 }
+    let verify = barrier_op_cooldown | (barrier_op_permission << 4) | (barrier_op_snapshot << 8)
+    verify | (barrier_op_pay << 12) | (barrier_op_recover << 16)
+}
+
+priv const barrier_op_living: i32 = 1
+priv const barrier_op_immunity: i32 = 2
+priv const barrier_op_region: i32 = 3
+priv const barrier_op_pvp: i32 = 4
+priv const barrier_op_mode: i32 = 5
+priv const barrier_op_team: i32 = 6
+priv const barrier_op_raise: i32 = 7
+
+// Sample only the first 128 bodies in swept contact order. One set of
+// filters is reused throughout a step, without caching a victim's status.
+// The first qualifying hit consumes the trail even if the dome is vetoed.
+pub fn barrier_trail(distance: f64, maximum: f64, mut filters: [i32]) -> i32 {
+    if distance >= maximum || filters.len() < 2 { return 0 }
+    let body = barrier_op_living | (barrier_op_immunity << 4) | (barrier_op_region << 8)
+    let player = barrier_op_pvp | (barrier_op_mode << 4)
+    let impact = barrier_op_team | (barrier_op_raise << 4)
+    filters[0] = body | (impact << 12)
+    filters[1] = body | (player << 12) | (impact << 20)
+    128
+}
+
+// Protection callbacks can change the live location. Sample it again
+// after admission, then take one full horizontal step even on the last
+// fractional block of configured range. The floor is sampled at the new XZ.
+pub fn barrier_advance(distance: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 7 { return false }
+    motion[0] = distance + 1.0
+    motion[1] = x + dx
+    motion[2] = y + dy
+    motion[3] = z + dz
+    motion[4] = 1.0
+    motion[5] = 0.4
+    motion[6] = 1.0
+    true
+}

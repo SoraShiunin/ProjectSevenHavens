@@ -1,0 +1,2079 @@
+// Ordered checks for airbending. Every parameter is a live observation in the Spigot adapter.
+// gates_all, gates_any and gates_not preserve lazy evaluation in declaration order.
+
+priv fn gates_rule_AirBlade_AirBlade_gate1(q_canStart: i32, q_GustContact_clear_this_center_center_clone_add_forward_clearance: i32) -> i32 {
+    gates_any(gates_not(q_canStart), gates_not(q_GustContact_clear_this_center_center_clone_add_forward_clearance))
+}
+
+priv fn gates_rule_AirBlade_progress_gate1(q_advances_Under_0: i32, q_CastChecks_maintain_this_false: i32) -> i32 {
+    gates_any(q_advances_Under_0, gates_not(q_CastChecks_maintain_this_false))
+}
+
+priv fn gates_rule_AirBlade_sweep_gate1(q_GustContact_clear_this_center_point_clearance: i32, q_GustContact_clear_this_from_point_clearance: i32) -> i32 {
+    gates_any(gates_not(q_GustContact_clear_this_center_point_clearance), gates_not(q_GustContact_clear_this_from_point_clearance))
+}
+
+priv fn gates_rule_AirBlade_sweep_gate2(q_reactAlong_from_point_toVector_subtract_from_toVector: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_reactAlong_from_point_toVector_subtract_from_toVector, q_isRemoved)
+}
+
+priv fn gates_rule_AirBlade_sweep_gate3(q_contact: i32, q_last_getBlockX_Is_cells_i_4_1: i32, q_last_getBlockY_Is_cells_i_4_2: i32, q_last_getBlockZ_Is_cells_i_4_3: i32) -> i32 {
+    gates_any(gates_not(q_contact), gates_all(gates_all(q_last_getBlockX_Is_cells_i_4_1, q_last_getBlockY_Is_cells_i_4_2), q_last_getBlockZ_Is_cells_i_4_3))
+}
+
+priv fn gates_rule_AirBlade_sweep_gate4(q_DamageHandler_damageEntityConfirmed_living_damage_this: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_DamageHandler_damageEntityConfirmed_living_damage_this, q_isRemoved)
+}
+
+priv fn gates_rule_AirBlast_AirBlast_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32, q_AirInput_gustLimitReached: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this)), q_AirInput_gustLimitReached)
+}
+
+priv fn gates_rule_AirBlast_AirBlast_gate2(q_usable: i32, q_RegionProtection_isRegionProtected_player_origin_getName: i32) -> i32 {
+    gates_any(gates_not(q_usable), q_RegionProtection_isRegionProtected_player_origin_getName)
+}
+
+priv fn gates_rule_AirBlast_AirBlast_gate3(q_loaded_player_getEyeLocation: i32, q_player_getEyeLocation_getBlock_isLiquid: i32, q_loaded_location: i32, q_location_getBlock_isLiquid: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_loaded_player_getEyeLocation), q_player_getEyeLocation_getBlock_isLiquid), gates_any(gates_not(q_loaded_location), q_location_getBlock_isLiquid))
+}
+
+priv fn gates_rule_AirBlast_setOrigin_gate1(q_loaded_player_getEyeLocation: i32, q_player_getEyeLocation_getBlock_isLiquid: i32) -> i32 {
+    gates_any(gates_not(q_loaded_player_getEyeLocation), q_player_getEyeLocation_getBlock_isLiquid)
+}
+
+priv fn gates_rule_AirBlast_setOrigin_gate2(q_loaded_location: i32, q_location_getBlock_isLiquid: i32, q_location_getBlock_isPassable: i32, q_RegionProtection_isRegionProtected_player_location_AirBlast: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_loaded_location), q_location_getBlock_isLiquid), gates_any(gates_not(q_location_getBlock_isPassable), q_RegionProtection_isRegionProtected_player_location_AirBlast))
+}
+
+priv fn gates_rule_AirBlast_setOrigin_gate3(q_profile_Absent: i32, q_ability_Absent: i32, q_profile_canBend_ability: i32) -> i32 {
+    gates_any(gates_any(q_profile_Absent, q_ability_Absent), gates_not(q_profile_canBend_ability))
+}
+
+priv fn gates_rule_AirBlast_advanceLocation_gate1(q_independent: i32, q_TeamContact_sample_this_next: i32, q_water: i32, q_reactAt_next_direction: i32) -> i32 {
+    gates_any(gates_any(gates_all(q_independent, q_TeamContact_sample_this_next), q_water), q_reactAt_next_direction)
+}
+
+priv fn gates_rule_AirBlast_affect_gate1(q_isUser: i32, q_isFromOtherOrigin: i32) -> i32 {
+    gates_all(q_isUser, gates_not(q_isFromOtherOrigin))
+}
+
+priv fn gates_rule_AirBlast_affect_gate2(q_knockback_Is_0: i32, q_permitsPushContact_caster_entity_struckAt: i32) -> i32 {
+    gates_any(q_knockback_Is_0, gates_not(q_permitsPushContact_caster_entity_struckAt))
+}
+
+priv fn gates_rule_AirBlast_affect_gate3(q_plan_GALE_OP_EXTINGUISH_Differs_0: i32, q_entity_getFireTicks_Over_0: i32) -> i32 {
+    gates_all(q_plan_GALE_OP_EXTINGUISH_Differs_0, q_entity_getFireTicks_Over_0)
+}
+
+priv fn gates_rule_AirBlast_scanFire_gate1(q_location_getX_Is_cx: i32, q_location_getY_Is_cy: i32, q_location_getZ_Is_cz: i32) -> i32 {
+    gates_all(gates_all(q_location_getX_Is_cx, q_location_getY_Is_cy), q_location_getZ_Is_cz)
+}
+
+priv fn gates_rule_AirBlast_progress_gate1(q_player_isDead: i32, q_player_isOnline: i32, q_player_getWorld_Differs_location_getWorld: i32, q_loaded_location: i32) -> i32 {
+    gates_any(gates_any(q_player_isDead, gates_not(q_player_isOnline)), gates_any(q_player_getWorld_Differs_location_getWorld, gates_not(q_loaded_location)))
+}
+
+priv fn gates_rule_AirBlast_progress_gate2(q_GeneralMethods_isRegionProtectedFromBuild_this_entity_getLocation: i32, q_entity_instanceof_Player: i32, q_Commands_invincible_contains_Player_entity_getName: i32) -> i32 {
+    gates_any(q_GeneralMethods_isRegionProtectedFromBuild_this_entity_getLocation, gates_all(q_entity_instanceof_Player, q_Commands_invincible_contains_Player_entity_getName))
+}
+
+priv fn gates_rule_AirBlast_progress_gate3(q_isRemoved: i32, q_player_getWorld_Differs_location_getWorld: i32) -> i32 {
+    gates_any(q_isRemoved, q_player_getWorld_Differs_location_getWorld)
+}
+
+priv fn gates_rule_AirBreath_AirBreath_gate1(q_bPlayer_Absent: i32, q_AirMovementRoute_loaded_getMouthLocation: i32, q_getMouthLocation_getBlock_getType_Is_Material_LAVA: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, gates_not(q_AirMovementRoute_loaded_getMouthLocation)), q_getMouthLocation_getBlock_getType_Is_Material_LAVA)
+}
+
+priv fn gates_rule_AirBreath_progress_gate1(q_closing: i32, q_player_getWorld_Differs_channelWorld: i32) -> i32 {
+    gates_any(q_closing, q_player_getWorld_Differs_channelWorld)
+}
+
+priv fn gates_rule_AirBreath_progress_gate2(q_closing: i32, q_player_getWorld_Differs_channelWorld: i32) -> i32 {
+    gates_any(q_closing, q_player_getWorld_Differs_channelWorld)
+}
+
+priv fn gates_rule_AirBreath_progress_gate3(q_closing: i32, q_player_getWorld_Differs_channelWorld: i32) -> i32 {
+    gates_any(q_closing, q_player_getWorld_Differs_channelWorld)
+}
+
+priv fn gates_rule_AirBreath_handleLavaSplash_gate1(q_world_Absent: i32, q_RegionProtection_isRegionProtected_this_location: i32) -> i32 {
+    gates_any(q_world_Absent, q_RegionProtection_isRegionProtected_this_location)
+}
+
+priv fn gates_rule_AirBreath_hardenLavaBlock_gate1(q_block_getType_Differs_Material_LAVA: i32, q_canAffectBeamBlock_block: i32, q_affectedTerrain_add_block: i32, q_AirMechanisms_mayBreak_this_block: i32) -> i32 {
+    gates_any(gates_any(q_block_getType_Differs_Material_LAVA, gates_not(q_canAffectBeamBlock_block)), gates_any(gates_not(q_affectedTerrain_add_block), gates_not(q_AirMechanisms_mayBreak_this_block)))
+}
+
+priv fn gates_rule_AirBreath_extinguishCandle_gate1(q_isLitCandle_block: i32, q_RegionProtection_isRegionProtected_this_block_getLocation: i32) -> i32 {
+    gates_any(gates_not(q_isLitCandle_block), q_RegionProtection_isRegionProtected_this_block_getLocation)
+}
+
+priv fn gates_rule_AirBreath_insideBeam_gate1(q_isInvalidEffectLocation_end: i32, q_end_getBlock_isPassable: i32) -> i32 {
+    gates_any(q_isInvalidEffectLocation_end, gates_not(q_end_getBlock_isPassable))
+}
+
+priv fn gates_rule_AirBreath_push_gate1(q_closing: i32, q_body_isValid: i32, q_body_getWorld_Differs_channelWorld: i32, q_Double_isFinite_impulse_lengthSquared: i32) -> i32 {
+    gates_any(gates_any(q_closing, gates_not(q_body_isValid)), gates_any(q_body_getWorld_Differs_channelWorld, gates_not(q_Double_isFinite_impulse_lengthSquared)))
+}
+
+priv fn gates_rule_AirBreath_recoilContact_gate1(q_entityResult_Absent: i32, q_entityResult_getHitEntity_Absent: i32) -> i32 {
+    gates_any(q_entityResult_Absent, q_entityResult_getHitEntity_Absent)
+}
+
+priv fn gates_rule_AirBreath_isSolidRecoilSurface_gate1(q_isLitCandle_block: i32, q_block_getBlockData_instanceof_Candle: i32) -> i32 {
+    gates_any(q_isLitCandle_block, q_block_getBlockData_instanceof_Candle)
+}
+
+priv fn gates_rule_AirBreath_handleProjectileRedirect_gate1(q_AirShield_blocksAttack_this_mouth_entity_getLocation: i32, q_AirMovementRoute_clear_this_mouth_new_Vector_plan_0_plan_1_plan_2: i32, q_push_entity_newVelocity: i32) -> i32 {
+    gates_any(gates_any(q_AirShield_blocksAttack_this_mouth_entity_getLocation, gates_not(q_AirMovementRoute_clear_this_mouth_new_Vector_plan_0_plan_1_plan_2)), gates_not(q_push_entity_newVelocity))
+}
+
+priv fn gates_rule_AirBreath_forEachBlockInRadius_gate1(q_closing: i32, q_player_getWorld_Differs_channelWorld: i32) -> i32 {
+    gates_any(q_closing, q_player_getWorld_Differs_channelWorld)
+}
+
+priv fn gates_rule_AirBreath_forEachBlockInRadius_gate2(q_filter_test_block: i32, q_block_getWorld_isChunkLoaded_block_getX_OverOver_4_block_getZ_Ove: i32, q_RegionProtection_isRegionProtected_this_block_getLocation: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_filter_test_block), q_block_getWorld_isChunkLoaded_block_getX_OverOver_4_block_getZ_Ove), q_RegionProtection_isRegionProtected_this_block_getLocation)
+}
+
+priv fn gates_rule_AirBurst_automatic_gate1(q_profile_Absent: i32, q_AirBurst_equalsIgnoreCase_profile_getBoundAbilityName: i32, q_profile_canCurrentlyBendWithWeapons: i32, q_BendingListener_spiritInputReserved_player_AirBurst: i32) -> i32 {
+    gates_any(gates_any(q_profile_Absent, gates_not(q_AirBurst_equalsIgnoreCase_profile_getBoundAbilityName)), gates_any(gates_not(q_profile_canCurrentlyBendWithWeapons), q_BendingListener_spiritInputReserved_player_AirBurst))
+}
+
+priv fn gates_rule_AirBurst_AirBurst_gate1(q_bPlayer_Absent: i32, q_bPlayer_isOnCooldown_this: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, q_bPlayer_isOnCooldown_this), gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_AirBurst_progress_gate1(q_preparation_Is_TRACE_OP_STOP: i32, q_preparation_Is_TRACE_OP_CHECK_BIND: i32, q_AirInput_retains_this_preparedSlots: i32) -> i32 {
+    gates_any(q_preparation_Is_TRACE_OP_STOP, gates_all(q_preparation_Is_TRACE_OP_CHECK_BIND, gates_not(q_AirInput_retains_this_preparedSlots)))
+}
+
+priv fn gates_rule_AirBurst_progressWave_gate1(q_AirMovementRoute_loaded_waveOrigin: i32, q_player_getWorld_Differs_waveOrigin_getWorld: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32, q_region_RegionProtection_isRegionProtected_this_waveOrigin: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_AirMovementRoute_loaded_waveOrigin), q_player_getWorld_Differs_waveOrigin_getWorld), gates_any(gates_not(q_bPlayer_canBendIgnoreBindsCooldowns_this), q_region_RegionProtection_isRegionProtected_this_waveOrigin))
+}
+
+priv fn gates_rule_AirBurst_progressWave_gate2(q_isRemoved: i32, q_player_getWorld_Differs_castWorld: i32) -> i32 {
+    gates_any(q_isRemoved, q_player_getWorld_Differs_castWorld)
+}
+
+priv fn gates_rule_AirGlide_steer_gate1(q_slots_Differs_0: i32, q_launching: i32) -> i32 {
+    gates_all(q_slots_Differs_0, gates_not(q_launching))
+}
+
+priv fn gates_rule_AirGlide_stopGliding_gate1(q_waiting: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_waiting, q_isRemoved)
+}
+
+priv fn gates_rule_AirGlide_remove_gate1(q_paid: i32, q_waiting: i32) -> i32 {
+    gates_all(q_paid, gates_not(q_waiting))
+}
+
+priv fn gates_rule_AirGlide_getMovePreviewWithoutCooldownTimer_gate1(q_active_Absent: i32, q_active_isRemoved: i32, q_active_paid: i32, q_active_waiting: i32) -> i32 {
+    gates_any(gates_any(q_active_Absent, q_active_isRemoved), gates_any(gates_not(q_active_paid), q_active_waiting))
+}
+
+priv fn gates_rule_AirKick_progress_gate1(q_isRemoved: i32, q_hit_size_AtLeast_ring_32: i32) -> i32 {
+    gates_any(q_isRemoved, q_hit_size_AtLeast_ring_32)
+}
+
+priv fn gates_rule_AirMechanisms_activate_gate1(q_redstone_block_control_powered: i32, q_canEdit_ability_block: i32) -> i32 {
+    gates_any(gates_not(q_redstone_block_control_powered), gates_not(q_canEdit_ability_block))
+}
+
+priv fn gates_rule_AirMechanisms_activate_gate2(q_block_getWorld_isChunkLoaded_block_getX_OverOver_4_block_getZ_Ove: i32, q_TempBlock_isTempBlock_block: i32, q_block_getBlockData_equals_control: i32, q_redstone_block_control_false: i32) -> i32 {
+    gates_any(gates_any(q_block_getWorld_isChunkLoaded_block_getX_OverOver_4_block_getZ_Ove, q_TempBlock_isTempBlock_block), gates_any(gates_not(q_block_getBlockData_equals_control), gates_not(q_redstone_block_control_false)))
+}
+
+priv fn gates_rule_AirMovementRoute_open_gate1(q_y_Under_world_getMinHeight: i32, q_y_AtLeast_world_getMaxHeight: i32) -> i32 {
+    gates_any(q_y_Under_world_getMinHeight, q_y_AtLeast_world_getMaxHeight)
+}
+
+priv fn gates_rule_AirMovementRoute_open_gate2(q_source_Present: i32, q_source_equals_block: i32) -> i32 {
+    gates_all(q_source_Present, q_source_equals_block)
+}
+
+priv fn gates_rule_AirScooter_AirScooter_gate1(q_eye_Absent: i32, q_below_Absent: i32, q_supportsScooter_eye: i32, q_GeneralMethods_isSolid_below: i32, q_bPlayer_isOnCooldown_this: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_eye_Absent, q_below_Absent), gates_any(q_supportsScooter_eye, q_GeneralMethods_isSolid_below)), q_bPlayer_isOnCooldown_this)
+}
+
+priv fn gates_rule_AirScooter_AirScooter_gate2(q_floorblock_Absent: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(q_floorblock_Absent, gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_AirScooter_AirScooter_gate3(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_isStarted), q_isRemoved)
+}
+
+priv fn gates_rule_AirScooter_AirScooter_gate4(q_isRemoved: i32, q_spawned_addPassenger_player: i32, q_isRemoved_2: i32, q_player_getVehicle_Differs_spawned: i32) -> i32 {
+    gates_any(gates_any(q_isRemoved, gates_not(q_spawned_addPassenger_player)), gates_any(q_isRemoved_2, q_player_getVehicle_Differs_spawned))
+}
+
+priv fn gates_rule_AirScooter_loadedBlock_gate1(q_y_Under_world_getMinHeight: i32, q_y_AtLeast_world_getMaxHeight: i32, q_world_isChunkLoaded_location_getBlockX_OverOver_4_location_getBlo: i32) -> i32 {
+    gates_any(gates_any(q_y_Under_world_getMinHeight, q_y_AtLeast_world_getMaxHeight), q_world_isChunkLoaded_location_getBlockX_OverOver_4_location_getBlo)
+}
+
+priv fn gates_rule_AirScooter_getFloor_gate1(q_waterRide: i32, q_GeneralMethods_isSolid_block: i32) -> i32 {
+    gates_all(gates_not(q_waterRide), gates_not(q_GeneralMethods_isSolid_block))
+}
+
+priv fn gates_rule_AirScooter_hover_gate1(q_CastChecks_permitted_this_ahead: i32, q_ahead_getBlockY_1_AtLeast_ridingWorld_getMaxHeight: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_this_ahead), q_ahead_getBlockY_1_AtLeast_ridingWorld_getMaxHeight)
+}
+
+priv fn gates_rule_AirScooter_hover_gate2(q_upper: i32, q_CastChecks_permitted_this_high_getLocation: i32) -> i32 {
+    gates_all(q_upper, gates_not(q_CastChecks_permitted_this_high_getLocation))
+}
+
+priv fn gates_rule_AirScooter_clearLift_gate1(q_i_Over_0: i32, q_x_Differs_motion_getX: i32, q_y_Differs_motion_getY: i32, q_z_Differs_motion_getZ: i32) -> i32 {
+    gates_all(q_i_Over_0, gates_any(gates_any(q_x_Differs_motion_getX, q_y_Differs_motion_getY), q_z_Differs_motion_getZ))
+}
+
+priv fn gates_rule_AirScooter_progress_gate1(q_useslime: i32, q_slime_Absent: i32, q_slime_getPassengers_contains_player: i32) -> i32 {
+    gates_all(q_useslime, gates_any(q_slime_Absent, gates_not(q_slime_getPassengers_contains_player)))
+}
+
+priv fn gates_rule_AirShield_AirShield_gate1(q_bPlayer_isAvatarState: i32, q_hasAbility_player_AirShield_class: i32, q_isToggledByAvatarState: i32) -> i32 {
+    gates_all(gates_all(q_bPlayer_isAvatarState, q_hasAbility_player_AirShield_class), q_isToggledByAvatarState)
+}
+
+priv fn gates_rule_AirShield_blocksAttack_gate1(q_shield_getPlayer_Differs_attack_getPlayer: i32, q_shield_contains_contact: i32, q_RegionProtection_isRegionProtected_attack_contact: i32) -> i32 {
+    gates_all(gates_all(q_shield_getPlayer_Differs_attack_getPlayer, q_shield_contains_contact), gates_not(q_RegionProtection_isRegionProtected_attack_contact))
+}
+
+priv fn gates_rule_AirShield_blocksAttack_gate2(q_shield_getPlayer_Is_attack_getPlayer: i32, q_shield_getPlayer_getWorld_Differs_to_getWorld: i32) -> i32 {
+    gates_any(q_shield_getPlayer_Is_attack_getPlayer, q_shield_getPlayer_getWorld_Differs_to_getWorld)
+}
+
+priv fn gates_rule_AirShield_blocksAttack_gate3(q_shield_contains_contact: i32, q_RegionProtection_isRegionProtected_attack_contact: i32) -> i32 {
+    gates_all(q_shield_contains_contact, gates_not(q_RegionProtection_isRegionProtected_attack_contact))
+}
+
+priv fn gates_rule_AirShield_progress_gate1(q_loadedAt_eye: i32, q_eye_getBlock_isLiquid: i32, q_RegionProtection_isRegionProtected_this_player_getLocation: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_loadedAt_eye), q_eye_getBlock_isLiquid), q_RegionProtection_isRegionProtected_this_player_getLocation)
+}
+
+priv fn gates_rule_AirShield_allowsRepulsion_gate1(q_loadedAt_start: i32, q_Double_isFinite_impulse_lengthSquared: i32, q_RegionProtection_isRegionProtected_player_start_getName: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_loadedAt_start), gates_not(q_Double_isFinite_impulse_lengthSquared)), q_RegionProtection_isRegionProtected_player_start_getName)
+}
+
+priv fn gates_rule_AirShield_rotateShield_gate1(q_body_Is_0: i32, q_body_Is_2: i32, q_PROJECTILES_contains_entity_getType_name: i32) -> i32 {
+    gates_any(q_body_Is_0, gates_all(q_body_Is_2, gates_not(q_PROJECTILES_contains_entity_getType_name)))
+}
+
+priv fn gates_rule_AirShield_rotateShield_gate2(q_loadedAt_contact: i32, q_entity_isValid: i32, q_entity_isDead: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_loadedAt_contact), gates_not(q_entity_isValid)), q_entity_isDead)
+}
+
+priv fn gates_rule_AirShield_rotateShield_gate3(q_by_Under_world_getMinHeight: i32, q_by_AtLeast_world_getMaxHeight: i32, q_world_isChunkLoaded_bx_OverOver_4_bz_OverOver_4: i32) -> i32 {
+    gates_any(gates_any(q_by_Under_world_getMinHeight, q_by_AtLeast_world_getMaxHeight), q_world_isChunkLoaded_bx_OverOver_4_bz_OverOver_4)
+}
+
+priv fn gates_rule_AirShield_rotateShield_gate4(q_fire_Differs_Material_FIRE: i32, q_fire_Differs_Material_SOUL_FIRE: i32) -> i32 {
+    gates_all(q_fire_Differs_Material_FIRE, q_fire_Differs_Material_SOUL_FIRE)
+}
+
+priv fn gates_rule_AirShield_rotateShield_gate5(q_isCollidable: i32, q_player_getLocation_distanceSquared_origin_Over_search_2: i32) -> i32 {
+    gates_any(gates_not(q_isCollidable), q_player_getLocation_distanceSquared_origin_Over_search_2)
+}
+
+priv fn gates_rule_AirShield_rotateShield_gate6(q_playSound: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(q_playSound, q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_AirShield_rotateShield_gate7(q_actual_Differs_current: i32, q_turn_Differs_speed: i32) -> i32 {
+    gates_any(q_actual_Differs_current, q_turn_Differs_speed)
+}
+
+priv fn gates_rule_AirSlam_lift_gate1(q_target_Absent: i32, q_aimAtPillar_eye: i32) -> i32 {
+    gates_all(q_target_Absent, gates_not(q_aimAtPillar_eye))
+}
+
+priv fn gates_rule_AirSlam_aimAtPillar_gate1(q_column_Absent: i32, q_TeamLinks_linked_player_column_getPlayer: i32) -> i32 {
+    gates_any(q_column_Absent, gates_not(q_TeamLinks_linked_player_column_getPlayer))
+}
+
+priv fn gates_rule_AirSlam_strikePillar_gate1(q_CastChecks_maintain_this_false: i32, q_TeamLinks_linked_player_pillar_getPlayer: i32, q_pillar_liveRaisedCell_impact: i32, q_gust_advance_this_face: i32, q_GustContact_clear_this_previous_gust_head_0: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_CastChecks_maintain_this_false), gates_not(q_TeamLinks_linked_player_pillar_getPlayer)), gates_any(gates_not(q_pillar_liveRaisedCell_impact), gates_not(q_gust_advance_this_face))), gates_not(q_GustContact_clear_this_previous_gust_head_0))
+}
+
+priv fn gates_rule_AirSlam_strikePillar_gate2(q_CastChecks_permitted_this_center: i32, q_TeamContact_awaitingSlam_player_center: i32, q_WindCombos_commit_this: i32) -> i32 {
+    gates_all(gates_all(q_CastChecks_permitted_this_center, q_TeamContact_awaitingSlam_player_center), q_WindCombos_commit_this)
+}
+
+priv fn gates_rule_AirSlam_progress_gate1(q_phase_Under_0: i32, q_CastChecks_maintain_this_false: i32, q_GustContact_movable_this_target: i32, q_previous_getWorld_Differs_target_getWorld: i32, q_target_getLocation_distanceSquared_player_getLocation_Over_limits: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_phase_Under_0, gates_not(q_CastChecks_maintain_this_false)), gates_any(gates_not(q_GustContact_movable_this_target), q_previous_getWorld_Differs_target_getWorld)), q_target_getLocation_distanceSquared_player_getLocation_Over_limits)
+}
+
+priv fn gates_rule_AirSlam_progress_gate2(q_previous_distanceSquared_center_Over_limits_6: i32, q_GustContact_clear_this_previous_center_limits_3: i32) -> i32 {
+    gates_any(q_previous_distanceSquared_center_Over_limits_6, gates_not(q_GustContact_clear_this_previous_center_limits_3))
+}
+
+priv fn gates_rule_AirSlam_progress_gate3(q_reactAt_at_target_getVelocity: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_reactAt_at_target_getVelocity, q_isRemoved)
+}
+
+priv fn gates_rule_AirSlam_checkCollision_gate1(q_isRemoved: i32, q_target_isOnGround: i32, q_GustContact_movable_this_target: i32, q_target_getWorld_Differs_center_getWorld: i32, q_target_getBoundingBox_equals_body: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_isRemoved, q_target_isOnGround), gates_any(gates_not(q_GustContact_movable_this_target), q_target_getWorld_Differs_center_getWorld)), gates_not(q_target_getBoundingBox_equals_body))
+}
+
+priv fn gates_rule_AirSlam_checkCollision_gate2(q_contact_bounds_equals_other_getBoundingBox: i32, q_GustContact_movable_this_other: i32, q_GustContact_exposed_this_center_other: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_contact_bounds_equals_other_getBoundingBox), gates_not(q_GustContact_movable_this_other)), gates_not(q_GustContact_exposed_this_center_other))
+}
+
+priv fn gates_rule_AirSlam_checkCollision_gate3(q_impactMode_Over_0: i32, q_DamageHandler_damageEntityConfirmed_other_v_6_this: i32) -> i32 {
+    gates_all(q_impactMode_Over_0, gates_not(q_DamageHandler_damageEntityConfirmed_other_v_6_this))
+}
+
+priv fn gates_rule_AirSlam_checkCollision_gate4(q_impactMode_Is_0: i32, q_pushed: i32) -> i32 {
+    gates_all(q_impactMode_Is_0, gates_not(q_pushed))
+}
+
+priv fn gates_rule_AirSlam_checkCollision_gate5(q_GustContact_movable_this_target: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_GustContact_movable_this_target), q_isRemoved)
+}
+
+priv fn gates_rule_AirSpin_launch_gate1(q_duration_Is_0: i32, q_CastChecks_permitted_this_origin: i32) -> i32 {
+    gates_any(q_duration_Is_0, gates_not(q_CastChecks_permitted_this_origin))
+}
+
+priv fn gates_rule_AirSpin_launch_gate2(q_gusts_isEmpty: i32, q_WindCombos_commit_this: i32) -> i32 {
+    gates_any(q_gusts_isEmpty, gates_not(q_WindCombos_commit_this))
+}
+
+priv fn gates_rule_AirSpin_launch_gate3(q_isRemoved: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(gates_not(q_isRemoved), q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_AirSpin_advance_gate1(q_valid_target: i32, q_point_distanceSquared_origin_Over_chaseReachSquared: i32) -> i32 {
+    gates_any(gates_not(q_valid_target), q_point_distanceSquared_origin_Over_chaseReachSquared)
+}
+
+priv fn gates_rule_AirSpin_advance_gate2(q_GustContact_clear_AirSpin_this_point_next_cone_2: i32, q_next_getBlock_getType_isAir: i32, q_reactAt_next_step: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_GustContact_clear_AirSpin_this_point_next_cone_2), gates_not(q_next_getBlock_getType_isAir)), gates_any(q_reactAt_next_step, q_isRemoved))
+}
+
+priv fn gates_rule_AirSpin_advance_gate3(q_ProjectileContact_touches_from_point_WIDTH_target_getBoundingBox: i32, q_GustContact_exposed_AirSpin_this_point_target: i32) -> i32 {
+    gates_all(q_ProjectileContact_touches_from_point_WIDTH_target_getBoundingBox, q_GustContact_exposed_AirSpin_this_point_target)
+}
+
+priv fn gates_rule_AirSpin_reverse_gate1(q_target_teleport_turn_TeleportCause_PLUGIN: i32, q_target_getWorld_Differs_before_getWorld: i32) -> i32 {
+    gates_any(gates_not(q_target_teleport_turn_TeleportCause_PLUGIN), q_target_getWorld_Differs_before_getWorld)
+}
+
+priv fn gates_rule_AirSpout_AirSpout_gate1(q_Double_isFinite_height: i32, q_RegionProtection_isRegionProtected_this_player_getLocation: i32, q_isWithinMaxSpoutHeight_getGround_heightRemoveThreshold: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_Double_isFinite_height), q_RegionProtection_isRegionProtected_this_player_getLocation), gates_not(q_isWithinMaxSpoutHeight_getGround_heightRemoveThreshold))
+}
+
+priv fn gates_rule_AirSpout_getGround_gate1(q_GeneralMethods_isSolid_block: i32, q_waterLike_block: i32) -> i32 {
+    gates_any(q_GeneralMethods_isSolid_block, q_waterLike_block)
+}
+
+priv fn gates_rule_AirSpout_clearEye_gate1(q_world_getWorldBorder_isInside_eye: i32, q_RegionProtection_isRegionProtected_this_player_getLocation: i32, q_eye_getBlockY_Under_world_getMinHeight: i32, q_eye_getBlockY_AtLeast_world_getMaxHeight: i32, q_world_isChunkLoaded_eye_getBlockX_OverOver_4_eye_getBlockZ_OverOv: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_world_getWorldBorder_isInside_eye), q_RegionProtection_isRegionProtected_this_player_getLocation), gates_any(q_eye_getBlockY_Under_world_getMinHeight, q_eye_getBlockY_AtLeast_world_getMaxHeight)), q_world_isChunkLoaded_eye_getBlockX_OverOver_4_eye_getBlockZ_OverOv)
+}
+
+priv fn gates_rule_AirSpout_progress_gate1(q_stamp_1_Differs_0: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(q_stamp_1_Differs_0, q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_AirSpout_moveColumn_gate1(q_checkRoof: i32, q_limitAscent_motion: i32) -> i32 {
+    gates_all(q_checkRoof, gates_not(q_limitAscent_motion))
+}
+
+priv fn gates_rule_AirSpout_limitAscent_gate1(q_isWithinMaxSpoutHeight_support_limits_0: i32, q_motionPointAllowed_support_getLocation: i32, q_allowsColumnMotion_player_horizontal: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_isWithinMaxSpoutHeight_support_limits_0), gates_not(q_motionPointAllowed_support_getLocation)), gates_not(q_allowsColumnMotion_player_horizontal))
+}
+
+priv fn gates_rule_AirSpout_allowsColumnMotion_gate1(q_motionPointAllowed_eye: i32, q_waterLike_eye_getBlock: i32, q_GeneralMethods_isSolid_eye_getBlock: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_motionPointAllowed_eye), q_waterLike_eye_getBlock), q_GeneralMethods_isSolid_eye_getBlock)
+}
+
+priv fn gates_rule_AirSpout_allowsColumnMotion_gate2(q_motion_getX_Differs_x: i32, q_motion_getY_Differs_y: i32, q_motion_getZ_Differs_z: i32) -> i32 {
+    gates_any(gates_any(q_motion_getX_Differs_x, q_motion_getY_Differs_y), q_motion_getZ_Differs_z)
+}
+
+priv fn gates_rule_AirSpout_rotateAirColumn_gate1(q_motionPointAllowed_center: i32, q_reactAt_center: i32) -> i32 {
+    gates_all(q_motionPointAllowed_center, q_reactAt_center)
+}
+
+priv fn gates_rule_AirStep_AirStep_gate1(q_airborne_player: i32, q_SPENT_contains_player: i32) -> i32 {
+    gates_any(gates_not(q_airborne_player), q_SPENT_contains_player)
+}
+
+priv fn gates_rule_AirStep_airborne_gate1(q_player_isOnGround: i32, q_supported_player: i32) -> i32 {
+    gates_any(q_player_isOnGround, q_supported_player)
+}
+
+priv fn gates_rule_AirStep_supported_gate1(q_BlockSource_loaded_new_Location_world_x_y_z: i32, q_world_getBlockAt_x_y_z_getCollisionShape_overlaps_box_clone_shift: i32) -> i32 {
+    gates_all(q_BlockSource_loaded_new_Location_world_x_y_z, q_world_getBlockAt_x_y_z_getCollisionShape_overlaps_box_clone_shift)
+}
+
+priv fn gates_rule_AirStep_puff_gate1(q_end_Is_0: i32, q_opening: i32, q_CastChecks_permitted_this_origin: i32) -> i32 {
+    gates_any(q_end_Is_0, gates_all(gates_not(q_opening), gates_not(q_CastChecks_permitted_this_origin)))
+}
+
+priv fn gates_rule_AirSuction_AirSuction_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_AirSuction_AirSuction_gate2(q_suc_isProgressing: i32, q_suc_isRemoved: i32) -> i32 {
+    gates_any(q_suc_isProgressing, q_suc_isRemoved)
+}
+
+priv fn gates_rule_AirSuction_permitsPullContact_gate1(q_world_Absent: i32, q_progressing: i32, q_isRemoved: i32, q_location_Absent: i32, q_player_isOnline: i32, q_player_isDead: i32, q_player_getWorld_Differs_world: i32, q_location_getWorld_Differs_world: i32, q_target_getWorld_Differs_world: i32, q_target_isValid: i32, q_target_isDead: i32, q_target_getLocation_distanceSquared_struckAt_Over_envelope_4: i32, q_loaded_struckAt: i32, q_world_getWorldBorder_isInside_struckAt: i32, q_RegionProtection_isRegionProtected_this_struckAt: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(q_world_Absent, gates_not(q_progressing)), gates_any(q_isRemoved, q_location_Absent)), gates_any(gates_any(gates_not(q_player_isOnline), q_player_isDead), gates_any(q_player_getWorld_Differs_world, q_location_getWorld_Differs_world))), gates_any(gates_any(gates_any(q_target_getWorld_Differs_world, gates_not(q_target_isValid)), gates_any(q_target_isDead, q_target_getLocation_distanceSquared_struckAt_Over_envelope_4)), gates_any(gates_any(gates_not(q_loaded_struckAt), gates_not(q_world_getWorldBorder_isInside_struckAt)), q_RegionProtection_isRegionProtected_this_struckAt)))
+}
+
+priv fn gates_rule_AirSuction_advanceLocation_gate1(q_i_Over_0: i32, q_location_getX_Differs_path_k_3: i32, q_location_getY_Differs_path_k_2: i32, q_location_getZ_Differs_path_k_1: i32, q_dx_Differs_direction_getX: i32, q_dy_Differs_direction_getY: i32, q_dz_Differs_direction_getZ: i32) -> i32 {
+    gates_all(q_i_Over_0, gates_any(gates_any(gates_any(q_location_getX_Differs_path_k_3, q_location_getY_Differs_path_k_2), gates_any(q_location_getZ_Differs_path_k_1, q_dx_Differs_direction_getX)), gates_any(q_dy_Differs_direction_getY, q_dz_Differs_direction_getZ)))
+}
+
+priv fn gates_rule_AirSuction_advanceLocation_gate2(q_loaded_next: i32, q_next_distanceSquared_origin_AtMost_envelope_3: i32, q_AirShield_blocksAttack_this_location_next: i32, q_RegionProtection_isRegionProtected_player_next_getName: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_loaded_next), q_next_distanceSquared_origin_AtMost_envelope_3), gates_any(q_AirShield_blocksAttack_this_location_next, q_RegionProtection_isRegionProtected_player_next_getName))
+}
+
+priv fn gates_rule_AirSuction_progress_gate1(q_player_isDead: i32, q_player_isOnline: i32) -> i32 {
+    gates_any(q_player_isDead, gates_not(q_player_isOnline))
+}
+
+priv fn gates_rule_AirSuction_progress_gate2(q_player_getWorld_Differs_location_getWorld: i32, q_loaded_location: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32, q_AirShield_blocksAttack_this_location: i32, q_RegionProtection_isRegionProtected_player_location_AirSuction: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_player_getWorld_Differs_location_getWorld, gates_not(q_loaded_location)), gates_any(gates_not(q_bPlayer_canBendIgnoreBindsCooldowns_this), q_AirShield_blocksAttack_this_location)), q_RegionProtection_isRegionProtected_player_location_AirSuction)
+}
+
+priv fn gates_rule_AirSuction_progress_gate3(q_entity_Differs_player: i32, q_eligibleTarget_entity: i32) -> i32 {
+    gates_all(q_entity_Differs_player, gates_not(q_eligibleTarget_entity))
+}
+
+priv fn gates_rule_AirSuction_progress_gate4(q_GeneralMethods_isRegionProtectedFromBuild_this_entity_getLocation: i32, q_entity_instanceof_Player: i32, q_Commands_invincible_contains_Player_entity_getName: i32) -> i32 {
+    gates_any(q_GeneralMethods_isRegionProtectedFromBuild_this_entity_getLocation, gates_all(q_entity_instanceof_Player, q_Commands_invincible_contains_Player_entity_getName))
+}
+
+priv fn gates_rule_AirSuction_progress_gate5(q_entity_instanceof_LivingEntity: i32, q_AirMovementRoute_loose_this_entity_push: i32) -> i32 {
+    gates_all(gates_not(q_entity_instanceof_LivingEntity), gates_not(q_AirMovementRoute_loose_this_entity_push))
+}
+
+priv fn gates_rule_AirSuction_progress_gate6(q_plan_GALE_OP_DAMAGE_Differs_0: i32, q_damaged_add_living_getUniqueId: i32) -> i32 {
+    gates_all(q_plan_GALE_OP_DAMAGE_Differs_0, q_damaged_add_living_getUniqueId)
+}
+
+priv fn gates_rule_AirSuction_progress_gate7(q_plan_GALE_OP_EXTINGUISH_Differs_0: i32, q_entity_getFireTicks_Over_0: i32) -> i32 {
+    gates_all(q_plan_GALE_OP_EXTINGUISH_Differs_0, q_entity_getFireTicks_Over_0)
+}
+
+priv fn gates_rule_AirSuction_progress_gate8(q_bPlayer_Absent: i32, q_player_isDead: i32, q_player_isOnline: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, q_player_isDead), gates_not(q_player_isOnline))
+}
+
+priv fn gates_rule_AirSwipe_AirSwipe_gate1(q_bPlayer_Absent: i32, q_bPlayer_isOnCooldown_this: i32, q_player_getEyeLocation_getBlock_isLiquid: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, q_bPlayer_isOnCooldown_this), q_player_getEyeLocation_getBlock_isLiquid)
+}
+
+priv fn gates_rule_AirSwipe_finishCharge_gate1(q_phase_Differs_GALE_OP_PAY: i32, q_AirInput_retains_this_preparedSlots: i32, q_bPlayer_canBend_this: i32, q_ability_util_Stamina_spend_this_false: i32) -> i32 {
+    gates_any(gates_any(q_phase_Differs_GALE_OP_PAY, gates_not(q_AirInput_retains_this_preparedSlots)), gates_any(gates_not(q_bPlayer_canBend_this), gates_not(q_ability_util_Stamina_spend_this_false)))
+}
+
+priv fn gates_rule_AirSwipe_advanceSwipe_gate1(q_i_Over_0: i32, q_location_getX_Differs_path_k_3: i32, q_location_getY_Differs_path_k_2: i32, q_location_getZ_Differs_path_k_1: i32, q_dx_Differs_direction_getX: i32, q_dy_Differs_direction_getY: i32, q_dz_Differs_direction_getZ: i32) -> i32 {
+    gates_all(q_i_Over_0, gates_any(gates_any(gates_any(q_location_getX_Differs_path_k_3, q_location_getY_Differs_path_k_2), gates_any(q_location_getZ_Differs_path_k_1, q_dx_Differs_direction_getX)), gates_any(q_dy_Differs_direction_getY, q_dz_Differs_direction_getZ)))
+}
+
+priv fn gates_rule_AirSwipe_advanceSwipe_gate2(q_AirMovementRoute_loaded_location: i32, q_AirShield_blocksAttack_this_previous_location: i32, q_AirMovementRoute_clearGust_this_previous_increment_01: i32, q_ContactFields_intercept_this_location_elementAt_location_directio: i32, q_checkLocation_location_getBlock_direction: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_AirMovementRoute_loaded_location), q_AirShield_blocksAttack_this_previous_location), gates_any(gates_not(q_AirMovementRoute_clearGust_this_previous_increment_01), q_ContactFields_intercept_this_location_elementAt_location_directio)), gates_any(gates_not(q_checkLocation_location_getBlock_direction), q_isRemoved))
+}
+
+priv fn gates_rule_AirSwipe_checkLocation_gate1(q_action_Is_GALE_OP_SCAN: i32, q_scanned_add_block: i32) -> i32 {
+    gates_all(q_action_Is_GALE_OP_SCAN, q_scanned_add_block)
+}
+
+priv fn gates_rule_AirSwipe_checkLocation_gate2(q_FireAbility_isFire_nearby_getType: i32, q_touched_add_nearby: i32) -> i32 {
+    gates_any(gates_not(q_FireAbility_isFire_nearby_getType), gates_not(q_touched_add_nearby))
+}
+
+priv fn gates_rule_AirSwipe_checkLocation_gate3(q_block_getType_Differs_Material_WATER: i32, q_isPlant_block_getType: i32, q_touched_size_Under_scan_0: i32, q_touched_add_block: i32, q_AirMechanisms_mayHarvest_this_block: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_block_getType_Differs_Material_WATER, q_isPlant_block_getType), gates_all(q_touched_size_Under_scan_0, q_touched_add_block)), q_AirMechanisms_mayHarvest_this_block)
+}
+
+priv fn gates_rule_AirSwipe_pushContacts_gate1(q_bypass_AtLeast_0: i32, q_pushed_AtLeast_MAX_AFFECTABLE_ENTITIES: i32) -> i32 {
+    gates_all(q_bypass_AtLeast_0, q_pushed_AtLeast_MAX_AFFECTABLE_ENTITIES)
+}
+
+priv fn gates_rule_AirSwipe_progress_gate1(q_player_getWorld_Differs_chargeWorld: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32) -> i32 {
+    gates_any(q_player_getWorld_Differs_chargeWorld, gates_not(q_bPlayer_canBendIgnoreBindsCooldowns_this))
+}
+
+priv fn gates_rule_AirSwipe_handleCollision_gate1(q_collision_isRemovingFirst: i32, q_isCollidable: i32) -> i32 {
+    gates_any(gates_not(q_collision_isRemovingFirst), gates_not(q_isCollidable))
+}
+
+priv fn gates_rule_AirWallImpact_advance_gate1(q_ability_isRemoved: i32, q_GustContact_movable_ability_target: i32) -> i32 {
+    gates_any(q_ability_isRemoved, gates_not(q_GustContact_movable_ability_target))
+}
+
+priv fn gates_rule_AirWallImpact_run_gate1(q_observation_Under_0: i32, q_ACTIVE_get_target_getUniqueId_Differs_this: i32, q_ability_getPlayer_isOnline: i32, q_ability_getPlayer_isDead: i32, q_target_isValid: i32, q_target_isInsideVehicle: i32, q_target_getWorld_Differs_previous_getWorld: i32, q_AirMovementRoute_loaded_target_getLocation: i32, q_allowed_ability_target: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(q_observation_Under_0, q_ACTIVE_get_target_getUniqueId_Differs_this), gates_any(gates_not(q_ability_getPlayer_isOnline), q_ability_getPlayer_isDead)), gates_any(gates_any(gates_not(q_target_isValid), q_target_isInsideVehicle), gates_any(q_target_getWorld_Differs_previous_getWorld, gates_not(q_AirMovementRoute_loaded_target_getLocation)))), gates_not(q_allowed_ability_target))
+}
+
+priv fn gates_rule_AirWallImpact_voluntarilyMoving_gate1(q_player_isFlying: i32, q_player_isGliding: i32, q_player_isSwimming: i32) -> i32 {
+    gates_any(gates_any(q_player_isFlying, q_player_isGliding), q_player_isSwimming)
+}
+
+priv fn gates_rule_AirWallImpact_touchingWall_gate1(q_y_Under_world_getMinHeight: i32, q_y_AtLeast_world_getMaxHeight: i32) -> i32 {
+    gates_any(q_y_Under_world_getMinHeight, q_y_AtLeast_world_getMaxHeight)
+}
+
+priv fn gates_rule_AirWallImpact_touchingWall_gate2(q_barriers: i32, q_block_getType_Is_Material_BARRIER: i32) -> i32 {
+    gates_all(gates_not(q_barriers), q_block_getType_Is_Material_BARRIER)
+}
+
+priv fn gates_rule_AirWallImpact_touchingWall_gate3(q_block_isPassable: i32, q_block_isLiquid: i32, q_block_getCollisionShape_overlaps_box_clone_shift_x_y_z: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_block_isPassable), gates_not(q_block_isLiquid)), q_block_getCollisionShape_overlaps_box_clone_shift_x_y_z)
+}
+
+priv fn gates_rule_Crosswind_selectionStage_gate1(q_bPlayer_getCurrentSlot_1_Differs_slot: i32, q_CastChecks_maintain_this_true: i32, q_CastChecks_permitted_this_start: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_getCurrentSlot_1_Differs_slot, gates_not(q_CastChecks_maintain_this_true)), gates_not(q_CastChecks_permitted_this_start))
+}
+
+priv fn gates_rule_Crosswind_place_gate1(q_placing: i32, q_selecting: i32) -> i32 {
+    gates_any(q_placing, gates_not(q_selecting))
+}
+
+priv fn gates_rule_Crosswind_eligible_gate1(q_PhysicalObjects_loose_object: i32, q_object_getWorld_Differs_start_getWorld: i32) -> i32 {
+    gates_any(gates_not(q_PhysicalObjects_loose_object), q_object_getWorld_Differs_start_getWorld)
+}
+
+priv fn gates_rule_Crosswind_inside_gate1(q_contact_4_AtLeast_0: i32, q_AirMovementRoute_clearGust_this_center_toLocation_start_getWorld: i32) -> i32 {
+    gates_all(q_contact_4_AtLeast_0, gates_not(q_AirMovementRoute_clearGust_this_center_toLocation_start_getWorld))
+}
+
+priv fn gates_rule_Crosswind_progress_gate1(q_tick_Under_0: i32, q_CastChecks_maintain_this_false: i32, q_CastChecks_permitted_this_start: i32, q_AirMovementRoute_clearGust_this_start_new_Vector_motion_0_motion: i32) -> i32 {
+    gates_any(gates_any(q_tick_Under_0, gates_not(q_CastChecks_maintain_this_false)), gates_any(gates_not(q_CastChecks_permitted_this_start), gates_not(q_AirMovementRoute_clearGust_this_start_new_Vector_motion_0_motion)))
+}
+
+priv fn gates_rule_DeflectStance_DeflectStance_gate1(q_player_getWorld_Differs_world: i32, q_bPlayer_enterStance_old_this: i32) -> i32 {
+    gates_any(q_player_getWorld_Differs_world, gates_not(q_bPlayer_enterStance_old_this))
+}
+
+priv fn gates_rule_DeflectStance_hit_gate1(q_AirMovementRoute_clearGust_this_from_at_toVector_subtract_from_to: i32, q_reactAt_at_ElementalPart_WIND_direction: i32) -> i32 {
+    gates_any(gates_not(q_AirMovementRoute_clearGust_this_from_at_toVector_subtract_from_to), q_reactAt_at_ElementalPart_WIND_direction)
+}
+
+priv fn gates_rule_DeflectStance_hit_gate2(q_isRemoved: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(gates_not(q_isRemoved), q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_EchoCast_EchoCast_gate1(q_CastChecks_active_this: i32, q_clear: i32, q_CastChecks_pay_this: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_active_this), gates_not(q_clear)), gates_not(q_CastChecks_pay_this))
+}
+
+priv fn gates_rule_EchoCast_progress_gate1(q_CastChecks_maintain_this_false: i32, q_clear: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_maintain_this_false), gates_not(q_clear))
+}
+
+priv fn gates_rule_GaleGust_GaleGust_gate1(q_valid: i32, q_GustContact_clear_this_eye_point_CLEARANCE: i32) -> i32 {
+    gates_any(gates_not(q_valid), gates_not(q_GustContact_clear_this_eye_point_CLEARANCE))
+}
+
+priv fn gates_rule_GaleGust_advance_gate1(q_GustContact_clear_this_point_next_CLEARANCE: i32, q_reactAt_next_motion: i32) -> i32 {
+    gates_any(gates_not(q_GustContact_clear_this_point_next_CLEARANCE), q_reactAt_next_motion)
+}
+
+priv fn gates_rule_GaleGust_advance_gate2(q_isRemoved: i32, q_start_Is_point: i32) -> i32 {
+    gates_any(q_isRemoved, q_start_Is_point)
+}
+
+priv fn gates_rule_GustContact_clear_gate1(q_cast_isRemoved: i32, q_from_getWorld_Differs_to_getWorld: i32, q_from_getWorld_Differs_cast_getPlayer_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_cast_isRemoved, q_from_getWorld_Differs_to_getWorld), q_from_getWorld_Differs_cast_getPlayer_getWorld)
+}
+
+priv fn gates_rule_GustContact_clear_gate2(q_length_AtLeast_0: i32, q_BlockSource_openReach_from_path_length_Under_length: i32) -> i32 {
+    gates_all(q_length_AtLeast_0, q_BlockSource_openReach_from_path_length_Under_length)
+}
+
+priv fn gates_rule_GustContact_push_gate1(q_movable_cast_target: i32, q_CastChecks_active_cast: i32, q_GeneralMethods_isFinite_velocity: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_movable_cast_target), gates_not(q_CastChecks_active_cast)), gates_not(q_GeneralMethods_isFinite_velocity))
+}
+
+priv fn gates_rule_GustContact_visible_gate1(q_CastChecks_permitted_cast_at: i32, q_at_getBlock_isPassable: i32, q_at_getWorld_Differs_center_getWorld: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_permitted_cast_at), gates_not(q_at_getBlock_isPassable)), q_at_getWorld_Differs_center_getWorld)
+}
+
+priv fn gates_rule_LandingDraft_LandingDraft_gate1(q_floor_Absent: i32, q_floor_face_Differs_BlockFace_UP: i32) -> i32 {
+    gates_any(q_floor_Absent, q_floor_face_Differs_BlockFace_UP)
+}
+
+priv fn gates_rule_LandingDraft_progress_gate1(q_clearPatch: i32, q_CastChecks_pay_this: i32) -> i32 {
+    gates_any(gates_not(q_clearPatch), gates_not(q_CastChecks_pay_this))
+}
+
+priv fn gates_rule_LandingDraft_settle_gate1(q_used: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_used), q_isRemoved)
+}
+
+priv fn gates_rule_Meditate_Meditate_gate1(q_player_isOnGround: i32, q_player_isInsideVehicle: i32) -> i32 {
+    gates_any(gates_not(q_player_isOnGround), q_player_isInsideVehicle)
+}
+
+priv fn gates_rule_ScoutInputs_mode_gate1(q_restricted_event_getPlayer: i32, q_internalMode_event: i32) -> i32 {
+    gates_all(q_restricted_event_getPlayer, gates_not(q_internalMode_event))
+}
+
+priv fn gates_rule_ScoutReturn_read_gate1(q_parts_length_Differs_10: i32, q_parts_1_matches_true_false: i32, q_parts_2_matches_true_false: i32) -> i32 {
+    gates_any(gates_any(q_parts_length_Differs_10, gates_not(q_parts_1_matches_true_false)), gates_not(q_parts_2_matches_true_false))
+}
+
+priv fn gates_rule_ScoutReturn_restore_gate1(q_player_isDead: i32, q_player_isOnline: i32) -> i32 {
+    gates_any(q_player_isDead, gates_not(q_player_isOnline))
+}
+
+priv fn gates_rule_ScoutReturn_retry_gate1(q_player_isOnline: i32, q_Bukkit_getPlayer_player_getUniqueId_Differs_player: i32) -> i32 {
+    gates_any(gates_not(q_player_isOnline), q_Bukkit_getPlayer_player_getUniqueId_Differs_player)
+}
+
+priv fn gates_rule_SlipstreamStep_SlipstreamStep_gate1(q_SurfaceMark_grounded_player: i32, q_free: i32) -> i32 {
+    gates_any(gates_not(q_SurfaceMark_grounded_player), gates_not(q_free))
+}
+
+priv fn gates_rule_SlipstreamStep_clear_gate1(q_subject_Differs_player: i32, q_adjusted_equals_motion: i32, q_CastChecks_active_this: i32, q_free: i32) -> i32 {
+    gates_any(gates_any(q_subject_Differs_player, gates_not(q_adjusted_equals_motion)), gates_any(gates_not(q_CastChecks_active_this), gates_not(q_free)))
+}
+
+priv fn gates_rule_SlipstreamStep_clear_gate2(q_commit_Under_0: i32, q_clear_adjusted: i32) -> i32 {
+    gates_any(q_commit_Under_0, gates_not(q_clear_adjusted))
+}
+
+priv fn gates_rule_SlipstreamStep_progress_gate1(q_phase_Is_2: i32, q_stride_false: i32) -> i32 {
+    gates_any(q_phase_Is_2, gates_not(q_stride_false))
+}
+
+priv fn gates_rule_SonicBlast_SonicBlast_gate1(q_bPlayer_canBend_this: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_bPlayer_canBend_this), q_isRemoved)
+}
+
+priv fn gates_rule_SonicBlast_progress_gate1(q_point_getWorld_Differs_player_getWorld: i32, q_CastChecks_maintain_this_flying: i32) -> i32 {
+    gates_any(q_point_getWorld_Differs_player_getWorld, gates_not(q_CastChecks_maintain_this_flying))
+}
+
+priv fn gates_rule_SonicBlast_solidImpact_gate1(q_CastChecks_permitted_this_point: i32, q_CastChecks_permitted_this_next: i32, q_CastChecks_permitted_this_end: i32, q_AirShield_blocksAttack_this_point_next: i32, q_FireShield_isWithinShield_next_player: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_CastChecks_permitted_this_point), gates_not(q_CastChecks_permitted_this_next)), gates_any(gates_not(q_CastChecks_permitted_this_end), q_AirShield_blocksAttack_this_point_next)), q_FireShield_isWithinShield_next_player)
+}
+
+priv fn gates_rule_SonicBlast_solidImpact_gate2(q_hit_Present: i32, q_hit_getHitBlock_Present: i32, q_CastChecks_permitted_this_hit_getHitBlock_getLocation: i32) -> i32 {
+    gates_all(gates_all(q_hit_Present, q_hit_getHitBlock_Present), q_CastChecks_permitted_this_hit_getHitBlock_getLocation)
+}
+
+priv fn gates_rule_SonicBlast_disorient_gate1(q_effects_2_Differs_0: i32, q_isRemoved: i32, q_Wilds_hostile_this_target: i32) -> i32 {
+    gates_all(gates_all(q_effects_2_Differs_0, gates_not(q_isRemoved)), q_Wilds_hostile_this_target)
+}
+
+priv fn gates_rule_SpiritScout_SpiritScout_gate1(q_stationary: i32, q_ScoutReturn_capture_player_Present: i32) -> i32 {
+    gates_all(q_stationary, q_ScoutReturn_capture_player_Present)
+}
+
+priv fn gates_rule_SpiritScout_project_gate1(q_CastChecks_active_this: i32, q_stationary: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_active_this), gates_not(q_stationary)), gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_SpiritScout_project_gate2(q_SpiritRelocation_canOccupy_this_player_anchor: i32, q_CastChecks_active_this: i32) -> i32 {
+    gates_any(gates_not(q_SpiritRelocation_canOccupy_this_player_anchor), gates_not(q_CastChecks_active_this))
+}
+
+priv fn gates_rule_SpiritScout_travel_gate1(q_exploring: i32, q_from_Absent: i32, q_to_Absent: i32, q_from_getWorld_Differs_anchor_getWorld: i32, q_to_getWorld_Differs_anchor_getWorld: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_exploring), q_from_Absent), gates_any(q_to_Absent, q_from_getWorld_Differs_anchor_getWorld)), q_to_getWorld_Differs_anchor_getWorld)
+}
+
+priv fn gates_rule_SpiritScout_progress_gate1(q_phase_Under_0: i32, q_bodyIntact: i32, q_CastChecks_maintain_this_false: i32, q_travel_last_at: i32) -> i32 {
+    gates_any(gates_any(q_phase_Under_0, gates_not(q_bodyIntact)), gates_any(gates_not(q_CastChecks_maintain_this_false), gates_not(q_travel_last_at)))
+}
+
+priv fn gates_rule_Suffocate_Suffocate_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_Suffocate_validTarget_gate1(q_target_Is_player: i32, q_target_isValid: i32, q_target_isDead: i32, q_target_instanceof_ArmorStand: i32, q_target_getWorld_Differs_castWorld: i32, q_player_getWorld_Differs_castWorld: i32, q_AirWallImpact_allowed_this_target: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_target_Is_player, gates_not(q_target_isValid)), gates_any(q_target_isDead, q_target_instanceof_ArmorStand)), gates_any(gates_any(q_target_getWorld_Differs_castWorld, q_player_getWorld_Differs_castWorld), gates_not(q_AirWallImpact_allowed_this_target)))
+}
+
+priv fn gates_rule_Suffocate_breakSuffocate_gate1(q_suffocate_started: i32, q_suffocate_ending: i32, q_suffocate_isRemoved: i32, q_suffocate_targets_contains_entity: i32) -> i32 {
+    gates_all(gates_all(q_suffocate_started, gates_not(q_suffocate_ending)), gates_all(gates_not(q_suffocate_isRemoved), q_suffocate_targets_contains_entity))
+}
+
+priv fn gates_rule_Suffocate_isBreathbent_gate1(q_suffocate_started: i32, q_suffocate_ending: i32, q_suffocate_isRemoved: i32) -> i32 {
+    gates_all(gates_all(q_suffocate_started, gates_not(q_suffocate_ending)), gates_not(q_suffocate_isRemoved))
+}
+
+priv fn gates_rule_Suffocate_remove_gate1(q_ending: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_ending, q_isRemoved)
+}
+
+priv fn gates_rule_Suffocate_run_gate1(q_ending: i32, q_targets_contains_target: i32, q_target_isValid: i32, q_target_getWorld_Differs_castWorld: i32) -> i32 {
+    gates_any(gates_any(q_ending, gates_not(q_targets_contains_target)), gates_any(gates_not(q_target_isValid), q_target_getWorld_Differs_castWorld))
+}
+
+priv fn gates_rule_Taming_aim_gate1(q_distance_Under_0: i32, q_AirMovementRoute_clear_this_eye_center_clearance: i32) -> i32 {
+    gates_any(q_distance_Under_0, gates_not(q_AirMovementRoute_clear_this_eye_center_clearance))
+}
+
+priv fn gates_rule_Tornado_Tornado_gate1(q_bPlayer_Absent: i32, q_hasAbility_player_Tornado_class: i32, q_getAbilities_Tornado_class_size_AtLeast_settings_1: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, q_hasAbility_player_Tornado_class), q_getAbilities_Tornado_class_size_AtLeast_settings_1)
+}
+
+priv fn gates_rule_Tornado_Tornado_gate2(q_origin_Absent: i32, q_bPlayer_canBend_this: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_origin: i32) -> i32 {
+    gates_any(gates_any(q_origin_Absent, gates_not(q_bPlayer_canBend_this)), q_GeneralMethods_isRegionProtectedFromBuild_this_origin)
+}
+
+priv fn gates_rule_Tornado_Tornado_gate3(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_isStarted), q_isRemoved)
+}
+
+priv fn gates_rule_Tornado_ground_gate1(q_floor_isLiquid: i32, q_floor_getType_Is_Material_BARRIER: i32) -> i32 {
+    gates_any(q_floor_isLiquid, q_floor_getType_Is_Material_BARRIER)
+}
+
+priv fn gates_rule_Tornado_ground_gate2(q_airAbove_getType_isSolid: i32, q_airAbove_isLiquid: i32) -> i32 {
+    gates_all(gates_not(q_airAbove_getType_isSolid), gates_not(q_airAbove_isLiquid))
+}
+
+priv fn gates_rule_Tornado_loadedRayLength_gate1(q_Double_isFinite_maximum: i32, q_maximum_AtMost_0: i32, q_canRead_from: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_Double_isFinite_maximum), q_maximum_AtMost_0), gates_not(q_canRead_from))
+}
+
+priv fn gates_rule_Tornado_clear_gate1(q_canRead_from: i32, q_canRead_to: i32, q_distance_Under_0: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_canRead_from), gates_not(q_canRead_to)), q_distance_Under_0)
+}
+
+priv fn gates_rule_Tornado_clearCoreHeight_gate1(q_canRead_sample: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_sample: i32) -> i32 {
+    gates_any(gates_not(q_canRead_sample), q_GeneralMethods_isRegionProtectedFromBuild_this_sample)
+}
+
+priv fn gates_rule_Tornado_rotateTornado_gate1(q_target_Absent: i32, q_advanceFunnel_target: i32) -> i32 {
+    gates_any(q_target_Absent, gates_not(q_advanceFunnel_target))
+}
+
+priv fn gates_rule_Tornado_rotateTornado_gate2(q_open: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_open), q_isRemoved)
+}
+
+priv fn gates_rule_Tornado_advanceFunnel_gate1(q_canRead_next: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_next: i32, q_AirMovementRoute_clear_this_origin_clone_add_0_1_0_step_1: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_canRead_next), q_GeneralMethods_isRegionProtectedFromBuild_this_next), gates_not(q_AirMovementRoute_clear_this_origin_clone_add_0_1_0_step_1))
+}
+
+priv fn gates_rule_Tornado_sampleCore_gate1(q_TeamContact_sample_this_at: i32, q_reactAt_at: i32) -> i32 {
+    gates_any(q_TeamContact_sample_this_at, q_reactAt_at)
+}
+
+priv fn gates_rule_Tornado_sampleCore_gate2(q_i_Is_2: i32, q_i_Is_end: i32, q_end_Under_core_length: i32, q_height_Is_currentHeight: i32) -> i32 {
+    gates_any(q_i_Is_2, gates_all(gates_all(q_i_Is_end, q_end_Under_core_length), q_height_Is_currentHeight))
+}
+
+priv fn gates_rule_Tornado_renderFunnel_gate1(q_core_0_Differs_0: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(q_core_0_Differs_0, q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_Tornado_renderFunnel_gate2(q_AirMovementRoute_loaded_point: i32, q_point_getBlock_isPassable: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_point: i32) -> i32 {
+    gates_all(gates_all(q_AirMovementRoute_loaded_point, q_point_getBlock_isPassable), gates_not(q_GeneralMethods_isRegionProtectedFromBuild_this_point))
+}
+
+priv fn gates_rule_Tornado_liftCaster_gate1(q_mode_Is_1: i32, q_mode_Is_2: i32, q_clear_origin_clone_add_0_motion_3_0_player_getLocation_add_0_play: i32) -> i32 {
+    gates_any(q_mode_Is_1, gates_all(q_mode_Is_2, q_clear_origin_clone_add_0_motion_3_0_player_getLocation_add_0_play))
+}
+
+priv fn gates_rule_Tornado_moveCaster_gate1(q_canMoveCaster_player_velocity: i32, q_GeneralMethods_tryDirectMotion_this_player_velocity_this_canMoveC: i32) -> i32 {
+    gates_all(q_canMoveCaster_player_velocity, q_GeneralMethods_tryDirectMotion_this_player_velocity_this_canMoveC)
+}
+
+priv fn gates_rule_Tornado_canMoveCaster_gate1(q_cells_n_8_Is_0: i32, q_world_isChunkLoaded_cells_n_cells_n_1: i32, q_cells_n_8_Differs_2: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_footSample: i32) -> i32 {
+    gates_any(gates_any(q_cells_n_8_Is_0, gates_not(q_world_isChunkLoaded_cells_n_cells_n_1)), gates_any(q_cells_n_8_Differs_2, q_GeneralMethods_isRegionProtectedFromBuild_this_footSample))
+}
+
+priv fn gates_rule_Tornado_canMoveCaster_gate2(q_block_isPassable: i32, q_block_getBoundingBox_overlaps_eyeSpace: i32) -> i32 {
+    gates_all(gates_not(q_block_isPassable), q_block_getBoundingBox_overlaps_eyeSpace)
+}
+
+priv fn gates_rule_WhistleCall_aimedCompanion_gate1(q_distance_Under_0: i32, q_AirMovementRoute_clear_this_eye_new_util_Vector_ray_0_ray_1_ray_2: i32) -> i32 {
+    gates_any(q_distance_Under_0, gates_not(q_AirMovementRoute_clear_this_eye_new_util_Vector_ray_0_ray_1_ray_2))
+}
+
+priv fn gates_rule_WhistleCall_summon_gate1(q_pack_isEmpty: i32, q_CastChecks_pay_this: i32) -> i32 {
+    gates_any(q_pack_isEmpty, gates_not(q_CastChecks_pay_this))
+}
+
+priv fn gates_rule_WhistleCall_release_gate1(q_pack_remove_call: i32, q_CALLS_remove_mob_getUniqueId_this: i32) -> i32 {
+    gates_any(gates_not(q_pack_remove_call), gates_not(q_CALLS_remove_mob_getUniqueId_this))
+}
+
+priv fn gates_rule_WindImpulse_push_gate1(q_exposed_cast_target: i32, q_AirMovementRoute_permitsImpulse_cast_target_motion: i32) -> i32 {
+    gates_any(gates_not(q_exposed_cast_target), gates_not(q_AirMovementRoute_permitsImpulse_cast_target_motion))
+}
+
+priv fn gates_rule_AirStream_AirStream_gate1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_AirStream_aimedDestination_gate1(q_distance_Under_0: i32, q_AirMovementRoute_clear_this_eye_new_Vector_sight_0_sight_1_sight: i32) -> i32 {
+    gates_any(q_distance_Under_0, gates_not(q_AirMovementRoute_clear_this_eye_new_Vector_sight_0_sight_1_sight))
+}
+
+priv fn gates_rule_AirStream_aimedDestination_gate2(q_allowedCarryPoint_at: i32, q_at_getBlock_getType_isSolid: i32, q_at_getBlock_isLiquid: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_allowedCarryPoint_at), q_at_getBlock_getType_isSolid), q_at_getBlock_isLiquid)
+}
+
+priv fn gates_rule_AirSweep_AirSweep_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBendIgnoreBindsCooldowns_this))
+}
+
+priv fn gates_rule_AirSweep_AirSweep_gate2(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_AirSweep_progress_gate1(q_launchTick_Under_0: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32, q_origin_Present: i32, q_origin_getWorld_Differs_player_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_launchTick_Under_0, gates_not(q_bPlayer_canBendIgnoreBindsCooldowns_this)), gates_all(q_origin_Present, q_origin_getWorld_Differs_player_getWorld))
+}
+
+priv fn gates_rule_AirSweep_allowedPath_gate1(q_x_Differs_lastX: i32, q_y_Differs_lastY: i32, q_z_Differs_lastZ: i32) -> i32 {
+    gates_any(gates_any(q_x_Differs_lastX, q_y_Differs_lastY), q_z_Differs_lastZ)
+}
+
+priv fn gates_rule_AirSweep_allowedPath_gate2(q_shields: i32, q_airbending_AirShield_blocksAttack_this_from_at: i32, q_firebending_FireShield_isWithinShield_at_player: i32) -> i32 {
+    gates_all(q_shields, gates_any(q_airbending_AirShield_blocksAttack_this_from_at, q_firebending_FireShield_isWithinShield_at_player))
+}
+
+priv fn gates_rule_AirSweep_manageAirVectors_gate1(q_loaded_at: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_at: i32) -> i32 {
+    gates_any(gates_not(q_loaded_at), q_GeneralMethods_isRegionProtectedFromBuild_this_at)
+}
+
+priv fn gates_rule_AirSweep_manageAirVectors_gate2(q_center_getWorld_Differs_at_getWorld: i32, q_allowedPath_at_contact_true_true: i32) -> i32 {
+    gates_any(q_center_getWorld_Differs_at_getWorld, gates_not(q_allowedPath_at_contact_true_true))
+}
+
+priv fn gates_rule_AirSweep_manageAirVectors_gate3(q_hit_Differs_0: i32, q_affectedEntities_contains_living: i32) -> i32 {
+    gates_all(q_hit_Differs_0, gates_not(q_affectedEntities_contains_living))
+}
+
+priv fn gates_rule_SwiftStream_advanceWake_gate1(q_initial: i32, q_active: i32) -> i32 {
+    gates_all(gates_not(q_initial), q_active)
+}
+
+priv fn gates_rule_Tailwind_Tailwind_gate1(q_hasAbility_player_Tailwind_class: i32, q_speedLevel_0_Is_0: i32) -> i32 {
+    gates_any(q_hasAbility_player_Tailwind_class, q_speedLevel_0_Is_0)
+}
+
+priv fn gates_rule_Twister_Twister_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBendIgnoreBindsCooldowns_this))
+}
+
+priv fn gates_rule_Twister_Twister_gate2(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_Twister_progress_gate1(q_phase_Under_0: i32, q_phase_Over_0: i32, q_advanceCenter_now: i32) -> i32 {
+    gates_any(q_phase_Under_0, gates_all(q_phase_Over_0, gates_not(q_advanceCenter_now)))
+}
+
+priv fn gates_rule_Twister_progress_gate2(q_allowedCenter_slice: i32, q_reactAt_slice: i32) -> i32 {
+    gates_all(q_allowedCenter_slice, q_reactAt_slice)
+}
+
+priv fn gates_rule_Twister_advanceCenter_gate1(q_allowedCenter_sample: i32, q_AirShield_blocksAttack_this_sample_add_0_deltaXZ_6_0: i32) -> i32 {
+    gates_any(gates_not(q_allowedCenter_sample), q_AirShield_blocksAttack_this_sample_add_0_deltaXZ_6_0)
+}
+
+priv fn gates_rule_Twister_aboveSupport_gate1(q_floor_getType_isSolid: i32, q_floor_isLiquid: i32, q_floor_getRelative_BlockFace_UP_isPassable: i32) -> i32 {
+    gates_all(gates_all(q_floor_getType_isSolid, gates_not(q_floor_isLiquid)), q_floor_getRelative_BlockFace_UP_isPassable)
+}
+
+priv fn gates_rule_Twister_exposed_gate1(q_canLift_entity: i32, q_from_getWorld_Differs_entity_getWorld: i32) -> i32 {
+    gates_any(gates_not(q_canLift_entity), q_from_getWorld_Differs_entity_getWorld)
+}
+
+priv fn gates_rule_WindCombos_commit_gate1(q_CastChecks_active_cast: i32, q_cast_getBendingPlayer_canBendIgnoreBinds_cast: i32, q_CastChecks_active_cast_2: i32, q_Stamina_spend_cast_false: i32, q_CastChecks_active_cast_3: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_CastChecks_active_cast), gates_not(q_cast_getBendingPlayer_canBendIgnoreBinds_cast)), gates_any(gates_not(q_CastChecks_active_cast_2), gates_not(q_Stamina_spend_cast_false))), gates_not(q_CastChecks_active_cast_3))
+}
+
+priv fn gates_rule_FlightMultiAbility_FlightMultiAbility_gate1(q_bPlayer_Absent: i32, q_bPlayer_isOnCooldown_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, q_bPlayer_isOnCooldown_this)
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_gate1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_isStarted), q_isRemoved)
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_gate2(q_isRemoved: i32, q_canContinue: i32) -> i32 {
+    gates_any(q_isRemoved, gates_not(q_canContinue))
+}
+
+priv fn gates_rule_FlightMultiAbility_canContinue_gate1(q_closing: i32, q_isRemoved: i32, q_player_isOnline: i32, q_player_isDead: i32) -> i32 {
+    gates_any(gates_any(q_closing, q_isRemoved), gates_any(gates_not(q_player_isOnline), q_player_isDead))
+}
+
+priv fn gates_rule_FlightMultiAbility_hasSteeringRoute_gate1(q_passenger_Differs_rider: i32, q_mounted: i32, q_eligiblePassenger_rider: i32, q_clearMotion_passenger_motion: i32) -> i32 {
+    gates_any(gates_any(q_passenger_Differs_rider, gates_not(q_mounted)), gates_any(gates_not(q_eligiblePassenger_rider), gates_not(q_clearMotion_passenger_motion)))
+}
+
+priv fn gates_rule_FlightMultiAbility_canStrike_gate1(q_target_Is_player: i32, q_canContinue: i32, q_mode_Differs_FlightMode_SOAR: i32, q_player_getPassengers_contains_target: i32, q_AirWallImpact_allowed_this_target: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_target_Is_player, gates_not(q_canContinue)), gates_any(q_mode_Differs_FlightMode_SOAR, q_player_getPassengers_contains_target)), gates_not(q_AirWallImpact_allowed_this_target))
+}
+
+priv fn gates_rule_FlightMultiAbility_permitsLevitationMove_gate1(q_passenger_Differs_flight_rider: i32, q_flight_mounted: i32, q_flight_eligiblePassenger_flight_rider: i32, q_flight_clearMotion_passenger_movement: i32) -> i32 {
+    gates_any(gates_any(q_passenger_Differs_flight_rider, gates_not(q_flight_mounted)), gates_any(gates_not(q_flight_eligiblePassenger_flight_rider), gates_not(q_flight_clearMotion_passenger_movement)))
+}
+
+priv fn gates_rule_FlightMultiAbility_requestAimedCarry_gate1(q_canContinue: i32, q_rider_Present: i32, q_player_getPassengers_isEmpty: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_canContinue), q_rider_Present), gates_not(q_player_getPassengers_isEmpty))
+}
+
+priv fn gates_rule_FlightMultiAbility_requestCarry_gate1(q_canContinue: i32, q_flying_contains_player_getUniqueId: i32) -> i32 {
+    gates_any(gates_not(q_canContinue), gates_not(q_flying_contains_player_getUniqueId))
+}
+
+priv fn gates_rule_FlightMultiAbility_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_FlightMultiAbility_cancel_gate1(q_closing: i32, q_player_isOnline: i32, q_MovementHandler_isStopped_player: i32, q_bPlayer_isChiBlocked: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_closing), q_player_isOnline), gates_all(gates_not(q_MovementHandler_isStopped_player), gates_not(q_bPlayer_isChiBlocked)))
+}
+
+priv fn gates_rule_FlightMultiAbility_acceptCarryRequest_gate1(q_requestedCarry_requested_requester: i32, q_flight_acceptAt_AtLeast_0: i32, q_flight_canContinue: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_requestedCarry_requested_requester), q_flight_acceptAt_AtLeast_0), gates_not(q_flight_canContinue))
+}
+
+priv fn gates_rule_AirBlade_sweep_decision1(q_arc_isEmpty: i32, q_isRemoved: i32) -> i32 {
+    gates_all(gates_not(q_arc_isEmpty), gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_AirBlast_isSelectionValid_decision1(q_selection_expires_AtLeast_now: i32, q_bender_Present: i32, q_player_isOnline: i32, q_player_isDead: i32, q_BloodRules_trace_selection_now_selection_expires_selection_slot_p: i32, q_AirBlast_equalsIgnoreCase_bender_getAbilities_get_selection_slot: i32, q_loaded_origin: i32, q_origin_getWorld_Is_player_getWorld: i32, q_origin_getBlock_isLiquid: i32, q_origin_getBlock_isPassable: i32, q_BloodRules_gale_selection_false_getCurrentTick_selection_expires: i32, q_bender_canBendIgnoreCooldowns_getAbility_AirBlast: i32, q_RegionProtection_isRegionProtected_player_origin_AirBlast: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(q_selection_expires_AtLeast_now, q_bender_Present), gates_all(q_player_isOnline, gates_not(q_player_isDead))), gates_all(gates_all(q_BloodRules_trace_selection_now_selection_expires_selection_slot_p, q_AirBlast_equalsIgnoreCase_bender_getAbilities_get_selection_slot), gates_all(q_loaded_origin, q_origin_getWorld_Is_player_getWorld))), gates_all(gates_all(gates_all(gates_not(q_origin_getBlock_isLiquid), q_origin_getBlock_isPassable), gates_all(q_BloodRules_gale_selection_false_getCurrentTick_selection_expires, q_bender_canBendIgnoreCooldowns_getAbility_AirBlast)), gates_not(q_RegionProtection_isRegionProtected_player_origin_AirBlast)))
+}
+
+priv fn gates_rule_AirBlast_advanceLocation_decision1(q_loaded_next: i32, q_AirMovementRoute_clearGustCorner_location_next: i32, q_AirShield_blocksAttack_this_location_next: i32, q_BloodRules_trace_distance_next_distanceSquared_origin_range_false: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_loaded_next), gates_not(q_AirMovementRoute_clearGustCorner_location_next)), gates_any(q_AirShield_blocksAttack_this_location_next, gates_not(q_BloodRules_trace_distance_next_distanceSquared_origin_range_false)))
+}
+
+priv fn gates_rule_AirBlast_advanceLocation_decision2(q_cell_getType_Is_Material_WATER: i32, q_independent: i32) -> i32 {
+    gates_all(q_cell_getType_Is_Material_WATER, q_independent)
+}
+
+priv fn gates_rule_AirBlast_checkLocation_decision1(q_processed: i32, q_FireAbility_isFire_block_getType: i32) -> i32 {
+    gates_all(gates_not(q_processed), q_FireAbility_isFire_block_getType)
+}
+
+priv fn gates_rule_AirBlast_checkLocation_decision2(q_processed: i32, q_block_isPassable: i32) -> i32 {
+    gates_all(q_processed, q_block_isPassable)
+}
+
+priv fn gates_rule_AirBlast_permitsPushContact_decision1(q_isRemoved: i32, q_location_Absent: i32, q_caster_Differs_player: i32, q_caster_isOnline: i32, q_caster_isDead: i32, q_caster_getWorld_Differs_world: i32, q_location_getWorld_Differs_world: i32, q_target_getWorld_Differs_world: i32, q_target_isValid: i32, q_target_isDead: i32, q_BloodRules_trace_push_contact_target_getLocation_distanceSquared: i32, q_loaded_struckAt: i32, q_world_getWorldBorder_isInside_struckAt: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_struckAt: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(q_isRemoved, q_location_Absent), gates_any(q_caster_Differs_player, gates_not(q_caster_isOnline))), gates_any(gates_any(q_caster_isDead, q_caster_getWorld_Differs_world), gates_any(q_location_getWorld_Differs_world, q_target_getWorld_Differs_world))), gates_any(gates_any(gates_any(gates_not(q_target_isValid), q_target_isDead), gates_any(gates_not(q_BloodRules_trace_push_contact_target_getLocation_distanceSquared), gates_not(q_loaded_struckAt))), gates_any(gates_not(q_world_getWorldBorder_isInside_struckAt), q_GeneralMethods_isRegionProtectedFromBuild_this_struckAt)))
+}
+
+priv fn gates_rule_AirBlast_scanFireCell_decision1(q_isRemoved: i32, q_location_Present: i32, q_location_getWorld_Is_cell_getWorld: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_isRemoved), q_location_Present), q_location_getWorld_Is_cell_getWorld)
+}
+
+priv fn gates_rule_AirBlast_progress_decision1(q_livingTarget: i32, q_item: i32, q_falling: i32, q_entity_hasMetadata_BendingImmunity: i32) -> i32 {
+    gates_all(gates_any(gates_any(q_livingTarget, q_item), q_falling), q_entity_hasMetadata_BendingImmunity)
+}
+
+priv fn gates_rule_AirBreath_progress_decision1(q_immediate: i32, q_shouldRemoveWithCooldown: i32) -> i32 {
+    gates_all(gates_not(q_immediate), q_shouldRemoveWithCooldown)
+}
+
+priv fn gates_rule_AirBreath_progress_decision2(q_immediate: i32, q_interrupted: i32, q_ability_util_Stamina_spendForAction_this_BreathTick: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_immediate), gates_not(q_interrupted)), q_ability_util_Stamina_spendForAction_this_BreathTick)
+}
+
+priv fn gates_rule_AirBreath_traceBreathPath_decision1(q_isInvalidEffectLocation_center: i32, q_AirShield_blocksAttack_this_center: i32) -> i32 {
+    gates_any(q_isInvalidEffectLocation_center, q_AirShield_blocksAttack_this_center)
+}
+
+priv fn gates_rule_AirBreath_traceBreathPath_decision2(q_blocked: i32, q_block_getType_Is_Material_LAVA: i32) -> i32 {
+    gates_all(gates_not(q_blocked), q_block_getType_Is_Material_LAVA)
+}
+
+priv fn gates_rule_AirBreath_traceBreathPath_decision3(q_blocked: i32, q_lava: i32, q_isLitCandle_block: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_blocked), gates_not(q_lava)), q_isLitCandle_block)
+}
+
+priv fn gates_rule_AirBreath_traceBreathPath_decision4(q_blocked: i32, q_lava: i32, q_candle: i32, q_canExcavateSuspiciousBlocks: i32, q_isSuspiciousBlock_block: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_not(q_blocked), gates_not(q_lava)), gates_all(gates_not(q_candle), q_canExcavateSuspiciousBlocks)), q_isSuspiciousBlock_block)
+}
+
+priv fn gates_rule_AirBreath_traceBreathPath_decision5(q_blocked: i32, q_lava: i32, q_candle: i32, q_dig: i32, q_block_getType_Differs_Material_WATER: i32, q_block_isPassable: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_not(q_blocked), gates_not(q_lava)), gates_all(gates_not(q_candle), gates_not(q_dig))), gates_all(q_block_getType_Differs_Material_WATER, gates_not(q_block_isPassable)))
+}
+
+priv fn gates_rule_AirBreath_canAffectBeamBlock_decision1(q_closing: i32, q_block_getWorld_Differs_channelWorld: i32, q_BloodTuning_Quota_AirBreath_affectedTerrain_admit_affectedTerrain: i32, q_affectedTerrain_contains_block: i32, q_block_getType_Is_Material_LAVA: i32, q_TempBlock_isTempBlock_block: i32, q_block_getType_Differs_Material_LAVA: i32, q_isFireBlock_block: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_closing, q_block_getWorld_Differs_channelWorld), gates_any(gates_not(q_BloodTuning_Quota_AirBreath_affectedTerrain_admit_affectedTerrain), q_affectedTerrain_contains_block)), gates_any(gates_all(q_block_getType_Is_Material_LAVA, q_TempBlock_isTempBlock_block), gates_all(q_block_getType_Differs_Material_LAVA, gates_not(q_isFireBlock_block))))
+}
+
+priv fn gates_rule_AirBreath_canAffectBeamBlock_decision2(q_AirShield_blocksAttack_this_mouth_center: i32, q_AirMovementRoute_clear_this_mouth_offset_01: i32) -> i32 {
+    gates_all(gates_not(q_AirShield_blocksAttack_this_mouth_center), q_AirMovementRoute_clear_this_mouth_offset_01)
+}
+
+priv fn gates_rule_AirBreath_handleSelfPush_decision1(q_launched: i32, q_hit_getHitBlock_Present: i32) -> i32 {
+    gates_all(gates_not(q_launched), q_hit_getHitBlock_Present)
+}
+
+priv fn gates_rule_AirBreath_isFireBlock_decision1(q_type_Is_Material_FIRE: i32, q_type_Is_Material_SOUL_FIRE: i32) -> i32 {
+    gates_any(q_type_Is_Material_FIRE, q_type_Is_Material_SOUL_FIRE)
+}
+
+priv fn gates_rule_AirBreath_isSuspiciousBlock_decision1(q_type_Is_Material_SUSPICIOUS_SAND: i32, q_type_Is_Material_SUSPICIOUS_GRAVEL: i32) -> i32 {
+    gates_any(q_type_Is_Material_SUSPICIOUS_SAND, q_type_Is_Material_SUSPICIOUS_GRAVEL)
+}
+
+priv fn gates_rule_AirBurst_AirBurst_decision1(q_isFallBurst: i32, q_FALLING_add_player_getUniqueId: i32, q_BendingListener_spiritInputReserved_player_getName: i32) -> i32 {
+    gates_any(gates_not(q_isFallBurst), gates_all(q_FALLING_add_player_getUniqueId, gates_not(q_BendingListener_spiritInputReserved_player_getName)))
+}
+
+priv fn gates_rule_AirBurst_progress_decision1(q_player_getWorld_Is_castWorld: i32, q_bPlayer_canBendIgnoreBinds_this: i32) -> i32 {
+    gates_all(q_player_getWorld_Is_castWorld, q_bPlayer_canBendIgnoreBinds_this)
+}
+
+priv fn gates_rule_AirBurst_launchWave_decision1(q_AirMovementRoute_loaded_origin: i32, q_region_RegionProtection_isRegionProtected_this_origin: i32, q_Stamina_spend_this_false: i32) -> i32 {
+    gates_all(gates_all(q_AirMovementRoute_loaded_origin, gates_not(q_region_RegionProtection_isRegionProtected_this_origin)), q_Stamina_spend_this_false)
+}
+
+priv fn gates_rule_AirBurst_launchWave_decision2(q_paid: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_paid, q_isRemoved)
+}
+
+priv fn gates_rule_AirBurst_showBurst_decision1(q_burstShown: i32, q_BloodRules_squall_show_isRemoved_player_getWorld_Is_castWorld_ray: i32) -> i32 {
+    gates_any(q_burstShown, q_BloodRules_squall_show_isRemoved_player_getWorld_Is_castWorld_ray)
+}
+
+priv fn gates_rule_AirBurst_progressWave_decision1(q_BloodRules_gust_burst_hit_distance_waveRadius_entity_getWidth_pre: i32, q_AirShield_blocksAttack_this_center: i32, q_reachable_center: i32, q_AirMovementRoute_clear_this_waveOrigin_center_toVector_subtract_w: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_gust_burst_hit_distance_waveRadius_entity_getWidth_pre), q_AirShield_blocksAttack_this_center), gates_any(gates_not(q_reachable_center), gates_not(q_AirMovementRoute_clear_this_waveOrigin_center_toVector_subtract_w)))
+}
+
+priv fn gates_rule_AirGlide_airborne_decision1(q_world_Is_player_getWorld: i32, q_BloodRules_draft_airborne_player_isOnGround_player_isFlying_playe: i32, q_submerged: i32, q_player_getPassengers_isEmpty: i32, q_hasAbility_player_FlightMultiAbility_class: i32, q_spoutConflict: i32, q_hasAbility_player_AirSpout_class: i32, q_hasAbility_player_WaterSpout_class: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_world_Is_player_getWorld, q_BloodRules_draft_airborne_player_isOnGround_player_isFlying_playe), gates_all(gates_not(q_submerged), q_player_getPassengers_isEmpty)), gates_all(gates_not(q_hasAbility_player_FlightMultiAbility_class), gates_any(gates_not(q_spoutConflict), gates_all(gates_not(q_hasAbility_player_AirSpout_class), gates_not(q_hasAbility_player_WaterSpout_class)))))
+}
+
+priv fn gates_rule_AirGlide_submerged_decision1(q_status_Is_1: i32, q_status_Is_2: i32, q_isWater_torso_getBlock_getRelative_0_1_0_getBlockData: i32) -> i32 {
+    gates_any(q_status_Is_1, gates_all(q_status_Is_2, q_isWater_torso_getBlock_getRelative_0_1_0_getBlockData))
+}
+
+priv fn gates_rule_AirGlide_steer_decision1(q_slots_Differs_0: i32, q_SwiftStream_launching_player: i32) -> i32 {
+    gates_all(q_slots_Differs_0, q_SwiftStream_launching_player)
+}
+
+priv fn gates_rule_AirInput_heldShield_decision1(q_shield_Present: i32, q_shield_isRemoved: i32, q_shield_hasAvatarProjection: i32) -> i32 {
+    gates_all(gates_all(q_shield_Present, gates_not(q_shield_isRemoved)), gates_not(q_shield_hasAvatarProjection))
+}
+
+priv fn gates_rule_AirInput_gustLimitReached_decision1(q_remaining_AtMost_0: i32, q_CoreAbility_getAbilities_AirSuction_class_stream_filter_AirSuctio: i32) -> i32 {
+    gates_any(q_remaining_AtMost_0, q_CoreAbility_getAbilities_AirSuction_class_stream_filter_AirSuctio)
+}
+
+priv fn gates_rule_AirInput_bindingChanged_decision1(q_previousId_Is_1: i32, q_previousId_Is_11: i32, q_player_getInventory_getHeldItemSlot_1_Is_slot: i32) -> i32 {
+    gates_all(gates_any(q_previousId_Is_1, q_previousId_Is_11), q_player_getInventory_getHeldItemSlot_1_Is_slot)
+}
+
+priv fn gates_rule_AirKick_kick_decision1(q_BloodRules_glide_kick_open_radius_power_limits: i32, q_CastChecks_permitted_this_eye: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_glide_kick_open_radius_power_limits), gates_not(q_CastChecks_permitted_this_eye))
+}
+
+priv fn gates_rule_AirKick_progress_decision1(q_CastChecks_maintain_this_paid: i32, q_CastChecks_permitted_this_origin: i32) -> i32 {
+    gates_all(q_CastChecks_maintain_this_paid, q_CastChecks_permitted_this_origin)
+}
+
+priv fn gates_rule_AirKick_progress_decision2(q_BloodRules_glide_kick_contact_d2_ring_0_ring_1: i32, q_GustContact_movable_this_target: i32, q_GustContact_clear_this_eye_GustContact_center_target_ring_29: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_glide_kick_contact_d2_ring_0_ring_1), gates_not(q_GustContact_movable_this_target)), gates_not(q_GustContact_clear_this_eye_GustContact_center_target_ring_29))
+}
+
+priv fn gates_rule_AirMechanisms_mayBreak_decision1(q_event_isCancelled: i32, q_harvest: i32, q_event_isDropItems: i32, q_canEdit_ability_block: i32, q_caster_getWorld_Is_ability_getPlayer_getWorld: i32, q_caster_distanceSquared_ability_getPlayer_getLocation_Under_000001: i32, q_before_equals_block_getBlockData: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_not(q_event_isCancelled), gates_any(gates_not(q_harvest), q_event_isDropItems)), gates_all(q_canEdit_ability_block, q_caster_getWorld_Is_ability_getPlayer_getWorld)), gates_all(q_caster_distanceSquared_ability_getPlayer_getLocation_Under_000001, q_before_equals_block_getBlockData))
+}
+
+priv fn gates_rule_AirMechanisms_activate_decision1(q_BloodTuning_Quota_AirMechanisms_touched_admit_touched_size: i32, q_touched_contains_block: i32, q_canEdit_ability_block: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodTuning_Quota_AirMechanisms_touched_admit_touched_size), q_touched_contains_block), gates_not(q_canEdit_ability_block))
+}
+
+priv fn gates_rule_AirMechanisms_activate_decision2(q_block_getType_Is_Material_STONE_BUTTON: i32, q_block_getType_Is_Material_POLISHED_BLACKSTONE_BUTTON: i32) -> i32 {
+    gates_any(q_block_getType_Is_Material_STONE_BUTTON, q_block_getType_Is_Material_POLISHED_BLACKSTONE_BUTTON)
+}
+
+priv fn gates_rule_AirMechanisms_redstone_decision1(q_event_getNewCurrent_Over_0_Is_powered: i32, q_block_getBlockData_equals_data: i32) -> i32 {
+    gates_all(q_event_getNewCurrent_Over_0_Is_powered, q_block_getBlockData_equals_data)
+}
+
+priv fn gates_rule_AirMovementRoute_loose_decision1(q_entity_instanceof_entity_Item: i32, q_entity_instanceof_entity_FallingBlock: i32, q_entity_isValid: i32, q_entity_isDead: i32, q_entity_hasMetadata_BendingImmunity: i32, q_entity_isInsideVehicle: i32, q_entity_getPassengers_isEmpty: i32, q_entity_getWorld_Is_owner_getWorld: i32, q_entity_getLocation_distanceSquared_owner_getLocation_AtMost_Blood: i32, q_motion_lengthSquared_AtMost_9: i32, q_clear_ability_entity_getLocation_motion_15: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(gates_any(q_entity_instanceof_entity_Item, q_entity_instanceof_entity_FallingBlock), q_entity_isValid), gates_all(gates_not(q_entity_isDead), gates_not(q_entity_hasMetadata_BendingImmunity))), gates_all(gates_all(gates_not(q_entity_isInsideVehicle), q_entity_getPassengers_isEmpty), gates_all(q_entity_getWorld_Is_owner_getWorld, q_entity_getLocation_distanceSquared_owner_getLocation_AtMost_Blood))), gates_all(q_motion_lengthSquared_AtMost_9, q_clear_ability_entity_getLocation_motion_15))
+}
+
+priv fn gates_rule_AirScooter_AirScooter_decision1(q_bPlayer_Absent: i32, q_check_player: i32, q_BloodRules_glide_scooter_open_player_isInsideVehicle_player_isOnG: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, q_check_player), gates_not(q_BloodRules_glide_scooter_open_player_isInsideVehicle_player_isOnG))
+}
+
+priv fn gates_rule_AirScooter_AirScooter_decision2(q_world: i32, q_player_isInsideVehicle: i32) -> i32 {
+    gates_all(q_world, q_player_isInsideVehicle)
+}
+
+priv fn gates_rule_AirScooter_hover_decision1(q_lower: i32, q_supportsScooter_next_getRelative_BlockFace_UP: i32) -> i32 {
+    gates_all(q_lower, q_supportsScooter_next_getRelative_BlockFace_UP)
+}
+
+priv fn gates_rule_AirScooter_hover_decision2(q_Double_isFinite_top: i32, q_BloodRules_glide_ledge_top_high_getY_GeneralMethods_isSolid_high: i32) -> i32 {
+    gates_all(q_Double_isFinite_top, q_BloodRules_glide_ledge_top_high_getY_GeneralMethods_isSolid_high)
+}
+
+priv fn gates_rule_AirScooter_progress_decision1(q_world: i32, q_player_isSneaking: i32) -> i32 {
+    gates_all(q_world, q_player_isSneaking)
+}
+
+priv fn gates_rule_AirScooter_progress_decision2(q_world: i32, q_sneaking: i32, q_AirInput_retains_this_preparedSlots: i32) -> i32 {
+    gates_all(gates_all(q_world, gates_not(q_sneaking)), q_AirInput_retains_this_preparedSlots)
+}
+
+priv fn gates_rule_AirScooter_progress_decision3(q_retained: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32) -> i32 {
+    gates_all(q_retained, q_bPlayer_canBendIgnoreBindsCooldowns_this)
+}
+
+priv fn gates_rule_AirScooter_progress_decision4(q_region_RegionProtection_isRegionProtected_this_next: i32, q_AirMovementRoute_clear_this_eye_velocity_3: i32) -> i32 {
+    gates_all(gates_not(q_region_RegionProtection_isRegionProtected_this_next), q_AirMovementRoute_clear_this_eye_velocity_3)
+}
+
+priv fn gates_rule_AirShield_AirShield_decision1(q_BloodTuning_Quota_AirShieldCasts_admit_getAbilities_AirShield_cla: i32, q_hasAbility_player_AirShield_class: i32, q_bPlayer_canBend_this: i32, q_player_getEyeLocation_getBlock_isLiquid: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodTuning_Quota_AirShieldCasts_admit_getAbilities_AirShield_cla), q_hasAbility_player_AirShield_class), gates_any(gates_not(q_bPlayer_canBend_this), q_player_getEyeLocation_getBlock_isLiquid))
+}
+
+priv fn gates_rule_AirShield_contains_decision1(q_location_Present: i32, q_loadedAt_location: i32, q_isCollidable: i32, q_BloodRules_gasp_volume_player_getLocation_distanceSquared_locatio: i32, q_RegionProtection_isRegionProtected_this_location: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_location_Present, q_loadedAt_location), gates_all(q_isCollidable, q_BloodRules_gasp_volume_player_getLocation_distanceSquared_locatio)), gates_not(q_RegionProtection_isRegionProtected_this_location))
+}
+
+priv fn gates_rule_AirShield_progress_decision1(q_projected: i32, q_player_isSneaking: i32, q_AirInput_retains_this_preparedSlots: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_projected), q_player_isSneaking), q_AirInput_retains_this_preparedSlots)
+}
+
+priv fn gates_rule_AirShield_progress_decision2(q_projected: i32, q_held: i32, q_bPlayer_canBendIgnoreBinds_this: i32) -> i32 {
+    gates_all(gates_any(q_projected, q_held), q_bPlayer_canBendIgnoreBinds_this)
+}
+
+priv fn gates_rule_AirSlam_lift_decision1(q_BloodRules_finalduration_lift_power_range_tolerance_limits: i32, q_CastChecks_permitted_this_eye: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_finalduration_lift_power_range_tolerance_limits), gates_not(q_CastChecks_permitted_this_eye))
+}
+
+priv fn gates_rule_AirSlam_progress_decision1(q_phase_8_Differs_0: i32, q_collided: i32, q_Wilds_flag_this_mob_collisions_BloodTuning_Wilds_AirSlam_MobColli: i32, q_target_isOnGround: i32) -> i32 {
+    gates_all(gates_all(q_phase_8_Differs_0, gates_not(q_collided)), gates_all(q_Wilds_flag_this_mob_collisions_BloodTuning_Wilds_AirSlam_MobColli, gates_not(q_target_isOnGround)))
+}
+
+priv fn gates_rule_AirSlam_checkCollision_decision1(q_BloodRules_finalduration_recoil_selfDamage_v: i32, q_DamageHandler_damageEntityConfirmed_target_v_6_this: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_finalduration_recoil_selfDamage_v), q_DamageHandler_damageEntityConfirmed_target_v_6_this)
+}
+
+priv fn gates_rule_AirSpin_launch_decision1(q_BloodRules_sky_cone_true_offset_getX_offset_getY_offset_getZ_aim: i32, q_valid_living: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_sky_cone_true_offset_getX_offset_getY_offset_getZ_aim), gates_not(q_valid_living))
+}
+
+priv fn gates_rule_AirSpin_reverse_decision1(q_BloodRules_draft_reverse_distance_facing_getX_facing_getY_facing: i32, q_GustContact_movable_this_target: i32) -> i32 {
+    gates_all(q_BloodRules_draft_reverse_distance_facing_getX_facing_getY_facing, q_GustContact_movable_this_target)
+}
+
+priv fn gates_rule_AirSpout_AirSpout_decision1(q_bPlayer_Absent: i32, q_BloodTuning_Quota_AirSpoutCasts_admit_getAbilities_AirSpout_class: i32, q_hasAbility_player_waterbending_WaterSpout_class: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, gates_not(q_BloodTuning_Quota_AirSpoutCasts_admit_getAbilities_AirSpout_class)), gates_any(q_hasAbility_player_waterbending_WaterSpout_class, gates_not(q_bPlayer_canBend_this)))
+}
+
+priv fn gates_rule_AirSpout_isWithinMaxSpoutHeight_decision1(q_ground_Present: i32, q_BloodRules_squall_supporting_player_getLocation_getY_ground_getY: i32) -> i32 {
+    gates_all(q_ground_Present, q_BloodRules_squall_supporting_player_getLocation_getY_ground_getY)
+}
+
+priv fn gates_rule_AirSpout_clearEye_decision1(q_waterLike_eyeBlock: i32, q_GeneralMethods_isSolid_eyeBlock: i32) -> i32 {
+    gates_all(gates_not(q_waterLike_eyeBlock), gates_not(q_GeneralMethods_isSolid_eyeBlock))
+}
+
+priv fn gates_rule_AirSpout_moveColumn_decision1(q_allowsColumnMotion_player_motion: i32, q_GeneralMethods_tryDirectMotion_this_player_motion_this_allowsColu: i32) -> i32 {
+    gates_all(q_allowsColumnMotion_player_motion, q_GeneralMethods_tryDirectMotion_this_player_motion_this_allowsColu)
+}
+
+priv fn gates_rule_AirSpout_motionPointAllowed_decision1(q_world_Present: i32, q_world_Is_castWorld: i32, q_world_getWorldBorder_isInside_at: i32, q_at_getBlockY_AtLeast_world_getMinHeight: i32, q_at_getBlockY_Under_world_getMaxHeight: i32, q_world_isChunkLoaded_at_getBlockX_OverOver_4_at_getBlockZ_OverOver: i32, q_RegionProtection_isRegionProtected_this_at: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_world_Present, q_world_Is_castWorld), gates_all(q_world_getWorldBorder_isInside_at, q_at_getBlockY_AtLeast_world_getMinHeight)), gates_all(gates_all(q_at_getBlockY_Under_world_getMaxHeight, q_world_isChunkLoaded_at_getBlockX_OverOver_4_at_getBlockZ_OverOver), gates_not(q_RegionProtection_isRegionProtected_this_at)))
+}
+
+priv fn gates_rule_AirStep_AirStep_decision1(q_target_Is_player: i32, q_adjusted_getY_Over_0: i32) -> i32 {
+    gates_all(q_target_Is_player, q_adjusted_getY_Over_0)
+}
+
+priv fn gates_rule_AirStep_AirStep_decision2(q_active: i32, q_SPENT_contains_player: i32) -> i32 {
+    gates_all(q_active, q_SPENT_contains_player)
+}
+
+priv fn gates_rule_AirStep_AirStep_decision3(q_active: i32, q_spent: i32, q_airborne_player: i32) -> i32 {
+    gates_all(gates_all(q_active, gates_not(q_spent)), q_airborne_player)
+}
+
+priv fn gates_rule_AirStep_AirStep_decision4(q_free: i32, q_origin_getWorld_Is_player_getWorld: i32) -> i32 {
+    gates_all(q_free, q_origin_getWorld_Is_player_getWorld)
+}
+
+priv fn gates_rule_AirSuction_ownsSelection_decision1(q_origin_Present: i32, q_loaded_origin: i32, q_origin_getWorld_Is_player_getWorld: i32, q_BloodRules_gale_selection_true_getRunningTicks_0_origin_distanceS: i32, q_RegionProtection_isRegionProtected_this_origin: i32, q_preparedSlot_Is_player_getInventory_getHeldItemSlot_1: i32, q_getName_equalsIgnoreCase_bPlayer_getAbilities_get_preparedSlot: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_origin_Present, q_loaded_origin), gates_all(q_origin_getWorld_Is_player_getWorld, q_BloodRules_gale_selection_true_getRunningTicks_0_origin_distanceS)), gates_all(gates_all(gates_not(q_RegionProtection_isRegionProtected_this_origin), q_preparedSlot_Is_player_getInventory_getHeldItemSlot_1), q_getName_equalsIgnoreCase_bPlayer_getAbilities_get_preparedSlot))
+}
+
+priv fn gates_rule_AirSuction_advanceLocation_decision1(q_removed: i32, q_block_isLiquid: i32) -> i32 {
+    gates_all(gates_not(q_removed), q_block_isLiquid)
+}
+
+priv fn gates_rule_AirSuction_advanceLocation_decision2(q_removed: i32, q_liquid: i32, q_block_isPassable: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_removed), gates_not(q_liquid)), q_block_isPassable)
+}
+
+priv fn gates_rule_AirSwipe_checkLocation_decision1(q_lava: i32, q_block_isPassable: i32) -> i32 {
+    gates_all(gates_not(q_lava), q_block_isPassable)
+}
+
+priv fn gates_rule_AirSwipe_checkLocation_decision2(q_passable: i32, q_block_isLiquid: i32) -> i32 {
+    gates_all(q_passable, q_block_isLiquid)
+}
+
+priv fn gates_rule_AirSwipe_clearContact_decision1(q_BloodRules_cyclone_sight_head_getX_head_getY_head_getZ_center_get: i32, q_AirMovementRoute_clear_this_head_new_Vector_path_0_path_1_path_2: i32) -> i32 {
+    gates_any(q_BloodRules_cyclone_sight_head_getX_head_getY_head_getZ_center_get, q_AirMovementRoute_clear_this_head_new_Vector_path_0_path_1_path_2)
+}
+
+priv fn gates_rule_AirWallImpact_velocityAfter_decision1(q_cancelled: i32, q_before_Present: i32, q_before_impact_Is_impact: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_cancelled), q_before_Present), q_before_impact_Is_impact)
+}
+
+priv fn gates_rule_AirWallImpact_allowed_decision1(q_online: i32, q_caster_canSee_player: i32) -> i32 {
+    gates_all(q_online, q_caster_canSee_player)
+}
+
+priv fn gates_rule_AirWallImpact_allowed_decision2(q_visible: i32, q_player_getGameMode_Is_GameMode_CREATIVE: i32) -> i32 {
+    gates_all(q_visible, q_player_getGameMode_Is_GameMode_CREATIVE)
+}
+
+priv fn gates_rule_AirWallImpact_allowed_decision3(q_visible: i32, q_creative: i32, q_player_getGameMode_Is_GameMode_SPECTATOR: i32) -> i32 {
+    gates_all(gates_all(q_visible, gates_not(q_creative)), q_player_getGameMode_Is_GameMode_SPECTATOR)
+}
+
+priv fn gates_rule_AirWallImpact_voluntarilyMoving_decision1(q_input_Absent: i32, q_input_isForward: i32, q_input_isBackward: i32, q_input_isLeft: i32, q_input_isRight: i32, q_input_isJump: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_input_Absent, q_input_isForward), gates_any(q_input_isBackward, q_input_isLeft)), gates_any(q_input_isRight, q_input_isJump))
+}
+
+priv fn gates_rule_CompanionPath_walk_decision1(q_owned: i32, q_mob_getTarget_Present: i32) -> i32 {
+    gates_all(q_owned, q_mob_getTarget_Present)
+}
+
+priv fn gates_rule_Crosswind_inside_decision1(q_CastChecks_permitted_this_object_getLocation: i32, q_AirMovementRoute_clearGust_this_near_lateral_BOUNDS_1: i32) -> i32 {
+    gates_all(q_CastChecks_permitted_this_object_getLocation, q_AirMovementRoute_clearGust_this_near_lateral_BOUNDS_1)
+}
+
+priv fn gates_rule_DeflectStance_inReach_decision1(q_world_Is_attacker_getWorld: i32, q_world_Is_player_getWorld: i32, q_BloodRules_pressure_reach_range_attacker_getLocation_distanceSqua: i32) -> i32 {
+    gates_all(gates_all(q_world_Is_attacker_getWorld, q_world_Is_player_getWorld), q_BloodRules_pressure_reach_range_attacker_getLocation_distanceSqua)
+}
+
+priv fn gates_rule_DeflectStance_hit_decision1(q_BloodRules_gusts_stance_countering_getCurrentTick_next_hit_getFin: i32, q_ready: i32, q_inReach_attacker: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_gusts_stance_countering_getCurrentTick_next_hit_getFin), gates_not(q_ready)), gates_not(q_inReach_attacker))
+}
+
+priv fn gates_rule_GaleGust_progress_decision1(q_live: i32, q_CastChecks_maintain_this_false: i32) -> i32 {
+    gates_all(q_live, q_CastChecks_maintain_this_false)
+}
+
+priv fn gates_rule_GustContact_clear_decision1(q_AirShield_blocksAttack_cast_from_to: i32, q_FireShield_isWithinShield_to_cast_getPlayer: i32, q_cast_isRemoved: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_AirShield_blocksAttack_cast_from_to), gates_not(q_FireShield_isWithinShield_to_cast_getPlayer)), gates_not(q_cast_isRemoved))
+}
+
+priv fn gates_rule_GustContact_movable_decision1(q_immune: i32, q_MovementHandler_isStopped_target: i32) -> i32 {
+    gates_all(gates_not(q_immune), q_MovementHandler_isStopped_target)
+}
+
+priv fn gates_rule_GustContact_movable_decision2(q_immune: i32, q_stopped: i32, q_target_isInsideVehicle: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_immune), gates_not(q_stopped)), q_target_isInsideVehicle)
+}
+
+priv fn gates_rule_GustContact_movable_decision3(q_immune: i32, q_stopped: i32, q_riding: i32, q_target_getPassengers_isEmpty: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_immune), gates_not(q_stopped)), gates_all(gates_not(q_riding), gates_not(q_target_getPassengers_isEmpty)))
+}
+
+priv fn gates_rule_GustContact_movable_decision4(q_BloodRules_pressure_mobile_immune_stopped_riding_carrying: i32, q_Wilds_hostile_cast_target: i32) -> i32 {
+    gates_all(q_BloodRules_pressure_mobile_immune_stopped_riding_carrying, q_Wilds_hostile_cast_target)
+}
+
+priv fn gates_rule_GustContact_visible_decision1(q_distance_Under_0: i32, q_BlockSource_openReach_center_path_distance_AtLeast_distance: i32) -> i32 {
+    gates_any(q_distance_Under_0, q_BlockSource_openReach_center_path_distance_AtLeast_distance)
+}
+
+priv fn gates_rule_LandingDraft_progress_decision1(q_CastChecks_maintain_this_holding: i32, q_floor_intact_this: i32) -> i32 {
+    gates_all(q_CastChecks_maintain_this_holding, q_floor_intact_this)
+}
+
+priv fn gates_rule_LandingDraft_progress_decision2(q_maintained: i32, q_preparing: i32, q_player_isSneaking: i32, q_SurfaceMark_grounded_player: i32, q_floor_visible_this_range: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_maintained, q_preparing), gates_all(q_player_isSneaking, q_SurfaceMark_grounded_player)), q_floor_visible_this_range)
+}
+
+priv fn gates_rule_LandingDraft_reserve_decision1(q_BloodRules_gusts_landing_reserved_getRunningTicks_ready_duration: i32, q_player_canSee_recipient: i32, q_CastChecks_maintain_this_false: i32, q_CastChecks_permitted_this_feet: i32, q_RegionProtection_isRegionProtected_recipient_feet_this: i32, q_clearPatch: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_BloodRules_gusts_landing_reserved_getRunningTicks_ready_duration, gates_not(q_player_canSee_recipient)), gates_any(gates_not(q_CastChecks_maintain_this_false), gates_not(q_CastChecks_permitted_this_feet))), gates_any(q_RegionProtection_isRegionProtected_recipient_feet_this, gates_not(q_clearPatch)))
+}
+
+priv fn gates_rule_LandingDraft_reserve_decision2(q_CastChecks_permitted_this_support: i32, q_support_getBlock_getType_isSolid: i32, q_BloodRules_draft_reserve_GeneralMethods_collisionTop_support_getB: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_permitted_this_support), gates_not(q_support_getBlock_getType_isSolid)), gates_not(q_BloodRules_draft_reserve_GeneralMethods_collisionTop_support_getB))
+}
+
+priv fn gates_rule_Meditate_charging_decision1(q_cast_Present: i32, q_cast_isRemoved: i32, q_cast_boosted_Under_0: i32) -> i32 {
+    gates_all(gates_all(q_cast_Present, gates_not(q_cast_isRemoved)), q_cast_boosted_Under_0)
+}
+
+priv fn gates_rule_Meditate_progress_decision1(q_player_getWorld_Is_origin_getWorld: i32, q_CastChecks_maintain_this_boosted_Under_0: i32) -> i32 {
+    gates_all(q_player_getWorld_Is_origin_getWorld, q_CastChecks_maintain_this_boosted_Under_0)
+}
+
+priv fn gates_rule_ScoutInputs_disposition_decision1(q_waitForReturn: i32, q_online: i32, q_ScoutReturn_pending_player: i32) -> i32 {
+    gates_all(gates_all(q_waitForReturn, q_online), q_ScoutReturn_pending_player)
+}
+
+priv fn gates_rule_ScoutInputs_disposition_decision2(q_online: i32, q_pending: i32) -> i32 {
+    gates_all(q_online, gates_not(q_pending))
+}
+
+priv fn gates_rule_ScoutReturn_enter_decision1(q_player_getGameMode_Is_GameMode_SPECTATOR: i32, q_player_getSpectatorTarget_Absent: i32) -> i32 {
+    gates_all(q_player_getGameMode_Is_GameMode_SPECTATOR, q_player_getSpectatorTarget_Absent)
+}
+
+priv fn gates_rule_ScoutReturn_retry_decision1(q_stopping: i32, q_pending_player: i32) -> i32 {
+    gates_all(q_stopping, q_pending_player)
+}
+
+priv fn gates_rule_SlipstreamStep_free_decision1(q_BloodRules_gusts_free_origin_getWorld_Is_player_getWorld_bPlayer: i32, q_CastChecks_permitted_this_player_getLocation: i32) -> i32 {
+    gates_all(q_BloodRules_gusts_free_origin_getWorld_Is_player_getWorld_bPlayer, q_CastChecks_permitted_this_player_getLocation)
+}
+
+priv fn gates_rule_SlipstreamStep_clear_decision1(q_commit_Is_0: i32, q_SurfaceMark_grounded_player: i32, q_CastChecks_pay_this: i32) -> i32 {
+    gates_any(q_commit_Is_0, gates_all(q_SurfaceMark_grounded_player, q_CastChecks_pay_this))
+}
+
+priv fn gates_rule_SlipstreamStep_progress_decision1(q_CastChecks_maintain_this_false: i32, q_free: i32) -> i32 {
+    gates_all(q_CastChecks_maintain_this_false, q_free)
+}
+
+priv fn gates_rule_SonicBlast_gather_decision1(q_displayMotion_due: i32, q_displayMotion_position_i_notes_i_at: i32) -> i32 {
+    gates_all(q_displayMotion_due, q_displayMotion_position_i_notes_i_at)
+}
+
+priv fn gates_rule_SpiritScout_stationary_decision1(q_player_getWorld_Is_anchor_getWorld: i32, q_BloodRules_gusts_anchor_player_hasMetadata_NPC_player_isOnGround: i32, q_MultiAbilityManager_hasMultiAbilityBound_player: i32, q_CastChecks_permitted_this_player_getLocation: i32) -> i32 {
+    gates_all(gates_all(q_player_getWorld_Is_anchor_getWorld, q_BloodRules_gusts_anchor_player_hasMetadata_NPC_player_isOnGround), gates_all(gates_not(q_MultiAbilityManager_hasMultiAbilityBound_player), q_CastChecks_permitted_this_player_getLocation))
+}
+
+priv fn gates_rule_SpiritScout_bodyIntact_decision1(q_valid: i32, q_body_isDead: i32) -> i32 {
+    gates_all(q_valid, q_body_isDead)
+}
+
+priv fn gates_rule_SpiritScout_bodyIntact_decision2(q_valid: i32, q_dead: i32, q_body_getWorld_Is_anchor_getWorld: i32) -> i32 {
+    gates_all(gates_all(q_valid, gates_not(q_dead)), q_body_getWorld_Is_anchor_getWorld)
+}
+
+priv fn gates_rule_SpiritScout_project_decision1(q_bodyIntact: i32, q_stationary: i32, q_BloodRules_animal_home_true_player_getLocation_distanceSquared_an: i32, q_player_isSneaking: i32, q_bPlayer_canBend_this: i32, q_CastChecks_active_this: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_bodyIntact), gates_not(q_stationary)), gates_any(gates_not(q_BloodRules_animal_home_true_player_getLocation_distanceSquared_an), gates_not(q_player_isSneaking))), gates_any(gates_not(q_bPlayer_canBend_this), gates_not(q_CastChecks_active_this)))
+}
+
+priv fn gates_rule_SpiritScout_travel_decision1(q_AirMovementRoute_permitted_this_from_motion: i32, q_AirMovementRoute_permitted_this_from_clone_add_0_player_getEyeHei: i32, q_isRemoved: i32) -> i32 {
+    gates_all(gates_all(q_AirMovementRoute_permitted_this_from_motion, q_AirMovementRoute_permitted_this_from_clone_add_0_player_getEyeHei), gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_SpiritScout_progress_decision1(q_held: i32, q_CastChecks_maintain_this_true: i32, q_stationary: i32) -> i32 {
+    gates_all(gates_all(q_held, q_CastChecks_maintain_this_true), q_stationary)
+}
+
+priv fn gates_rule_Suffocate_validTarget_decision1(q_BloodRules_flight_target_target_getLocation_distanceSquared_playe: i32, q_AirMovementRoute_clear_this_player_getEyeLocation_target_getBound: i32) -> i32 {
+    gates_all(q_BloodRules_flight_target_target_getLocation_distanceSquared_playe, q_AirMovementRoute_clear_this_player_getEyeLocation_target_getBound)
+}
+
+priv fn gates_rule_Suffocate_holdsChannel_decision1(q_ending: i32, q_isRemoved: i32, q_player_isOnline: i32, q_BloodRules_flight_channel_player_isDead_player_getWorld_Is_castWo: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_ending), gates_not(q_isRemoved)), gates_all(q_player_isOnline, q_BloodRules_flight_channel_player_isDead_player_getWorld_Is_castWo))
+}
+
+priv fn gates_rule_Suffocate_applyChannel_decision1(q_held: i32, q_targets_contains_target: i32) -> i32 {
+    gates_all(q_held, q_targets_contains_target)
+}
+
+priv fn gates_rule_Suffocate_applyChannel_decision2(q_tracked: i32, q_validTarget_target: i32) -> i32 {
+    gates_all(q_tracked, q_validTarget_target)
+}
+
+priv fn gates_rule_Suffocate_removeAtLocation_decision1(q_playerLoc_getWorld_equals_loc_getWorld: i32, q_BloodRules_gasp_volume_playerLoc_distanceSquared_loc_radius: i32) -> i32 {
+    gates_all(q_playerLoc_getWorld_equals_loc_getWorld, q_BloodRules_gasp_volume_playerLoc_distanceSquared_loc_radius)
+}
+
+priv fn gates_rule_Taming_eligible_decision1(q_hidden: i32, q_calm_animal_Present: i32) -> i32 {
+    gates_all(gates_not(q_hidden), q_calm_animal_Present)
+}
+
+priv fn gates_rule_Taming_eligible_decision2(q_hidden: i32, q_busy: i32, q_WhistleCall_called_animal: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_hidden), gates_not(q_busy)), q_WhistleCall_called_animal)
+}
+
+priv fn gates_rule_Taming_progress_decision1(q_held: i32, q_eligible: i32) -> i32 {
+    gates_all(q_held, q_eligible)
+}
+
+priv fn gates_rule_Taming_progress_decision2(q_event_isCancelled: i32, q_CastChecks_active_this: i32, q_tameable: i32, q_eligible: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_event_isCancelled), q_CastChecks_active_this), gates_all(q_tameable, q_eligible))
+}
+
+priv fn gates_rule_Taming_progress_decision3(q_CastChecks_pay_this: i32, q_eligible: i32) -> i32 {
+    gates_all(q_CastChecks_pay_this, q_eligible)
+}
+
+priv fn gates_rule_Taming_remove_decision1(q_valid: i32, q_animal_isDead: i32) -> i32 {
+    gates_all(q_valid, q_animal_isDead)
+}
+
+priv fn gates_rule_Taming_remove_decision2(q_valid: i32, q_dead: i32, q_calm_animal_Present: i32) -> i32 {
+    gates_all(gates_all(q_valid, gates_not(q_dead)), q_calm_animal_Present)
+}
+
+priv fn gates_rule_Tornado_progress_decision1(q_player_getWorld_equals_origin_getWorld: i32, q_AirInput_retains_this_preparedSlots: i32, q_canRead_player_getEyeLocation: i32, q_player_getEyeLocation_getBlock_isLiquid: i32, q_player_isSneaking: i32, q_bPlayer_canBendIgnoreBinds_this: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_player_getWorld_equals_origin_getWorld), gates_not(q_AirInput_retains_this_preparedSlots)), gates_any(gates_not(q_canRead_player_getEyeLocation), q_player_getEyeLocation_getBlock_isLiquid)), gates_any(gates_not(q_player_isSneaking), gates_not(q_bPlayer_canBendIgnoreBinds_this)))
+}
+
+priv fn gates_rule_Tornado_progress_decision2(q_interrupted: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_origin: i32) -> i32 {
+    gates_all(gates_not(q_interrupted), q_GeneralMethods_isRegionProtectedFromBuild_this_origin)
+}
+
+priv fn gates_rule_Tornado_clear_decision1(q_loadedRayLength_from_delta_distance_AtLeast_distance: i32, q_from_getWorld_rayTraceBlocks_from_delta_distance_FluidCollisionMo: i32) -> i32 {
+    gates_all(q_loadedRayLength_from_delta_distance_AtLeast_distance, q_from_getWorld_rayTraceBlocks_from_delta_distance_FluidCollisionMo)
+}
+
+priv fn gates_rule_Tornado_pushTargets_decision1(q_BloodRules_deepflight_body_x_contact_getY_z_size_origin_getY_hori: i32, q_clear_origin_clone_add_0_route_0_0_origin_clone_add_x_route_4_z: i32, q_AirMovementRoute_clear_this_origin_clone_add_0_route_0_0_new_Vect: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_deepflight_body_x_contact_getY_z_size_origin_getY_hori), gates_not(q_clear_origin_clone_add_0_route_0_0_origin_clone_add_x_route_4_z)), gates_not(q_AirMovementRoute_clear_this_origin_clone_add_0_route_0_0_new_Vect))
+}
+
+priv fn gates_rule_Tornado_canPushTarget_decision1(q_target_Differs_player: i32, q_isRemoved: i32, q_origin_Present: i32, q_player_isOnline: i32, q_player_isDead: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_target_Differs_player, gates_not(q_isRemoved)), gates_all(q_origin_Present, q_player_isOnline)), gates_not(q_player_isDead))
+}
+
+priv fn gates_rule_Tornado_canPushTarget_decision2(q_live: i32, q_player_isSneaking: i32, q_bPlayer_canBendIgnoreBinds_this: i32) -> i32 {
+    gates_all(gates_all(q_live, q_player_isSneaking), q_bPlayer_canBendIgnoreBinds_this)
+}
+
+priv fn gates_rule_Tornado_canPushTarget_decision3(q_held: i32, q_target_isValid: i32, q_target_isDead: i32) -> i32 {
+    gates_all(gates_all(q_held, q_target_isValid), gates_not(q_target_isDead))
+}
+
+priv fn gates_rule_Tornado_canPushTarget_decision4(q_valid: i32, q_target_isInsideVehicle: i32) -> i32 {
+    gates_all(q_valid, q_target_isInsideVehicle)
+}
+
+priv fn gates_rule_Tornado_canPushTarget_decision5(q_valid: i32, q_vehicle: i32, q_target_getWorld_Is_origin_getWorld: i32, q_player_getWorld_Is_origin_getWorld: i32) -> i32 {
+    gates_all(gates_all(q_valid, gates_not(q_vehicle)), gates_all(q_target_getWorld_Is_origin_getWorld, q_player_getWorld_Is_origin_getWorld))
+}
+
+priv fn gates_rule_Tornado_canMoveCaster_decision1(q_affected_Is_player: i32, q_isRemoved: i32, q_origin_Present: i32, q_player_isOnline: i32, q_player_isDead: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_affected_Is_player, gates_not(q_isRemoved)), gates_all(q_origin_Present, q_player_isOnline)), gates_not(q_player_isDead))
+}
+
+priv fn gates_rule_Tornado_canMoveCaster_decision2(q_live: i32, q_player_isSneaking: i32) -> i32 {
+    gates_all(q_live, q_player_isSneaking)
+}
+
+priv fn gates_rule_Tornado_canMoveCaster_decision3(q_held: i32, q_player_isInsideVehicle: i32) -> i32 {
+    gates_all(q_held, q_player_isInsideVehicle)
+}
+
+priv fn gates_rule_Tornado_canMoveCaster_decision4(q_held: i32, q_vehicle: i32, q_player_getWorld_Is_origin_getWorld: i32) -> i32 {
+    gates_all(gates_all(q_held, gates_not(q_vehicle)), q_player_getWorld_Is_origin_getWorld)
+}
+
+priv fn gates_rule_WhistleCall_eligible_decision1(q_species: i32, q_mob_getTarget_Absent: i32, q_Taming_calm_mob_Absent: i32, q_Taming_ordinary_this_mob: i32) -> i32 {
+    gates_all(gates_all(q_species, q_mob_getTarget_Absent), gates_all(q_Taming_calm_mob_Absent, q_Taming_ordinary_this_mob))
+}
+
+priv fn gates_rule_WhistleCall_focusValid_decision1(q_hidden: i32, q_called_focus: i32) -> i32 {
+    gates_all(gates_not(q_hidden), q_called_focus)
+}
+
+priv fn gates_rule_WhistleCall_focusValid_decision2(q_hidden: i32, q_claimed: i32, q_eligible_focus: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_hidden), gates_not(q_claimed)), gates_not(q_eligible_focus))
+}
+
+priv fn gates_rule_WhistleCall_summon_decision1(q_focus_Present: i32, q_focusValid: i32, q_BloodRules_animal_candidate_true_focus_getLocation_distanceSquare: i32) -> i32 {
+    gates_all(q_focus_Present, gates_any(gates_not(q_focusValid), gates_not(q_BloodRules_animal_candidate_true_focus_getLocation_distanceSquare)))
+}
+
+priv fn gates_rule_WhistleCall_summon_decision2(q_path_Absent: i32, q_eligible_mob: i32, q_BloodRules_animal_slots_count_CALLS_size_Is_0: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(q_path_Absent, gates_not(q_eligible_mob)), gates_any(q_BloodRules_animal_slots_count_CALLS_size_Is_0, q_isRemoved))
+}
+
+priv fn gates_rule_WhistleCall_progress_decision1(q_held: i32, q_focus_Absent: i32, q_focusValid: i32) -> i32 {
+    gates_all(q_held, gates_any(q_focus_Absent, q_focusValid))
+}
+
+priv fn gates_rule_WhistleCall_progress_decision2(q_BloodRules_finaltalent_call_now_since_duration_clock: i32, q_CastChecks_permitted_this_destination: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_finaltalent_call_now_since_duration_clock), gates_not(q_CastChecks_permitted_this_destination))
+}
+
+priv fn gates_rule_WhistleCall_progress_decision3(q_action_Is_BloodRules_ANIMAL_OP_RELEASE: i32, q_eligible_mob: i32, q_source_getWorld_Differs_destination_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_action_Is_BloodRules_ANIMAL_OP_RELEASE, gates_not(q_eligible_mob)), q_source_getWorld_Differs_destination_getWorld)
+}
+
+priv fn gates_rule_WhistleCall_release_decision1(q_charging: i32, q_mob_isValid: i32) -> i32 {
+    gates_all(gates_not(q_charging), q_mob_isValid)
+}
+
+priv fn gates_rule_WhistleCall_release_decision2(q_release_Is_BloodRules_ANIMAL_OP_ABORT: i32, q_heard_remove_mob: i32) -> i32 {
+    gates_any(q_release_Is_BloodRules_ANIMAL_OP_ABORT, gates_not(q_heard_remove_mob))
+}
+
+priv fn gates_rule_AirStream_AirStream_decision1(q_bPlayer_Absent: i32, q_player_isSneaking: i32, q_hasAbility_player_AirStream_class: i32, q_BloodTuning_Quota_AirStreamCasts_admit_getAbilities_AirStream_cla: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_bPlayer_Absent, gates_not(q_player_isSneaking)), gates_any(q_hasAbility_player_AirStream_class, gates_not(q_BloodTuning_Quota_AirStreamCasts_admit_getAbilities_AirStream_cla))), gates_not(q_bPlayer_canBendIgnoreBindsCooldowns_this))
+}
+
+priv fn gates_rule_AirStream_progress_decision1(q_capacity_Is_0: i32, q_validChannel: i32, q_capacity_Under_0: i32, q_allowedCarryPoint_currentLoc: i32, q_BloodRules_currents_carry_time_age_firstCapture_airStreamEntityCa: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_capacity_Is_0, gates_not(q_validChannel)), gates_any(q_capacity_Under_0, gates_not(q_allowedCarryPoint_currentLoc))), gates_not(q_BloodRules_currents_carry_time_age_firstCapture_airStreamEntityCa))
+}
+
+priv fn gates_rule_AirStream_progress_decision2(q_BloodRules_currents_in_reach_next_distanceSquared_player_getLocat: i32, q_allowedCarryPoint_next: i32, q_AirMovementRoute_clear_this_currentLoc_step_05: i32, q_AirShield_blocksAttack_this_currentLoc_next: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_currents_in_reach_next_distanceSquared_player_getLocat), gates_not(q_allowedCarryPoint_next)), gates_any(gates_not(q_AirMovementRoute_clear_this_currentLoc_step_05), q_AirShield_blocksAttack_this_currentLoc_next))
+}
+
+priv fn gates_rule_AirStream_validChannel_decision1(q_closed: i32, q_BloodRules_currents_channel_valid_player_isOnline_player_isDead_p: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_closed), q_BloodRules_currents_channel_valid_player_isOnline_player_isDead_p), q_bPlayer_canBendIgnoreBindsCooldowns_this)
+}
+
+priv fn gates_rule_AirStream_allowedCarryPoint_decision1(q_world_Is_player_getWorld: i32, q_point_getBlockY_AtLeast_world_getMinHeight: i32, q_point_getBlockY_Under_world_getMaxHeight: i32, q_world_isChunkLoaded_point_getBlockX_OverOver_4_point_getBlockZ_Ov: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_point: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_world_Is_player_getWorld, q_point_getBlockY_AtLeast_world_getMinHeight), gates_all(q_point_getBlockY_Under_world_getMaxHeight, q_world_isChunkLoaded_point_getBlockX_OverOver_4_point_getBlockZ_Ov)), gates_not(q_GeneralMethods_isRegionProtectedFromBuild_this_point))
+}
+
+priv fn gates_rule_AirSweep_AirSweep_decision1(q_bPlayer_isOnCooldown_this: i32, q_BloodTuning_Quota_AirSweepCasts_admit_getAbilities_AirSweep_class: i32) -> i32 {
+    gates_any(q_bPlayer_isOnCooldown_this, gates_not(q_BloodTuning_Quota_AirSweepCasts_admit_getAbilities_AirSweep_class))
+}
+
+priv fn gates_rule_AirSweep_hasLaunched_decision1(q_launch_Present: i32, q_BloodRules_vortexes_launched_progressCounter_launch_tick_stream_i: i32) -> i32 {
+    gates_all(q_launch_Present, q_BloodRules_vortexes_launched_progressCounter_launch_tick_stream_i)
+}
+
+priv fn gates_rule_AirSweep_allowedPath_decision1(q_solids: i32, q_path_0_Under_001: i32, q_from_getWorld_rayTraceBlocks_from_new_Vector_path_1_path_2_path_3: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_solids), q_path_0_Under_001), q_from_getWorld_rayTraceBlocks_from_new_Vector_path_1_path_2_path_3)
+}
+
+priv fn gates_rule_AirSweep_manageAirVectors_decision1(q_cancelled: i32, q_hasLaunched_stream: i32) -> i32 {
+    gates_all(gates_not(q_cancelled), q_hasLaunched_stream)
+}
+
+priv fn gates_rule_AirSweep_manageAirVectors_decision2(q_launched: i32, q_Bukkit_getScheduler_isQueued_stream_getTaskId: i32) -> i32 {
+    gates_all(q_launched, q_Bukkit_getScheduler_isQueued_stream_getTaskId)
+}
+
+priv fn gates_rule_AirSweep_manageAirVectors_decision3(q_launch_Absent: i32, q_BloodRules_currents_sweep_contact_progressCounter_launch_tick_lau: i32) -> i32 {
+    gates_any(q_launch_Absent, gates_not(q_BloodRules_currents_sweep_contact_progressCounter_launch_tick_lau))
+}
+
+priv fn gates_rule_SwiftStream_SwiftStream_decision1(q_hasAbility_player_FlightMultiAbility_class: i32, q_Wilds_flag_this_augment_parent_BloodTuning_Wilds_SwiftStream_Augm: i32) -> i32 {
+    gates_all(q_hasAbility_player_FlightMultiAbility_class, gates_not(q_Wilds_flag_this_augment_parent_BloodTuning_Wilds_SwiftStream_Augm))
+}
+
+priv fn gates_rule_SwiftStream_canLaunch_decision1(q_world_Is_player_getWorld: i32, q_BloodRules_currents_launch_origin_distanceSquared_player_getLocat: i32, q_CastChecks_canMove_this_player_velocity: i32, q_player_getPassengers_isEmpty: i32, q_hasAbility_player_FlightMultiAbility_class: i32, q_FlightMultiAbility_permitsLevitationMove_player_origin_origin_clo: i32) -> i32 {
+    gates_all(gates_all(q_world_Is_player_getWorld, q_BloodRules_currents_launch_origin_distanceSquared_player_getLocat), gates_all(q_CastChecks_canMove_this_player_velocity, gates_any(q_player_getPassengers_isEmpty, gates_all(q_hasAbility_player_FlightMultiAbility_class, q_FlightMultiAbility_permitsLevitationMove_player_origin_origin_clo))))
+}
+
+priv fn gates_rule_SwiftStream_advanceWake_decision1(q_world_Is_player_getWorld: i32, q_CastChecks_maintain_this_false: i32) -> i32 {
+    gates_all(q_world_Is_player_getWorld, q_CastChecks_maintain_this_false)
+}
+
+priv fn gates_rule_SwiftStream_wake_decision1(q_BloodRules_wind_wake_drag_trail: i32, q_reactAt_at_ElementalPart_WIND_motion: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_wind_wake_drag_trail), q_reactAt_at_ElementalPart_WIND_motion)
+}
+
+priv fn gates_rule_Tailwind_applyWind_decision1(q_current: i32, q_player_getLocation_getBlock_isLiquid: i32) -> i32 {
+    gates_all(q_current, q_player_getLocation_getBlock_isLiquid)
+}
+
+priv fn gates_rule_Twister_Twister_decision1(q_bPlayer_isOnCooldown_this: i32, q_hasAbility_player_Twister_class: i32, q_BloodTuning_Quota_TwisterCasts_admit_getAbilities_Twister_class_s: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_isOnCooldown_this, q_hasAbility_player_Twister_class), gates_not(q_BloodTuning_Quota_TwisterCasts_admit_getAbilities_Twister_class_s))
+}
+
+priv fn gates_rule_Twister_progress_decision1(q_BloodRules_currents_twister_active_player_isDead_player_isOnline: i32, q_allowedCenter_currentLoc: i32) -> i32 {
+    gates_any(q_BloodRules_currents_twister_active_player_isDead_player_isOnline, gates_not(q_allowedCenter_currentLoc))
+}
+
+priv fn gates_rule_Twister_exposed_decision1(q_AirShield_blocksAttack_this_contact: i32, q_AirMovementRoute_clear_this_from_contact_toVector_subtract_from_t: i32) -> i32 {
+    gates_all(gates_not(q_AirShield_blocksAttack_this_contact), q_AirMovementRoute_clear_this_from_contact_toVector_subtract_from_t)
+}
+
+priv fn gates_rule_Twister_withinLiftRange_decision1(q_self: i32, q_entity_isInsideVehicle: i32) -> i32 {
+    gates_all(gates_not(q_self), q_entity_isInsideVehicle)
+}
+
+priv fn gates_rule_Twister_withinLiftRange_decision2(q_self: i32, q_mounted: i32, q_entity_getWorld_equals_player_getWorld: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_self), gates_not(q_mounted)), q_entity_getWorld_equals_player_getWorld)
+}
+
+priv fn gates_rule_WindCombos_open_decision1(q_BloodRules_breeze_combo_open_profile_count_OPENING_contains_playe: i32, q_OPENING_add_player_getUniqueId: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_breeze_combo_open_profile_count_OPENING_contains_playe), gates_not(q_OPENING_add_player_getUniqueId))
+}
+
+priv fn gates_rule_FlightMultiAbility_FlightMultiAbility_decision1(q_BloodRules_currents_takeoff_player_isInsideVehicle_player_getPass: i32, q_isWater_player_getEyeLocation_getBlock: i32, q_MultiAbilityManager_hasMultiAbilityBound_player: i32, q_hasAbility_player_AirSpout_class: i32, q_hasAbility_player_WaterSpout_class: i32, q_bPlayer_canBend_this: i32, q_player_hasPermission_bending_ability_Flight_Soar: i32, q_BloodRules_glide_flight_capacity_flying_size_starting_size: i32, q_starting_add_player_getUniqueId: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(gates_not(q_BloodRules_currents_takeoff_player_isInsideVehicle_player_getPass), q_isWater_player_getEyeLocation_getBlock), gates_any(q_MultiAbilityManager_hasMultiAbilityBound_player, q_hasAbility_player_AirSpout_class)), gates_any(gates_any(q_hasAbility_player_WaterSpout_class, gates_not(q_bPlayer_canBend_this)), gates_any(gates_not(q_player_hasPermission_bending_ability_Flight_Soar), gates_not(q_BloodRules_glide_flight_capacity_flying_size_starting_size)))), gates_not(q_starting_add_player_getUniqueId))
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_decision1(q_free: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_all(q_free, q_bPlayer_canBend_this)
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_decision2(q_bend: i32, q_player_getWorld_Is_castWorld: i32) -> i32 {
+    gates_all(q_bend, q_player_getWorld_Is_castWorld)
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_decision3(q_live: i32, q_player_isOnGround: i32) -> i32 {
+    gates_all(q_live, q_player_isOnGround)
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_decision4(q_live: i32, q_grounded: i32, q_player_hasPermission_bending_ability_Flight_Soar: i32) -> i32 {
+    gates_all(gates_all(q_live, gates_not(q_grounded)), q_player_hasPermission_bending_ability_Flight_Soar)
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_decision5(q_allowed: i32, q_player_isGliding: i32) -> i32 {
+    gates_all(q_allowed, q_player_isGliding)
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_decision6(q_allowed: i32, q_gliding: i32, q_player_getPassengers_isEmpty: i32) -> i32 {
+    gates_all(gates_all(q_allowed, gates_not(q_gliding)), gates_not(q_player_getPassengers_isEmpty))
+}
+
+priv fn gates_rule_FlightMultiAbility_openFlight_decision7(q_allowed: i32, q_gliding: i32, q_occupied: i32, q_isWater_player_getEyeLocation_getBlock: i32) -> i32 {
+    gates_all(gates_all(q_allowed, gates_not(q_gliding)), gates_all(gates_not(q_occupied), q_isWater_player_getEyeLocation_getBlock))
+}
+
+priv fn gates_rule_FlightMultiAbility_canContinue_decision1(q_original_Present: i32, q_getName_equalsIgnoreCase_original_get_castSlot: i32, q_bPlayer_canBendIgnoreBinds_this: i32) -> i32 {
+    gates_all(gates_all(q_original_Present, q_getName_equalsIgnoreCase_original_get_castSlot), q_bPlayer_canBendIgnoreBinds_this)
+}
+
+priv fn gates_rule_FlightMultiAbility_acceptsSteering_decision1(q_affected_Is_player: i32, q_canContinue: i32, q_player_getWorld_Is_start_getWorld: i32, q_BloodRules_flight_steering_mode_Is_steeringMode_player_isOnline_p: i32, q_hasSteeringRoute_actual: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_affected_Is_player, q_canContinue), gates_all(q_player_getWorld_Is_start_getWorld, q_BloodRules_flight_steering_mode_Is_steeringMode_player_isOnline_p)), q_hasSteeringRoute_actual)
+}
+
+priv fn gates_rule_FlightMultiAbility_canStrike_decision1(q_BloodRules_deepflight_hit_feet_getX_feet_getY_feet_getZ_center_ge: i32, q_AirShield_blocksAttack_this_contact: i32, q_AirMovementRoute_clear_this_eye_contact_toVector_subtract_eye_toV: i32) -> i32 {
+    gates_all(gates_all(q_BloodRules_deepflight_hit_feet_getX_feet_getY_feet_getZ_center_ge, gates_not(q_AirShield_blocksAttack_this_contact)), q_AirMovementRoute_clear_this_eye_contact_toVector_subtract_eye_toV)
+}
+
+priv fn gates_rule_FlightMultiAbility_isLevitating_decision1(q_flight_Present: i32, q_flight_closing: i32, q_flight_mode_Is_FlightMode_LEVITATE: i32) -> i32 {
+    gates_all(gates_all(q_flight_Present, gates_not(q_flight_closing)), q_flight_mode_Is_FlightMode_LEVITATE)
+}
+
+priv fn gates_rule_FlightMultiAbility_clearMotion_decision1(q_AirMovementRoute_clear_this_passenger_feet_motion_width: i32, q_AirMovementRoute_clear_this_passenger_head_motion_sweep_2: i32) -> i32 {
+    gates_all(q_AirMovementRoute_clear_this_passenger_feet_motion_width, q_AirMovementRoute_clear_this_passenger_head_motion_sweep_2)
+}
+
+priv fn gates_rule_FlightMultiAbility_eligiblePassenger_decision1(q_candidate_Present: i32, q_candidate_Differs_player: i32, q_closing: i32, q_BloodRules_currents_passenger_player_isOnline_player_isDead_playe: i32, q_player_canSee_candidate: i32, q_candidate_canSee_player: i32, q_RegionProtection_isRegionProtected_player_candidate_getLocation_t: i32, q_RegionProtection_isRegionProtected_candidate_candidate_getLocatio: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_candidate_Present, q_candidate_Differs_player), gates_all(gates_not(q_closing), q_BloodRules_currents_passenger_player_isOnline_player_isDead_playe)), gates_all(gates_all(q_player_canSee_candidate, q_candidate_canSee_player), gates_all(gates_not(q_RegionProtection_isRegionProtected_player_candidate_getLocation_t), gates_not(q_RegionProtection_isRegionProtected_candidate_candidate_getLocatio))))
+}
+
+priv fn gates_rule_FlightMultiAbility_requestAimedCarry_decision1(q_BloodRules_deepflight_aim_center_getX_center_getY_center_getZ_eye: i32, q_readyPassenger_target: i32, q_AirMovementRoute_clear_this_eye_new_Vector_ray_0_ray_1_ray_2_05: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_deepflight_aim_center_getX_center_getY_center_getZ_eye), gates_not(q_readyPassenger_target)), gates_not(q_AirMovementRoute_clear_this_eye_new_Vector_ray_0_ray_1_ray_2_05))
+}
+
+priv fn gates_rule_FlightMultiAbility_readyPassenger_decision1(q_eligiblePassenger_candidate: i32, q_BloodRules_glide_passenger_free_candidate_isInsideVehicle_candida: i32) -> i32 {
+    gates_any(gates_not(q_eligiblePassenger_candidate), gates_not(q_BloodRules_glide_passenger_free_candidate_isInsideVehicle_candida))
+}
+
+priv fn gates_rule_FlightMultiAbility_readyPassenger_decision2(q_BloodRules_currents_mount_from_distanceSquared_to_from_getX_from: i32, q_clearMotion_candidate_new_Vector_lift_0_lift_1_lift_2: i32) -> i32 {
+    gates_all(q_BloodRules_currents_mount_from_distanceSquared_to_from_getX_from, q_clearMotion_candidate_new_Vector_lift_0_lift_1_lift_2)
+}
+
+priv fn gates_rule_FlightMultiAbility_requestCarry_decision1(q_BloodRules_deepflight_aim_center_getX_center_getY_center_getZ_eye: i32, q_AirMovementRoute_clear_this_eye_new_Vector_ray_0_ray_1_ray_2_05: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_deepflight_aim_center_getX_center_getY_center_getZ_eye), gates_not(q_AirMovementRoute_clear_this_eye_new_Vector_ray_0_ray_1_ray_2_05))
+}
+
+priv fn gates_rule_FlightMultiAbility_tickPassenger_decision1(q_player_addPassenger_accepted: i32, q_accepted_getVehicle_Is_player: i32) -> i32 {
+    gates_all(q_player_addPassenger_accepted, q_accepted_getVehicle_Is_player)
+}
+
+priv fn gates_rule_FlightMultiAbility_requestedCarry_decision1(q_flight_Present: i32, q_BloodRules_currents_requested_flight_player_Is_requester_flight_r: i32) -> i32 {
+    gates_all(q_flight_Present, q_BloodRules_currents_requested_flight_player_Is_requester_flight_r)
+}
+
+priv fn gates_rule_AirAgility_progress_decision1(q_bPlayer_canUsePassive_this: i32, q_bPlayer_canBendPassive_this: i32) -> i32 {
+    gates_all(q_bPlayer_canUsePassive_this, q_bPlayer_canBendPassive_this)
+}
+
+priv fn gates_rule_QuietStep_cushions_decision1(q_profile_Present: i32, q_PassiveManager_hasPassive_player_passive: i32, q_profile_canUsePassive_passive: i32, q_RegionProtection_isRegionProtected_player_listener_getLocation_pa: i32) -> i32 {
+    gates_all(gates_all(q_profile_Present, q_PassiveManager_hasPassive_player_passive), gates_all(q_profile_canUsePassive_passive, gates_not(q_RegionProtection_isRegionProtected_player_listener_getLocation_pa)))
+}
+
+priv fn gates_rule_AirBlast_AirBlast_effect1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_AirBlast_selectionChanged_effect1(q_origin_Present: i32, q_BloodRules_gale_cancel_false_origin_slot_slot_rebinding: i32) -> i32 {
+    gates_all(q_origin_Present, q_BloodRules_gale_cancel_false_origin_slot_slot_rebinding)
+}
+
+priv fn gates_rule_AirBreath_playBreathAnimation_effect1(q_idleSound: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(q_idleSound, q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_AirBreath_clearFlame_effect1(q_canAffectBeamBlock_block: i32, q_affectedTerrain_add_block: i32) -> i32 {
+    gates_all(q_canAffectBeamBlock_block, q_affectedTerrain_add_block)
+}
+
+priv fn gates_rule_AirBreath_recoilContact_effect1(q_blockResult_Present: i32, q_blockResult_getHitBlock_Absent: i32, q_isSolidRecoilSurface_blockResult_getHitBlock: i32) -> i32 {
+    gates_all(q_blockResult_Present, gates_any(q_blockResult_getHitBlock_Absent, gates_not(q_isSolidRecoilSurface_blockResult_getHitBlock)))
+}
+
+priv fn gates_rule_AirBurst_progressWave_effect1(q_entity_getFireTicks_Over_0: i32, q_AirWallImpact_allowed_this_living: i32) -> i32 {
+    gates_all(q_entity_getFireTicks_Over_0, q_AirWallImpact_allowed_this_living)
+}
+
+priv fn gates_rule_AirKick_progress_effect1(q_CastChecks_permitted_this_at: i32, q_reactAt_at_push: i32) -> i32 {
+    gates_all(q_CastChecks_permitted_this_at, gates_not(q_reactAt_at_push))
+}
+
+priv fn gates_rule_AirShield_release_effect1(q_shield_Present: i32, q_shield_isRemoved: i32, q_shield_hasAvatarProjection: i32) -> i32 {
+    gates_all(gates_all(q_shield_Present, gates_not(q_shield_isRemoved)), gates_not(q_shield_hasAvatarProjection))
+}
+
+priv fn gates_rule_AirSpout_AirSpout_effect1(q_isStarted: i32, q_isRemoved: i32, q_controlledHover: i32) -> i32 {
+    gates_all(gates_all(q_isStarted, gates_not(q_isRemoved)), gates_not(q_controlledHover))
+}
+
+priv fn gates_rule_AirSpout_remove_effect1(q_isStarted: i32, q_controlledHover: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_controlledHover))
+}
+
+priv fn gates_rule_AirSpout_limitAscent_effect1(q_AirMovementRoute_permitted_this_feet_motion: i32, q_AirMovementRoute_permitted_this_eye_motion: i32) -> i32 {
+    gates_any(gates_not(q_AirMovementRoute_permitted_this_feet_motion), gates_not(q_AirMovementRoute_permitted_this_eye_motion))
+}
+
+priv fn gates_rule_AirSwipe_AirSwipe_effect1(q_opening_Is_CYCLONE_OP_LAUNCH: i32, q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(gates_all(q_opening_Is_CYCLONE_OP_LAUNCH, q_isStarted), gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_AirSwipe_releaseCharge_effect1(q_ability_charging: i32, q_ability_isRemoved: i32) -> i32 {
+    gates_all(q_ability_charging, gates_not(q_ability_isRemoved))
+}
+
+priv fn gates_rule_AirSwipe_advanceSwipe_effect1(q_isRemoved: i32, q_streams_isEmpty: i32) -> i32 {
+    gates_all(gates_not(q_isRemoved), q_streams_isEmpty)
+}
+
+priv fn gates_rule_AirWallImpact_run_effect1(q_result_Is_2: i32, q_allowed_ability_target: i32) -> i32 {
+    gates_all(q_result_Is_2, q_allowed_ability_target)
+}
+
+priv fn gates_rule_AirWallImpact_finish_effect1(q_ACTIVE_remove_target_getUniqueId_this: i32, q_scheduled: i32) -> i32 {
+    gates_all(q_ACTIVE_remove_target_getUniqueId_this, q_scheduled)
+}
+
+priv fn gates_rule_CompanionPath_walk_effect1(q_speed_Over_0: i32, q_CastChecks_active_cast: i32) -> i32 {
+    gates_all(q_speed_Over_0, q_CastChecks_active_cast)
+}
+
+priv fn gates_rule_GaleGust_progress_effect1(q_ended: i32, q_wake_isEmpty: i32) -> i32 {
+    gates_all(q_ended, q_wake_isEmpty)
+}
+
+priv fn gates_rule_ScoutInputs_move_effect1(q_action_Is_BloodRules_ANIMAL_OP_ABORT: i32, q_action_Is_BloodRules_ANIMAL_OP_TRAVEL_SCOUT: i32, q_scout_travel_event_getFrom_event_getTo: i32) -> i32 {
+    gates_any(q_action_Is_BloodRules_ANIMAL_OP_ABORT, gates_all(q_action_Is_BloodRules_ANIMAL_OP_TRAVEL_SCOUT, gates_not(q_scout_travel_event_getFrom_event_getTo)))
+}
+
+priv fn gates_rule_ScoutInputs_teleport_effect1(q_restricted_event_getPlayer: i32, q_ScoutReturn_returning_event: i32) -> i32 {
+    gates_all(q_restricted_event_getPlayer, gates_not(q_ScoutReturn_returning_event))
+}
+
+priv fn gates_rule_ScoutInputs_interact_effect1(q_restricted_event_getPlayer: i32, q_SpiritScout_body_event_getRightClicked_Present: i32) -> i32 {
+    gates_any(q_restricted_event_getPlayer, q_SpiritScout_body_event_getRightClicked_Present)
+}
+
+priv fn gates_rule_ScoutInputs_creatureTeleport_effect1(q_WhistleCall_called_event_getEntity: i32, q_SpiritScout_body_event_getEntity_Present: i32) -> i32 {
+    gates_any(q_WhistleCall_called_event_getEntity, q_SpiritScout_body_event_getEntity_Present)
+}
+
+priv fn gates_rule_ScoutInputs_target_effect1(q_event_getTarget_Present: i32, q_Taming_calm_event_getEntity_Present: i32) -> i32 {
+    gates_all(q_event_getTarget_Present, q_Taming_calm_event_getEntity_Present)
+}
+
+priv fn gates_rule_ScoutReturn_returning_effect1(q_target_Absent: i32, q_event_getCause_Differs_PlayerTeleportEvent_TeleportCause_PLUGIN: i32, q_event_getTo_Absent: i32) -> i32 {
+    gates_any(gates_any(q_target_Absent, q_event_getCause_Differs_PlayerTeleportEvent_TeleportCause_PLUGIN), q_event_getTo_Absent)
+}
+
+priv fn gates_rule_ScoutReturn_home_effect1(q_player_getGameMode_Is_GameMode_SPECTATOR: i32, q_player_getSpectatorTarget_Present: i32) -> i32 {
+    gates_all(q_player_getGameMode_Is_GameMode_SPECTATOR, q_player_getSpectatorTarget_Present)
+}
+
+priv fn gates_rule_ScoutReturn_home_effect2(q_player_getLocation_equals_target: i32, q_player_teleport_target_clone_PlayerTeleportEvent_TeleportCause_PL: i32) -> i32 {
+    gates_all(gates_not(q_player_getLocation_equals_target), gates_not(q_player_teleport_target_clone_PlayerTeleportEvent_TeleportCause_PL))
+}
+
+priv fn gates_rule_ScoutReturn_restore_effect1(q_player_getGameMode_Differs_GameMode_SPECTATOR: i32, q_original_Absent: i32) -> i32 {
+    gates_all(q_player_getGameMode_Differs_GameMode_SPECTATOR, q_original_Absent)
+}
+
+priv fn gates_rule_SonicBlast_SonicBlast_effect1(q_values_3_Differs_0: i32, q_CastChecks_permitted_this_point: i32) -> i32 {
+    gates_all(q_values_3_Differs_0, q_CastChecks_permitted_this_point)
+}
+
+priv fn gates_rule_SonicBlast_progress_effect1(q_flying: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_flying, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_SpiritScout_equipment_effect1(q_item_Present: i32, q_item_getType_isAir: i32) -> i32 {
+    gates_all(q_item_Present, gates_not(q_item_getType_isAir))
+}
+
+priv fn gates_rule_SpiritScout_warnAtLimit_effect1(q_warning_Is_2: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(q_warning_Is_2, q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_Suffocate_slotChanged_effect1(q_active_Present: i32, q_active_castSlot_Differs_nextSlot: i32) -> i32 {
+    gates_all(q_active_Present, q_active_castSlot_Differs_nextSlot)
+}
+
+priv fn gates_rule_Suffocate_applyChannel_effect1(q_valid: i32, q_phase_Is_1: i32) -> i32 {
+    gates_all(q_valid, q_phase_Is_1)
+}
+
+priv fn gates_rule_WhistleCall_progress_effect1(q_CastChecks_permitted_this_tip: i32, q_tip_getBlock_isPassable: i32) -> i32 {
+    gates_all(q_CastChecks_permitted_this_tip, q_tip_getBlock_isPassable)
+}
+
+priv fn gates_rule_WindCombos_open_effect1(q_cast_getBendingPlayer_canBendIgnoreBinds_cast: i32, q_cast_isRemoved: i32) -> i32 {
+    gates_all(q_cast_getBendingPlayer_canBendIgnoreBinds_cast, gates_not(q_cast_isRemoved))
+}
+
+priv fn gates_rule_FlightMultiAbility_releasePassenger_effect1(q_attached: i32, q_previous_getVehicle_Is_player: i32) -> i32 {
+    gates_all(q_attached, q_previous_getVehicle_Is_player)
+}
+
+priv fn gates_rule_FlightMultiAbility_tryDismount_effect1(q_rider_getVehicle_Is_carrier: i32, q_offered_containsKey_rider_getUniqueId: i32) -> i32 {
+    gates_all(q_rider_getVehicle_Is_carrier, gates_not(q_offered_containsKey_rider_getUniqueId))
+}
+
+priv fn gates_rule_AirBurst_sneakEdge(q_sneaking: i32) -> i32 {
+    gates_not(q_sneaking)
+}
+
+// Decisions at the Spigot event, target and loop boundaries.
+priv fn gates_rule_AirBlade_sweep_branch1(q_attempted_contains_living_getEntityId: i32, q_ProjectileContact_touches_from_point_reach_living_getBoundingBox: i32, q_GustContact_exposed_this_point_living: i32) -> i32 {
+    gates_any(gates_any(q_attempted_contains_living_getEntityId, gates_not(q_ProjectileContact_touches_from_point_reach_living_getBoundingBox)), gates_not(q_GustContact_exposed_this_point_living))
+}
+
+priv fn gates_rule_AirBlast_open_branch1(q_loaded_player_getEyeLocation: i32, q_player_getEyeLocation_getBlock_isLiquid: i32) -> i32 {
+    gates_any(gates_not(q_loaded_player_getEyeLocation), q_player_getEyeLocation_getBlock_isLiquid)
+}
+
+priv fn gates_rule_AirBlast_open_branch2(q_selection_Present: i32, q_isSelectionValid_player_selection: i32) -> i32 {
+    gates_all(q_selection_Present, gates_not(q_isSelectionValid_player_selection))
+}
+
+priv fn gates_rule_AirBlast_advanceLocation_branch1(q_checkLocation_cell: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_checkLocation_cell), q_isRemoved)
+}
+
+priv fn gates_rule_AirBlast_advanceLocation_branch2(q_consumed_Under_samples: i32, q_BloodRules_trace_resume_next_getX_next_getY_next_getZ_pace_dx_dy: i32) -> i32 {
+    gates_all(q_consumed_Under_samples, gates_not(q_BloodRules_trace_resume_next_getX_next_getY_next_getZ_pace_dx_dy))
+}
+
+priv fn gates_rule_AirBlast_checkLocation_branch1(q_block_getBlockData_instanceof_Levelled: i32, q_AirMechanisms_mayBreak_this_block: i32) -> i32 {
+    gates_all(q_block_getBlockData_instanceof_Levelled, q_AirMechanisms_mayBreak_this_block)
+}
+
+priv fn gates_rule_AirBlast_affect_branch1(q_plan_GALE_OP_DAMAGE_Differs_0: i32, q_affectedEntities_contains_entity: i32) -> i32 {
+    gates_all(q_plan_GALE_OP_DAMAGE_Differs_0, gates_not(q_affectedEntities_contains_entity))
+}
+
+priv fn gates_rule_AirBlast_scanFireCell_branch1(q_FireAbility_isFire_cell_getBlock_getType: i32, q_RegionProtection_isRegionProtected_this_cell: i32, q_clearLoadedPath_cell_toVector_subtract_location_toVector: i32) -> i32 {
+    gates_all(gates_all(q_FireAbility_isFire_cell_getBlock_getType, gates_not(q_RegionProtection_isRegionProtected_this_cell)), q_clearLoadedPath_cell_toVector_subtract_location_toVector)
+}
+
+priv fn gates_rule_AirBlast_progress_branch1(q_GeneralMethods_isRegionProtectedFromBuild_this_location: i32, q_AirShield_blocksAttack_this_location: i32) -> i32 {
+    gates_any(q_GeneralMethods_isRegionProtectedFromBuild_this_location, q_AirShield_blocksAttack_this_location)
+}
+
+priv fn gates_rule_AirBurst_resolveHeld_branch1(q_BloodRules_trace_prepare_false_eligible_getRunningTicks_0_eligibl: i32, q_AirInput_retains_this_preparedSlots: i32) -> i32 {
+    gates_any(q_BloodRules_trace_prepare_false_eligible_getRunningTicks_0_eligibl, gates_not(q_AirInput_retains_this_preparedSlots))
+}
+
+priv fn gates_rule_AirBurst_progressWave_branch1(q_effect_Is_TRACE_OP_HARDEN: i32, q_AirMechanisms_mayBreak_this_block: i32) -> i32 {
+    gates_all(q_effect_Is_TRACE_OP_HARDEN, q_AirMechanisms_mayBreak_this_block)
+}
+
+priv fn gates_rule_AirBurst_progressWave_branch2(q_entity_Is_player: i32, q_waveHits_contains_entity_getUniqueId: i32) -> i32 {
+    gates_any(q_entity_Is_player, q_waveHits_contains_entity_getUniqueId)
+}
+
+priv fn gates_rule_AirBurst_progressWave_branch3(q_command_Commands_invincible_contains_other_getName: i32, q_player_canSee_other: i32) -> i32 {
+    gates_any(q_command_Commands_invincible_contains_other_getName, gates_not(q_player_canSee_other))
+}
+
+priv fn gates_rule_AirInput_bindingChanged_branch1(q_previous_Absent: i32, q_previous_equalsIgnoreCase_replacement: i32) -> i32 {
+    gates_any(q_previous_Absent, q_previous_equalsIgnoreCase_replacement)
+}
+
+priv fn gates_rule_AirKick_progress_branch1(q_target_Is_player: i32, q_hit_contains_target_getUniqueId: i32) -> i32 {
+    gates_any(q_target_Is_player, q_hit_contains_target_getUniqueId)
+}
+
+priv fn gates_rule_AirMovementRoute_aimGust_branch1(q_loaded_next: i32, q_RegionProtection_isRegionProtected_player_next_ability: i32, q_eye_getWorld_isChunkLoaded_next_getBlockX_OverOver_4_previous_get: i32, q_eye_getWorld_isChunkLoaded_previous_getBlockX_OverOver_4_next_get: i32, q_previous_getWorld_rayTraceBlocks_previous_direction_2_FluidCollis: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(gates_not(q_loaded_next), q_RegionProtection_isRegionProtected_player_next_ability), gates_not(q_eye_getWorld_isChunkLoaded_next_getBlockX_OverOver_4_previous_get)), gates_not(q_eye_getWorld_isChunkLoaded_previous_getBlockX_OverOver_4_next_get)), q_previous_getWorld_rayTraceBlocks_previous_direction_2_FluidCollis)
+}
+
+priv fn gates_rule_AirMovementRoute_point_branch1(q_step_first_Is_offsets_length_3: i32, q_x_Differs_motion_getX: i32, q_y_Differs_motion_getY: i32, q_z_Differs_motion_getZ: i32, q_sx_Differs_start_getX: i32, q_sy_Differs_start_getY: i32, q_sz_Differs_start_getZ: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(gates_any(gates_any(q_step_first_Is_offsets_length_3, q_x_Differs_motion_getX), q_y_Differs_motion_getY), q_z_Differs_motion_getZ), q_sx_Differs_start_getX), q_sy_Differs_start_getY), q_sz_Differs_start_getZ)
+}
+
+priv fn gates_rule_AirMovementRoute_open_branch1(q_next_getX_Differs_sx_offsets_k: i32, q_next_getY_Differs_sy_offsets_k_1: i32, q_next_getZ_Differs_sz_offsets_k_2: i32) -> i32 {
+    gates_any(gates_any(q_next_getX_Differs_sx_offsets_k, q_next_getY_Differs_sy_offsets_k_1), q_next_getZ_Differs_sz_offsets_k_2)
+}
+
+priv fn gates_rule_AirScooter_hover_branch1(q_next_Absent: i32, q_next_getY_1_AtLeast_ridingWorld_getMaxHeight: i32) -> i32 {
+    gates_any(q_next_Absent, q_next_getY_1_AtLeast_ridingWorld_getMaxHeight)
+}
+
+priv fn gates_rule_AirScooter_progress_branch1(q_BloodRules_glide_scooter_sound_rideTicks: i32, q_getConfig_getBoolean_Properties_Air_PlaySound: i32) -> i32 {
+    gates_all(q_BloodRules_glide_scooter_sound_rideTicks, q_getConfig_getBoolean_Properties_Air_PlaySound)
+}
+
+priv fn gates_rule_AirShield_sampleDome_branch1(q_loadedAt_point: i32, q_point_getBlock_isPassable: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_point: i32) -> i32 {
+    gates_all(gates_all(q_loadedAt_point, q_point_getBlock_isPassable), gates_not(q_GeneralMethods_isRegionProtectedFromBuild_this_point))
+}
+
+priv fn gates_rule_AirShield_rotateShield_branch1(q_living_instanceof_entity_ArmorStand: i32, q_living_hasMetadata_BendingImmunity: i32, q_AirWallImpact_allowed_this_living: i32) -> i32 {
+    gates_any(gates_any(q_living_instanceof_entity_ArmorStand, q_living_hasMetadata_BendingImmunity), gates_not(q_AirWallImpact_allowed_this_living))
+}
+
+priv fn gates_rule_AirSlam_lift_branch1(q_GustContact_movable_this_living: i32, q_GustContact_exposed_this_eye_living: i32) -> i32 {
+    gates_all(q_GustContact_movable_this_living, q_GustContact_exposed_this_eye_living)
+}
+
+priv fn gates_rule_AirSlam_catchTarget_branch1(q_BloodRules_draft_catch_tick_range_tick_Over_long_limits_7_0_eye_d: i32, q_GustContact_exposed_this_eye_target: i32, q_gust_advance_this_center: i32, q_GustContact_clear_this_previous_gust_head_limits_3: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_BloodRules_draft_catch_tick_range_tick_Over_long_limits_7_0_eye_d), gates_not(q_GustContact_exposed_this_eye_target)), gates_not(q_gust_advance_this_center)), gates_not(q_GustContact_clear_this_previous_gust_head_limits_3))
+}
+
+priv fn gates_rule_AirSlam_progress_branch1(q_wall_Present: i32, q_wall_advance: i32) -> i32 {
+    gates_all(q_wall_Present, gates_not(q_wall_advance))
+}
+
+priv fn gates_rule_AirSuction_open_branch1(q_loaded_player_getEyeLocation: i32, q_player_getEyeLocation_getBlock_isLiquid: i32) -> i32 {
+    gates_any(gates_not(q_loaded_player_getEyeLocation), q_player_getEyeLocation_getBlock_isLiquid)
+}
+
+priv fn gates_rule_AirSuction_advanceLocation_branch1(q_getConfig_getBoolean_Abilities_Air_AirSuction_CanOpenDoors_BloodT: i32, q_Arrays_asList_AirBlast_DOORS_contains_block_getType: i32, q_Arrays_asList_AirBlast_TDOORS_contains_block_getType: i32, q_affectedDoors_contains_block: i32) -> i32 {
+    gates_all(gates_all(q_getConfig_getBoolean_Abilities_Air_AirSuction_CanOpenDoors_BloodT, gates_any(q_Arrays_asList_AirBlast_DOORS_contains_block_getType, q_Arrays_asList_AirBlast_TDOORS_contains_block_getType)), gates_not(q_affectedDoors_contains_block))
+}
+
+priv fn gates_rule_AirSuction_progress_branch1(q_ownsSelection: i32, q_bPlayer_canBendIgnoreCooldowns_this: i32) -> i32 {
+    gates_any(gates_not(q_ownsSelection), gates_not(q_bPlayer_canBendIgnoreCooldowns_this))
+}
+
+priv fn gates_rule_AirSwipe_checkLocation_branch1(q_block_getBlockData_instanceof_Levelled: i32, q_AirMechanisms_mayBreak_this_block: i32) -> i32 {
+    gates_all(q_block_getBlockData_instanceof_Levelled, q_AirMechanisms_mayBreak_this_block)
+}
+
+priv fn gates_rule_AirSwipe_pushContacts_branch1(q_push_hits_get_order_start_i: i32, q_bypass_AtLeast_0: i32) -> i32 {
+    gates_all(q_push_hits_get_order_start_i, q_bypass_AtLeast_0)
+}
+
+priv fn gates_rule_AirSweep_progress_branch1(q_currentLoc_Present: i32, q_GeneralMethods_isRegionProtectedFromBuild_this_currentLoc: i32) -> i32 {
+    gates_all(q_currentLoc_Present, q_GeneralMethods_isRegionProtectedFromBuild_this_currentLoc)
+}
+
+priv fn gates_rule_AirSweep_manageAirVectors_branch1(q_living_Is_player: i32, q_living_isValid: i32, q_living_hasMetadata_BendingImmunity: i32, q_AirWallImpact_allowed_this_living: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_living_Is_player, gates_not(q_living_isValid)), q_living_hasMetadata_BendingImmunity), gates_not(q_AirWallImpact_allowed_this_living))
+}
+
+priv fn gates_rule_SwiftStream_wake_branch1(q_seen_Over_limits_0: i32, q_swept_size_AtLeast_limits_1: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(q_seen_Over_limits_0, q_swept_size_AtLeast_limits_1), q_isRemoved)
+}
+
+priv fn gates_rule_SwiftStream_wake_branch2(q_target_Is_player: i32, q_swept_contains_target_getUniqueId: i32) -> i32 {
+    gates_any(q_target_Is_player, q_swept_contains_target_getUniqueId)
+}
+
+priv fn gates_rule_Twister_progress_branch1(q_seen_Over_slices_0: i32, q_affectedEntities_size_AtLeast_slices_1: i32) -> i32 {
+    gates_any(q_seen_Over_slices_0, q_affectedEntities_size_AtLeast_slices_1)
+}
+
+priv fn gates_rule_Crosswind_cancelSelection_branch1(q_current_Present: i32, q_current_selecting: i32) -> i32 {
+    gates_all(q_current_Present, q_current_selecting)
+}
+
+priv fn gates_rule_Crosswind_progress_branch1(q_isRemoved: i32, q_budget_Under_0: i32) -> i32 {
+    gates_any(q_isRemoved, q_budget_Under_0)
+}
+
+priv fn gates_rule_FlightMultiAbility_releaseRide_branch1(q_carrier_Present: i32, q_carrier_rider_Is_player: i32) -> i32 {
+    gates_all(q_carrier_Present, q_carrier_rider_Is_player)
+}
+
+priv fn gates_rule_ScoutInputs_handle_branch1(q_tame_Present: i32, q_tame_charging: i32) -> i32 {
+    gates_all(q_tame_Present, q_tame_charging)
+}
+
+priv fn gates_rule_ScoutInputs_handle_branch2(q_call_Present: i32, q_call_charging: i32) -> i32 {
+    gates_all(q_call_Present, q_call_charging)
+}
+
+priv fn gates_rule_ScoutInputs_input_branch1(q_scout_Present: i32, q_scout_exploring: i32) -> i32 {
+    gates_all(q_scout_Present, q_scout_exploring)
+}
+
+priv fn gates_rule_ScoutInputs_bodyHit_branch1(q_BloodRules_breeze_body_attack_attacker_Is_owner_attacker_isOnline: i32, q_BendingBoardManager_isTeammate_attacker_owner: i32, q_RegionProtection_isRegionProtected_attacker_event_getEntity_getLo: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_breeze_body_attack_attacker_Is_owner_attacker_isOnline), q_BendingBoardManager_isTeammate_attacker_owner), q_RegionProtection_isRegionProtected_attacker_event_getEntity_getLo)
+}
+
+priv fn gates_rule_ScoutReturn_home_branch1(q_level_Absent: i32, q_BloodRules_animal_home_height_y_level_getMinHeight_level_getMaxHe: i32) -> i32 {
+    gates_any(q_level_Absent, gates_not(q_BloodRules_animal_home_height_y_level_getMinHeight_level_getMaxHe))
+}
+
+priv fn gates_rule_ScoutReturn_restore_branch1(q_original_Absent: i32, q_data_has_KEY: i32) -> i32 {
+    gates_all(q_original_Absent, gates_not(q_data_has_KEY))
+}
+
+priv fn gates_rule_ScoutReturn_restore_branch2(q_current_Present: i32, q_current_Differs_player: i32) -> i32 {
+    gates_all(q_current_Present, q_current_Differs_player)
+}
+
+priv fn gates_rule_SonicBlast_open_branch1(q_bPlayer_Absent: i32, q_charging_player_Present: i32, q_BloodTuning_Quota_SonicBlastCasts_admit_getAbilities_SonicBlast_c: i32, q_OPENING_add_player_getUniqueId: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_bPlayer_Absent, q_charging_player_Present), gates_not(q_BloodTuning_Quota_SonicBlastCasts_admit_getAbilities_SonicBlast_c)), gates_not(q_OPENING_add_player_getUniqueId))
+}
+
+priv fn gates_rule_SpiritScout_project_branch1(q_mob_getTarget_Is_player: i32, q_CastChecks_permitted_this_mob_getLocation: i32) -> i32 {
+    gates_all(q_mob_getTarget_Is_player, q_CastChecks_permitted_this_mob_getLocation)
+}
+
+priv fn gates_rule_SpiritualCharge_show_branch1(q_MovingBlock_move_cast_parts_i_at_draw: i32, q_parts_i_getWorld_Differs_at_getWorld: i32, q_draw: i32, q_parts_i_getLocation_distanceSquared_at_Over_01: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_MovingBlock_move_cast_parts_i_at_draw), q_parts_i_getWorld_Differs_at_getWorld), gates_all(q_draw, q_parts_i_getLocation_distanceSquared_at_Over_01))
+}
+
+priv fn gates_rule_Suffocate_open_branch1(q_hasAbility_player_Suffocate_class: i32, q_BloodTuning_Quota_SuffocateCasts_admit_getAbilities_Suffocate_cla: i32) -> i32 {
+    gates_any(q_hasAbility_player_Suffocate_class, gates_not(q_BloodTuning_Quota_SuffocateCasts_admit_getAbilities_Suffocate_cla))
+}
+
+priv fn gates_rule_Suffocate_open_branch2(q_targets_size_Under_limit: i32, q_validTarget_living: i32) -> i32 {
+    gates_all(q_targets_size_Under_limit, q_validTarget_living)
+}
+
+priv fn gates_rule_Suffocate_interrupt_branch1(q_active_Present: i32, q_active_ending: i32) -> i32 {
+    gates_all(q_active_Present, gates_not(q_active_ending))
+}
+
+priv fn gates_rule_Taming_open_branch1(q_animal_Present: i32, q_eligible: i32) -> i32 {
+    gates_all(q_animal_Present, q_eligible)
+}
+
+priv fn gates_rule_Taming_aim_branch1(q_entity_isValid: i32, q_entity_isDead: i32, q_living_isInvisible: i32, q_player_canSee_entity: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_entity_isValid), q_entity_isDead), q_living_isInvisible), gates_not(q_player_canSee_entity))
+}
+
+priv fn gates_rule_Taming_progress_branch1(q_path_Present: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_path_Present, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_Taming_remove_branch1(q_animal_getTarget_Absent: i32, q_previous_Present: i32, q_previous_isValid: i32, q_previous_isDead: i32, q_animal_getWorld_Is_previous_getWorld: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(q_animal_getTarget_Absent, q_previous_Present), q_previous_isValid), gates_not(q_previous_isDead)), q_animal_getWorld_Is_previous_getWorld)
+}
+
+priv fn gates_rule_Tornado_release_branch1(q_tornado_Absent: i32, q_tornado_isRemoved: i32) -> i32 {
+    gates_any(q_tornado_Absent, q_tornado_isRemoved)
+}
+
+priv fn gates_rule_Tornado_renderFunnel_branch1(q_heightAtDraw_Differs_currentHeight: i32, q_radiusAtDraw_Differs_currentRadius: i32) -> i32 {
+    gates_any(q_heightAtDraw_Differs_currentHeight, q_radiusAtDraw_Differs_currentRadius)
+}
+
+priv fn gates_rule_WhistleCall_aimedCompanion_branch1(q_pet_instanceof_Wolf: i32, q_pet_instanceof_Cat: i32, q_Taming_owned_player_Tameable_pet: i32, q_pet_isInvisible: i32, q_player_canSee_pet: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(gates_any(q_pet_instanceof_Wolf, q_pet_instanceof_Cat)), gates_not(q_Taming_owned_player_Tameable_pet)), q_pet_isInvisible), gates_not(q_player_canSee_pet))
+}
+
+priv fn gates_rule_WhistleCall_progress_branch1(q_action_Is_BloodRules_ANIMAL_OP_WALK: i32, q_owns_mob: i32) -> i32 {
+    gates_all(q_action_Is_BloodRules_ANIMAL_OP_WALK, q_owns_mob)
+}

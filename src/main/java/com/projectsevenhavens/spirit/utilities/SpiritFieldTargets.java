@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.Set;
 import java.util.List;
 import java.util.Comparator;
@@ -40,14 +44,16 @@ public final class SpiritFieldTargets {
     // AbilityStartEvent runs before the live instance is visible in CoreAbility.
     public static boolean begin(CoreAbility cast) {
         Player player = cast.getPlayer();
-        if (player == null || !STARTING.add(player.getUniqueId())) return false;
+        var liveBranch628 = BloodGate.SpiritFieldTargets_begin_branch1.observe(player == null);
+        if (liveBranch628.probe == 2) liveBranch628 = liveBranch628.observe(STARTING.add(player.getUniqueId()));
+        if (liveBranch628.accept()) return false;
         boolean wave = cast instanceof Sanctuary, summons = cast instanceof Awakening;
         try {
             if (wave) {
-                if (CoreAbility.getAbilities(Sanctuary.class).size() + pendingWaves >= 256) return false;
+                if (!BloodRules.soul_field_room(CoreAbility.getAbilities(Sanctuary.class).size() + pendingWaves, 0, false)) return false;
                 pendingWaves++;
             } else if (summons) {
-                if (CoreAbility.getAbilities(Awakening.class).size() + pendingSummons >= 128) return false;
+                if (!BloodRules.soul_field_room(CoreAbility.getAbilities(Awakening.class).size() + pendingSummons, 0, true)) return false;
                 pendingSummons++;
             } else {
                 if (!available(player, cast instanceof Pandemonium)) return false;
@@ -55,7 +61,9 @@ public final class SpiritFieldTargets {
             }
             try {
                 cast.start();
-                return cast.isStarted() && !cast.isRemoved();
+                var decision1016 = BloodGate.SpiritFieldTargets_begin_decision1.observe(cast.isStarted());
+                if (decision1016.probe == 2) decision1016 = decision1016.observe(cast.isRemoved());
+                return decision1016.accept();
             } finally {
                 if (wave) pendingWaves--;
                 else if (summons) pendingSummons--;
@@ -72,23 +80,21 @@ public final class SpiritFieldTargets {
             global += CoreAbility.getAbilities(field).size();
             if (pulling) owned += CoreAbility.getAbilities(player, field).size();
         }
-        return global < 256 && owned < 32;
+        return BloodRules.soul_field_room(global, owned, false);
     }
 
-    private static double horizontalDistanceSquared(Location center, BoundingBox body) {
-        double x = center.getX() - Math.clamp(center.getX(), body.getMinX(), body.getMaxX());
-        double z = center.getZ() - Math.clamp(center.getZ(), body.getMinZ(), body.getMaxZ());
-        return x * x + z * z;
+    private static boolean overlaps(Location center, double radius, BoundingBox body, int shape) {
+        return BloodRules.soul_field_overlap(shape, radius, center.getX(), center.getY(), center.getZ(),
+                body.getMinX(), body.getMinY(), body.getMinZ(), body.getMaxX(), body.getMaxY(), body.getMaxZ());
     }
 
     /** Test the closest edge of the body against a circular field. Each field controls its own height. */
     public static boolean overlapsCircle(Location center, double radius, BoundingBox body) {
-        return horizontalDistanceSquared(center, body) <= radius * radius;
+        return overlaps(center, radius, body, 0);
     }
 
     public static boolean overlapsSphere(Location center, double radius, BoundingBox body) {
-        double y = center.getY() - Math.clamp(center.getY(), body.getMinY(), body.getMaxY());
-        return horizontalDistanceSquared(center, body) + y * y <= radius * radius;
+        return overlaps(center, radius, body, 1);
     }
 
     public static List<LivingEntity> candidates(Location center, double radius, Player owner) {
@@ -104,10 +110,14 @@ public final class SpiritFieldTargets {
 
     public static boolean allowed(CoreAbility source, Location point) {
         var world = point.getWorld();
-        return !source.isRemoved() && world != null && point.getBlockY() >= world.getMinHeight()
-                && point.getBlockY() < world.getMaxHeight()
-                && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
-                && !GeneralMethods.isRegionProtectedFromBuild(source, point) && !source.isRemoved();
+        var decision1017 = BloodGate.SpiritFieldTargets_allowed_decision1.observe(source.isRemoved());
+        if (decision1017.probe == 2) decision1017 = decision1017.observe(world != null);
+        if (decision1017.probe == 3) decision1017 = decision1017.observe(point.getBlockY() >= world.getMinHeight());
+        if (decision1017.probe == 4) decision1017 = decision1017.observe(point.getBlockY() < world.getMaxHeight());
+        if (decision1017.probe == 5) decision1017 = decision1017.observe(world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4));
+        if (decision1017.probe == 6) decision1017 = decision1017.observe(GeneralMethods.isRegionProtectedFromBuild(source, point));
+        if (decision1017.probe == 7) decision1017 = decision1017.observe(source.isRemoved());
+        return decision1017.accept();
     }
 
     public static boolean hostile(CoreAbility source, LivingEntity target) {
@@ -128,10 +138,11 @@ public final class SpiritFieldTargets {
 
     /** Six advancing spokes per tick, with a second layer over the radiant field. */
     public static void lightRing(CoreAbility source, Location center, double radius, boolean radiant) {
-        long age = source.getRunningTicks();
+        double[] frame = new double[11];
+        boolean spiral = BloodRules.soul_light_ring(source.getRunningTicks(), radiant, frame);
         for (int i = 0; i < 8; i++) point(source, ring(center, i * Math.PI / 4, radius, .2), Particle.ENCHANT);
         for (int i = 0; i < 6; i++) {
-            double angle = Math.toRadians((Math.max(0, age - 1) * 6 + i + 1) % 361 + (radiant ? age * .05 : 0));
+            double angle = Math.toRadians(frame[i]);
             point(source, ring(center, angle, radius, 0), Particle.END_ROD);
             point(source, ring(center, Math.PI / 2 - angle, radius, 0), Particle.END_ROD);
             if (radiant) {
@@ -139,9 +150,8 @@ public final class SpiritFieldTargets {
                 point(source, ring(center, Math.PI / 2 - angle, radius, 4), Particle.END_ROD);
             }
         }
-        double rise = age * Math.PI / 32;
-        if (rise < 4 * Math.PI) for (int arm = 0; arm < 3; arm++) {
-            var at = ring(center, rise - arm * Math.PI / 1.2, .5 * (4 * Math.PI - rise), .4 * rise);
+        if (spiral) for (int arm = 0; arm < 3; arm++) {
+            var at = ring(center, frame[6 + arm], frame[9], frame[10]);
             if (!allowed(source, at)) continue;
             at.getWorld().spawnParticle(SpiritPalette.LIGHT.particle, at, 1, 0, 0, 0, 0);
             at.getWorld().spawnParticle(Particle.WAX_OFF, at, 1, 0, 0, 0, 0);
@@ -157,12 +167,16 @@ public final class SpiritFieldTargets {
                 || target instanceof Player p && (!p.isOnline() || p.hasMetadata("NPC")
                     || p.getGameMode() == GameMode.SPECTATOR || !self && p.getGameMode() == GameMode.CREATIVE)) return false;
         BoundingBox box = target.getBoundingBox();
-        if (box.getMaxY() < center.getY() - radius || box.getMinY() > center.getY() + radius
-                || !overlapsCircle(center, radius, box)) return false;
+        if (!overlaps(center, radius, box, 2)) return false;
         Location point = box.getCenter().toLocation(center.getWorld());
-        if (!allowed(source, point) || !allowed(source, target.getLocation())) return false;
+        var gate2162 = BloodGate.SpiritFieldTargets_within_gate1.observe(allowed(source, point));
+        if (gate2162.probe == 2) gate2162 = gate2162.observe(allowed(source, target.getLocation()));
+        if (gate2162.accept()) return false;
         Location eye = center.clone().add(0, 1, 0);
         var ray = point.toVector().subtract(eye.toVector());
-        return self || ray.lengthSquared() < .000001 || AirMovementRoute.clear(source, eye, ray, .05);
+        var decision1018 = BloodGate.SpiritFieldTargets_within_decision1.observe(self);
+        if (decision1018.probe == 2) decision1018 = decision1018.observe(ray.lengthSquared() < .000001);
+        if (decision1018.probe == 3) decision1018 = decision1018.observe(AirMovementRoute.clear(source, eye, ray, .05));
+        return decision1018.accept();
     }
 }

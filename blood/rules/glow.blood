@@ -1,0 +1,156 @@
+// LightBarrier and Enlightenment share contacts but use different allegiance,
+// selection and impulse rules. The host still owns all protection callbacks.
+pub fn glow_alliance(blocked: bool, owner: bool, barrier: bool, light: bool, neutral: bool, dark: bool) -> bool {
+    !blocked && (owner || light || (neutral && (barrier || !dark)))
+}
+
+// A positive result keeps charging, zero requests a paid commit, and a
+// negative result closes the cast. The exact ready tick has a special pulse.
+pub fn glow_prepare(age: i64, configured: i32, holding: bool, locked: bool, mut pulse: [f64]) -> i32 {
+    if pulse.len() < 5 || locked || age > 200 { return -1 }
+    let charge = std.num.clamp(configured, 1, 200)
+    let ready = age >= charge.to_i64()
+    if !holding { return if ready { 0 } else { -1 } }
+    let progress = light_bound(age.to_f64() / charge.to_f64(), 0.0, 1.0)
+    pulse[0] = 0.0
+    if age == charge.to_i64() {
+        pulse[0] = 6.0
+    } else if age % 4 == 0 {
+        pulse[0] = 1.0 + std.f64.floor(progress * 3.0)
+    }
+    pulse[1] = if ready { 0.42 } else { 0.36 - 0.24 * progress }
+    pulse[2] = progress
+    pulse[3] = std.num.min(age, charge.to_i64()).to_f64() * 0.07
+    pulse[4] = 0.61 + 0.22 * progress
+    charge
+}
+
+// Flags allow companion travel, field pulse and strike respectively. Use
+// absolute age for field cadence, relative age for transfer and lifetime.
+pub fn glow_barrier(age: i64, begun: i64, duration: i32, now: i64, expires: i64, releasing: bool) -> i32 {
+    let elapsed = age - begun
+    if elapsed >= duration.to_i64() || now >= expires { return -1 }
+    let flags: i32 = if elapsed <= 20 { 1 } else { 0 }
+    if !releasing && age % 5 == 0 {
+        flags += 2
+        if age % 20 == 0 { flags += 4 }
+    }
+    flags
+}
+
+pub fn glow_contact(fixed: bool, radius: f64, x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> bool {
+    let dx = cx - x
+    let dy = cy - y
+    let dz = cz - z
+    let distance = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+    if fixed { return !(distance > radius) }
+    if distance < radius - 1.85 { return false }
+    soul_field_overlap(1, radius, x, y, z, x0, y0, z0, x1, y1, z1)
+}
+
+// Normalize before scaling, preserving the original per-axis rounding.
+pub fn glow_impulse(repel: f64, mut vector: [f64]) -> bool {
+    if vector.len() < 3 || !repel.is_finite() || repel <= 0.0 { return false }
+    let square = vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]
+    if square < 0.00000001 { return false }
+    let length = std.f64.sqrt(square)
+    let strength = std.num.min(3.0, repel)
+    for i in 0..3 {
+        vector[i] = vector[i] / length * strength
+    }
+    true
+}
+
+// Fibonacci spheres use different angular steps for barrier and shot. Keep
+// trigonometry in the JVM and scale the horizontal radius before rotation.
+pub fn glow_sphere(radius: f64, barrier: bool, mut points: [f64]) -> i32 {
+    let n = points.len() / 3
+    if n == 0 { return 0 }
+    let turn: f64 = if barrier { 2.399963229728653 } else { 2.3999632297 }
+    for i in 0..n {
+        let y = 1.0 - 2.0 * (i.to_f64() + 0.5) / n.to_f64()
+        points[3 * i] = radius * std.f64.sqrt(1.0 - y * y)
+        points[3 * i + 1] = radius * y
+        points[3 * i + 2] = i.to_f64() * turn
+    }
+    n.to_i32()
+}
+
+// The four fragment orbits share a clock. A callback can change the active
+// jobs, so only schedule work here and let each event re-read the live jobs.
+pub fn glow_form(tick: i64, pi: f64, mut orbit: [f64]) -> i32 {
+    if orbit.len() < 4 { return 0 }
+    for i in 0..4 {
+        orbit[i] = tick.to_f64() * 0.06 + i.to_f64() * pi / 2.0
+    }
+    let schedule: i32 = 0
+    if tick % 20 == 0 { schedule += 1 }
+    if tick % 10 == 0 { schedule += 2 }
+    if tick % 6 == 0 { schedule += 4 }
+    schedule
+}
+
+// Prepare an unobstructed flight. Only the host can commit this distance
+// after route, shield and entity contacts have been resolved.
+pub fn glow_fragment(configured_range: f64, configured_speed: f64, traveled: f64, dx: f64, dy: f64, dz: f64, mut flight: [f64]) -> i32 {
+    if flight.len() < 5 { return -1 }
+    let reach = if configured_range.is_finite() { light_bound(configured_range, 0.25, 64.0) } else { 16.0 }
+    let speed = if configured_speed.is_finite() { light_bound(configured_speed, 0.1, 2.0) } else { 0.55 }
+    let step = std.num.min(reach - traveled, speed)
+    if step <= 0.0 { return -1 }
+    flight[0] = dx * step
+    flight[1] = dy * step
+    flight[2] = dz * step
+    flight[3] = step
+    flight[4] = traveled + step
+    if flight[4] >= reach { 1 } else { 0 }
+}
+
+// Retain at least two health points. Recalculate the payment against live
+// health after selection and stamina payment.
+pub fn glow_payment(health: f64, cost: f64, radius: f64, mut launch: [f64]) -> bool {
+    let remaining = health - cost
+    if launch.len() >= 2 {
+        launch[0] = remaining
+        launch[1] = if radius.is_finite() { light_bound(radius, 0.0, 2.0) } else { 1.0 }
+    }
+    cost.is_finite() && cost >= 0.0 && remaining >= 2.0
+}
+
+// Vane contact and wall clearance differ. One plan covers the entire tick,
+// while the host still checks every substep against live shields and terrain.
+pub fn glow_shot(range: f64, traveled: f64, dx: f64, dy: f64, dz: f64, radius: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 7 { return 0 }
+    let samples = light_flight(true, range, traveled, 0.8, dx, dy, dz, mut motion)
+    if samples == 0 { return 0 }
+    motion[4] = if radius.is_finite() { light_bound(radius, 0.0, 0.4) } else { 0.4 }
+    motion[5] = std.f64.maximum(0.001, radius)
+    motion[6] = std.f64.sqrt(motion[0] * motion[0] + motion[1] * motion[1] + motion[2] * motion[2])
+    samples
+}
+
+priv fn glow_chunk(value: f64) -> i32 {
+    if value != value { return 0 }
+    let block = light_bound(std.f64.floor(value), -2147483648.0, 2147483647.0)
+    std.f64.floor(block / 16.0).to_i32()
+}
+
+pub fn glow_footprint(x: f64, z: f64, radius: f64, mut chunks: [i32]) -> bool {
+    if chunks.len() < 4 { return false }
+    chunks[0] = glow_chunk(x - radius)
+    chunks[1] = glow_chunk(x + radius)
+    chunks[2] = glow_chunk(z - radius)
+    chunks[3] = glow_chunk(z + radius)
+    true
+}
+
+pub fn glow_trail(dx: f64, dy: f64, dz: f64, mut step: [f64]) -> i32 {
+    if step.len() < 3 { return 0 }
+    let length = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+    let count = light_bound(-std.f64.floor(-(length / 0.18)), 1.0, 8.0)
+    let scale = 1.0 / count
+    step[0] = dx * scale
+    step[1] = dy * scale
+    step[2] = dz * scale
+    count.to_i32()
+}

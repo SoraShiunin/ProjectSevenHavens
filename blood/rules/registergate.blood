@@ -1,0 +1,193 @@
+// Command scopes keep addon names in the original Java UTF-16 string.
+// Only the built-in ASCII aliases replace the name. The host resolves
+// possible addon collisions before dropping a final "bending".
+priv fn registergate_name(key: [i32], n: u64, token: str) -> bool {
+    n == token.len() && general_token(key, token, 0)
+}
+
+priv fn registergate_alias(key: [i32], n: u64) -> str {
+    if registergate_name(key, n, "abilities") { return "all" }
+    if registergate_name(key, n, "actives") { return "active" }
+    if registergate_name(key, n, "a") || registergate_name(key, n, "airbender") { return "air" }
+    if registergate_name(key, n, "av") || registergate_name(key, n, "avy") || registergate_name(key, n, "aang") || registergate_name(key, n, "korra") { return "avatar" }
+    if registergate_name(key, n, "w") || registergate_name(key, n, "waterbender") { return "water" }
+    if registergate_name(key, n, "f") || registergate_name(key, n, "firebender") { return "fire" }
+    if registergate_name(key, n, "e") || registergate_name(key, n, "earthbender") { return "earth" }
+    if registergate_name(key, n, "c") || registergate_name(key, n, "chiblocking") || registergate_name(key, n, "chiblocker") { return "chi" }
+    if registergate_name(key, n, "fl") { return "flight" }
+    if registergate_name(key, n, "sp") || registergate_name(key, n, "spiritualprojection") { return "spiritual" }
+    if registergate_name(key, n, "bb") { return "blood" }
+    if registergate_name(key, n, "ib") { return "ice" }
+    if registergate_name(key, n, "mb") { return "metal" }
+    if registergate_name(key, n, "lb") { return "lava" }
+    if registergate_name(key, n, "sb") { return "sand" }
+    if registergate_name(key, n, "cb") { return "combustion" }
+    ""
+}
+
+pub fn registergate_expand(key: [i32], standalone: bool, mut parsed: [i32]) -> i32 {
+    if parsed.len() < 13 { return 0 }
+    let n = key.len()
+    parsed[1] = -1
+    if !standalone {
+        if general_ends(key, "combos") {
+            n -= 6
+            parsed[1] = 3
+        } else if general_ends(key, "combo") {
+            n -= 5
+            parsed[1] = 3
+        } else if general_ends(key, "passives") {
+            n -= 8
+            parsed[1] = 4
+        } else if general_ends(key, "passive") {
+            n -= 7
+            parsed[1] = 4
+        }
+    }
+    parsed[0] = n.to_i32()
+    let canonical = registergate_alias(key, n)
+    if canonical.len() == 0 && tether_suffix(key, n, "bending") { return -7 }
+    for i in 0..canonical.len() { parsed[2+i] = canonical.byte(i).to_i32() }
+    canonical.len().to_i32()
+}
+
+// Compile the membership checks once for the identity cache. A positive
+// test grants immediately, a negative test denies on failure. Passive
+// availability is a separate terminal query and never uses a loan.
+priv const registergate_op_passive: i32 = 1
+priv const registergate_op_wilds: i32 = 2
+priv const registergate_op_permission: i32 = 3
+priv const registergate_op_owned: i32 = 4
+priv const registergate_op_avatar: i32 = 5
+priv const registergate_op_loan: i32 = 6
+priv const registergate_op_toggled: i32 = 7
+
+pub fn registergate_catalog(personal: bool, mut checks: [i32]) -> i32 {
+    if checks.len() < 7 { return 0 }
+    checks[0] = registergate_op_passive
+    checks[1] = -registergate_op_wilds
+    checks[2] = -registergate_op_permission
+    checks[3] = registergate_op_owned
+    checks[4] = registergate_op_avatar
+    if !personal { return 5 }
+    checks[5] = -registergate_op_loan
+    checks[6] = registergate_op_toggled
+    7
+}
+
+// Recheck registration, database and sender across the async boundary.
+// A stale callback is silent. A current failed or missing lookup is not.
+priv const registergate_op_sender: i32 = 1
+priv const registergate_op_history: i32 = 2
+priv const registergate_op_current: i32 = 12
+priv const registergate_op_reject: i32 = 4
+priv const registergate_op_apply: i32 = 5
+pub fn registergate_profile(loaded: bool, registered: bool, connected: bool, failed: bool, mut steps: [i32]) -> i32 {
+    if !registered || !connected || steps.len() < 3 { return 0 }
+    if !loaded {
+        steps[0] = registergate_op_history
+        return 1
+    }
+    steps[0] = registergate_op_sender
+    if failed {
+        steps[1] = registergate_op_reject
+        return 2
+    }
+    steps[1] = registergate_op_current
+    steps[2] = registergate_op_apply
+    3
+}
+
+// Reuse the same authorization sequence for every entry. A failed
+// negative step ends the sweep and still reaches finalization. A failed
+// positive step skips only the entry replaced by a callback.
+priv const registergate_op_reset_permission: i32 = 6
+priv const registergate_op_unchanged: i32 = 7
+priv const registergate_op_remove: i32 = 8
+priv const registergate_op_persist: i32 = 9
+priv const registergate_op_report: i32 = 10
+pub fn registergate_reset(mut sweep: [i32], mut finish: [i32]) -> bool {
+    if sweep.len() != 5 || finish.len() != 3 { return false }
+    sweep[0] = -registergate_op_current
+    sweep[1] = -registergate_op_permission
+    sweep[2] = -registergate_op_reset_permission
+    sweep[3] = registergate_op_unchanged
+    sweep[4] = registergate_op_remove
+    finish[0] = registergate_op_current
+    finish[1] = registergate_op_persist
+    finish[2] = registergate_op_report
+    true
+}
+
+// Execute or complete /elements. An outdated executor still consumes a
+// syntactically valid command, but never opens the replacement menu.
+pub fn registergate_open(count: i32, active: bool, completing: bool, player: bool) -> i32 {
+    if completing { return if player && count == 1 { 3 } else { 0 } }
+    if count > 1 { return -1 }
+    if !active { return 0 }
+    if count == 0 { 1 } else { 2 }
+}
+
+priv const registergate_op_active: i32 = 1
+priv const registergate_op_review: i32 = 2
+priv const registergate_op_idle: i32 = 3
+priv const registergate_op_choose: i32 = 4
+priv const registergate_op_allowed: i32 = 5
+priv const registergate_op_crafting: i32 = 6
+priv const registergate_op_registered: i32 = 7
+
+// The commit callback executes after InventoryClose and again inside
+// the edit. Never reuse the first review result after dispatching events.
+pub fn registergate_view(active: bool, closed: bool, chosen: bool, confirming: bool, mut initial: [i32], mut commit: [i32]) -> i32 {
+    if !active || closed || initial.len() != 4 || commit.len() != 5 { return -1 }
+    if !chosen { return 0 }
+    initial[0] = registergate_op_review
+    initial[1] = registergate_op_idle
+    initial[2] = registergate_op_choose
+    initial[3] = registergate_op_allowed
+    if !confirming { return 1 }
+    commit[0] = registergate_op_active
+    commit[1] = registergate_op_review
+    commit[2] = registergate_op_idle
+    commit[3] = registergate_op_crafting
+    commit[4] = registergate_op_registered
+    2
+}
+
+// An invalid invitation must stay pending. Consume a valid response
+// before looking up the inviter or checking either link again.
+priv const registergate_op_consume: i32 = 1
+priv const registergate_op_available: i32 = 2
+priv const registergate_op_decline: i32 = 3
+priv const registergate_op_pair: i32 = 4
+priv const registergate_op_notify: i32 = 5
+pub fn registergate_reply(recipient: bool, matching: bool, accept: bool, mut steps: [i32]) -> i32 {
+    if !recipient || !matching || steps.len() < 4 { return 0 }
+    steps[0] = registergate_op_consume
+    steps[1] = registergate_op_available
+    if !accept {
+        steps[2] = registergate_op_decline
+        return 3
+    }
+    steps[2] = registergate_op_pair
+    steps[3] = registergate_op_notify
+    4
+}
+
+priv const registergate_op_status: i32 = 6
+priv const registergate_op_cancel: i32 = 7
+priv const registergate_op_unlink: i32 = 8
+priv const registergate_op_leave: i32 = 9
+priv const registergate_op_partner: i32 = 10
+pub fn registergate_leave(linked: bool, solo: bool, pending: bool, mut steps: [i32]) -> i32 {
+    if steps.len() < 3 { return 0 }
+    if !linked {
+        steps[0] = if pending { registergate_op_cancel } else { registergate_op_status }
+        return 1
+    }
+    steps[0] = registergate_op_unlink
+    steps[1] = registergate_op_leave
+    if solo { return 2 }
+    steps[2] = registergate_op_partner
+    3
+}

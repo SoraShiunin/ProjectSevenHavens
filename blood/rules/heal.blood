@@ -1,0 +1,258 @@
+// HealingWaters. Resume after Bukkit callbacks with current state. Never
+// change the payment receipt until a draw has actually been committed.
+priv const heal_op_finish: i32 = 1
+priv const heal_op_gather: i32 = 2
+priv const heal_op_recipient: i32 = 3
+priv const heal_op_retract: i32 = 4
+priv const heal_op_self: i32 = 5
+priv const heal_op_pair: i32 = 6
+priv const heal_op_draw: i32 = 7
+priv const heal_op_bottle: i32 = 8
+priv const heal_op_extract: i32 = 9
+priv const heal_op_arm: i32 = 10
+priv const heal_op_stream: i32 = 11
+priv const heal_op_miss: i32 = 12
+priv const heal_op_pulse: i32 = 13
+
+pub fn heal_channel(after: i32, tick: i64, began: i64, millis: i64, charge: i64, interval: i64, previous: i64, charged: bool, paid: bool, block: bool, sneak: bool, other: bool, particles: bool, paused: bool, reached: bool, returning: bool) -> i32 {
+    if after == 0 {
+        let duration: i64 = 0
+        if charged && millis > 0 { duration = std.num.max(1, seed_round(millis.to_f64()/50.0)) }
+        let stage = seed_channel(tick, began, duration, charged, paid, sneak)
+        if stage < 0 { return heal_op_finish }
+        if stage == 1 { return heal_op_gather }
+    }
+    if after < heal_op_recipient { return heal_op_recipient }
+    if after < heal_op_retract && particles {
+        if paused { return heal_op_retract }
+        if !other { return heal_op_self }
+        if reached { return heal_op_pair }
+    }
+    if (!charged || after >= heal_op_draw) && after < heal_op_arm {
+        if after < heal_op_draw {
+            if tick < seed_heal_clock(charge) { return 0 }
+            if !paid { return if block { heal_op_draw } else { heal_op_bottle } }
+        }
+        if paid && after < heal_op_extract { return heal_op_extract }
+        return heal_op_arm
+    }
+    if !charged && after < heal_op_stream { return 0 }
+    if after < heal_op_stream && !paused { return heal_op_stream }
+    let pulse = frost_heal(tick, previous, seed_heal_clock(interval), paused, other, reached, returning)
+    if pulse == 1 { return heal_op_miss }
+    if pulse == 2 { return heal_op_pulse }
+    0
+}
+
+// Invalid or expired targets must never trigger the later visibility probe.
+// Given a live line of sight decide whether to restart, pause, or keep waiting.
+pub fn heal_contact(paused: i64, charged: bool, clear: bool) -> i32 {
+    if !clear { return if paused < 0 { -1 } else { 0 } }
+    if paused < 0 { return 0 }
+    if charged { 2 } else { 1 }
+}
+
+pub fn heal_supply(x: i32, y: i32, z: i32) -> bool {
+    if x < -5 || x > 5 || z < -5 || z > 5 { return false }
+    // Java Math.abs(Integer.MIN_VALUE) is negative, and its square wraps to zero.
+    if (y < -5 || y > 5) && y != (-2147483647 - 1) { return false }
+    x*x+y.wrapping_mul(y)+z*z <= 25
+}
+
+pub fn heal_limits(reach: f64, control: bool) -> f64 {
+    if control { return std.num.clamp(reach, 1.0, 64.0) }
+    if !reach.is_finite() { return 0.0 }
+    std.num.clamp(reach, 0.0, 16.0)
+}
+
+pub fn heal_stream(distance: f64, remote: bool, reached: bool, mut delta: [f64]) -> bool {
+    let base: f64 = if remote { 0.65 } else { 0.2 }
+    frost_stream(distance, wave_pace(base, 17, false), remote, reached, mut delta)
+}
+
+// The JVM supplies exact trigonometric values. A single orbit stays
+// horizontal. The opposing pair rises and falls in phase with its X offset.
+pub fn heal_orbit(stage: i32, paired: bool, cosine: f64, sine: f64, mut position: [f64]) -> i32 {
+    if position.len() < 3 { return 0 }
+    let x = 0.75*cosine
+    position[0] += x
+    if paired { position[1] += x }
+    position[2] += 0.75*sine
+    if stage >= 36 { 1 } else { stage+1 }
+}
+
+// Negative counts denote charged particle styles, positive counts are drops.
+pub fn heal_drops(tick: i64, charged: bool, charge: i64, mut spread: [f64]) -> i32 {
+    if charged { return if tick % 6 == 0 { -2 } else { -1 } }
+    let amount = combo_progress(tick, seed_heal_clock(charge))
+    spread[0] = 0.15*(1.0-amount)
+    1 + (amount*2.0).to_i32()
+}
+
+// A spent finite draw always incurs the cooldown, even if a callback
+// interrupts extraction. Only a charged bottle can be returned.
+pub fn heal_finish(paid: bool, charged: bool, requested: bool, bottle: bool) -> i32 {
+    let flags: i32 = if paid || (requested && charged) { 1 } else { 0 }
+    if charged && bottle { flags |= 2 }
+    flags
+}
+
+// Bloodbending. Opening checks night first and permits an avatar override.
+// Sustaining checks the moon first and always requires the ongoing permission.
+// Each nibble names one lazy host query. Stop at the first rejection.
+priv const heal_op_night: i32 = 1
+priv const heal_op_moon: i32 = 2
+priv const heal_op_open: i32 = 3
+priv const heal_op_sustain: i32 = 4
+pub fn heal_gates(opening: bool, night: bool, moon: bool) -> i32 {
+    let order: i32 = if opening { heal_op_open } else { heal_op_sustain }
+    if !opening && night { order = (order << 4) | heal_op_night }
+    if moon { order = (order << 4) | heal_op_moon }
+    if opening && night { order = (order << 4) | heal_op_night }
+    order
+}
+
+// Manual expiry is strict while the control overlay expires
+// on its deadline. Undead holds are released before checking celestial gates.
+pub fn heal_hold(sneak: bool, bound: bool, tick: i64, duration: i64, undead: bool) -> i32 {
+    if !sneak || !bound || (duration > 0 && tick > seed_round(duration.to_f64()/50.0)) { return -1 }
+    if undead { 0 } else { 1 }
+}
+
+// Called after the two protection checks. Keep expensive bloodbender
+// permission queries lazy for protected, immune and avatar players.
+pub fn heal_victim(creative: bool, spectator: bool, invincible: bool, profile: bool) -> bool {
+    !creative && !spectator && !invincible && profile
+}
+
+pub fn heal_aim(range: f64, removed: bool, closing: bool, same_world: bool) -> f64 {
+    if removed || closing || !same_world || !(range > 0.0) { return 0.0 }
+    std.num.min(64.0, range)
+}
+
+// A new manual target takes priority even when that pulse cannot be queued.
+// A zero result is consumed, a negative result allows the launch attempt.
+pub fn heal_punch(found: bool, avatar: bool, pending: i32, duplicate: bool) -> i32 {
+    if !found || avatar { return -1 }
+    if pending >= 8 || duplicate { return 0 }
+    1
+}
+
+// Avatar wave. A partial tip is visible even on the first tick. Reaching
+// the body only starts a capture when the wave has positive reach.
+pub fn heal_wave(tick: i64, reach: f64, mut delta: [f64]) -> i32 {
+    let front: f64 = if reach.is_finite() { contact_reach(tick, 1.0, reach+2.0) } else { 0.0 }
+    if contact_norm(delta[0], delta[1], delta[2]) > front*front {
+        contact_tip(front, mut delta)
+        return 1
+    }
+    if front > 0.0 { 2 } else { 0 }
+}
+
+// Compute spacing, orientations, and all line probes as a batch. The host
+// samples its live eye for every probe and stops at the first protected cell.
+pub fn heal_formation(widths: [f64], x: f64, y: f64, z: f64, reach: f64, mut pairs: [f64], mut path: [f64]) -> i32 {
+    if !seed_formation(widths, x, z, false, mut pairs) { return -1 }
+    let count = seed_standoff(pairs, reach, 6.0, false, mut path)
+    if count < 0 || count.to_u64()*3 > path.len() { return -1 }
+    let n = count.to_u64()
+    while n > 0 {
+        n -= 1
+        let d = path[n]
+        path[n*3] = d*x
+        path[n*3+1] = d*y
+        path[n*3+2] = d*z
+    }
+    count
+}
+
+// BloodControl. Keep the reservation separate from the debit because
+// permissions, active slot, and even the bar can change during an event.
+pub fn heal_valid(current: bool, closing: bool, removed: bool, same_world: bool, now: i64, acquired: i64) -> bool {
+    current && !closing && !removed && same_world && now.wrapping_sub(acquired) < 12000
+}
+
+pub fn heal_dispatch(slot: i32, contest: bool, enabled: bool, now: i64, due: i64, mut fallback: [i32]) -> i32 {
+    let mode = seed_dispatch(slot, contest, enabled, now, due)
+    if mode == 1 { fallback[0] = 20 }
+    if mode == 2 || mode == 3 { fallback[0] = 30 }
+    mode
+}
+
+pub fn heal_debit(slot: i32, now: i64, due: i64) -> bool {
+    slot == 0 || now >= due
+}
+
+pub fn heal_weaken(duration: i32, strength: i32, mut options: [i32]) -> bool {
+    if options.len() < 2 { return false }
+    options[0] = std.num.clamp(duration, 1, 12000)
+    options[1] = std.num.clamp(strength, 0, 9)
+    true
+}
+
+pub fn heal_replace(active: bool, current: i32, infinite: bool, left: i32, strength: i32, duration: i32) -> bool {
+    !active || current < strength || (current == strength && !infinite && left < duration)
+}
+
+// Victim payments follow an approved caster payment. Snapshot food again
+// after validating the hold because those callbacks can affect hunger.
+pub fn heal_drain(food: i32, minimum: i32, paid: bool) -> i32 {
+    if food <= minimum { return 0 }
+    if paid { 1 } else { 2 }
+}
+
+// A kill on low food collapses the caster first. The same exhaustion check
+// runs again after the mob's food event. Player kills begin a contest.
+pub fn heal_kill(food: i32, player_target: bool) -> i32 {
+    if food <= 3 { return -1 }
+    if player_target { 1 } else { 0 }
+}
+
+pub fn heal_amount(amount: f64, damage: bool) -> f64 {
+    if damage { return std.num.clamp(amount, 0.0, 1000000.0) }
+    std.num.clamp(amount, 0.0, 100.0)
+}
+
+pub fn heal_cost(value: i32, collapse: bool) -> i32 {
+    if collapse { return std.num.clamp(value, 1, 1200) }
+    std.num.clamp(value, 0, 20)
+}
+
+pub fn heal_verdict(exhausted: bool, expired: bool, escaped: bool) -> i32 {
+    if exhausted { return -1 }
+    if expired { return 1 }
+    if escaped { return 2 }
+    0
+}
+
+// Schedule progress, then poll for mapping after the live holds and their
+// stamina debit have been processed. Recheck the contest after movement.
+pub fn heal_tick(active: bool, tick: i64, duration: i32, pending: bool) -> i32 {
+    if !active || (duration > 0 && tick >= duration.to_i64()) { return -1 }
+    if pending { 1 } else { 0 }
+}
+
+pub fn heal_rate(configured: f64, mapping: bool) -> f64 {
+    if mapping { return std.num.clamp(configured, 0.0, 20.0)/2.0 }
+    std.num.clamp(configured, 0.0, 50.0)/20.0
+}
+
+pub fn heal_map(mapping: bool, now: i64, due: i64, tick: i64, populated: bool) -> i32 {
+    if !mapping { return if populated { -1 } else { 0 } }
+    let actions: i32 = if now >= due { 1 } else { 0 }
+    if tick % 2 == 0 { actions |= 2 }
+    actions
+}
+
+pub fn heal_hud(contest: bool, closing: bool, changed: bool, tick: i64) -> i32 {
+    if contest { return 1 }
+    if !closing && (changed || tick % 10 == 0) { return 2 }
+    0
+}
+
+pub fn heal_switch(slot: i32) -> i32 {
+    if slot == 5 { return 2 }
+    if slot == 0 { return 1 }
+    3
+}
+

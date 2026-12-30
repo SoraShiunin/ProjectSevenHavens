@@ -1,0 +1,191 @@
+// Hotbar transitions, cast ownership and cleanup across input families.
+// The low four bits are the next live Bukkit operation. Do not fetch later
+// abilities until previous removals have returned: callbacks may replace them.
+pub fn binds_air_guards(combo: bool, tornado: bool, suffocate: bool, swipe: bool, burst: bool) -> i64 {
+    let mask = breeze_reservations(combo, tornado, suffocate, swipe, burst)
+    let rest: i64 = 0
+    if (mask & 16) != 0 { rest = 7 }
+    if (mask & 8) != 0 { rest = 6 + 16 * rest }
+    if (mask & 4) != 0 { rest = 5 + 16 * rest }
+    if (mask & 2) != 0 { rest = 4 + 16 * rest }
+    if (mask & 1) != 0 { rest = 3 + 16 * rest }
+    // Breath and the opening frames of Sweep always have priority.
+    intent_four(1, 2, 0, 0) + 256 * rest
+}
+
+pub fn binds_sweep(ticks: i64) -> bool {
+    ticks < 8
+}
+
+pub fn binds_gust_space(independent_blasts: i64) -> i64 {
+    256 - independent_blasts
+}
+
+pub fn binds_air_slots(matches: [i32], originals: i32) -> i32 {
+    let current = breeze_slots(matches)
+    if originals == 0 { return current }
+    if (current & originals) == originals { current } else { 0 }
+}
+
+// 0 changes the held slot, 1 permanently edits it, 2 releases sneak.
+// Crosswind and Suffocate are local to the held slot. Other preparations
+// are invalidated even if a duplicate binding still exists elsewhere.
+pub fn binds_air(event: i32, previous: i32, held: bool) -> i64 {
+    if event == 0 { return intent_four(1, 2, 3, 0) }
+    if event == 2 { return intent_four(6, 9, 0, 0) }
+    if !held && (previous == 1 || previous == 11) { return 0 }
+    previous.to_i64()
+}
+
+pub fn binds_wind_hit(probe: bool, meditate: bool, stance: bool, direct: bool) -> i64 {
+    if probe { return 0 }
+    let deflect: i64 = if stance && direct { 2 } else { 0 }
+    if meditate { 1 + 16 * deflect } else { deflect }
+}
+
+// Snapshot each cast group only as it is reached. A teleport stops
+// propulsion alone. A hotbar switch leaves Whirlpool running.
+pub fn binds_cleanup(family: i32, partial: bool) -> i64 {
+    let first = intent_four(1, 2, 3, 4)
+    if family == 1 {
+        let middle = intent_four(5, 6, 7, 8)
+        return first + 65536 * (middle + 65536 * intent_four(9, 10, 0, 0))
+    }
+    if family == 2 || family == 3 { return first + 65536 * 5 }
+    if family == 4 { return if partial { intent_four(1, 2, 0, 0) } else { first + 65536 * 5 } }
+    if family == 5 && !partial { return first }
+    intent_four(1, 2, 3, 0)
+}
+
+// Permanent edits remove casts owned by the edited slot. A hotbar switch
+// instead removes casts requiring the slot that the player just left.
+// Flying smash follows a binding edit only. Active attacks keep travelling.
+pub fn binds_earth(edit: bool, previous: i32, replacement: i32, mut cancel: [i32]) -> i64 {
+    if cancel.len() < 12 { return 0 }
+    if !edit {
+        cancel[4] = 1
+        let moving = intent_four(4, 11, 3, 0)
+        return if previous == replacement { moving } else { 10 + 16 * moving }
+    }
+    if !lands_rebind(previous, replacement, mut cancel) { return 0 }
+    let tail: i64 = 0
+    if cancel[3] != 0 { tail = 3 }
+    if cancel[11] != 0 { tail = 11 + 16 * tail }
+    if cancel[7] != 0 { tail = 7 + 16 * tail }
+    if cancel[2] != 0 { tail = 2 + 16 * tail }
+    // Preserve pending and charge queries even when the bind is retained.
+    let core = intent_four(4, 9, 5, 1) + 65536 * (6 + 16 * tail)
+    if cancel[10] != 0 { 10 + 16 * core } else { core }
+}
+
+pub fn binds_earth_release() -> i64 {
+    // Drop ride and drag, end drilling, release smash, clips and charges,
+    // then close any radial lava sources.
+    intent_four(1, 2, 3, 4) + 65536 * intent_four(5, 6, 7, 8)
+}
+
+pub fn binds_water_switch(slot: i32, held: i32) -> i64 {
+    let moves = intent_four(2, 3, 4, 5) + 65536 * intent_four(6, 7, 0, 0)
+    if slot == held { moves } else { 1 + 16 * moves }
+}
+
+// Order is independent of the selected technique's id. IceBullet always
+// observes edits. Check the live held slot only after all cast removals
+// have finished, before releasing Mend and WaterManipulation.
+pub fn binds_water_edit(slot: i32, previous: i32, replacement: i32, mut cancel: [i32], mut order: [i32]) -> i32 {
+    if order.len() < 18 { return 0 }
+    if !sea_binding(slot, previous, replacement, mut cancel) { return 0 }
+    order[0] = 9
+    order[1] = 10
+    order[2] = 4
+    order[3] = 17
+    let count: i32 = 4
+    for i in 0..14 {
+        let step = i.to_i32()
+        let kind: i32 = match step {
+            0 => 11, 1 => 12, 2 => 5, 3 => 1,
+            4 => 3, 5 => 2, 6 => 13, 7 => 14,
+            8 => 6, 9 => 15, 10 => 8, 11 => 18,
+            12 => 7, _ => 16
+        }
+        let observe_edit = if kind == 18 { true } else { cancel[kind.to_u64()] != 0 }
+        if observe_edit {
+            order[count.to_u64()] = kind
+            count += 1
+        }
+    }
+    count
+}
+
+pub fn binds_water_release() -> i64 {
+    // Unhook the grapple and ice controls before forms and held bodies.
+    intent_four(4, 11, 8, 2) + 65536 * intent_four(1, 3, 15, 5)
+}
+
+// Teleports invalidate both thrust modes if the player changes world or
+// moves significantly. A payment requires strictly less movement, so the
+// exact boundary is intentionally excluded from both outcomes.
+pub fn binds_displacement(teleport: bool, crossed: bool, squared: f64) -> bool {
+    if teleport { crossed || squared > 0.000001 } else { !crossed && squared < 0.000001 }
+}
+
+// An original impulse needs movement permission. A listener-supplied
+// vector must also revalidate the cast and origin, thrust compatibility,
+// and the modified path. Recheck liveness both sides of payment.
+pub fn binds_impulse(squared: f64, accepted: bool) -> i64 {
+    if !(squared > 0.000001) { return 0 }
+    if !accepted { return 4 }
+    intent_four(1, 2, 3, 4) + 65536 * intent_four(1, 5, 1, 0)
+}
+
+// Never ask the second active cast to maintain power after the first
+// catches a fall. The maintenance check can consume stamina.
+pub fn binds_fall(jets: bool, dash: bool) -> i64 {
+    let second: i64 = if dash { 2 } else { 0 }
+    if jets { 1 + 16 * second } else { second }
+}
+
+// Preparing comets reserve input and end on a real slot change. Released
+// comets neither reserve nor end. FireWave precedes FlameBreath.
+pub fn binds_flame(preparing: bool, slot_event: bool, changed: bool) -> i64 {
+    if slot_event { return if preparing && changed { 1 } else { 0 } }
+    if preparing { 1 } else { intent_four(2, 3, 0, 0) }
+}
+
+// Keep compelled hits and nested bending damage out of melee suppression.
+// Held bodies take precedence over a controlling player's configurable flag.
+pub fn binds_melee(living: bool, player: bool) -> i64 {
+    let owner: i64 = if player { 4 } else { 0 }
+    if living { intent_four(1, 2, 3, owner) } else { intent_four(3, owner, 0, 0) }
+}
+
+pub fn binds_deadline(tick: i64, duration: i32) -> i64 {
+    tick + duration.to_i64()
+}
+
+// Expiry is inclusive. Otherwise check the session, life and world first.
+// The two maintenance operations each carry their own amplifier. Applying
+// slowness can reenter recovery, so verify ownership before adding fatigue.
+pub fn binds_collapse(tick: i64, deadline: i64) -> i64 {
+    if tick >= deadline { return 1 }
+    let effects = intent_four(5, 9, 6, 9)
+    intent_four(2, 3, 4, 0) + 4096 * effects
+}
+
+// Expand the shared gesture into a specific cast action. Only a null
+// aim or an actual fish may reach the Fishing punch.
+pub fn binds_tide(skiff: bool, fishing: bool, active: bool, jump: bool, down: bool, up: bool, punch: bool, catchable: bool) -> i32 {
+    let action = river_tide(skiff, fishing, active, jump, down, up, punch, catchable)
+    if action == 2 { return if skiff { 2 } else if fishing { 3 } else { 4 } }
+    if action == 3 { return 5 }
+    if action == 4 { return if fishing { 6 } else { 7 } }
+    action
+}
+
+// Both participants of a merge must be free. A loaded drop can recover
+// from its tag, whereas an unloading or removed drop retires its live cast.
+pub fn binds_parcel(merge: bool, loading: bool, removing: bool) -> i64 {
+    if loading { return 3 }
+    if removing { return 4 }
+    if merge { intent_four(1, 2, 0, 0) } else { 1 }
+}

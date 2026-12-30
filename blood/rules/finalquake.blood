@@ -1,0 +1,70 @@
+// Shared Earth contact tolerances and search budgets. Install once so that
+// the host can short-circuit live checks on either side of event dispatch.
+pub fn finalquake_contacts(mut bounds: [f64], mut limits: [i32]) -> bool {
+    if bounds.len() < 5 || limits.len() < 4 { return false }
+    bounds[0] = 0.000001 // permitted squared drift before and after impulse
+    bounds[1] = 0.01     // line-of-sight clearance
+    bounds[2] = 0.01     // squared drift after formation or boarding
+    bounds[3] = 0.001    // shell support probe and vertical tolerance
+    bounds[4] = 0.00001  // minimum boulder sweep length
+    limits[0] = 48       // prepared stone source search
+    limits[1] = 256      // concurrent stone models
+    limits[2] = 24       // boulder quarry search
+    limits[3] = 1        // charge grace before polling sneak
+    true
+}
+
+// On a delayed dome press the range is measured from the current eye to the
+// center of the captured cell. The region and state hooks run only on success.
+pub fn finalquake_dome(ex: f64, ey: f64, ez: f64, x: f64, y: f64, z: f64) -> bool {
+    let dx = ex - (x + 0.5)
+    let dy = ey - (y + 0.5)
+    let dz = ez - (z + 0.5)
+    !(dx*dx + dy*dy + dz*dz > 36.0)
+}
+
+// Reject unusable radii before the first source hook. Cache a plan for
+// descending through the contiguous mass. Recompute if a hook edits height.
+pub fn finalquake_descent(radius: f64, height: i32, initial: bool, mut steps: [i32]) -> i32 {
+    if steps.len() < 8 || (initial && (!std.f64.is_finite(radius) || radius <= 0.0)) { return -1 }
+    let depth: i32 = 0
+    while depth < 8 && pillars_seek(false, height, depth, false, true) < 0 {
+        steps[depth.to_u64()] = depth + 1
+        depth += 1
+    }
+    depth
+}
+
+// A borrowed column gets a speed floor before recalculation. Once its
+// available mass is known, prime the first shift for immediate execution.
+@overflow(wrap)
+pub fn finalquake_raise(speed: f64, override_speed: bool, mut settings: [f64], mut clock: [i64]) -> i64 {
+    if settings.len() < 1 || clock.len() < 1 { return 0 }
+    let actual = if override_speed && speed < 0.1 { 0.1 } else { speed }
+    let interval = stone_column_interval(actual)
+    settings[0] = actual
+    clock[0] = -interval
+    interval
+}
+
+// A revolution ends at the first wrap. Only that wrap can increase depth,
+// so recheck the reach when planning each revolution or after an external edit.
+pub fn finalquake_drill(angle: f64, radius: f64, depth: f64, increment: f64, maximum: f64, reach: f64, trig: [f64], axes: [f64], mut path: [f64]) -> i32 {
+    if depth > reach { return 0 }
+    deep_helix(angle, radius, depth, increment, maximum, trig, axes, mut path)
+}
+
+// Reserve damage against the combined health and absorption snapshot.
+// No knockback on a veto, a full refund or a replacement shield with no loss.
+pub fn finalquake_strike(pieces: i32, minimum: f64, maximum: f64, life: f64, shield: f64, mut receipt: [f64]) -> f64 {
+    if receipt.len() < 1 { return 0.0 }
+    receipt[0] = life + shield
+    rock_boulder_hit(pieces, minimum, maximum)
+}
+
+// Stamina checks observe the selected binding and the expiry clock only.
+// Progress also requires a shell with durability remaining.
+pub fn finalquake_sphere(stamina: bool, paid: bool, health: f64, sneaking: bool, selected: bool, tick: i64, duration: i32) -> bool {
+    if stamina { return paid && selected && !sneaking && tick < duration.to_i64() }
+    shape_sustain(paid, health, sneaking, selected, tick, duration)
+}

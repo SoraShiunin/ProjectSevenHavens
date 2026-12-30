@@ -1,0 +1,181 @@
+// Bola. Each shot starts at the permitted eye. The volley opens once,
+// before its first bend check, and only accepted ropes consume a shot.
+priv const weighted_op_permit: i32 = 1
+priv const weighted_op_start: i32 = 2
+priv const weighted_op_active: i32 = 3
+priv const weighted_op_bend: i32 = 4
+priv const weighted_op_announce: i32 = 5
+priv const weighted_op_shoot: i32 = 6
+priv const weighted_op_recover: i32 = 7
+priv const weighted_op_abort: i32 = 8
+priv const weighted_op_finish: i32 = 9
+
+// A paid volley may still be visible while a newer one accepts inputs.
+// Route to the first open window in the registry's original iteration order.
+pub fn weighted_volley(cooling: [i32]) -> i32 {
+    for i in 0..cooling.len() {
+        if cooling[i] == 0 { return i.to_i32() }
+    }
+    -1
+}
+
+pub fn weighted_launch(phase: i32, used: i32) -> i64 {
+    if phase != 1 { return 0 }
+    let plan = players_first(weighted_op_active,weighted_op_bend.to_i64())
+    if used == 0 { plan = players_first(weighted_op_start,plan) }
+    players_first(weighted_op_permit,plan)
+}
+
+pub fn weighted_paid(used: i32, tick: i64, delay: i32, mut clocks: [i64]) -> i64 {
+    if clocks.len() < 3 { return 0 }
+    let count = knife_paid(used,tick,delay,mut clocks)
+    clocks[2] = count.to_i64()
+    let plan: i64 = 0
+    if count == 3 { plan = weighted_op_recover.to_i64() }
+    plan = players_first(weighted_op_shoot,plan)
+    if count == 1 { plan = players_first(weighted_op_announce,plan) }
+    plan
+}
+
+// Recheck after the last callback. Removal may already have claimed the
+// cooldown, and a cooling volley still owns each surviving belt.
+pub fn weighted_settle(event: i32, used: i32, cooling: bool, empty: bool) -> bool {
+    if event == weighted_op_abort { return used == 0 }
+    if event == weighted_op_recover { return !cooling && used != 0 }
+    event == weighted_op_finish && cooling && empty
+}
+
+priv const weighted_op_immunity: i32 = 1
+priv const weighted_op_chi: i32 = 2
+priv const weighted_op_hostile: i32 = 3
+priv const weighted_op_live: i32 = 4
+
+pub fn weighted_eligibility(stand: bool, player: bool) -> i64 {
+    if stand { return 0 }
+    let plan = players_first(weighted_op_hostile,weighted_op_live.to_i64())
+    if player { plan = players_first(weighted_op_chi,plan) }
+    players_first(weighted_op_immunity,plan)
+}
+
+// Static display recipe. Keep the final 2*pi sample distinct from zero.
+// The server supplies exactly its Math.cos and Math.sin at these angles.
+pub fn weighted_layout(pi: f64, mut angles: [f64], mut parts: [i32], mut sizes: [f64]) -> bool {
+    if angles.len() < 7 || parts.len() < 32 || sizes.len() < 32 { return false }
+    for i in 0..7 { angles[i] = i.to_f64()*pi/3.0 }
+    for i in 0..8 {
+        let p = i*4
+        let cord = i < 6
+        parts[p] = if cord { 1 } else { 0 }
+        parts[p+1] = if cord { 9 } else { 12 }
+        parts[p+2] = 14
+        parts[p+3] = if cord { (i*6).to_i32() } else { (36+(i-6)*3).to_i32() }
+        sizes[p] = if cord { 0.1 } else { 0.22 }
+        sizes[p+1] = if cord { 0.23 } else { 0.22 }
+        sizes[p+2] = if cord { 0.1 } else { 0.16 }
+        sizes[p+3] = if cord { 0.435 } else { 0.16 }
+    }
+    true
+}
+
+pub fn weighted_open(cx: f64, cy: f64, cz: f64, fx: f64, fz: f64, models: i32, mut model: [f64], mut launch: [f64]) -> bool {
+    if launch.len() < 27 { return false }
+    launch[24] = -fz
+    launch[25] = 0.0
+    launch[26] = fx
+    dagger_unfurl(cx,cy,cz,-fz,0.0,fx,models,mut model,mut launch)
+}
+
+// The return is a substep count in flight, -1 for a live restraint,
+// or zero when either the rope or its hold has expired.
+pub fn weighted_tick(visible: bool, bound: bool, now: i64, until: i64, speed: f64, range: f64, traveled: f64, angle: f64, x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, mut motion: [f64]) -> i32 {
+    if !visible { return 0 }
+    if bound {
+        if now >= until { return 0 }
+        return -1
+    }
+    if motion.len() < 67 { return 0 }
+    let count = dagger_spin(speed,range,traveled,angle,x,y,z,mut motion)
+    if count <= 0 { return 0 }
+    let ex = cx+motion[5]
+    let ey = cy+motion[6]
+    let ez = cz+motion[7]
+    motion[61] = std.f64.minimum(cx,ex)-0.8
+    motion[62] = std.f64.minimum(cy,ey)-0.8
+    motion[63] = std.f64.minimum(cz,ez)-0.8
+    motion[64] = std.f64.maximum(cx,ex)+0.8
+    motion[65] = std.f64.maximum(cy,ey)+0.8
+    motion[66] = std.f64.maximum(cz,ez)+0.8
+    count
+}
+
+// Capture a fresh body box per strand after its live reactions. Resolve
+// the whole substep only once every strand has cleared. Keep original
+// strand-major order for ties, even when a hook moved the same victim.
+pub fn weighted_contacts(sweep: [f64], bounds: [f64], bodies: i32, infinity: f64, mut entries: [f64]) -> i32 {
+    if bodies <= 0 || sweep.len() != 105 { return -1 }
+    let n = bodies.to_u64()
+    if entries.len() != 15*n || bounds.len() != 90*n { return -1 }
+    for i in 0..(sweep.len()/7) {
+        let p = 7*i
+        for j in 0..n {
+            let at = i*n+j
+            let k = 6*at
+            entries[at] = damage_entry(sweep[p],sweep[p+1],sweep[p+2],sweep[p+3],sweep[p+4],sweep[p+5],sweep[p+6],bounds[k],bounds[k+1],bounds[k+2],bounds[k+3],bounds[k+4],bounds[k+5],infinity)
+        }
+    }
+    dagger_first(entries,bodies,infinity)
+}
+
+// Query the owner only for a belt that hasn't teleported. Sample the
+// target again after NPC maintenance before scheduling interpolation.
+priv const weighted_op_owner: i32 = 1
+priv const weighted_op_slow: i32 = 2
+priv const weighted_op_refresh: i32 = 3
+priv const weighted_op_center: i32 = 4
+priv const weighted_op_draw: i32 = 5
+
+pub fn weighted_follow(delta: f64, npc: bool) -> i64 {
+    let action = dagger_follow(delta,0.0,npc)
+    if action == 0 { return 0 }
+    let plan = weighted_op_refresh.to_i64()
+    if action == 2 { plan = players_first(weighted_op_slow,plan) }
+    players_first(weighted_op_owner,plan)
+}
+
+pub fn weighted_wrap(delta: f64, pending: bool) -> i64 {
+    if delta >= 0.000001 { return players_first(weighted_op_center,weighted_op_draw.to_i64()) }
+    if pending { return weighted_op_draw.to_i64() }
+    0
+}
+
+priv const weighted_op_quota: i32 = 1
+priv const weighted_op_parts: i32 = 2
+priv const weighted_op_unblock: i32 = 3
+priv const weighted_op_clear: i32 = 4
+priv const weighted_op_release: i32 = 5
+
+pub fn weighted_release(closed: bool, reserved: bool) -> i64 {
+    if closed { return 0 }
+    let plan = players_first(weighted_op_clear,weighted_op_release.to_i64())
+    plan = players_first(weighted_op_unblock,plan)
+    plan = players_first(weighted_op_parts,plan)
+    if reserved { plan = players_first(weighted_op_quota,plan) }
+    plan
+}
+
+// Closed ropes disappear from all queries. A held rope is still a valid
+// anchor but no longer exposes collision points or accepts interceptions.
+pub fn weighted_selection(states: i32, count: i32, collision: bool) -> i32 {
+    let mask: i32 = 0
+    let flags = states
+    let n = std.num.clamp(count,0,3).to_u64()
+    for i in 0..n {
+        let status = flags % 4
+        if status == 0 || (status == 2 && !collision) {
+            let bit: i32 = 1 << i.to_i32()
+            mask += bit
+        }
+        flags = flags / 4
+    }
+    mask
+}

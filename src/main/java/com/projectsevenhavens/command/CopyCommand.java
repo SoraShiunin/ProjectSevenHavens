@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -42,81 +45,108 @@ public class CopyCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.correctLength(sender, args.size(), 1, 2)) {
-			return;
-		} else if (args.size() == 1) {
-			if (!this.hasPermission(sender) || !this.isPlayer(sender)) {
-				return;
+		if (!this.correctLength(sender, args.size(), 1, 2)) return;
+		for (long plan = BloodRules.profilegate_copy(args.size()); plan != 0; plan >>>= 4) {
+			switch ((int) plan & 15) {
+				case BloodRules.PROFILEGATE_OP_PERMISSION -> { if (!hasPermission(sender)) return; }
+				case BloodRules.PROFILEGATE_OP_PLAYER -> { if (!isPlayer(sender)) return; }
+				case BloodRules.PROFILEGATE_OP_ASSIGN_PERMISSION -> {
+					if (!hasPermission(sender, "assign")) return;
+				}
+				case BloodRules.PROFILEGATE_OP_LOOKUP -> {
+					long continuation = plan >>> 4;
+					getPlayer(args.get(0)).thenAccept(player -> copyResolved(sender, player, (Player) sender, continuation))
+							.exceptionally(ex -> { ex.printStackTrace(); return null; });
+					return;
+				}
+				case BloodRules.PROFILEGATE_OP_EXACT -> {
+					Player orig = ProjectSevenHavens.plugin.getServer().getPlayerExact(args.get(0));
+					Player target = ProjectSevenHavens.plugin.getServer().getPlayerExact(args.get(1));
+					copyResolved(sender, orig, target, plan >>> 4);
+					return;
+				}
 			}
+		}
+	}
 
-			getPlayer(args.get(0)).thenAccept(player -> {
-
-				if (player == null || !player.isOnline() && !player.hasPlayedBefore()) {
-					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
-					return;
-				}
-
-				if (Preset.editingMode((Player) sender)) {
-					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
-					return;
-				}
-
-				this.assignAbilities(sender, player, (Player) sender, true).thenAccept(boundAll -> {
-				if (boundAll == null) return;
-					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.copied.replace("{target}", UiColors.LINK + player.getName() + UiColors.POSITIVE));
-					if (!boundAll) {
-						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.failedToBindAll);
+	private void copyResolved(CommandSender sender, OfflinePlayer orig, Player target, long plan) {
+		for (; plan != 0; plan >>>= 4) {
+			int operation = (int) plan & 15;
+			switch (operation) {
+				case BloodRules.PROFILEGATE_OP_KNOWN -> {
+					if (orig == null || !orig.isOnline() && !orig.hasPlayedBefore()) {
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + playerNotFound);
+						return;
 					}
-				}).exceptionally(ex -> {
-					ex.printStackTrace();
-					return null;
-				});
-			}).exceptionally(ex -> {
-				ex.printStackTrace();
-				return null;
-			});
-		} else if (args.size() == 2) {
-			if (!this.hasPermission(sender, "assign")) {
-				ChatUtil.sendBrandingMessage(sender, super.noPermissionMessage);
-				return;
-			}
-
-			final Player orig = ProjectSevenHavens.plugin.getServer().getPlayerExact(args.get(0));
-			final Player target = ProjectSevenHavens.plugin.getServer().getPlayerExact(args.get(1));
-
-			if (target != null && Preset.editingMode(target)) {
-				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBindsOther.replace("{target}", UiColors.LINK + target.getName() + UiColors.NEGATIVE));
-				return;
-			}
-
-			if ((orig == null || !orig.isOnline()) || (target == null || !target.isOnline())) {
-				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerNotFound);
-				return;
-			}
-
-			this.assignAbilities(sender, orig, target, false).thenAccept(boundAll -> {
-				if (boundAll == null) return;
-				ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.copiedOther.replace("{target1}", UiColors.LINK + target.getName() + UiColors.POSITIVE).replace("{target2}", UiColors.LINK + orig.getName() + UiColors.POSITIVE));
-				ChatUtil.sendBrandingMessage(target, UiColors.POSITIVE + this.copied.replace("{target}", UiColors.LINK + orig.getName() + UiColors.POSITIVE));
-				if (!boundAll) {
-					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.failedToBindAll);
 				}
-			});
+				case BloodRules.PROFILEGATE_OP_SELF_EDITOR -> {
+					if (Preset.editingMode(target)) {
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + cantEditBinds);
+						return;
+					}
+				}
+				case BloodRules.PROFILEGATE_OP_OTHER_EDITOR -> {
+					var liveBranch167 = BloodGate.CopyCommand_copyResolved_branch1.observe(target != null);
+					if (liveBranch167.probe == 2) liveBranch167 = liveBranch167.observe(Preset.editingMode(target));
+					if (liveBranch167.accept()) {
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + cantEditBindsOther
+								.replace("{target}", UiColors.LINK + target.getName() + UiColors.NEGATIVE));
+						return;
+					}
+				}
+				case BloodRules.PROFILEGATE_OP_ONLINE -> {
+					if (orig == null || !orig.isOnline() || target == null || !target.isOnline()) {
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + playerNotFound);
+						return;
+					}
+				}
+				case BloodRules.PROFILEGATE_OP_COPY, BloodRules.PROFILEGATE_OP_ASSIGN -> {
+					boolean self = operation == BloodRules.PROFILEGATE_OP_COPY;
+					long report = plan >>> 4;
+					var result = assignAbilities(sender, orig, target, self).thenAccept(boundAll -> {
+						if (boundAll == null) return;
+						for (long next = report; next != 0; next >>>= 4) {
+							switch ((int) next & 15) {
+								case BloodRules.PROFILEGATE_OP_SENDER ->
+									ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + copiedOther
+										.replace("{target1}", UiColors.LINK + target.getName() + UiColors.POSITIVE)
+										.replace("{target2}", UiColors.LINK + orig.getName() + UiColors.POSITIVE));
+								case BloodRules.PROFILEGATE_OP_RECIPIENT ->
+									ChatUtil.sendBrandingMessage(target, UiColors.POSITIVE + copied
+										.replace("{target}", UiColors.LINK + orig.getName() + UiColors.POSITIVE));
+								case BloodRules.PROFILEGATE_OP_PARTIAL -> {
+									if (!boundAll) ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + failedToBindAll);
+								}
+							}
+						}
+					});
+					if (self) result.exceptionally(ex -> { ex.printStackTrace(); return null; });
+					return;
+				}
+			}
 		}
 	}
 
 	private CompletableFuture<Boolean> assignAbilities(final CommandSender sender, final OfflinePlayer player, final Player player2, final boolean self) {
 
 		BendingPlayer target = BendingPlayer.getBendingPlayer(player2);
-		if (target == null || target.getPlayer() != player2 || !currentProfile(sender, target)) {
+		var liveBranch168 = BloodGate.CopyCommand_assignAbilities_branch1.observe(target == null);
+		if (liveBranch168.probe == 2) liveBranch168 = liveBranch168.observe(target.getPlayer() != player2);
+		if (liveBranch168.probe == 3) liveBranch168 = liveBranch168.observe(currentProfile(sender, target));
+		if (liveBranch168.accept()) {
 			return CompletableFuture.completedFuture(null);
 		}
 		var before = target.savedBinds();
 		String permission = self ? "bending.command.copy" : "bending.command.copy.assign";
 		return BendingPlayer.getOrLoadOfflineAsync(player).thenApply(orig -> {
-			if (!currentProfile(sender, target) || !currentProfile(sender, orig)
-					|| !sender.hasPermission(permission) || !before.equals(target.savedBinds())) return null;
-			if (orig.isPermaRemoved() || target.isPermaRemoved()) {
+			var liveBranch169 = BloodGate.CopyCommand_assignAbilities_branch2.observe(currentProfile(sender, target));
+			if (liveBranch169.probe == 2) liveBranch169 = liveBranch169.observe(currentProfile(sender, orig));
+			if (liveBranch169.probe == 3) liveBranch169 = liveBranch169.observe(sender.hasPermission(permission));
+			if (liveBranch169.probe == 4) liveBranch169 = liveBranch169.observe(before.equals(target.savedBinds()));
+			if (liveBranch169.accept()) return null;
+			var liveBranch170 = BloodGate.CopyCommand_assignAbilities_branch3.observe(orig.isPermaRemoved());
+			if (liveBranch170.probe == 2) liveBranch170 = liveBranch170.observe(target.isPermaRemoved());
+			if (liveBranch170.accept()) {
 				String path = self ? "Commands.Preset.BendingPermanentlyRemoved" : "Commands.Preset.Other.BendingPermanentlyRemoved";
 				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString(path));
 				return null;
@@ -126,32 +156,42 @@ public class CopyCommand extends BendingCommand {
 				return null;
 			}
 			HashMap<Integer, String> abilities = orig.savedBinds();
-			boolean boundAll = true;
-			for (int slot = 1; slot <= 9; slot++) {
+			int[] slots = new int[9], rejected = new int[9];
+			for (int slot = 1; slot <= slots.length; slot++) {
 				if (!abilities.containsKey(slot)) continue;
 				CoreAbility move = CoreAbility.getAbility(abilities.get(slot));
-				if (!Preset.selectable(target.getPlayer(), move) || !target.canBind(move)) {
-					abilities.remove(slot);
-					boundAll = false;
-				}
+				slots[slot - 1] = !Preset.selectable(target.getPlayer(), move) ? 1 : !target.canBind(move) ? 2 : 3;
 			}
-			if (!currentProfile(sender, target) || !currentProfile(sender, orig) || target.isPermaRemoved()
-					|| orig.isPermaRemoved() || !sender.hasPermission(permission) || Preset.editingMode(player2)
-					|| !before.equals(target.savedBinds())) return null;
-			if (!boundAll && abilities.isEmpty()) {
+			int skipped = BloodRules.commands_copy(abilities.size(), slots, rejected);
+			var liveBranch171 = BloodGate.CopyCommand_assignAbilities_branch4.observe(currentProfile(sender, target));
+			if (liveBranch171.probe == 2) liveBranch171 = liveBranch171.observe(currentProfile(sender, orig));
+			if (liveBranch171.probe == 3) liveBranch171 = liveBranch171.observe(target.isPermaRemoved());
+			if (liveBranch171.probe == 4) liveBranch171 = liveBranch171.observe(orig.isPermaRemoved());
+			if (liveBranch171.probe == 5) liveBranch171 = liveBranch171.observe(sender.hasPermission(permission));
+			if (liveBranch171.probe == 6) liveBranch171 = liveBranch171.observe(Preset.editingMode(player2));
+			if (liveBranch171.probe == 7) liveBranch171 = liveBranch171.observe(before.equals(target.savedBinds()));
+			if (liveBranch171.accept()) return null;
+			if (skipped < 0) {
 				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.failedToBindAll);
 				return null;
 			}
+			for (int i = 0; i < skipped; i++) abilities.remove(rejected[i]);
 			target.setAbilities(abilities);
-			if (!currentProfile(sender, target) || !abilities.equals(target.savedBinds())) return null;
+			var liveBranch172 = BloodGate.CopyCommand_assignAbilities_branch5.observe(currentProfile(sender, target));
+			if (liveBranch172.probe == 2) liveBranch172 = liveBranch172.observe(abilities.equals(target.savedBinds()));
+			if (liveBranch172.accept()) return null;
 			BendingBoardManager.updateAllSlots(player2);
-			return boundAll;
+			return skipped == 0;
 		});
 	}
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (!sender.hasPermission("bending.command.copy") || args.size() >= 2 || (args.size() >= 1 && !sender.hasPermission("bending.command.copy.assign"))) {
+		var liveBranch173 = BloodGate.CopyCommand_getTabCompletion_branch1.observe(visibleTo(sender));
+		if (liveBranch173.probe == 2) liveBranch173 = liveBranch173.observe(args.size() >= 2);
+		if (liveBranch173.probe == 3) liveBranch173 = liveBranch173.observe(args.size() >= 1);
+		if (liveBranch173.probe == 4) liveBranch173 = liveBranch173.observe(sender.hasPermission("bending.command.copy.assign"));
+		if (liveBranch173.accept()) {
 			return new ArrayList<String>(); // Return nothing.
 		}
 		return getOnlinePlayerNames(sender);

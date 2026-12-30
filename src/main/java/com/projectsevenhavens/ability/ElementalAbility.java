@@ -1,7 +1,9 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.ListIterator;
@@ -30,9 +32,35 @@ import com.projectsevenhavens.GeneralMethods;
  * keep CoreAbility from becoming too cluttered.
  */
 public abstract class ElementalAbility extends CoreAbility {
-	private static final PotionEffectType[] POSITIVE_EFFECTS = { PotionEffectType.ABSORPTION, PotionEffectType.RESISTANCE, PotionEffectType.HASTE, PotionEffectType.FIRE_RESISTANCE, PotionEffectType.INSTANT_HEALTH, PotionEffectType.HEALTH_BOOST, PotionEffectType.STRENGTH, PotionEffectType.JUMP_BOOST, PotionEffectType.NIGHT_VISION, PotionEffectType.REGENERATION, PotionEffectType.SATURATION, PotionEffectType.SPEED, PotionEffectType.WATER_BREATHING, PotionEffectType.BREATH_OF_THE_NAUTILUS, PotionEffectType.DOLPHINS_GRACE, PotionEffectType.LUCK, PotionEffectType.CONDUIT_POWER, PotionEffectType.HERO_OF_THE_VILLAGE };
-	private static final PotionEffectType[] NEUTRAL_EFFECTS = { PotionEffectType.INVISIBILITY, PotionEffectType.GLOWING, PotionEffectType.LEVITATION, PotionEffectType.SLOW_FALLING, PotionEffectType.INFESTED, PotionEffectType.OOZING, PotionEffectType.WEAVING, PotionEffectType.WIND_CHARGED, PotionEffectType.TRIAL_OMEN, PotionEffectType.RAID_OMEN, PotionEffectType.BAD_OMEN };
-	private static final PotionEffectType[] NEGATIVE_EFFECTS = { PotionEffectType.POISON, PotionEffectType.BLINDNESS, PotionEffectType.NAUSEA, PotionEffectType.INSTANT_DAMAGE, PotionEffectType.HUNGER, PotionEffectType.SLOWNESS, PotionEffectType.MINING_FATIGUE, PotionEffectType.WEAKNESS, PotionEffectType.WITHER, PotionEffectType.UNLUCK, PotionEffectType.DARKNESS };
+	/** Legacy Bukkit callers can only receive the named palette, not the RGB chat colors. */
+	static org.bukkit.ChatColor legacySubColor(String element, org.bukkit.ChatColor stock) {
+		String key = "Chat.Colors." + element + "Sub";
+		String value = getConfig().getString("Properties." + key);
+		if (value == null) value = com.projectsevenhavens.configuration.ConfigManager.languageConfig.get().getString(key);
+		if (value != null) {
+			for (var color : org.bukkit.ChatColor.values()) {
+				if (color.isColor() && color.name().equalsIgnoreCase(value.trim())) return color;
+			}
+		}
+		return stock;
+	}
+
+	private static final java.util.Map<PotionEffectType,Integer> EFFECT_KINDS = effectKinds();
+
+	private static java.util.Map<PotionEffectType,Integer> effectKinds() {
+		List<PotionEffectType> effects = new ArrayList<>();
+		StringBuilder names = new StringBuilder();
+		for (PotionEffectType effect : org.bukkit.Registry.EFFECT) {
+			effects.add(effect);
+			names.append(effect.getKey()).append('\0');
+		}
+		int[] kinds = new int[effects.size()];
+		if (!BloodRules.elementals_materials(true, names.chars().toArray(), kinds)) throw new IllegalStateException("Incomplete effect table");
+		var table = new java.util.HashMap<PotionEffectType,Integer>();
+		for (int i = 0; i < kinds.length; i++) table.put(effects.get(i), kinds[i]);
+		return table;
+	}
+
 	private static final Set<Material> TRANSPARENT = new HashSet<>();
 
 	private static final Set<String> EARTH_BLOCKS = new HashSet<>();
@@ -42,12 +70,53 @@ public abstract class ElementalAbility extends CoreAbility {
 	private static final Set<String> SAND_BLOCKS = new HashSet<>();
 	private static final Set<String> SNOW_BLOCKS = new HashSet<>();
 
+	// Resolve vanilla names once. Keep Bukkit registry objects and live configuration on the server.
+	private static final java.util.Map<Material,Integer> KINDS = vanillaKinds();
 	protected static final Set<Material> MUD_BLOCKS = getMudBlocks();
+
+	private static java.util.Map<Material,Integer> vanillaKinds() {
+		Material[] materials = Material.values();
+		StringBuilder names = new StringBuilder();
+		for (Material type : materials) names.append(type.name()).append('\0');
+		int[] kinds = new int[materials.length];
+		if (!BloodRules.elementals_materials(false, names.chars().toArray(), kinds)) throw new IllegalStateException("Incomplete material table");
+		var table = new java.util.EnumMap<Material,Integer>(Material.class);
+		for (int i = 0; i < kinds.length; i++) table.put(materials[i], kinds[i]);
+		return table;
+	}
+
+	protected static int materialKind(Material type) {
+		return KINDS.getOrDefault(type, 0);
+	}
+
+	private static volatile java.util.Map<Material,Integer> traits = java.util.Map.of();
+
+	protected static int materialTraits(Material material) {
+		return traits.getOrDefault(material, 0);
+	}
+
+	private static void compileTraits() {
+		Material[] types = Material.values();
+		int[] kinds = new int[types.length], tags = new int[types.length];
+		for (int i = 0; i < types.length; i++) {
+			Material type = types[i];
+			kinds[i] = materialKind(type);
+			if (EARTH_BLOCKS.contains(type.toString())) tags[i] |= 1 << BloodRules.SOILS_OP_EARTH;
+			if (METAL_BLOCKS.contains(type.toString())) tags[i] |= 1 << BloodRules.SOILS_OP_METAL;
+			if (SAND_BLOCKS.contains(type.toString())) tags[i] |= 1 << BloodRules.SOILS_OP_SAND;
+			if (SNOW_BLOCKS.contains(type.toString())) tags[i] |= 1 << BloodRules.SOILS_OP_SNOW;
+			if (ICE_BLOCKS.contains(type.toString())) tags[i] |= 1 << BloodRules.SOILS_OP_ICE;
+			if (PLANT_BLOCKS.contains(type.name())) tags[i] |= 1 << BloodRules.SOILS_OP_PLANT;
+		}
+		if (!BloodRules.soils_registry(kinds, tags)) throw new IllegalStateException("Incomplete terrain registry");
+		var next = new java.util.EnumMap<Material,Integer>(Material.class);
+		for (int i = 0; i < types.length; i++) next.put(types[i], tags[i]);
+		traits = next;
+	}
+
 	private static Set<Material> getMudBlocks() {
 		Set<Material> mudBlocks = new HashSet<>();
-		mudBlocks.add(Material.MUD);
-		mudBlocks.add(Material.PACKED_MUD);
-		mudBlocks.add(Material.MUDDY_MANGROVE_ROOTS);
+		KINDS.forEach((type, kind) -> { if ((kind & 256) != 0) mudBlocks.add(type); });
 		return mudBlocks;
 	}
 
@@ -77,6 +146,7 @@ public abstract class ElementalAbility extends CoreAbility {
 		PLANT_BLOCKS.clear();
 		SAND_BLOCKS.clear();
 		SNOW_BLOCKS.clear();
+		traits = java.util.Map.of();
 	}
 
 	public static List<String> getEarthbendableBlocks() {
@@ -110,43 +180,35 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isAir(final Material material) {
-		return material.isAir() || material == Material.LIGHT;
+		var policy = BloodGate.ElementalAbility_isAir;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> material.isAir();
+		        case 2 -> material == Material.LIGHT;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public static boolean isDay(final World world) {
-		final long time = world.getTime();
-		if (world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) {
-			return true;
-		}
-
-		return time >= 23750 || time <= 12250;
+		return BloodRules.element_phase(world.getTime(),
+				world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) == 0;
 	}
 
 	public static boolean isDawn(final World world) {
-		final long time = world.getTime();
-		if (world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) {
-			return false;
-		}
-
-		return time > 23250 && time < 23750;
+		return BloodRules.element_phase(world.getTime(),
+				world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) == 3;
 	}
 
 	public static boolean isDusk(final World world) {
-		final long time = world.getTime();
-		if (world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) {
-			return false;
-		}
-
-		return time > 12250 && time < 12750;
+		return BloodRules.element_phase(world.getTime(),
+				world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) == 1;
 	}
 
 	public static boolean isNight(final World world) {
-		final long time = world.getTime();
-		if (world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) {
-			return false;
-		}
-
-		return time >= 12750 && time <= 23250;
+		return BloodRules.element_phase(world.getTime(),
+				world.getEnvironment() == Environment.NETHER || world.getEnvironment() == Environment.THE_END) == 2;
 	}
 
 	public static boolean isEarth(final Block block) {
@@ -154,7 +216,7 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isEarth(final Material material) {
-		return EARTH_BLOCKS.contains(material.toString());
+		return (materialTraits(material) & (1 << BloodRules.SOILS_OP_EARTH)) != 0;
 	}
 
 	public static boolean isFire(final Block block) {
@@ -162,11 +224,11 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isFire(final Material material) {
-		return material == Material.SOUL_FIRE || material == Material.FIRE;
+		return (materialKind(material) & 2) != 0;
 	}
 
 	public static boolean isFullMoon(final World world) {
-		return (world.getFullTime() / 24000) % 8 == 0;
+		return BloodRules.element_full_moon(world.getFullTime());
 	}
 
 	public static boolean isIce(final Block block) {
@@ -174,7 +236,7 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isIce(final Material material) {
-		return ICE_BLOCKS.contains(material.toString());
+		return (materialTraits(material) & (1 << BloodRules.SOILS_OP_ICE)) != 0;
 	}
 
 	public static boolean isLava(final Block block) {
@@ -182,7 +244,7 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isLava(final Material material) {
-		return material == Material.LAVA;
+		return (materialKind(material) & 4) != 0;
 	}
 
 	public static boolean isSnow(final Block block) {
@@ -190,11 +252,11 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isSnow(final Material material) {
-		return SNOW_BLOCKS.contains(material.toString());
+		return (materialTraits(material) & (1 << BloodRules.SOILS_OP_SNOW)) != 0;
 	}
 
 	public static boolean isMeltable(final Block block) {
-		return isIce(block) || isSnow(block);
+		return block != null && (materialTraits(block.getType()) & (1 << BloodRules.SOILS_OP_MELT)) != 0;
 	}
 
 	public static boolean isMetal(final Block block) {
@@ -202,7 +264,7 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isMetal(final Material material) {
-		return METAL_BLOCKS.contains(material.toString());
+		return (materialTraits(material) & (1 << BloodRules.SOILS_OP_METAL)) != 0;
 	}
 
 	public static boolean isMetalBlock(final Block block) {
@@ -218,23 +280,11 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isNegativeEffect(final PotionEffectType effect) {
-		for (final PotionEffectType effect2 : NEGATIVE_EFFECTS) {
-			if (effect2.equals(effect)) {
-				return true;
-			}
-		}
-
-		return false;
+		return EFFECT_KINDS.getOrDefault(effect, 0) == 3;
 	}
 
 	public static boolean isNeutralEffect(final PotionEffectType effect) {
-		for (final PotionEffectType effect2 : NEUTRAL_EFFECTS) {
-			if (effect2.equals(effect)) {
-				return true;
-			}
-		}
-
-		return false;
+		return EFFECT_KINDS.getOrDefault(effect, 0) == 2;
 	}
 
 
@@ -245,22 +295,16 @@ public abstract class ElementalAbility extends CoreAbility {
 
 	/** Solid plant sources must not become breakable foliage or passable cells for other moves. */
 	public static boolean isPlant(final Material material) {
-		return isPlantSource(material) && material != Material.GRASS_BLOCK && !Tag.LOGS.isTagged(material);
+		return (materialTraits(material) & (1 << BloodRules.SOILS_OP_FOLIAGE)) != 0 && !Tag.LOGS.isTagged(material);
 	}
 
 	public static boolean isPlantSource(final Material material) {
 		// The vanilla logs tag includes its own dry result. Never draw twice from stripped wood.
-		return PLANT_BLOCKS.contains(material.name()) && !material.name().startsWith("STRIPPED_");
+		return (materialTraits(material) & (1 << BloodRules.SOILS_OP_PLANT)) != 0;
 	}
 
 	public static boolean isPositiveEffect(final PotionEffectType effect) {
-		for (final PotionEffectType effect2 : POSITIVE_EFFECTS) {
-			if (effect2.equals(effect)) {
-				return true;
-			}
-		}
-
-		return false;
+		return EFFECT_KINDS.getOrDefault(effect, 0) == 1;
 	}
 
 	public static boolean isSand(final Block block) {
@@ -268,7 +312,7 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isSand(final Material material) {
-		return SAND_BLOCKS.contains(material.toString());
+		return (materialTraits(material) & (1 << BloodRules.SOILS_OP_SAND)) != 0;
 	}
 
 	public static boolean isTransparent(final Player player, final Block block) {
@@ -276,7 +320,15 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isTransparent(final Player player, final String abilityName, final Block block) {
-		return Arrays.asList(getTransparentMaterials()).contains(block.getType()) && !RegionProtection.isRegionProtected(player, block.getLocation(), CoreAbility.getAbility(abilityName));
+		var policy = BloodGate.ElementalAbility_isTransparent;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> TRANSPARENT.contains(block.getType());
+		        case 2 -> RegionProtection.isRegionProtected(player, block.getLocation(), CoreAbility.getAbility(abilityName));
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public static boolean isWater(final Block block) {
@@ -294,7 +346,7 @@ public abstract class ElementalAbility extends CoreAbility {
 	}
 
 	public static boolean isWater(final Material material) {
-		return material == Material.WATER || material == Material.SEAGRASS || material == Material.TALL_SEAGRASS || material == Material.KELP_PLANT || material == Material.KELP || material == Material.BUBBLE_COLUMN;
+		return (materialKind(material) & 1) != 0;
 	}
 
 	public double applyModifiers(double value) {
@@ -308,5 +360,6 @@ public abstract class ElementalAbility extends CoreAbility {
 		addTags(PLANT_BLOCKS, getConfig().getStringList("Properties.Water.PlantBlocks"));
 		addTags(SAND_BLOCKS, getConfig().getStringList("Properties.Earth.SandBlocks"));
 		addTags(SNOW_BLOCKS, getConfig().getStringList("Properties.Water.SnowBlocks"));
+		compileTraits();
 	}
 }

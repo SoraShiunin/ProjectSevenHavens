@@ -5,6 +5,10 @@ version: ${project.version}
 main: com.projectsevenhavens.ProjectSevenHavens
 softdepend: [GriefDefender, WorldGuard, WorldEdit, Factions, GriefPrevention, Towny, NoCheatPlus, LWC, Residence, RedProtect, PlaceholderAPI, Lands, Plan, HuskTowns]
 commands:
+  hb:
+    description: Show native Blood gameplay and geometry call counts.
+    permission: havensblood.status
+    usage: /hb [details]
   projectsevenhavens:
     aliases: [b,bending,mtla,tla,bend,psh]
     usage: /<command>
@@ -13,6 +17,8 @@ commands:
     usage: /elements [element]
     permission: bending.command.choose
 permissions:
+  havensblood.status:
+    default: op
   # A child with {default: false} is registered and granted through its parent.
   # It has no separate grant when that parent is denied.
   bending.command.stats:

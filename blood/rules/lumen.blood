@@ -1,0 +1,276 @@
+// LightForm runs a sequence of live operations. The first six entries
+// schedule the board, gifts, attack and float, the next four move shards.
+// Between callbacks the host resubmits changed jobs, preserving the cursor.
+pub fn lumen_form(cadence: i32, a: i32, b: i32, c: i32, d: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 14 { return 0 }
+    plan[10] = a
+    plan[11] = b
+    plan[12] = c
+    plan[13] = d
+    for i in 0..6 { plan[i] = 0 }
+    let pulse = (cadence & 1) != 0
+    if pulse { plan[0] = 1 }
+    for i in 0..4 {
+        let job = plan[i + 10]
+        let action: i32 = 11
+        if job == -3 {
+            action = 8
+        } else if job == -1 {
+            action = 9
+        } else if job == 5 {
+            action = 10
+        } else if job == -2 {
+            action = 12
+        } else if job == 0 {
+            if pulse { plan[1] = 2 }
+            action = 13
+        } else if job == 1 {
+            plan[2] = 3
+            action = 13
+        } else if job == 2 {
+            if (cadence & 2) != 0 { plan[4] = 5 }
+        } else if job == 3 {
+            plan[3] = 4
+        } else if job == 4 {
+            plan[5] = if pulse { 7 } else { 6 }
+        }
+        plan[i + 6] = action
+    }
+    10
+}
+
+// Plan a mode change without mutating any live fragment during selection.
+// Entries 0 and 1 retain the chosen indices. The mode being displaced is
+// released only after all assignments, even if a callback closes the form.
+pub fn lumen_punch(mode: i32, mut jobs: [i32]) -> i32 {
+    if jobs.len() < 7 { return -1 }
+    let count = light_assign(mode, mut jobs)
+    if count <= 0 { return count }
+    jobs[5] = if mode == 5 { 1 } else { 0 }
+    jobs[6] = if mode == 4 { 1 } else { 0 }
+    count
+}
+
+// An in-flight shard is unavailable until reaching its own moving orbit.
+// The return decision is made against live positions after each cooldown.
+pub fn lumen_release(job: i32, mut release: [f64]) -> i32 {
+    if release.len() < 2 { return 0 }
+    release[0] = 0.15 * 0.15
+    release[1] = 40.0
+    if job == 1 { return 1 }
+    if job == 3 { return 2 }
+    if job == 4 { return 3 }
+    0
+}
+
+pub fn lumen_recovery(cooldown: i32, recovery: i32, mut times: [i64]) -> i64 {
+    if times.len() < 2 { return 0 }
+    times[0] = std.num.clamp(recovery, 1, 1200).to_i64()
+    times[1] = times[0] * 50
+    std.num.clamp(cooldown, 0, 60000).to_i64()
+}
+
+// A cast can end while shots or released clusters are in flight. Preserve
+// their individual recovery clocks, never restarting absent or free ones.
+pub fn lumen_depart(mut jobs: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..jobs.len() {
+        let job = jobs[i]
+        if job != -1 && job != -3 {
+            jobs[count] = i.to_i32()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+pub fn lumen_shot(reach: f64, speed: f64, traveled: f64, dx: f64, dy: f64, dz: f64, mut flight: [f64]) -> i32 {
+    if flight.len() < 10 { return -1 }
+    let stage = glow_fragment(reach, speed, traveled, dx, dy, dz, mut flight)
+    flight[5] = 0.1
+    flight[6] = 0.2
+    flight[7] = 0.21
+    flight[8] = 6.0
+    flight[9] = 4.0
+    stage
+}
+
+// Only the first unobstructed candidate can win a distance tie. Recovery
+// and the two debuffs are committed only after the final hostility check.
+pub fn lumen_hinder(now: i64, recovery: i32, mut effects: [i32]) -> i64 {
+    if effects.len() < 4 { return now }
+    effects[0] = 60
+    effects[1] = 0
+    effects[2] = 60
+    effects[3] = 0
+    now.wrapping_add(std.num.clamp(recovery, 1, 1200).to_i64())
+}
+
+// Barrier formation, firing and credit for companion grants.
+pub fn lumen_barrier_clock(duration: i32, recovery: i64, mut ticks: [i32]) -> i64 {
+    if ticks.len() < 1 { return 0 }
+    ticks[0] = std.num.clamp(duration, 1, 2400)
+    std.num.max(ticks[0].to_i64() * 50 + 1000, recovery)
+}
+
+pub fn lumen_commit(now: i64, duration: i32, share: f64, field: f64, mut radii: [f64]) -> i64 {
+    if radii.len() < 2 { return now }
+    radii[0] = halo_finite(share, 0.0, 8.0, 1.5)
+    radii[1] = std.num.max(radii[0], halo_finite(field, 0.0, 12.0, 4.0))
+    now.wrapping_add(duration.to_i64() * 50)
+}
+
+// Stable selection of the cooldown group. The first member is always the
+// caster. Negative distances represent excluded or already locked players.
+pub fn lumen_lock(radius: f64, distances: [f64], mut order: [i32]) -> i32 {
+    let square = radius * radius
+    let count: u64 = 0
+    for i in 0..distances.len() {
+        if distances[i] >= 0.0 && distances[i] <= square && count < order.len() {
+            order[count] = i.to_i32()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+// Order matches the five Bukkit effects. Negative amplifiers release the
+// corresponding grant, so disabled speed and resistance stay disabled.
+pub fn lumen_grants(recipients: i32, cap: i32, power: i32, resistance: i32, mut grants: [i32]) -> i32 {
+    if grants.len() < 5 { return 0 }
+    light_barrier_levels(recipients - 1, cap, power, resistance, mut grants)
+    grants[4] = grants[0] - 1
+    grants[3] = grants[1] - 1
+    let ordinary = grants[2] - 1
+    for i in 0..3 { grants[i] = ordinary }
+    5
+}
+
+pub fn lumen_pulse(elapsed: i64, radius: f64, damage: f64, repel: f64, mut field: [f64]) -> bool {
+    if field.len() < 3 { return false }
+    field[0] = contact_reach(elapsed, 1.0, halo_finite(radius, 0.0, 12.0, 4.0))
+    field[1] = halo_finite(damage, 0.0, 200.0, 3.0)
+    field[2] = halo_finite(repel, 0.0, 3.0, 0.3)
+    true
+}
+
+// Fixed barriers repel before the optional strike. The expanding field
+// repels only after a confirmed strike, including zero-damage contact.
+pub fn lumen_contact(fixed: bool, radius: f64, strike: bool, damage: f64, x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> i32 {
+    if !glow_contact(fixed, radius, x, y, z, cx, cy, cz, x0, y0, z0, x1, y1, z1) { return 0 }
+    let flags: i32 = if fixed { 1 } else { 2 }
+    if strike {
+        flags += 4
+        if damage.is_finite() {
+            flags += 8
+            if damage > 0.0 { flags += 16 }
+        }
+    }
+    flags
+}
+
+pub fn lumen_multiplier(previous: f64, scale: f64, cap: f64, company: i32, step: f64) -> f64 {
+    light_barrier_bonus(previous, halo_finite(scale, 1.0, 4.0, 1.25), halo_finite(cap, 0.0, 2.0, 0.75),
+        company, halo_finite(step, 0.0, 1.0, 0.15))
+}
+
+pub fn lumen_scaled_damage(multiplier: f64, damage: f64) -> f64 {
+    std.f64.minimum(1000000000.0, damage * multiplier)
+}
+
+pub fn lumen_plates(age: i64, charge: i32, holding: bool, locked: bool, tau: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 23 { return -1 }
+    let phase = glow_prepare(age, charge, holding, locked, mut plan)
+    if phase <= 0 { return phase }
+    plan[5] = 1.0 - plan[2]
+    plan[6] = 0.8 * plan[5]
+    for i in 0..8 {
+        plan[7 + i] = plan[3] + i.to_f64() * tau / 8.0
+        plan[15 + i] = 0.14 + (if i % 2 == 0 { 0.36 } else { 0.18 }) * plan[2]
+    }
+    phase
+}
+
+
+pub fn lumen_shower(radius: f64, mut effects: [f64]) -> f64 {
+    if effects.len() < 2 { return 0.0 }
+    effects[0] = 40.0
+    effects[1] = 0.0
+    halo_finite(radius, 0.0, 32.0, 4.0)
+}
+
+pub fn lumen_attack_radius(radius: f64) -> f64 {
+    halo_finite(radius, 0.0, 32.0, 8.0)
+}
+
+pub fn lumen_deadline(now: i64, cooldown: i64) -> i64 {
+    now + std.num.min(cooldown, std.i64.MAX - now)
+}
+
+// Shelter follows the same lifetime on a scheduled tick and during an
+// incoming spell. A traveling light cannot already grant a collision.
+pub fn lumen_ward(age: i64, duration: i64, personal: bool, held: bool) -> bool {
+    (!personal || held) && age < std.num.clamp(duration, 50, 60000) / 50
+}
+
+// Retarget only after delivery. Both the next deadline and the new counter
+// are written together once the host has located an eligible recipient.
+pub fn lumen_retarget(age: i64, delay: i64, count: i32, mut clock: [i64]) -> i32 {
+    if clock.len() == 0 { return count }
+    clock[0] = age.wrapping_add(delay)
+    count + 1
+}
+
+pub fn lumen_aim(reach: f64, mut vector: [f64]) -> f64 {
+    if vector.len() < 3 { return 0.0 }
+    let scale = halo_finite(reach, 0.1, 16.0, 5.0)
+    for i in 0..3 { vector[i] *= scale }
+    reach * reach
+}
+
+// Leaving the delivery range cancels the cast. An arriving shell can intercept
+// immediately. The live radius grows from formation, not caster creation.
+pub fn lumen_delivery(distance_sq: f64, reach: f64) -> bool {
+    let limit = reach + 1.0
+    !(distance_sq > limit * limit)
+}
+
+pub fn lumen_ward_step(age: i64, tick: i64, formed: i64, radius: f64, traveling: bool, arrows: bool, mut frame: [f64]) -> i32 {
+    if frame.len() < 2 { return 0 }
+    let size = halo_shelter_shell(traveling, tick, formed, radius)
+    if size <= 0.0 { return 0 }
+    frame[0] = size
+    frame[1] = size + 2.0
+    let mask: i32 = 1
+    if age == formed || age % 2 == 0 { mask += 2 }
+    if arrows { mask += 4 }
+    mask
+}
+
+// The vertical plates move against the crown. The host resolves trigonometry
+// using the same Math implementation as the live display transforms.
+pub fn lumen_facets(radius: f64, age: i64, pi: f64, mut facets: [f64], mut motes: [f64]) -> f64 {
+    if facets.len() < 24 || motes.len() < 48 { return 0.0 }
+    let t = age.to_f64()
+    for i in 0..8 {
+        facets[i] = i.to_f64() * pi / 4.0 + t * 0.025
+        facets[12 + i] = t * 0.12 + i.to_f64() * pi / 2.0
+    }
+    for i in 8..12 {
+        facets[i] = (i - 8).to_f64() * pi / 2.0 - t * 0.035
+        facets[12 + i] = pi / 4.0
+    }
+    glow_sphere(radius, false, mut motes)
+    for i in 0..16 { motes[3 * i + 2] += t * 0.12 }
+    std.num.min(1.0, radius / 2.0)
+}
+
+// Levitation consumes a separate reservation from damage. Its timer can
+// only advance after successful movement, never on a cancelled impulse.
+pub fn lumen_lift(tick: i64, prior: i64, known: bool, full: bool, mut effect: [i64]) -> bool {
+    if prior > tick || (!known && full) || effect.len() < 3 { return false }
+    effect[0] = tick.wrapping_add(20)
+    effect[1] = 60
+    effect[2] = 1
+    true
+}

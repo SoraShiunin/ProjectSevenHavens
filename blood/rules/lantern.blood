@@ -1,0 +1,105 @@
+// Illumination. Check timeout before calling the live passive or active
+// ownership hooks. Only the passive policy can cross a world boundary.
+// Positive probes are required, negative probes are vetoes. Stop at
+// the first mismatch, so no extra live permissions are queried.
+pub fn lantern_policy(age: i64, duration: i64, passive: bool, mut probes: [i32]) -> i32 {
+    if probes.len() < 8 || (duration > 0 && age >= 1 + (duration - 1) / 50) { return 0 }
+    probes[7] = if passive { 1 } else { 0 }
+    if !passive {
+        probes[0] = 8
+        return 1
+    }
+    probes[0] = 1
+    probes[1] = 2
+    probes[2] = -3
+    probes[3] = -4
+    probes[4] = -5
+    probes[5] = -6
+    probes[6] = -7
+    7
+}
+
+// Releasing the old TempBlock may invoke hooks. Evaluate sneak after
+// release, with no remembered cup or residual light from the old world.
+pub fn lantern_flame(age: i64, crossing: bool, sneak: bool, cupped: bool, ticks: i32, level: i32, mut state: [i32]) -> bool {
+    if state.len() < 5 { return false }
+    let previous = !crossing && cupped
+    let elapsed = if crossing { 0 } else { ticks }
+    let refresh = torches_light(age, sneak, previous, elapsed, mut state)
+    let held = state[1] != 0
+    let requested = if held { std.num.min(level, 6) } else { level }
+    state[3] = std.num.clamp(requested, 1, 15)
+    state[4] = -10
+    if held && state[2] != 0 { state[2] = 2 }
+    refresh
+}
+
+// Negative values mean dim a live flame and remember the previous full
+// output. Zero leaves the existing level and the light engine untouched.
+// A new cell has old level zero and always receives a positive value.
+pub fn lantern_level(brightness: i32, maximum: i32, old: i32) -> i32 {
+    let desired = std.num.clamp(brightness, 1, maximum)
+    if old == desired { return 0 }
+    if old > desired { -desired } else { desired }
+}
+
+// Only count block lighting after excluding the cast's own spill.
+// The comparison uses a wrapping Java tick delta, even at rollover.
+pub fn lantern_ambient(total: i32, blocks: i32, emitted: i32, brightness: i32, full: i32, now: i64, last: i64) -> bool {
+    fire_external_light(total, blocks, emitted, brightness, full, now.wrapping_sub(last))
+}
+
+// LightDome. Keep hard lifetime enforcement before permission callbacks,
+// and seed the geometry shared by creation, movement and final dissolve.
+pub fn lantern_limits(mut metrics: [f64]) -> i64 {
+    if metrics.len() < 7 { return 0 }
+    metrics[0] = 0.9
+    metrics[1] = 0.01
+    metrics[2] = 12.0
+    metrics[3] = 0.5
+    metrics[4] = 1.0
+    metrics[5] = 0.0
+    metrics[6] = 4.0
+    2400
+}
+
+// Sample the release snapshot after the cooldown event. A fading dome
+// never follows the caster or pulses. During growth move first, then
+// cleanse the caster before querying the other recipients.
+pub fn lantern_dome(age: i32, released: i32, growth: i32, fade: i32, opacity: i32, base: f64, maximum: f64, snapshot: f64, mut shape: [f64], mut actions: [i32]) -> i32 {
+    if shape.len() < 3 || actions.len() < 4 { return 0 }
+    let alpha = light_dome(age, released, growth, fade, opacity, base, maximum, snapshot, mut shape)
+    if alpha < 0 {
+        actions[0] = 1
+        actions[1] = 2
+        return 2
+    }
+    actions[0] = 3
+    shape[2] = alpha.to_f64()
+    if alpha > 0 {
+        actions[1] = 4
+        return 2
+    }
+    actions[1] = 5
+    if shape[1] == 0.0 { return 2 }
+    actions[2] = 6
+    actions[3] = 7
+    4
+}
+
+// Index the immutable effect snapshot in encounter order. The host
+// revalidates location and identity before each event-producing removal.
+pub fn lantern_cleanse(mut categories: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..categories.len() {
+        if categories[i] == 1 {
+            categories[count] = i.to_i32()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+pub fn lantern_contains(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, radius: f64) -> bool {
+    halo_dome_inside(x - cx, y - cy, z - cz, radius)
+}

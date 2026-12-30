@@ -1,0 +1,161 @@
+// EarthBlast aiming. A legacy release first looks for a body position.
+// On a miss it must reacquire the target with the ordinary aim rules (eyes,
+// then terrain). A direct deflection ignores the donor's current head.
+priv const intercept_op_body: i32 = 1
+priv const intercept_op_eyes: i32 = 2
+priv const intercept_op_terrain: i32 = 3
+priv const intercept_op_hand: i32 = 4
+priv const intercept_op_direct: i32 = 5
+
+pub fn intercept_aim(direct: bool, managed: bool, release: bool) -> i32 {
+    let actions = intercept_op_eyes | (intercept_op_terrain << 4)
+    if direct {
+        actions = intercept_op_direct
+    } else if managed {
+        actions = intercept_op_hand
+    }
+    if release { return (actions << 4) | intercept_op_body }
+    actions
+}
+
+pub fn intercept_direct(reach: f64, mut options: [f64]) -> f64 {
+    if options.len() < 3 { return 0.0 }
+    options[0] = 0.65
+    boulder_target(true,reach,0.0,0.0,0.0,mut options)
+}
+
+// Recheck material eligibility on every acquisition, including the second
+// attempt during the recipient's start event. Never allow a lava intercept.
+priv const intercept_op_lava: i32 = 6
+priv const intercept_op_metal: i32 = 7
+priv const intercept_op_sand: i32 = 8
+
+pub fn intercept_eligible(fired: bool, direct: bool, lifting: bool, owns: bool, removed: bool, same: bool, located: bool, material: bool) -> i32 {
+    if !boulder_intercept(fired,direct,lifting,owns,removed,same,located,material) { return 0 }
+    intercept_op_lava | (intercept_op_metal << 4) | (intercept_op_sand << 8)
+}
+
+// An obstructed ray can reach only the exact, still-owned moving block.
+// A display has no tangible head and cannot use this exception.
+priv const intercept_op_clear: i32 = 9
+priv const intercept_op_leased: i32 = 10
+priv const intercept_op_legacy: i32 = 11
+
+pub fn intercept_sight(removed: bool, blocked: bool, direct: bool, managed: bool) -> i32 {
+    if removed { return 0 }
+    if !blocked { return intercept_op_clear }
+    let cases: i32 = if managed { 0 } else { intercept_op_legacy }
+    if direct { cases = (cases << 4) | intercept_op_leased }
+    cases
+}
+
+// A clipped path stops at the last clear sample without running another
+// ray. A borrowed head checks line of sight excluding only its own layer;
+// all other shots perform a block ray against the remaining distance.
+priv const intercept_op_stop: i32 = 1
+priv const intercept_op_exclude: i32 = 2
+priv const intercept_op_ray: i32 = 3
+priv const intercept_op_sweep: i32 = 4
+priv const intercept_op_short: i32 = 5
+priv const intercept_op_wall: i32 = 6
+priv const intercept_op_stone: i32 = 7
+
+pub fn intercept_route(clearance: f64, head: bool) -> i32 {
+    if clearance <= 0.0 { return intercept_op_stop }
+    if head { intercept_op_exclude } else { intercept_op_ray }
+}
+
+// Body hits on the accessible part of the ray precede impact effects.
+// Real stone defers its body check to the destination cell before placement.
+pub fn intercept_contact(direct: bool, fired: bool, ray_hit: bool, distance: f64, clearance: f64, stride: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 3 { return 0 }
+    let mask = boulder_wall(direct,fired,ray_hit,distance,clearance,stride,mut plan)
+    let actions: i32 = 0
+    if (mask & 2) != 0 {
+        actions = intercept_op_wall
+    } else if (mask & 4) != 0 {
+        actions = intercept_op_stop
+    } else if (mask & 8) != 0 {
+        actions = intercept_op_stone
+    }
+    if (mask & 1) != 0 {
+        let reach = plan[0]
+        let clipped = deflection_endpoint(reach,stride,dx,dy,dz,mut plan)
+        let hit = if clipped { intercept_op_short } else { intercept_op_sweep }
+        actions = (actions << 4) | hit
+    }
+    actions
+}
+
+// A stone remaining in its present voxel requires only a final ownership
+// check. A fresh placement must first clear terrain and check for a victim.
+priv const intercept_op_occupy: i32 = 8
+priv const intercept_op_hold: i32 = 9
+priv const intercept_op_place: i32 = 10
+
+pub fn intercept_place(head: bool, same: bool) -> i32 {
+    if head && same { return intercept_op_place }
+    let actions = intercept_op_sweep | (intercept_op_place << 4)
+    if head { actions = (actions << 4) | intercept_op_hold }
+    (actions << 4) | intercept_op_occupy
+}
+
+// A punch releases idle shots first. Only the second pass redirects
+// already-launched heads. Ownership is rechecked after region callbacks.
+priv const intercept_op_bound: i32 = 1
+priv const intercept_op_ready: i32 = 2
+priv const intercept_op_region: i32 = 3
+priv const intercept_op_owner: i32 = 4
+priv const intercept_op_turn: i32 = 5
+
+pub fn intercept_punch(second: bool, fired: bool, managed: bool, removed: bool, launched_now: bool, located: bool) -> i32 {
+    if !second {
+        if fired { return 0 }
+        if managed { return intercept_op_bound }
+        return intercept_op_ready
+    }
+    if !fired || removed || launched_now || !located { return 0 }
+    intercept_op_region | (intercept_op_owner << 4) | (intercept_op_turn << 8)
+}
+
+// The automatic follow-up owns its press debounce. Invalidating its mark
+// retires the cast, whereas a deferred press leaves it available.
+priv const intercept_op_validate: i32 = 6
+priv const intercept_op_press: i32 = 7
+priv const intercept_op_cooldown: i32 = 8
+
+pub fn intercept_mark(ignore: bool, automatic: bool) -> i32 {
+    if ignore { return 0 }
+    if automatic { return intercept_op_validate | (intercept_op_press << 4) }
+    intercept_op_cooldown
+}
+
+// Handoff is allowed only for a launched legacy cell with a live removal
+// path. Neither a borrowed source nor a rising legacy head is transferable.
+pub fn intercept_legacy(managed: bool, started: bool, removed: bool, fired: bool, lifting: bool, arrived: bool, targeted: bool) -> bool {
+    !managed && started && !removed && fired && !lifting && !arrived && targeted
+}
+
+// Real blocks contact the visible cell only. Displays sweep the segment
+// with their own model radius. A successful body check consumes the shot
+// even when a damage callback cancels its knockback and burn.
+priv const intercept_op_grid: i32 = 1
+priv const intercept_op_segment: i32 = 2
+priv const intercept_op_burst: i32 = 3
+priv const intercept_op_retire: i32 = 4
+priv const intercept_op_ignite: i32 = 5
+
+pub fn intercept_body(direct: bool, configured: f64, visible: f64, mut effects: [f64]) -> i32 {
+    if effects.len() < 4 { return 0 }
+    effects[0] = if direct { configured } else { damage_radius(configured,visible) }
+    effects[1] = 12.0
+    effects[2] = 0.25
+    effects[3] = 0.5
+    if direct { intercept_op_grid } else { intercept_op_segment }
+}
+
+pub fn intercept_after_hit(lava: bool, pushed: bool, removed: bool) -> i32 {
+    let order = intercept_op_burst | (intercept_op_retire << 4)
+    if lava && pushed && !removed { order = (order << 4) | intercept_op_ignite }
+    order
+}

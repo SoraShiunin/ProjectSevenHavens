@@ -1,0 +1,267 @@
+// EarthSphere. Read live attributes again after hooks. Keep the reservation,
+// veto and missile paths separate because removal may run another plugin.
+pub fn shape_sustain(committed: bool, health: f64, sneaking: bool, selected: bool, tick: i64, duration: i32) -> bool {
+    committed && !(health <= 0.0) && !sneaking && selected && tick < duration.to_i64()
+}
+
+pub fn shape_shell_limits(duration: i32, formation: i32, radius: f64, climb: f64, maximum: f64, mut limits: [f64]) -> bool {
+    if limits.len() < 5 { return false }
+    let lifetime = std.num.clamp(duration, 1, 2400)
+    limits[0] = lifetime.to_f64()
+    limits[1] = std.num.clamp(formation, 1, lifetime).to_f64()
+    limits[2] = rock_clamp(radius, 1.25, 8.0)
+    limits[3] = rock_clamp(climb, 0.05, 0.45)
+    limits[4] = rock_clamp(maximum, 1.0, 1024.0)
+    true
+}
+
+pub fn shape_stride(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, radius: f64, climbing: bool, mut step: [f64]) -> i32 {
+    if step.len() < 5 { return -1 }
+    let dx = x-px
+    let dy = y-py
+    let dz = z-pz
+    step[3] = rock_clamp(radius, 1.25, 8.0)
+    if dx*dx + dy*dy + dz*dz > 16.0 { return -1 }
+    step[0] = dx
+    step[1] = dy
+    step[2] = dz
+    step[4] = std.f64.sqrt(dz*dz + dx*dx)
+    if !climbing { return 0 }
+    if step[4] < 0.001 { 1 } else { 2 }
+}
+
+pub fn shape_roll(ticks: i64, formation: i32, count: i32, health: f64, maximum: f64, radius: f64, step: [f64], x: f64, z: f64, distance: f64, mut axis: [f64], mut plates: [f64]) -> i32 {
+    if step.len() < 3 || axis.len() < 4 { return 0 }
+    axis[0] = 0.0
+    if ground_abs(distance) > 0.00001 {
+        let length = std.f64.sqrt(z*z + x*x)
+        axis[0] = 1.0
+        axis[1] = rock_clamp(distance / radius, -0.3, 0.3)
+        axis[2] = z / length
+        axis[3] = -x / length
+    }
+    let square = step[0]*step[0] + step[1]*step[1] + step[2]*step[2]
+    rock_shell(ticks, formation, count, health, maximum, radius, square, mut plates)
+}
+
+pub fn shape_reserve(health: f64, damage: f64, tick: i64, duration: i32, mut balance: [f64]) -> f64 {
+    if balance.len() < 1 { return 0.0 }
+    let debit = rocks_reserve(health, damage, tick, duration)
+    balance[0] = if debit == 0.0 { health } else { health - debit }
+    debit
+}
+
+pub fn shape_balance(health: f64, amount: f64, maximum: f64, veto: bool) -> f64 {
+    if veto { return rock_min(maximum, health + amount) }
+    let left = health - amount
+    if left <= 0.0 { 0.0 } else { left }
+}
+
+pub fn shape_shot(arrow: bool, fire: bool, damage: f64, speed: f64, health: f64, mut receipt: [f64]) -> i32 {
+    if receipt.len() < 1 { return 0 }
+    let impact = rock_intercept(arrow, fire, std.f64.ceil(damage * speed))
+    if !impact.is_finite() { return 0 }
+    receipt[0] = impact
+    if impact <= health { 2 } else { 1 }
+}
+
+@overflow(wrap)
+pub fn shape_hud(ticks: i64, duration: i32, health: f64, mut values: [i64]) -> bool {
+    if ticks % 20 != 0 || values.len() < 2 { return false }
+    values[0] = if health != health { 0 } else { std.f64.ceil(health).to_i64() }
+    values[1] = (duration.to_i64() - ticks + 19) / 20
+    true
+}
+
+// Fold hinge, three clearance probes per tile, and rider momentum.
+priv fn shape_sign(x: f64) -> f64 {
+    if x < 0.0 { return -1.0 }
+    if x > 0.0 { return 1.0 }
+    x
+}
+
+pub fn shape_hinge(x: f64, z: f64, pi: f64, mut axis: [f64], mut angles: [f64], mut tiles: [f64], mut probes: [i32]) -> i32 {
+    if axis.len() < 2 || probes.len() < 3 { return 0 }
+    let across = ground_abs(x) > ground_abs(z)
+    axis[0] = if across { shape_sign(x) } else { 0.0 }
+    axis[1] = if across { 0.0 } else { shape_sign(z) }
+    for i in 0..3 { probes[i] = i.to_i32() + 1 }
+    lands_angles(pi * 0.5, mut angles)
+    soil_fold(axis[0], axis[1], mut tiles)
+}
+
+pub fn shape_lift(x: f64, z: f64, launch: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 { return false }
+    impulse[0] = x * 0.38
+    impulse[1] = rock_clamp(launch, 0.1, 1.5)
+    impulse[2] = z * 0.38
+    true
+}
+
+// EarthDome stops at the first exposed surface, including an unbendable one.
+@overflow(wrap)
+pub fn shape_support(y: i32, bottom: i32, top: i32, mut heights: [i32]) -> i32 {
+    if heights.len() < 7 { return 0 }
+    let used: u64 = 0
+    for i in 0..7 {
+        let floor = y + (2 - i.to_i32())
+        if floor >= bottom && floor + 1 < top {
+            heights[used] = floor
+            used += 1
+        }
+    }
+    used.to_i32()
+}
+
+pub fn shape_ring(radius: f64, band: i32, interval: f64, turn: f64, mut samples: [f64]) -> i32 {
+    if band < 0 || band >= 2 || interval <= 0.0 || samples.len() < 2 { return 0 }
+    samples[0] = rock_clamp(radius, 1.0, 6.0) + band.to_f64()
+    let angle: f64 = 0.0
+    let used: u64 = 1
+    while angle < turn && used < samples.len() {
+        samples[used] = angle
+        angle += interval
+        used += 1
+    }
+    used.to_i32()
+}
+
+// EarthPatch. Test the exposed top on ground rows, the center elsewhere.
+pub fn shape_nearby(x: i32, y: i32, z: i32, ex: f64, ey: f64, ez: f64, dx: f64, dz: f64) -> f64 {
+    let ahead = (x.to_f64()+0.5-ex)*dx + (y.to_f64()+0.5-ey)*0.0 + (z.to_f64()+0.5-ez)*dz
+    if ahead < 0.1 { return -1.0 }
+    rock_clamp(ey - y.to_f64() - 0.5, 1.0, 2.0)
+}
+
+pub fn shape_patch_ray(x: f64, y: f64, z: f64, ground: bool, ex: f64, ey: f64, ez: f64, dx: f64, dy: f64, dz: f64, mut unit: [f64]) -> bool {
+    let height: f64 = if ground { 0.999 } else { 0.5 }
+    rocks_patch_ray(x+0.5-ex, y+height-ey, z+0.5-ez, dx, dy, dz, mut unit)
+}
+
+pub fn shape_graze(held: bool, lift: f64, down: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut point: [f64]) -> bool {
+    if held || lift > 0.0 || down || x*dx + y*dy + z*dz <= 0.0 || point.len() < 3 { return false }
+    point[0] = dx * 0.3
+    point[1] = dy * 0.3
+    point[2] = dz * 0.3
+    true
+}
+
+// Values below -1 are the negative buffer requirement for extended attributes.
+pub fn shape_approach(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, mut probes: [f64]) -> i32 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let distance = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    if speed > 3.0 && distance > 3.0 {
+        let samples = std.f64.ceil(rock_min(distance, speed) / 0.2)
+        if samples > 715827881.0 { return -1 }
+        let needed = (samples.to_i32() + 1) * 3
+        if needed.to_u64() > probes.len() { return -needed }
+    }
+    ground_pull(dx, dy, dz, distance, speed, mut probes)
+}
+
+// SandDome. Only sample an eligible shell once, then recheck each live block
+// before placement. The selection sequence covers the complete surface.
+pub fn shape_sand_limits(radius: f64, formation: i32, collapse: i32, price: f64, mut limits: [f64]) -> bool {
+    if limits.len() < 4 { return false }
+    limits[0] = rock_clamp(radius, 1.0, 8.0)
+    limits[1] = std.num.clamp(formation, 1, 1200).to_f64()
+    limits[2] = std.num.clamp(collapse, 1, 1200).to_f64()
+    limits[3] = if price <= 0.0 { 0.0 } else { price }
+    true
+}
+
+pub fn shape_cells(radius: f64, mut roots: [f64], mut cells: [i32]) -> i32 {
+    for i in 0..roots.len() { roots[i] = std.f64.sqrt(i.to_f64()) }
+    soil_shell(radius, roots, mut cells)
+}
+
+pub fn shape_harden(committed: bool, staging: bool, collapsing: bool, sneaking: bool, tick: i64, formation: i32) -> bool {
+    committed && !staging && !collapsing && sneaking && tick >= formation.to_i64()
+}
+
+// Request collapse before any further phase. Its cooldown hook can remove
+// the cast, so the host must observe cancellation before retiring layers.
+pub fn shape_phase(held: bool, collapsing: bool, exiting: bool, hardened: bool, ticks: i64, formation: i32) -> i32 {
+    if !collapsing && (!held || ticks >= 1200) { return -3 }
+    cliffs_dome_phase(collapsing, exiting, hardened, ticks, formation)
+}
+
+pub fn shape_surface(size: i32, mut order: [i32]) -> i32 {
+    let count = std.num.min(256, size)
+    if count <= 0 || count.to_u64() > order.len() { return 0 }
+    for i in 0..count.to_u64() {
+        order[i] = (i.to_i64() * size.to_i64() / count.to_i64()).to_i32()
+    }
+    count
+}
+
+pub fn shape_collapse(collapsing: bool, committed: bool, removed: bool, radius: f64, ticks: i64, formation: i32, mut state: [f64]) -> bool {
+    if collapsing || !committed || removed || state.len() < 1 { return false }
+    state[0] = radius * rock_min(1.0, ticks.to_f64() / formation.to_f64())
+    true
+}
+
+pub fn shape_fall(radius: f64, height: f64, tick: i32, duration: i32, pi: f64, center: f64, mut levels: [i32], mut ring: [f64]) -> bool {
+    if ring.len() < 20 { return false }
+    let ceiling = cliffs_dissolve(radius, height, tick, duration, pi, mut ring)
+    ring[19] = ceiling
+    for i in 0..levels.len() {
+        levels[i] = if levels[i].to_f64() + 0.5 - center > ceiling { 1 } else { 0 }
+    }
+    tick >= duration
+}
+
+// ShapeTerrain and ShapeIce share the same control-block depth, journal
+// semantics and atomic overlap rules. History is numbered oldest first.
+pub fn shape_preview(active: bool, selected: bool, slot: i32, mut charge: [f64]) -> i32 {
+    let action = cliffs_preview(active, selected, slot)
+    if charge.len() > 0 { charge[0] = if action == 2 { 0.75 / 20.0 } else { 0.0 } }
+    action
+}
+
+pub fn shape_distance(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, limit: f64, selecting: bool) -> f64 {
+    let dx = x - (bx.to_f64() + 0.5)
+    let dy = y - (by.to_f64() + 0.5)
+    let dz = z - (bz.to_f64() + 0.5)
+    let square = dx*dx + dy*dy + dz*dz
+    if selecting { return rock_clamp(std.f64.sqrt(square), 2.0, limit) }
+    if square <= limit*limit { 1.0 } else { 0.0 }
+}
+
+// Each row contains source, originally air and incoming block flags. Reject
+// occupied sweep cells even if that block is the intended destination.
+pub fn shape_edits(mut cells: [i32]) -> bool {
+    if cells.len() == 0 || cells.len() % 3 != 0 { return false }
+    let p: u64 = 0
+    while p < cells.len() {
+        let source = cells[p] != 0
+        if !source && cells[p+1] == 0 { return false }
+        cells[p] = if cells[p+2] != 0 { 2 } else if source { 1 } else { 0 }
+        p += 3
+    }
+    true
+}
+
+pub fn shape_commit(now: i64, mode: i32, size: i32, mut journal: [i64], mut debris: [i32]) -> i64 {
+    if journal.len() < 2 { return now }
+    let n: u64 = 0
+    for i in 0..debris.len() {
+        if debris[i] != 0 && n < 16 {
+            debris[n] = i.to_i32()
+            n += 1
+        }
+    }
+    journal[1] = n.to_i64()
+    cliffs_journal(now, mode, size, mut journal)
+}
+
+pub fn shape_discard(matches: [i32]) -> i32 {
+    let keep = matches.len()
+    while keep > 0 {
+        if matches[keep-1] != 0 { return keep.to_i32() }
+        keep -= 1
+    }
+    0
+}

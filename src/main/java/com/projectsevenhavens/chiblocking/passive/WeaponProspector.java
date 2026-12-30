@@ -1,5 +1,10 @@
 package com.projectsevenhavens.chiblocking.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.ability.ChiAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
 import com.projectsevenhavens.firebending.TrainingInputs;
@@ -17,32 +22,35 @@ public final class WeaponProspector extends ChiAbility implements PassiveAbility
     public WeaponProspector(Player player) { super(player); }
 
     public static double outgoing(EntityDamageByEntityEvent event, LivingEntity target) {
-        Player attacker;
-        if (event.getDamager() instanceof AbstractArrow arrow && arrow.getShooter() instanceof Player shooter) {
-            attacker = shooter;
-        } else if (event.getCause() == DamageCause.ENTITY_ATTACK && event.getDamager() instanceof Player player
-                && trainedWeapon(player.getInventory().getItemInMainHand().getType())) {
-            attacker = player;
-        } else return 1;
+        Player shooter = event.getDamager() instanceof AbstractArrow arrow && arrow.getShooter() instanceof Player p ? p : null;
+        var decision350 = BloodGate.WeaponProspector_outgoing_decision1.observe(shooter == null);
+        if (decision350.probe == 2) decision350 = decision350.observe(event.getCause() == DamageCause.ENTITY_ATTACK);
+        boolean melee = decision350.accept();
+        Player striker = melee && event.getDamager() instanceof Player p ? p : null;
+        int source = BloodRules.stance_weapon(shooter != null, melee, striker != null,
+                striker != null && trainedWeapon(striker.getInventory().getItemInMainHand().getType()));
+        if (source == 0) return 1;
+        Player attacker = source == 1 ? shooter : striker;
 
         var passive = getAbility(WeaponProspector.class);
-        if (!TrainingInputs.available(attacker, passive) || !Wilds.hostile(passive, attacker, target)) return 1;
-        return Math.clamp(Wilds.number(passive, "weapon-damage-factor", 1.2), 0, 4);
+        var gate533 = BloodGate.WeaponProspector_outgoing_gate1.observe(TrainingInputs.available(attacker, passive));
+        if (gate533.probe == 2) gate533 = gate533.observe(Wilds.hostile(passive, attacker, target));
+        if (gate533.accept()) return 1;
+        return BloodRules.martial_factor(Wilds.number(passive, "weapon-damage-factor", BloodTuning.Wilds_WeaponProspector_WeaponDamageFactor), false);
     }
 
+    private static final java.util.Map<Material, Boolean> TRAINED = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static boolean trainedWeapon(Material material) {
-        String name = material.name();
-        return name.endsWith("_SWORD") || name.endsWith("_AXE") || name.endsWith("_SPEAR")
-                || material == Material.MACE || material == Material.BOW || material == Material.CROSSBOW
-                || material == Material.TRIDENT;
+        return TRAINED.computeIfAbsent(material, type -> BloodRules.martial_weapon(type.name().chars().toArray()));
     }
 
     @Override public String getName() { return "WeaponProspector"; }
-    @Override public boolean isInstantiable() { return false; }
-    @Override public boolean isProgressable() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public long getCooldown() { return 0; }
+    @Override public boolean isInstantiable() { return com.projectsevenhavens.util.BloodCatalog.WeaponProspector.isInstantiable; }
+    @Override public boolean isProgressable() { return com.projectsevenhavens.util.BloodCatalog.WeaponProspector.isProgressable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.WeaponProspector.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.WeaponProspector.isHarmlessAbility; }
+    @Override public long getCooldown() { return com.projectsevenhavens.util.BloodCatalog.WeaponProspector.getCooldown; }
     @Override public Location getLocation() { return null; }
     @Override public void progress() {}
 }

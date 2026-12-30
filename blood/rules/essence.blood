@@ -1,0 +1,132 @@
+// Normal-size recovery, owned scale transactions and SelfScale controls.
+priv const essence_op_discard: i32 = 1
+priv const essence_op_usable: i32 = 2
+priv const essence_op_current: i32 = 3
+priv const essence_op_retreat: i32 = 4
+priv const essence_op_teleport: i32 = 5
+priv const essence_op_confirm: i32 = 6
+priv const essence_op_expand: i32 = 7
+
+// Death is the only case where a live modifier can be discarded unconditionally.
+// Revalidate after teleport even if the requested location was already vetted.
+pub fn essence_restore(modified: bool, dead: bool) -> i64 {
+    if !modified { return 0 }
+    if dead { return essence_op_discard.to_i64() }
+    let plan: i64 = players_first(essence_op_expand, 0)
+    plan = players_first(essence_op_confirm, plan)
+    plan = players_first(essence_op_usable, plan)
+    plan = players_first(essence_op_teleport, plan)
+    plan = players_first(essence_op_retreat, plan)
+    plan = players_first(essence_op_current, plan)
+    plan = players_first(essence_op_usable, plan)
+    plan
+}
+
+// Expand one block for overhanging shapes. Keep upper limits as doubles,
+// matching Java's int-to-double comparison at the edge of the integer range.
+pub fn essence_clear(low: i32, high: i32, budget: i32, mut box: [f64]) -> i32 {
+    if box.len() < 6 || box[1] < low.to_f64() || box[4] > high.to_f64() { return -1 }
+    for i in 0..3 {
+        box[i] = combojet_int(std.f64.floor(box[i])).wrapping_sub(1).to_f64()
+        box[i+3] = std.f64.floor(box[i+3]) + 1.0
+    }
+    box[1] = std.num.max(box[1], low.to_f64())
+    box[4] = std.num.min(box[4], high.wrapping_sub(1).to_f64())
+    budget
+}
+
+priv const essence_op_keep: i32 = 1
+priv const essence_op_reset: i32 = 2
+priv const essence_op_insert: i32 = 3
+priv const essence_op_replace: i32 = 4
+
+pub fn essence_install(factor: f64, next: f64, eps: f64, prior: bool) -> i32 {
+    if std.f64.abs(factor - next) < eps { return essence_op_keep }
+    if std.f64.abs(next - 1.0) < eps { return essence_op_reset }
+    if prior { return essence_op_replace }
+    essence_op_insert
+}
+
+priv const essence_op_remove_prior: i32 = 1
+priv const essence_op_attach: i32 = 2
+priv const essence_op_save: i32 = 3
+priv const essence_op_erase: i32 = 4
+priv const essence_op_detach: i32 = 5
+priv const essence_op_restore_prior: i32 = 6
+priv const essence_op_restore_saved: i32 = 7
+
+// A failed permanent change restores the modifier and saved factor independently.
+pub fn essence_mob(next: f64, eps: f64, prior: bool, saved: bool, rollback: bool) -> i64 {
+    if !next.is_finite() || next < 0.5 || next > 2.0 { return 0 }
+    let plan = essence_op_erase.to_i64()
+    if rollback {
+        if saved { plan = essence_op_restore_saved.to_i64() }
+        if prior { plan = players_first(essence_op_restore_prior, plan) }
+        return players_first(essence_op_detach, plan)
+    }
+    if std.f64.abs(next - 1.0) > eps {
+        plan = players_first(essence_op_attach, essence_op_save.to_i64())
+    }
+    if prior { plan = players_first(essence_op_remove_prior, plan) }
+    plan
+}
+
+priv const essence_op_forget: i32 = 1
+priv const essence_op_capture: i32 = 2
+priv const essence_op_refresh: i32 = 3
+
+// High bits hold the prior tick so a refresh never extends the original potion.
+pub fn essence_effect(present: bool, signature: bool, duration: i32, current: i32, desired: i32, now: i32, started: i32, saved_tick: i32, lifetime: i32) -> i64 {
+    let action = soul_effect(false, present, signature, duration, current, desired, now, started, lifetime)
+    if action == 0 { return essence_op_forget.to_i64() }
+    if action == 2 { return players_first(essence_op_capture, now.to_i64()) }
+    if action == 3 { return players_first(essence_op_refresh, saved_tick.to_i64()) }
+    0
+}
+
+priv const essence_op_clearance: i32 = 1
+priv const essence_op_clear_return: i32 = 2
+priv const essence_op_borrow: i32 = 3
+priv const essence_op_register: i32 = 4
+
+pub fn essence_acquire(occupied: bool, pending: bool) -> i64 {
+    if occupied { return 0 }
+    let plan = players_first(essence_op_borrow, essence_op_register.to_i64())
+    if !pending { return plan }
+    players_first(essence_op_clearance, players_first(essence_op_clear_return, plan))
+}
+
+priv const essence_op_punch: i32 = 1
+priv const essence_op_open: i32 = 2
+
+// The last two slots on a live form swallow the swing, even over a valid bind.
+pub fn essence_animation(active: bool, slot: i32, bound: bool, reserved: bool) -> i32 {
+    if active {
+        if slot >= 0 && slot < 7 { return essence_op_punch }
+        return 0
+    }
+    if bound && !reserved { return essence_op_open }
+    0
+}
+
+priv const essence_op_closing: i32 = 1
+priv const essence_op_attributes: i32 = 2
+priv const essence_op_slot: i32 = 3
+priv const essence_op_board: i32 = 4
+priv const essence_op_cooldown: i32 = 5
+priv const essence_op_body: i32 = 6
+priv const essence_op_remove: i32 = 7
+
+// Only a completed form owns the inventory and owes a cooldown. A beam
+// already charged its own cooldown before this teardown.
+pub fn essence_remove(removed: bool, closing: bool, formed: bool, old_slot: i32, beam: i64) -> i64 {
+    if removed || closing { return 0 }
+    let plan = players_first(essence_op_body, essence_op_remove.to_i64())
+    if formed {
+        if beam < 0 { plan = players_first(essence_op_cooldown, plan) }
+        if old_slot >= 0 { plan = players_first(essence_op_board, plan) }
+        plan = players_first(essence_op_slot, plan)
+        plan = players_first(essence_op_attributes, plan)
+    }
+    players_first(essence_op_closing, plan)
+}

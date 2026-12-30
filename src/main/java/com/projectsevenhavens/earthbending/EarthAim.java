@@ -1,5 +1,6 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodRules;
 import java.util.function.Predicate;
 
 import com.projectsevenhavens.ability.EarthAbility;
@@ -21,8 +22,11 @@ final class EarthAim {
 	static Block resolve(EarthAbility owner, double range, int budget, Predicate<Block> usable) {
 		Player player = owner.getPlayer();
 		Block face = BlockSource.aimed(player, range);
-		if (face != null) return BlockSource.earthGround(player, face, range);
-		return EarthAbility.isEarthRevertOn() ? DynamicSources.next(owner, range, budget, usable) : null;
+		return switch (BloodRules.mining_aim(face != null, face == null && EarthAbility.isEarthRevertOn())) {
+			case 1 -> BlockSource.earthGround(player, face, range);
+			case 2 -> DynamicSources.next(owner, range, budget, usable);
+			default -> null;
+		};
 	}
 
 	static Block target(Player player, double range) {

@@ -1,0 +1,134 @@
+// Martial arts, restraint ownership and passive progression.
+// Trig values are the original Java golden-angle samples, indexed in pairs.
+// The output starts with center and edge scatter, followed by xyz offsets.
+pub fn martial_smoke(radius: f64, trig: [f64], mut cloud: [f64]) -> i32 {
+    if !std.f64.is_finite(radius) || radius <= 0.0 { return 0 }
+    let count = std.f64.maximum(12.0, std.f64.minimum(72.0, std.f64.ceil(radius * 12.0)))
+    let n = count.to_u64()
+    if trig.len() < n*2 || cloud.len() < 2+n*3 { return 0 }
+    cloud[0] = radius * 0.34
+    cloud[1] = radius * 0.065
+    for i in 0..n {
+        let y = 1.0 - 2.0 * (i.to_f64() + 0.5) / count
+        let horizontal = radius * std.f64.sqrt(1.0 - y*y)
+        let at = 2 + i*3
+        cloud[at] = horizontal * trig[i*2]
+        cloud[at+1] = radius * y
+        cloud[at+2] = horizontal * trig[i*2+1]
+    }
+    count.to_i32()
+}
+
+// A missing or replaced effect no longer belongs to this impact. Keep the
+// native one-tick allowance for the relative ordering of potion and cast ticks.
+pub fn martial_blindness(seconds: i32, age: i64, level: i32, observed: i32, alive: bool) -> bool {
+    if !alive || level != 2 { return false }
+    let remaining = martial_blind_ticks(seconds).to_i64() - age
+    if remaining <= 0 { return false }
+    let drift = observed.to_i64() - remaining
+    drift >= -1 && drift <= 1
+}
+
+pub fn martial_blind_ticks(seconds: i32) -> i32 {
+    std.num.clamp(seconds.to_i64() * 20, 1, 2147483647).to_i32()
+}
+
+// A hold expires on its last tick. Paralyze can acquire during progress,
+// Immobilize must already have acquired on activation.
+pub fn martial_hold_ticks(duration: i64) -> i64 {
+    if duration <= 0 { return 1 }
+    std.num.min(1 + (duration - 1) / 50, 600)
+}
+
+pub fn martial_hold_phase(held: bool, acquire: bool, tick: i64, began: i64, duration: i64) -> i32 {
+    if !held {
+        if acquire { return 1 }
+        return 0
+    }
+    if tick - began >= duration { return 0 }
+    2
+}
+
+pub fn martial_hold_valid(distance2: f64, closing: bool, removed: bool, released: bool) -> bool {
+    !closing && !removed && !released && distance2 <= 16384.0
+}
+
+// QuickStrike reserves a contact until its next update. SwiftKick must
+// resolve within the original attack, even if the player lands in the callback.
+pub fn martial_strike(committed: bool, damage: f64, online: bool, same_world: bool, reserved: bool) -> bool {
+    committed && std.f64.is_finite(damage) && damage > 0.0 && online && same_world && reserved
+}
+
+pub fn martial_kick_live(closing: bool, removed: bool, online: bool, dead: bool, same_world: bool, reserved: bool) -> bool {
+    !closing && !removed && online && !dead && same_world && reserved
+}
+
+// Mark expiration precedes the final eligibility and ownership checks. A
+// live mark emits its contact cue only every fourth tick.
+pub fn martial_mark(age: i64, duration: i64) -> i32 {
+    if age >= duration { return 0 }
+    if age % 4 == 0 { return 2 }
+    1
+}
+
+// Use the same scalar policy for melee, incoming bending and vulnerability.
+// Ordinary stamina recovery has a higher configurable cap.
+pub fn martial_factor(value: f64, recovery: bool) -> f64 {
+    let high: f64 = if recovery { 10.0 } else { 4.0 }
+    std.f64.maximum(0.0, std.f64.minimum(value,high))
+}
+
+pub fn martial_ninja_profile(speed: i32, jump: i32, outgoing: f64, mut boosts: [i32]) -> f64 {
+    if boosts.len() < 2 { return 1.0 }
+    boosts[0] = std.num.min(15, speed)
+    boosts[1] = std.num.min(15, jump)
+    martial_factor(outgoing, false)
+}
+
+// Ninja sneak transition codes: 0 idle, 1 start charging, 2 discard,
+// 3 release charged stealth. The host checks recovery only at either edge.
+pub fn martial_sneak(down: bool, now: i64, began: i64, cloaked: bool, required: i64) -> i32 {
+    if down {
+        if began < 0 && !cloaked { return 1 }
+        return 0
+    }
+    if began < 0 { return 0 }
+    if now - began >= required { return 3 }
+    2
+}
+
+pub fn martial_agility(present: bool, current: i32, desired: i32, remaining: i32) -> bool {
+    !present || current < desired || (current == desired && remaining == 1)
+}
+
+pub fn martial_conceal(feet: bool, eyes: bool) -> i32 {
+    if feet && eyes { return 10 }
+    -1
+}
+
+// Bukkit supplies the material and damage-cause names. Match ASCII suffixes
+// without baking version-specific enum ordinals into the native library.
+priv fn martial_name(units: [i32], word: str, suffix: bool) -> bool {
+    if units.len() < word.len() || (!suffix && units.len() != word.len()) { return false }
+    let offset = units.len() - word.len()
+    for i in 0..word.len() {
+        if units[offset+i] != word.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+pub fn martial_weapon(units: [i32]) -> bool {
+    martial_name(units, "_SWORD", true) || martial_name(units, "_AXE", true)
+        || martial_name(units, "_SPEAR", true) || martial_name(units, "MACE", false)
+        || martial_name(units, "BOW", false) || martial_name(units, "CROSSBOW", false)
+        || martial_name(units, "TRIDENT", false)
+}
+
+pub fn martial_dodgeable(cause: [i32]) -> bool {
+    martial_name(cause, "ENTITY_ATTACK", false) || martial_name(cause, "ENTITY_SWEEP_ATTACK", false)
+        || martial_name(cause, "PROJECTILE", false) || martial_name(cause, "SONIC_BOOM", false)
+}
+
+pub fn martial_dodge(roll: f64, chance: f64) -> bool {
+    !(roll >= std.f64.maximum(0.0, std.f64.minimum(chance,1.0)))
+}

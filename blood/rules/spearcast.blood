@@ -1,0 +1,161 @@
+// Ice claws, portable spikes, spear traps and landing checks.
+// Queue immutable probe order once. Check live Bukkit handles at execution:
+// shield, region, inventory and removal callbacks can alter later probes.
+priv const spearcast_op_origin: i32 = 1
+priv const spearcast_op_tip: i32 = 2
+priv const spearcast_op_shield: i32 = 3
+priv const spearcast_op_forward: i32 = 4
+priv const spearcast_op_back: i32 = 5
+priv const spearcast_op_valid: i32 = 6
+priv const spearcast_op_loaded: i32 = 7
+priv const spearcast_op_clear: i32 = 8
+priv const spearcast_op_temporary: i32 = 9
+priv const spearcast_op_region: i32 = 10
+priv const spearcast_op_target: i32 = 11
+priv const spearcast_op_owner: i32 = 12
+priv const spearcast_op_neighbors: i32 = 13
+priv const spearcast_op_freeze: i32 = 14
+priv const spearcast_op_commit: i32 = 15
+
+priv const spearcast_op_dispose: i32 = 1
+priv const spearcast_op_display: i32 = 2
+priv const spearcast_op_source: i32 = 3
+priv const spearcast_op_cooldown: i32 = 4
+priv const spearcast_op_left: i32 = 1
+priv const spearcast_op_right: i32 = 2
+priv const spearcast_op_ice_floor: i32 = 1
+priv const spearcast_op_snow_layer: i32 = 2
+priv const spearcast_op_feet: i32 = 3
+priv const spearcast_op_floor: i32 = 4
+priv const spearcast_op_air: i32 = 1
+priv const spearcast_op_eye: i32 = 2
+priv const spearcast_op_launch: i32 = 3
+priv const spearcast_op_throw: i32 = 5
+priv const spearcast_op_replace: i32 = 1
+priv const spearcast_op_capture: i32 = 2
+priv const spearcast_op_material: i32 = 3
+priv const spearcast_op_arm: i32 = 4
+priv const spearcast_op_start: i32 = 5
+priv const spearcast_op_cancel: i32 = 6
+
+// The skating_blades layout holds twelve values per claw after the
+// fifteen-value hand and direction header. Establish the hand first, even
+// when the first claw is subsequently rejected by a shield.
+pub fn spearcast_blades(mut offsets: [i32], mut probes: [i32]) -> i32 {
+    for blade in 0..3 {
+        offsets[blade] = 15 + blade.to_i32() * 12
+    }
+    probes[0] = spearcast_op_origin
+    probes[1] = spearcast_op_tip
+    probes[2] = spearcast_op_shield
+    probes[3] = spearcast_op_forward
+    probes[4] = spearcast_op_back
+    1
+}
+
+// A portable shot starts a block ahead along the actual eye direction.
+// Throw only after a successful start. The last two slots encode both
+// possible post-throw states, since that hook can cancel the blast.
+pub fn spearcast_bottle(mut muzzle: [f64], mut probes: [i32]) -> i32 {
+    for axis in 0..3 {
+        let start = muzzle[axis]
+        muzzle[axis] = start + muzzle[axis + 3]
+    }
+    probes[0] = spearcast_op_loaded
+    probes[1] = spearcast_op_air
+    probes[2] = spearcast_op_eye
+    probes[3] = spearcast_op_region
+    probes[4] = spearcast_op_launch
+    probes[5] = spearcast_op_throw
+    probes[6] = spearcast_op_cancel
+    probes[7] = spearcast_op_cooldown
+    6
+}
+
+// Snapshot the source material before acquiring the single-start guard.
+// Real ice retains its subtype. Air and all other sources become ice.
+pub fn spearcast_prepare(mut center: [f64], mut route: [i32]) -> i32 {
+    route[0] = spearcast_op_replace
+    route[1] = spearcast_op_capture
+    route[2] = spearcast_op_material
+    route[3] = spearcast_op_arm
+    route[4] = spearcast_op_start
+    // Ordered actions first, then the state to replace, the new state
+    // and whether to charge stamina at the preparation hook.
+    route[5] = 1
+    route[6] = 1
+    route[7] = 0
+    for axis in 0..3 { center[axis] = 0.5 }
+    5
+}
+
+// Close the three active phases before invoking the first removal hook.
+// Guard only committed shots. Source and display must be read live when
+// the respective cleanup step executes.
+pub fn spearcast_retire(removed: bool, paid: bool, mut plan: [i32]) -> i32 {
+    if removed { return 0 }
+    plan[0] = 0
+    plan[1] = 0
+    plan[2] = 0
+    plan[3] = if paid { 1 } else { 0 }
+    plan[4] = spearcast_op_dispose
+    plan[5] = spearcast_op_display
+    plan[6] = spearcast_op_source
+    if !paid { return 7 }
+    plan[7] = spearcast_op_cooldown
+    8
+}
+
+// Compact the immutable task snapshot, retaining original index order
+// and duplicates. Only pellet tasks participate. A cancellation is
+// consumed immediately after its own tick, before any later pellet runs.
+pub fn spearcast_pellets(mut batch: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..batch.len() {
+        if batch[i] == 0 { continue }
+        batch[count] = i.to_i32()
+        count += 1
+    }
+    count.to_i32()
+}
+
+// Select the available arm before any protection hooks. Commitment must
+// always follow the shoulder trace, endpoint load and endpoint permission.
+pub fn spearcast_hand(free: bool, left: bool, mut route: [i32]) -> i32 {
+    if !free { return 0 }
+    route[0] = if left { spearcast_op_left } else { spearcast_op_right }
+    route[1] = spearcast_op_clear
+    route[2] = spearcast_op_loaded
+    route[3] = spearcast_op_region
+    route[4] = spearcast_op_commit
+    5
+}
+
+// Negative probes terminate the entire sphere on failure. A failed
+// restraint is fatal, all other vetoes clip one cell. Check the two
+// principals before scanning the crowd.
+pub fn spearcast_trap(mut probes: [i32]) -> i32 {
+    probes[0] = -spearcast_op_valid
+    probes[1] = spearcast_op_loaded
+    probes[2] = spearcast_op_clear
+    probes[3] = spearcast_op_temporary
+    probes[4] = spearcast_op_region
+    probes[5] = spearcast_op_target
+    probes[6] = spearcast_op_owner
+    probes[7] = spearcast_op_neighbors
+    probes[8] = spearcast_op_freeze
+    9
+}
+
+// Check an exposed ice floor before the snow layer at the player's feet.
+// Try the current surface before the floor, without carrying its exposure
+// through the second waterbendability query.
+pub fn spearcast_landing(toggled: bool, passives: bool, mut probes: [i32]) -> i32 {
+    if toggled && passives { return 0 }
+    probes[0] = spearcast_op_loaded
+    probes[1] = spearcast_op_ice_floor
+    probes[2] = spearcast_op_snow_layer
+    probes[3] = spearcast_op_feet
+    probes[4] = spearcast_op_floor
+    5
+}

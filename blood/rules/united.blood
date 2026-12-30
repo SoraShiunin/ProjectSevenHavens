@@ -1,0 +1,329 @@
+// Team input, wind volumes, cable restraint and the moving attacks of paired casts.
+// Input 0 passes through, 1 consumes the duplicate or channel punch, 2 checks the prompt.
+pub fn united_input(committed: i64, closing: bool, held: bool, same_actor: bool, last_tick: i64, now: i64, previous: i32, slot: i32) -> i32 {
+    if closing || committed < 0 { return 0 }
+    if same_actor && last_tick == now && previous == slot { return 1 }
+    if held { 1 } else { 2 }
+}
+
+// A support can enter the current cylinder from any height but its blast
+// has to point inward horizontally. The fourth tier cannot take another shot.
+pub fn united_column(helpers: i32, tick: i32, donate: bool, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mut size: [i32]) -> i32 {
+    if helpers < 0 || helpers > 3 || (donate && helpers == 3) { return -1 }
+    let radius = if helpers == 3 { 12 } else { 5 + helpers * 2 }
+    let height = if helpers == 3 { 30 } else { 12 + helpers * 5 }
+    let deadline = if helpers == 3 { 240 } else { 100 + helpers * 40 }
+    if tick > deadline { return -1 }
+    if donate {
+        if y < 0.0 || y > height.to_f64() || x*x + z*z > (radius*radius).to_f64() { return -1 }
+        if x*vx + 0.0*vy + z*vz <= 0.0 { return -1 }
+    }
+    size[0] = radius
+    size[1] = height
+    if tick == deadline { 1 } else { 0 }
+}
+
+// Compute all three helical strands together. The host evaluates the final
+// angle with Math.sin/cos and checks each particle against live terrain.
+pub fn united_wind(tick: i32, radius: f64, height: f64, down: bool, pi: f64, mut strands: [f64]) -> i32 {
+    if tick % 2 == 0 { return 0 }
+    let drift: f64 = if down { -0.017 } else { 0.017 }
+    for i in 0..36 {
+        let t = i.to_f64()/36.0 + tick.to_f64()*drift
+        t -= std.f64.floor(t)
+        strands[3*i] = tick.to_f64()*0.19 + t*5.0 + (i%3).to_f64()*pi*2.0/3.0
+        strands[3*i+1] = if down { radius } else { radius*std.f64.sqrt(4.0*t*(1.0-t)) }
+        strands[3*i+2] = (if down { t } else { t-0.5 })*height
+    }
+    if tick % 12 == 1 { 2 } else { 1 }
+}
+
+// Count only accepted threats, even if a later terrain veto prevents the push.
+pub fn united_shield(x: f64, y: f64, z: f64, radius: f64, shot: bool, vx: f64, vy: f64, vz: f64, cosine: f64, sine: f64, used: i32, mut motion: [f64]) -> i32 {
+    if team_square(x,y,z) > radius*radius { return 0 }
+    if !team_deflect(x,y,z,shot,vx,vy,vz,cosine,sine,mut motion) { return 0 }
+    if used >= 128 { -1 } else { used+1 }
+}
+
+// Solo clips suspend directly over their wearer. In a pair the anchor
+// follows the original midpoint only in the horizontal plane.
+pub fn united_suspend(solo: bool, ax: f64, az: f64, bx: f64, bz: f64, mut point: [f64]) -> bool {
+    if !solo {
+        point[0] = (ax + bx) * 0.5
+        point[2] = (az + bz) * 0.5
+    }
+    point[1] += 1.4
+    !solo
+}
+
+// Resolve hand offset and span once per cable. Invalid short spans never
+// reserve a rope. Compute the particle stride only on fallback pulse ticks.
+pub fn united_cable(x: f64, y: f64, z: f64, right_x: f64, right_z: f64, offset: f64, tick: i32, mut cable: [f64]) -> i32 {
+    let hx = x + right_x*offset
+    let hy = y - 0.35
+    let hz = z + right_z*offset
+    let dx = cable[0]-hx
+    let dy = cable[1]-hy
+    let dz = cable[2]-hz
+    let square = team_square(dx,dy,dz)
+    if square < 0.0001 { return -1 }
+    cable[0] = hx
+    cable[1] = hy
+    cable[2] = hz
+    cable[3] = dx
+    cable[4] = dy
+    cable[5] = dz
+    if tick % 5 != 1 { return 0 }
+    let dots = team_clamp(-std.f64.floor(-(std.f64.sqrt(square)*2.0)), 2.0, 24.0)
+    let step = 1.0/dots
+    cable[6] = dx*step
+    cable[7] = dy*step
+    cable[8] = dz*step
+    dots.to_i32()
+}
+
+// Plan up to two ridge stations. The host commits each station only after
+// the previous one's callbacks, then checks the launch surface again.
+pub fn united_rider(tick: i32, launched: bool, cursor: i32, total: i32, flight: i32, mut state: [i32]) -> i32 {
+    if launched {
+        let next = flight+1
+        state[0] = next
+        if next > 24 { return -1 }
+        return if next == 4 { 2 } else { 1 }
+    }
+    let count = std.num.min(2, total-cursor)
+    state[0] = count
+    state[1] = if tick == 1 { 1 } else { 0 }
+    state[2] = if cursor + count == total { 1 } else { 0 }
+    for i in 0..count.to_u64() {
+        let position = cursor + i.to_i32() + 1
+        state[3+2*i] = if position%6 == 1 { 1 } else { 0 }
+        state[4+2*i] = if i == 1 || position == total { 1 } else { 0 }
+    }
+    0
+}
+
+// Five blocks is the maximum accepted motion of the visible kicking foot.
+pub fn united_foot(x: f64, y: f64, z: f64, mut samples: [f64]) -> i32 {
+    let square = team_square(x,y,z)
+    if square > 25.0 { return -1 }
+    let count = if square > 0.0 { -std.f64.floor(-(std.f64.sqrt(square)/0.25)) } else { 1.0 }
+    for i in 0..count.to_u64() {
+        let fraction = (i+1).to_f64()/count
+        samples[3*i] = x*fraction
+        samples[3*i+1] = y*fraction
+        samples[3*i+2] = z*fraction
+    }
+    count.to_i32()
+}
+
+// One plan controls both the actual cloud center and the radius used for
+// grant eligibility. Each pulse switches the edge between mist and spray.
+pub fn united_mist(tick: i32, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, dx: f64, dy: f64, dz: f64, speed: f64, pi: f64, mut point: [f64]) -> i32 {
+    let result = joint_cloud(x,y,z,ex+dx*8.0,ey+dy*8.0,ez+dz*8.0,speed,false,0.0,0.0,0.0,mut point)
+    let radius = std.f64.minimum(3.0,0.7+tick.to_f64()*0.2)
+    point[3] = radius
+    point[4] = 0.0
+    if tick%2 == 1 {
+        point[4] = 8.0
+        point[5] = radius*0.055
+        for i in 0..8 {
+            point[6+i*2] = i.to_f64()*pi/4.0 + tick.to_f64()*0.065
+            point[7+i*2] = if (i.to_i32()+tick/2)%2 == 0 { 1.0 } else { 0.0 }
+        }
+    }
+    result
+}
+
+// Predict individual substeps by repeated addition to preserve contact
+// rounding. A stream or beam stops at the first rejection by the world.
+pub fn united_flight(rain: bool, distance: i32, range: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut path: [f64]) -> i32 {
+    let steps: i32 = if rain { 4 } else { 5 }
+    let scale: f64 = if rain { 1.0 } else { 0.2 }
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..steps.to_u64() {
+        px += dx*scale
+        py += dy*scale
+        pz += dz*scale
+        path[i*4] = px
+        path[i*4+1] = py
+        path[i*4+2] = pz
+        path[i*4+3] = if rain && i%2 == 0 { 1.0 } else { 0.0 }
+    }
+    path[20] = if rain { 5.0 } else { 6.0 }
+    path[21] = if !rain && distance+1 >= range { 1.0 } else { 0.0 }
+    steps
+}
+
+// Colossus resolves the boulder's direction, hinge clearance and strike
+// vector once. The hinge never shifts with the later display rotations.
+pub fn united_pivot(x: f64, y: f64, z: f64, dx: f64, dz: f64, mut basis: [f64]) -> bool {
+    let square = dx*dx + dz*dz
+    if square < 0.000001 { return false }
+    let norm = std.f64.sqrt(square)
+    let fx = dx/norm
+    let fz = dz/norm
+    let clearance = std.f64.abs(fx) + std.f64.abs(fz)
+    basis[0] = x + fx*clearance
+    basis[1] = y + 0.5
+    basis[2] = z + fz*clearance
+    basis[3] = fx
+    basis[4] = fz
+    basis[5] = fx*0.85
+    basis[6] = 0.18
+    basis[7] = fz*0.85
+    true
+}
+
+// A single matrix of centers is shared by clearance, block displays and
+// damage. Sweep endpoints are built in the same order as the upright slab.
+pub fn united_slab(basis: [f64], height: i32, sine: f64, cosine: f64, mut cells: [f64]) -> i32 {
+    for row in 0..height.to_u64() {
+        let reach = row.to_f64()*sine
+        let lift = row.to_f64()*cosine
+        for column in 0..3 {
+            let at = (row*3 + column)*3
+            let side = column.to_f64()-1.0
+            cells[at] = basis[0] + basis[4]*side + basis[3]*reach
+            cells[at+1] = basis[1] + lift
+            cells[at+2] = basis[2] + (-basis[3])*side + basis[4]*reach
+        }
+    }
+    height*3
+}
+
+// DragonDance steers by at most one turn. In a reversal choose the same
+// perpendicular as the caster would get from the alternate world basis.
+pub fn united_turn(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, cosine: f64, mut heat: [f64], mut axis: [f64]) -> bool {
+    let ax = y*tz - z*ty
+    let ay = z*tx - x*tz
+    let az = x*ty - y*tx
+    let action = team_turn(x*tx+y*ty+z*tz,cosine,team_square(ax,ay,az),y,mut heat)
+    if action == 0 { return false }
+    if action == 2 {
+        ax = y*0.0-z
+        ay = z*0.0-x*0.0
+        az = x-y*0.0
+    } else if action == 3 {
+        ax = y*0.0-z*0.0
+        ay = z-x*0.0
+        az = x*0.0-y
+    }
+    let length = std.f64.sqrt(team_square(ax,ay,az))
+    axis[0] = ax/length
+    axis[1] = ay/length
+    axis[2] = az/length
+    true
+}
+
+// Plan a frame from the new heading. Each body sample carries the two
+// angles for the host's sine lookup, source index, and remaining fraction.
+pub fn united_dragon(tick: i32, total: i32, last: i32, capacity: i32, x: f64, y: f64, z: f64, speed: f64, pi: f64, mut frame: [f64]) -> i32 {
+    let spans = std.num.min(capacity,(last+2)/3)
+    frame[0] = x*speed
+    frame[1] = y*speed
+    frame[2] = z*speed
+    frame[3] = x*0.46
+    frame[4] = 0.18
+    frame[5] = z*0.46
+    frame[6] = (tick+12).to_f64()
+    frame[7] = if tick >= total { 1.0 } else { 0.0 }
+    for i in 0..spans.to_u64() {
+        let b = 8+i*8
+        let t = i.to_f64()/spans.to_f64()
+        let position = last.to_f64()*t
+        let index = std.f64.floor(position)
+        frame[b] = t*pi
+        frame[b+1] = position*0.34 - tick.to_f64()*0.47
+        frame[b+2] = index
+        frame[b+3] = position-index
+    }
+    spans
+}
+
+// Read the exact endpoints of each live stretch from the host, apply the
+// traveling wave, then size that segment and advance the visible turn flare.
+pub fn united_spine(tick: i32, spans: i32, heat: [f64], route: [f64], mut frame: [f64]) -> bool {
+    for i in 0..spans.to_u64() {
+        let b = 8+i*8
+        let segment = i*6
+        let fraction = frame[b+3]
+        let wave = frame[b]
+        let x = route[segment]
+        let y = route[segment+1]
+        let z = route[segment+2]
+        let dx = route[segment+3]-x
+        let dy = route[segment+4]-y
+        let dz = route[segment+5]-z
+        frame[b] = x+dz*wave+dx*fraction
+        frame[b+1] = y+0.12*wave+dy*fraction
+        frame[b+2] = z-dx*wave+dz*fraction
+        let flare = heat[spans.to_u64()-1-i]
+        frame[b+3] = 0.075+0.30*(i+1).to_f64()/spans.to_f64()
+        frame[b+4] = 0.075+0.09*flare
+        let whole = std.f64.floor(5.0*flare)
+        frame[b+5] = if 5.0*flare-whole >= 0.5 { whole+1.0 } else { whole }
+        frame[b+6] = 0.01+0.018*flare
+        frame[b+7] = if (tick+i.to_i32())%4 == 0 { 1.0 } else { 0.0 }
+    }
+    true
+}
+
+// The ridge launches only riders still standing on its half-block pad.
+// Use strict bounds for the same open-face overlap as Bukkit bounding boxes.
+pub fn united_pad(x: f64, y: f64, z: f64, feet: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64) -> bool {
+    if std.f64.abs(feet-y) > 0.06 { return false }
+    x+0.5 > min_x && x-0.5 < max_x && y+0.06 > min_y && y-0.06 < max_y && z+0.5 > min_z && z-0.5 < max_z
+}
+
+// Pass at one block per tick. The last sample snaps to its destination,
+// including its yaw, but the readiness tolerance also accepts a near miss.
+pub fn united_pass(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut next: [f64]) -> bool {
+    next[0] = tx-x
+    next[1] = ty-y
+    next[2] = tz-z
+    let snap = contact_tip(1.0, mut next)
+    if snap {
+        next[0] = tx
+        next[1] = ty
+        next[2] = tz
+    } else {
+        next[0] += x
+        next[1] += y
+        next[2] += z
+    }
+    next[3] = if team_square(next[0]-tx,next[1]-ty,next[2]-tz) < 0.00000001 { 1.0 } else { 0.0 }
+    snap
+}
+
+// The dark rim lies in the same forward cap that accepts incoming shots.
+// Its normal follows both the pitch and yaw of the guard's current cast.
+pub fn united_guard(x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, sx: f64, sz: f64, radius: f64, mut rim: [f64]) -> i32 {
+    let ux = fy*sz-fz*0.0
+    let uy = fz*sx-fx*sz
+    let uz = fx*0.0-fy*sx
+    let mx = x + fx*(0.6*radius)
+    let my = y + fy*(0.6*radius)
+    let mz = z + fz*(0.6*radius)
+    for i in 0..(rim.len()/4) {
+        let b = i*4
+        let across = 0.8*radius*rim[b]
+        let rise = 0.8*radius*rim[b+1]
+        rim[b] = mx+sx*across+ux*rise
+        rim[b+1] = my+uy*rise
+        rim[b+2] = mz+sz*across+uz*rise
+    }
+    (rim.len()/4).to_i32()
+}
+
+// Validate the aim before firing. The host rechecks ownership and obstructions
+// before committing this normalized direction to a returning beam.
+pub fn united_aim(mut aim: [f64]) -> bool {
+    let square = team_square(aim[0], aim[1], aim[2])
+    if !std.f64.is_finite(square) || square < 0.001 { return false }
+    let norm = std.f64.sqrt(square)
+    for i in 0..3 { aim[i] /= norm }
+    true
+}

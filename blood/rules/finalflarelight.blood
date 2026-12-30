@@ -1,0 +1,142 @@
+// Lumen and Alleviate share a live line-of-sight probe but have
+// different range metrics. A Lumen hit starts at the eyes when the
+// expanded box encloses them. Never sort ahead of the harm hooks.
+// The host commits this score only after both live clearance checks.
+pub fn finalflarelight_aim(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, inside: bool, best: f64, mut ray: [f64]) -> f64 {
+    if ray.len() < 3 { return -1.0 }
+    let dx = if inside { 0.0 } else { px - x }
+    let dy = if inside { 0.0 } else { py - y }
+    let dz = if inside { 0.0 } else { pz - z }
+    let distance = dx * dx + dy * dy + dz * dz
+    if distance >= best { return -1.0 }
+    ray[0] = dx
+    ray[1] = dy
+    ray[2] = dz
+    distance
+}
+
+// A contact can replace provisional aim. Only a same-tick provisional
+// selection is discarded on a denied melee event. Once committed, the
+// original entity handle must be matched instead of picking another.
+pub fn finalflarelight_contact(discard: bool, locked: bool, actual: bool, started: i64, tick: i64) -> i32 {
+    if discard {
+        if !locked && started == tick { return -1 }
+        return 0
+    }
+    if !actual { return 0 }
+    if locked { 2 } else { 1 }
+}
+
+// Quote the mob hit before drain. The player variant must read damage
+// settings after saturation and Hunger have fired their callbacks.
+pub fn finalflarelight_strike(mob: f64, player: bool, saturation: f32, mut plan: [i32]) -> f64 {
+    if plan.len() < 8 { return -1.0 }
+    let damage = day_lumen_strike(mob, player, saturation, mut plan)
+    plan[7] = if damage <= 0.0 { 0 } else { 1 }
+    damage
+}
+
+pub fn finalflarelight_drain(base: f64, saturation: f64, factor: f64, mut plan: [i32]) -> f64 {
+    if plan.len() < 8 { return -1.0 }
+    let damage = light_lumen(base, saturation, factor)
+    plan[7] = if damage <= 0.0 { 0 } else { 1 }
+    damage
+}
+
+// Alleviate uses the body center rather than the nearest box face.
+// Keep the square root before comparison to preserve boundary rounding.
+pub fn finalflarelight_reach(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, reach: f64, mut ray: [f64]) -> bool {
+    if ray.len() < 3 { return false }
+    let dx = px - x
+    let dy = py - y
+    let dz = pz - z
+    ray[0] = dx
+    ray[1] = dy
+    ray[2] = dz
+    std.f64.sqrt(dx * dx + dy * dy + dz * dz) <= reach
+}
+
+// Preserve payment, ownership and renewal even when direct healing is
+// disabled. Suppress only the cleanse portion of a personal pulse.
+pub fn finalflarelight_channel(tick: i64, begun: i64, charge: i32, duration: i32, personal: bool, next_heal: i64, interval: i32, vision: i32, cost: f64, reserve: f64, healing: f64, cleanse_self: bool, mut ops: [i64], mut frame: [f64]) -> i32 {
+    if frame.len() < 4 { return -1 }
+    let count = day_channel(tick, begun, charge, duration, personal, next_heal, interval, vision, cost, reserve, mut ops, mut frame)
+    if count <= 0 { return count }
+    frame[3] = 15.0
+    let cleanse = !personal || cleanse_self
+    let n: u64 = 0
+    for i in 0..count.to_u64() {
+        let op = ops[i]
+        if (op == 6 && healing <= 0.0) || (op == 8 && !cleanse) { continue }
+        ops[n] = if op == 12 && !cleanse { 18 } else { op }
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Afterglow. The scheduler calls progress once more after the last live
+// tick. Commit the increment even on expiry and before checking origin
+// protection. The small contact sphere uses the feet for inclusion, then
+// the body center for the existing stable ranking.
+pub fn finalflarelight_afterglow(duration: i64, damage: f64, heal: f64, mut effects: [f64]) -> i32 {
+    if effects.len() < 7 { return 0 }
+    let lifetime = ray_afterglow(duration, damage, heal, mut effects)
+    effects[2] = 1.0
+    effects[3] = effects[2] * effects[2]
+    effects[4] = 0.08
+    effects[5] = 100.0
+    effects[6] = 1.0
+    lifetime
+}
+
+pub fn finalflarelight_advance(age: i32, lifetime: i32, mut clock: [i32]) -> bool {
+    if clock.len() < 2 { return false }
+    clock[0] = age.wrapping_add(1)
+    clock[1] = 64
+    age < lifetime
+}
+
+// A hostile contact with no configured damage still counts as nearby.
+// It must pass the harm callback but must not consume this pulse.
+pub fn finalflarelight_recipient(light: bool, dark: bool, monster: bool, damage: f64) -> i32 {
+    let action = ray_recipient(light, dark, monster)
+    if action < 0 && damage <= 0.0 { return -2 }
+    action
+}
+
+// Orb uses a wider sweep to place the trap than it does to validate
+// damage. Preserve the target-stop radius and ground probe order on
+// release, including a support check in the placement cell itself.
+pub fn finalflarelight_orb(held: bool, releasing: bool, charge: f64, ground: bool, reach: i32, x: f64, y: f64, z: f64, mut frame: [f64], mut path: [f64]) -> i32 {
+    if frame.len() < 13 { return 0 }
+    let action = shadow_orb_aim(held, releasing, charge, ground, reach, x, y, z, mut frame, mut path)
+    frame[6] = 0.15
+    if action < 2 { return action }
+    frame[7] = 1.0
+    frame[8] = 1.0
+    for i in 0..4 { frame[9 + i] = i.to_f64() }
+    action
+}
+
+// A roll is drawn only after the actual contact. Encode successes in
+// the cast profile so neither field draws early, retries a miss or
+// advances a different RNG. Corruption rechecks hostility on success.
+// Rejuvenate rolls for the caster first and then for nearby bodies.
+pub fn finalflarelight_field(radius: f64, interval: i32, corrupt: bool, mut setup: [f64]) -> bool {
+    if setup.len() < 5 || !healers_field(radius, interval, mut setup) { return false }
+    setup[2] = 0.0
+    setup[3] = if corrupt { 1.0 } else { 0.0 }
+    setup[4] = 2.0
+    true
+}
+
+// The active ring returns an ordered set of host operations. Draw the
+// current radius before publishing the expanded limit. A personal roll
+// precedes the nearby query even if its own callback removes the cast.
+pub fn finalflarelight_ring(age: i64, duration: i64, radius: f64, corrupt: bool, mut radii: [f64]) -> i32 {
+    let step = healers_ring(age, duration, radius, corrupt, mut radii)
+    if step <= 0 { return step }
+    if step == 1 { return 1 | 2 | 4 }
+    if radii[0].is_finite() && radii[0] > 0.0 { return 1 | 8 }
+    1
+}

@@ -1,0 +1,175 @@
+// Team contact, moving ridges, cable restraint and the dragon's flight.
+// Edges preserve the order of the live world queries, including early exits.
+// Zero rejects, -1 accepts. A display crest spans two ticks while a terrain
+// crest stays valid only for the lifetime of the actual exposed ripple.
+pub fn finalresonance_presence(recipe: i32, solo: bool, column: bool, launch: bool, wave: bool, stream: bool, ring: bool, now: i64, tick: i64) -> i32 {
+    let age = now.wrapping_sub(tick)
+    let status = alliance_presence(recipe,solo,column,launch,age)
+    if status != 3 { return status }
+    if wave { return if age <= 2 { 4 } else { 5 } }
+    if stream { return 6 }
+    if ring { return 7 }
+    3
+}
+
+// A capped turn rotates the head and propagates the flare. A smaller
+// turn follows the supplied aim itself, including its original precision.
+pub fn finalresonance_steer(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, cosine: f64, sine: f64, mut heat: [f64], mut axis: [f64]) -> bool {
+    if !united_turn(x,y,z,tx,ty,tz,cosine,mut heat,mut axis) { return false }
+    arcdance_bank(x,y,z,cosine,sine,mut axis)
+}
+
+// Convert the rider's entire route into horizontal probes, priming the
+// first height window only after the actual starting surface was allowed.
+pub fn finalresonance_lane(x: f64, y: f64, z: f64, tx: f64, tz: f64, mut points: [f64], mut cell: [f64]) -> i32 {
+    let samples = joint_ridge(x,z,tx-x,tz-z,mut points)
+    if samples == 0 { return 0 }
+    let initial = dance_probe(0,samples,y,y,points,mut cell)
+    if initial > 0 { samples } else { 0 }
+}
+
+// Compute the slab-relative target box before projecting onto all slab
+// axes and edge cross products. Keep the host's exact bounding box center.
+pub fn finalresonance_slab(edges: [f64], x: f64, y: f64, z: f64, mut box: [f64]) -> bool {
+    for i in 0..3 {
+        box[3+i] = (box[6+i]-box[3+i])*0.5
+    }
+    box[0] -= x
+    box[1] -= y
+    box[2] -= z
+    team_touches(edges,box)
+}
+
+pub fn finalresonance_trail(mut gates: [i32]) -> bool {
+    if gates.len() < 76 { return false }
+    // Only a different cast can attempt fusion, once per trail per tick.
+    gestures_edge(mut gates, 1, 2, 0)
+    gestures_edge(mut gates, 2, 0, 3)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, 5, 0)
+    gestures_edge(mut gates, 5, 6, 0)
+    gestures_edge(mut gates, 6, 0, 7)
+    gestures_edge(mut gates, 7, 0, -1)
+    // Recheck both cooldowns and binds before either permission check.
+    gestures_edge(mut gates, 8, 9, 0)
+    gestures_edge(mut gates, 9, 10, 0)
+    gestures_edge(mut gates, 10, 0, 11)
+    gestures_edge(mut gates, 11, 0, 12)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 0, -1)
+    // A formed ring or a launched stream can each supply a live Torrent layer.
+    gestures_edge(mut gates, 14, 0, 15)
+    gestures_edge(mut gates, 15, 0, 16)
+    gestures_edge(mut gates, 16, 18, 17)
+    gestures_edge(mut gates, 17, 18, -1)
+    gestures_edge(mut gates, 18, 0, 19)
+    gestures_edge(mut gates, 19, 0, -1)
+    // A paired mark needs an active cast, except for a persistent raised cell.
+    gestures_edge(mut gates, 20, 0, 21)
+    gestures_edge(mut gates, 21, 0, 22)
+    gestures_edge(mut gates, 22, 23, 0)
+    gestures_edge(mut gates, 23, 0, 24)
+    gestures_edge(mut gates, 24, 0, 25)
+    gestures_edge(mut gates, 25, 27, 26)
+    gestures_edge(mut gates, 26, 0, 30)
+    gestures_edge(mut gates, 27, 0, 28)
+    gestures_edge(mut gates, 28, 29, 30)
+    gestures_edge(mut gates, 29, 0, 30)
+    gestures_edge(mut gates, 30, 31, -1)
+    gestures_edge(mut gates, 31, 0, -1)
+    // Leave the old trail in place while the second solo shot closes in.
+    gestures_edge(mut gates, 32, 36, 33)
+    gestures_edge(mut gates, 33, 36, 34)
+    gestures_edge(mut gates, 34, 36, 35)
+    gestures_edge(mut gates, 35, 36, 37)
+    gestures_edge(mut gates, 36, -1, 0)
+    gestures_edge(mut gates, 37, 36, 0)
+    true
+}
+
+pub fn finalresonance_cables(mut gates: [i32]) -> bool {
+    if gates.len() < 60 { return false }
+    // Reject immunity before asking either player to trace a line of sight.
+    gestures_edge(mut gates, 1, 0, 2)
+    gestures_edge(mut gates, 2, 3, 0)
+    gestures_edge(mut gates, 3, 0, 4)
+    gestures_edge(mut gates, 4, 5, 0)
+    gestures_edge(mut gates, 5, 6, 0)
+    gestures_edge(mut gates, 6, 7, 0)
+    gestures_edge(mut gates, 7, 0, 8)
+    gestures_edge(mut gates, 8, 0, 9)
+    gestures_edge(mut gates, 9, 10, -1)
+    gestures_edge(mut gates, 10, 0, 11)
+    gestures_edge(mut gates, 11, 0, -1)
+    // Do not trace through invisible, distant or cross-world targets.
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 0, 14)
+    gestures_edge(mut gates, 14, 0, 15)
+    gestures_edge(mut gates, 15, 0, -1)
+    // Check both cables in order. Only the paired launch needs a separate route check.
+    gestures_edge(mut gates, 16, 17, 0)
+    gestures_edge(mut gates, 17, 0, 18)
+    gestures_edge(mut gates, 18, 0, 19)
+    gestures_edge(mut gates, 19, 0, 20)
+    gestures_edge(mut gates, 20, -1, 21)
+    gestures_edge(mut gates, 21, 0, -1)
+    // Reread the target after a velocity event before accepting the displacement.
+    gestures_edge(mut gates, 22, 0, 23)
+    gestures_edge(mut gates, 23, 0, 24)
+    gestures_edge(mut gates, 24, 0, 25)
+    gestures_edge(mut gates, 25, 0, 26)
+    gestures_edge(mut gates, 26, 0, 27)
+    gestures_edge(mut gates, 27, 0, 28)
+    gestures_edge(mut gates, 28, 29, -1)
+    gestures_edge(mut gates, 29, 0, -1)
+    true
+}
+
+pub fn finalresonance_course(mut gates: [i32]) -> bool {
+    if gates.len() < 36 { return false }
+    // Check both region boundaries, shields and then the medium in that cell.
+    gestures_edge(mut gates, 1, 0, 2)
+    gestures_edge(mut gates, 2, 6, 3)
+    gestures_edge(mut gates, 3, 6, 4)
+    gestures_edge(mut gates, 4, 0, 5)
+    gestures_edge(mut gates, 5, 6, 0)
+    gestures_edge(mut gates, 6, 7, 0)
+    gestures_edge(mut gates, 7, 8, 0)
+    gestures_edge(mut gates, 8, 9, 0)
+    gestures_edge(mut gates, 9, 0, 10)
+    gestures_edge(mut gates, 10, 12, 11)
+    gestures_edge(mut gates, 11, -1, 0)
+    gestures_edge(mut gates, 12, -1, 0)
+    // Trace the whole moving head before allowing the fire ray to advance.
+    gestures_edge(mut gates, 13, 0, 14)
+    gestures_edge(mut gates, 14, 15, 0)
+    gestures_edge(mut gates, 15, 0, 16)
+    gestures_edge(mut gates, 16, 0, 17)
+    gestures_edge(mut gates, 17, -1, 0)
+    true
+}
+
+pub fn finalresonance_ridge(radius: f64, mut limits: [f64], mut gates: [i32]) -> i32 {
+    if gates.len() < 140 { return 0 }
+    // Validate the route and lifting space before the first payment.
+    gestures_edge(mut gates, 54, 0, 55)
+    gestures_edge(mut gates, 55, 0, 56)
+    gestures_edge(mut gates, 56, 0, -1)
+    // Reject out-of-range routes before contacting any terrain.
+    gestures_edge(mut gates, 57, 0, 58)
+    gestures_edge(mut gates, 58, 59, 0)
+    gestures_edge(mut gates, 59, 0, -1)
+    // A ridge step must stay on the surface and avoid closed corners.
+    gestures_edge(mut gates, 60, 61, 0)
+    gestures_edge(mut gates, 61, 0, 62)
+    gestures_edge(mut gates, 62, -1, 0)
+    // Use both region decisions for a paired launch.
+    gestures_edge(mut gates, 63, 0, 64)
+    gestures_edge(mut gates, 64, 65, 68)
+    gestures_edge(mut gates, 65, 66, 68)
+    gestures_edge(mut gates, 66, 0, 67)
+    gestures_edge(mut gates, 67, 68, 0)
+    gestures_edge(mut gates, 68, 69, 0)
+    gestures_edge(mut gates, 69, 0, -1)
+    thrones_ridge(radius,mut limits,mut gates)
+}

@@ -1,0 +1,755 @@
+// Ordered checks for chiblocking. Every parameter is a live observation in the Spigot adapter.
+// gates_all, gates_any and gates_not preserve lazy evaluation in declaration order.
+
+priv fn gates_rule_AcrobatStance_AcrobatStance_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_AcrobatStance_progress_gate1(q_ending: i32, q_isRemoved: i32, q_selected: i32, q_avatarActive_Differs_bPlayer_isAvatarState: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_ending), gates_not(q_isRemoved)), gates_all(q_selected, q_avatarActive_Differs_bPlayer_isAvatarState))
+}
+
+priv fn gates_rule_Backstab_canStrike_gate1(q_Wilds_hostile_this_target: i32, q_ChiContact_reachable_player_target_range_false: i32) -> i32 {
+    gates_any(gates_not(q_Wilds_hostile_this_target), gates_not(q_ChiContact_reachable_player_target_range_false))
+}
+
+priv fn gates_rule_Bola_throwRope_gate1(q_busy: i32, q_closing: i32, q_isRemoved: i32, q_cooling: i32) -> i32 {
+    gates_any(gates_any(q_busy, q_closing), gates_any(q_isRemoved, q_cooling))
+}
+
+priv fn gates_rule_Bola_progress_gate1(q_closing: i32, q_busy: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(q_closing, q_busy), q_isRemoved)
+}
+
+priv fn gates_rule_Bola_tick_gate1(q_clear_to_half: i32, q_GeneralMethods_crossesClosedCorner_from_to: i32, q_reactAt_to_ElementalPart_METAL_SHOT_stride: i32, q_closed: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_clear_to_half), q_GeneralMethods_crossesClosedCorner_from_to), gates_any(q_reactAt_to_ElementalPart_METAL_SHOT_stride, q_closed))
+}
+
+priv fn gates_rule_Bola_tick_gate2(q_MovingBlock_move_Bola_this_parts_i_point_i_draw: i32, q_closed: i32) -> i32 {
+    gates_any(gates_not(q_MovingBlock_move_Bola_this_parts_i_point_i_draw), q_closed)
+}
+
+priv fn gates_rule_Bola_catchTarget_gate1(q_allowed_victim: i32, q_closed: i32) -> i32 {
+    gates_any(gates_not(q_allowed_victim), q_closed)
+}
+
+priv fn gates_rule_Bola_catchTarget_gate2(q_closed: i32, q_allowed_victim: i32) -> i32 {
+    gates_any(q_closed, gates_not(q_allowed_victim))
+}
+
+priv fn gates_rule_Bola_follow_gate1(q_allowed_bound: i32, q_bound_getWorld_Differs_center_getWorld: i32) -> i32 {
+    gates_any(gates_not(q_allowed_bound), q_bound_getWorld_Differs_center_getWorld)
+}
+
+priv fn gates_rule_Bola_wrap_gate1(q_MovingBlock_move_Bola_this_parts_i_point: i32, q_closed: i32) -> i32 {
+    gates_any(gates_not(q_MovingBlock_move_Bola_this_parts_i_point), q_closed)
+}
+
+priv fn gates_rule_Bola_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_Bola_handleCollision_gate1(q_collision_isRemovingFirst: i32, q_collision_getLocationFirst_Absent: i32) -> i32 {
+    gates_any(gates_not(q_collision_isRemovingFirst), q_collision_getLocationFirst_Absent)
+}
+
+priv fn gates_rule_ChiContact_punchAir_gate1(q_style_Is_0: i32, q_CoreAbility_hasAbility_player_RapidPunch_class: i32) -> i32 {
+    gates_any(q_style_Is_0, q_CoreAbility_hasAbility_player_RapidPunch_class)
+}
+
+priv fn gates_rule_ChiContact_punchAir_gate2(q_profile_Absent: i32, q_profile_getPlayer_Differs_player: i32, q_profile_canBend_ability: i32) -> i32 {
+    gates_any(gates_any(q_profile_Absent, q_profile_getPlayer_Differs_player), gates_not(q_profile_canBend_ability))
+}
+
+priv fn gates_rule_ChiContact_aimed_gate1(q_player_Absent: i32, q_player_isOnline: i32, q_player_isDead: i32) -> i32 {
+    gates_any(gates_any(q_player_Absent, gates_not(q_player_isOnline)), q_player_isDead)
+}
+
+priv fn gates_rule_ChiContact_aimed_gate2(q_distance_Under_0: i32, q_visible_eye_box_getCenter: i32, q_eligible_test_victim: i32) -> i32 {
+    gates_any(gates_any(q_distance_Under_0, gates_not(q_visible_eye_box_getCenter)), gates_not(q_eligible_test_victim))
+}
+
+priv fn gates_rule_ChiContact_visible_gate1(q_y_Under_world_getMinHeight: i32, q_y_AtLeast_world_getMaxHeight: i32) -> i32 {
+    gates_any(q_y_Under_world_getMinHeight, q_y_AtLeast_world_getMaxHeight)
+}
+
+priv fn gates_rule_ChiContact_visible_gate2(q_block_isPassable: i32, q_block_getBoundingBox_overlaps_probe: i32) -> i32 {
+    gates_all(gates_not(q_block_isPassable), q_block_getBoundingBox_overlaps_probe)
+}
+
+priv fn gates_rule_ChiContact_bindingChanged_gate1(q_profile_Absent: i32, q_slot_Under_1: i32, q_slot_Over_9: i32) -> i32 {
+    gates_any(gates_any(q_profile_Absent, q_slot_Under_1), q_slot_Over_9)
+}
+
+priv fn gates_rule_DaggerTerrain_within_gate1(q_center_distanceSquared_at_Over_radius_radius: i32, q_PermanentTerrain_available_cast_cell: i32) -> i32 {
+    gates_any(q_center_distanceSquared_at_Over_radius_radius, gates_not(q_PermanentTerrain_available_cast_cell))
+}
+
+priv fn gates_rule_DaggerTerrain_replace_gate1(q_CastChecks_active_cast: i32, q_TempBlock_loaded_cell: i32, q_before_equals_cell_getBlockData: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_active_cast), gates_not(q_TempBlock_loaded_cell)), gates_not(q_before_equals_cell_getBlockData))
+}
+
+priv fn gates_rule_DaggerTerrain_replace_gate2(q_change_isCancelled: i32, q_replacement_equals_change_getBlockData: i32, q_CastChecks_active_cast: i32, q_PermanentTerrain_available_cast_cell: i32, q_light: i32, q_supported_cast_cell: i32, q_before_equals_cell_getBlockData: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_change_isCancelled, gates_not(q_replacement_equals_change_getBlockData)), gates_any(gates_not(q_CastChecks_active_cast), gates_not(q_PermanentTerrain_available_cast_cell))), gates_any(gates_all(q_light, gates_not(q_supported_cast_cell)), gates_not(q_before_equals_cell_getBlockData)))
+}
+
+priv fn gates_rule_DaggerThrow_cycle_gate1(q_profile_Absent: i32, q_ability_Absent: i32, q_profile_canBendIgnoreCooldowns_ability: i32) -> i32 {
+    gates_any(gates_any(q_profile_Absent, q_ability_Absent), gates_not(q_profile_canBendIgnoreCooldowns_ability))
+}
+
+priv fn gates_rule_DaggerThrow_launch_gate1(q_busy: i32, q_closing: i32, q_isRemoved: i32, q_cooling: i32) -> i32 {
+    gates_any(gates_any(q_busy, q_closing), gates_any(q_isRemoved, q_cooling))
+}
+
+priv fn gates_rule_DaggerThrow_launch_gate2(q_CastChecks_permitted_this_eye: i32, q_GeneralMethods_projectileClear_eye_getWorld_eye_toVector_Layout_C: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_this_eye), gates_not(q_GeneralMethods_projectileClear_eye_getWorld_eye_toVector_Layout_C))
+}
+
+priv fn gates_rule_DaggerThrow_hit_gate1(q_shot_Absent: i32, q_shot_arrow_Differs_event_getEntity: i32, q_shot_closed: i32, q_shot_resolving: i32) -> i32 {
+    gates_any(gates_any(q_shot_Absent, q_shot_arrow_Differs_event_getEntity), gates_any(q_shot_closed, q_shot_resolving))
+}
+
+priv fn gates_rule_DaggerThrow_impact_gate1(q_busy: i32, q_CastChecks_maintain_DaggerThrow_this_false: i32, q_valid: i32) -> i32 {
+    gates_any(gates_any(q_busy, gates_not(q_CastChecks_maintain_DaggerThrow_this_false)), gates_not(q_valid))
+}
+
+priv fn gates_rule_DaggerThrow_impactBlock_gate1(q_inBounds_reported: i32, q_CastChecks_permitted_DaggerThrow_this_cell_getLocation: i32) -> i32 {
+    gates_any(gates_not(q_inBounds_reported), gates_not(q_CastChecks_permitted_DaggerThrow_this_cell_getLocation))
+}
+
+priv fn gates_rule_DaggerThrow_impactBlock_gate2(q_hit_Absent: i32, q_cell_equals_hit_getHitBlock: i32, q_hit_getHitBlockFace_Absent: i32, q_event_getHitBlockFace_Present: i32, q_event_getHitBlockFace_Differs_hit_getHitBlockFace: i32) -> i32 {
+    gates_any(gates_any(q_hit_Absent, gates_not(q_cell_equals_hit_getHitBlock)), gates_any(q_hit_getHitBlockFace_Absent, gates_all(q_event_getHitBlockFace_Present, q_event_getHitBlockFace_Differs_hit_getHitBlockFace)))
+}
+
+priv fn gates_rule_DaggerThrow_impactBlock_gate3(q_effect_Under_0: i32, q_flight_point_add_ray_0_ray_1_ray_2: i32) -> i32 {
+    gates_any(q_effect_Under_0, gates_not(q_flight_point_add_ray_0_ray_1_ray_2))
+}
+
+priv fn gates_rule_DaggerThrow_field_gate1(q_action_Is_0: i32, q_opponent_target: i32) -> i32 {
+    gates_any(q_action_Is_0, gates_not(q_opponent_target))
+}
+
+priv fn gates_rule_DaggerThrow_expand_gate1(q_nearby_hasMetadata_BendingMovementImmunity: i32, q_seen_add_nearby_getUniqueId: i32) -> i32 {
+    gates_any(q_nearby_hasMetadata_BendingMovementImmunity, gates_not(q_seen_add_nearby_getUniqueId))
+}
+
+priv fn gates_rule_DaggerThrow_recover_gate1(q_cooling: i32, q_used_Is_0: i32) -> i32 {
+    gates_any(q_cooling, q_used_Is_0)
+}
+
+priv fn gates_rule_DaggerThrow_progress_gate1(q_busy: i32, q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(q_busy, q_closing), q_isRemoved)
+}
+
+priv fn gates_rule_DaggerThrow_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_DaggerThrow_handleCollision_gate1(q_collision_isRemovingFirst: i32, q_collision_getLocationFirst_Absent: i32) -> i32 {
+    gates_any(gates_not(q_collision_isRemovingFirst), q_collision_getLocationFirst_Absent)
+}
+
+priv fn gates_rule_FlyingKick_FlyingKick_gate1(q_bPlayer_Absent: i32, q_hasAbility_player_FlyingKick_class: i32, q_hasAbility_player_RapidPunch_class: i32, q_bPlayer_canBendIgnoreBinds_this: i32, q_grounded: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_bPlayer_Absent, q_hasAbility_player_FlyingKick_class), gates_any(q_hasAbility_player_RapidPunch_class, gates_not(q_bPlayer_canBendIgnoreBinds_this))), gates_not(q_grounded))
+}
+
+priv fn gates_rule_FlyingKick_sweep_gate1(q_samples_Under_0: i32, q_AirMovementRoute_clear_this_player_from_new_Vector_path_6_path_7: i32) -> i32 {
+    gates_any(q_samples_Under_0, gates_not(q_AirMovementRoute_clear_this_player_from_new_Vector_path_6_path_7))
+}
+
+priv fn gates_rule_FlyingKick_sweep_gate2(q_hit_size_AtLeast_contacts_1: i32, q_CastChecks_active_this: i32, q_player_getWorld_Differs_world: i32, q_player_getLocation_distanceSquared_feet_Over_limits_POSITION_TOLE: i32) -> i32 {
+    gates_any(gates_any(q_hit_size_AtLeast_contacts_1, gates_not(q_CastChecks_active_this)), gates_any(q_player_getWorld_Differs_world, q_player_getLocation_distanceSquared_feet_Over_limits_POSITION_TOLE))
+}
+
+priv fn gates_rule_FlyingKick_sweep_gate3(q_body_instanceof_LivingEntity: i32, q_hit_contains_body_getUniqueId: i32) -> i32 {
+    gates_any(gates_not(q_body_instanceof_LivingEntity), q_hit_contains_body_getUniqueId)
+}
+
+priv fn gates_rule_FlyingKick_sweep_gate4(q_CastChecks_active_this: i32, q_body_getWorld_Differs_world: i32, q_player_getWorld_Differs_world: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_active_this), q_body_getWorld_Differs_world), q_player_getWorld_Differs_world)
+}
+
+priv fn gates_rule_HighJump_HighJump_gate1(q_active_Present: i32, q_active_refreshSession_getCurrentTick: i32) -> i32 {
+    gates_all(q_active_Present, q_active_refreshSession_getCurrentTick)
+}
+
+priv fn gates_rule_HighJump_attempt_gate1(q_isRemoved: i32, q_player_getWorld_Differs_castWorld: i32, q_player_isDead: i32, q_player_isOnline: i32) -> i32 {
+    gates_any(gates_any(q_isRemoved, q_player_getWorld_Differs_castWorld), gates_any(q_player_isDead, gates_not(q_player_isOnline)))
+}
+
+priv fn gates_rule_HighJump_allowsLaunch_gate1(q_isRemoved: i32, q_player_isOnline: i32, q_player_isDead: i32, q_player_getWorld_Differs_castWorld: i32) -> i32 {
+    gates_any(gates_any(q_isRemoved, gates_not(q_player_isOnline)), gates_any(q_player_isDead, q_player_getWorld_Differs_castWorld))
+}
+
+priv fn gates_rule_HighJump_refreshSession_gate1(q_player_isOnline: i32, q_player_isDead: i32, q_player_getWorld_Differs_castWorld: i32, q_phase_Under_0: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_player_isOnline), q_player_isDead), gates_any(q_player_getWorld_Differs_castWorld, q_phase_Under_0))
+}
+
+priv fn gates_rule_Jab_strike_gate1(q_inReach_victim: i32, q_CastChecks_active_this: i32) -> i32 {
+    gates_any(gates_not(q_inReach_victim), gates_not(q_CastChecks_active_this))
+}
+
+priv fn gates_rule_MartialInputs_onAttack_gate1(q_cause_Absent: i32, q_cause_equals_target: i32) -> i32 {
+    gates_any(q_cause_Absent, q_cause_equals_target)
+}
+
+priv fn gates_rule_MartialInputs_onAttack_gate2(q_owned: i32, q_incoming_Is_1: i32, q_outgoing_Is_1: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_owned), q_incoming_Is_1), q_outgoing_Is_1)
+}
+
+priv fn gates_rule_NinjaStance_sneak_gate1(q_action_Is_3: i32, q_bPlayer_isOnCooldown_STEALTH: i32) -> i32 {
+    gates_all(q_action_Is_3, gates_not(q_bPlayer_isOnCooldown_STEALTH))
+}
+
+priv fn gates_rule_NinjaStance_progress_gate1(q_ending: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_ending, q_isRemoved)
+}
+
+priv fn gates_rule_NinjaStance_remove_gate1(q_ending: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_ending, q_isRemoved)
+}
+
+priv fn gates_rule_Paralyze_Paralyze_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32, q_hasAbility_player_Paralyze_class: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this)), q_hasAbility_player_Paralyze_class)
+}
+
+priv fn gates_rule_Paralyze_progress_gate1(q_closing: i32, q_resolving: i32, q_isRemoved: i32, q_isStarted: i32) -> i32 {
+    gates_any(gates_any(q_closing, q_resolving), gates_any(q_isRemoved, gates_not(q_isStarted)))
+}
+
+priv fn gates_rule_Paralyze_advanceHold_gate1(q_hold_Differs_acquired: i32, q_canMaintain: i32) -> i32 {
+    gates_any(q_hold_Differs_acquired, gates_not(q_canMaintain))
+}
+
+priv fn gates_rule_Paralyze_beginRecovery_gate1(q_recoveryStarted: i32, q_isStarted: i32) -> i32 {
+    gates_any(q_recoveryStarted, gates_not(q_isStarted))
+}
+
+priv fn gates_rule_Paralyze_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_QuickHands_catchOne_gate1(q_ready: i32, q_item_equals_catchable_object_range: i32, q_CastChecks_active_this: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_ready), gates_not(q_item_equals_catchable_object_range)), gates_not(q_CastChecks_active_this))
+}
+
+priv fn gates_rule_QuickHands_catchable_gate1(q_SourceExit_clear_this_eye_at_02: i32, q_BlockSource_clearAim_eye_direction_distance_null: i32, q_PhysicalObjects_missile_object: i32, q_at_equals_object_getLocation: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_SourceExit_clear_this_eye_at_02), gates_not(q_BlockSource_clearAim_eye_direction_distance_null)), gates_any(gates_not(q_PhysicalObjects_missile_object), gates_not(q_at_equals_object_getLocation)))
+}
+
+priv fn gates_rule_QuickHands_catchable_gate2(q_arrow_getPickupStatus_Differs_AbstractArrow_PickupStatus_ALLOWED: i32, q_arrow_isInBlock: i32) -> i32 {
+    gates_any(q_arrow_getPickupStatus_Differs_AbstractArrow_PickupStatus_ALLOWED, q_arrow_isInBlock)
+}
+
+priv fn gates_rule_QuickHands_catchable_gate3(q_item_getType_Differs_Material_ARROW: i32, q_item_getType_Differs_Material_TIPPED_ARROW: i32, q_item_getType_Differs_Material_SPECTRAL_ARROW: i32) -> i32 {
+    gates_all(gates_all(q_item_getType_Differs_Material_ARROW, q_item_getType_Differs_Material_TIPPED_ARROW), q_item_getType_Differs_Material_SPECTRAL_ARROW)
+}
+
+priv fn gates_rule_QuickHands_catchable_gate4(q_item_getAmount_Under_1: i32, q_TempArmor_isBorrowed_item: i32) -> i32 {
+    gates_any(q_item_getAmount_Under_1, q_TempArmor_isBorrowed_item)
+}
+
+priv fn gates_rule_QuickHands_progress_gate1(q_crafting: i32, q_finishing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_crafting), q_finishing), q_isRemoved)
+}
+
+priv fn gates_rule_QuickStrike_progress_gate1(q_closing: i32, q_resolving: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(q_closing, q_resolving), q_isRemoved)
+}
+
+priv fn gates_rule_RapidPunch_progress_gate1(q_resolving: i32, q_isRemoved: i32, q_isStarted: i32) -> i32 {
+    gates_any(gates_any(q_resolving, q_isRemoved), gates_not(q_isStarted))
+}
+
+priv fn gates_rule_RopeArrow_launch_gate1(q_sameLaunch: i32, q_ammo_matches_inventory: i32) -> i32 {
+    gates_any(gates_not(q_sameLaunch), gates_not(q_ammo_matches_inventory))
+}
+
+priv fn gates_rule_RopeArrow_attach_gate1(q_CastChecks_permitted_this_hit_getLocation: i32, q_hit_getType_isSolid: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_this_hit_getLocation), gates_not(q_hit_getType_isSolid))
+}
+
+priv fn gates_rule_RopeArrow_progress_gate1(q_paid_Absent: i32, q_CastChecks_maintain_this_true: i32, q_validArrow: i32) -> i32 {
+    gates_any(gates_any(q_paid_Absent, gates_not(q_CastChecks_maintain_this_true)), gates_not(q_validArrow))
+}
+
+priv fn gates_rule_RopeArrow_progress_gate2(q_hit_Absent: i32, q_attach_hit: i32) -> i32 {
+    gates_any(q_hit_Absent, gates_not(q_attach_hit))
+}
+
+priv fn gates_rule_RopeArrow_progress_gate3(q_CastChecks_permitted_this_anchor_getLocation: i32, q_anchorData_equals_anchor_getBlockData: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_this_anchor_getLocation), gates_not(q_anchorData_equals_anchor_getBlockData))
+}
+
+priv fn gates_rule_RopeArrow_progress_gate4(q_player_isSneaking: i32, q_player_getEyeLocation_distanceSquared_head_Over_reachSquared: i32) -> i32 {
+    gates_all(q_player_isSneaking, q_player_getEyeLocation_distanceSquared_head_Over_reachSquared)
+}
+
+priv fn gates_rule_RopeArrow_drawLine_gate1(q_line_rope_body_head_getRunningTicks: i32, q_isRemoved: i32) -> i32 {
+    gates_all(gates_not(q_line_rope_body_head_getRunningTicks), gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_RopeArrow_pull_gate1(q_AirMovementRoute_permitted_this_player_getLocation_add_0_routeHei: i32, q_AirMovementRoute_permitted_this_player_getEyeLocation_motion: i32) -> i32 {
+    gates_any(gates_not(q_AirMovementRoute_permitted_this_player_getLocation_add_0_routeHei), gates_not(q_AirMovementRoute_permitted_this_player_getEyeLocation_motion))
+}
+
+priv fn gates_rule_RopeArrow_remove_gate1(q_isRemoved: i32, q_closing: i32) -> i32 {
+    gates_any(q_isRemoved, q_closing)
+}
+
+priv fn gates_rule_RopeArrow_hit_gate1(q_cast_Absent: i32, q_cast_arrow_Differs_head: i32) -> i32 {
+    gates_any(q_cast_Absent, q_cast_arrow_Differs_head)
+}
+
+priv fn gates_rule_Smokescreen_Smokescreen_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_Smokescreen_progress_gate1(q_isRemoved: i32, q_player_isOnline: i32, q_player_isDead: i32, q_player_getWorld_Differs_castWorld: i32, q_bPlayer_canBendIgnoreBinds_this: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_isRemoved, gates_not(q_player_isOnline)), gates_any(q_player_isDead, q_player_getWorld_Differs_castWorld)), gates_not(q_bPlayer_canBendIgnoreBinds_this))
+}
+
+priv fn gates_rule_Smokescreen_progress_gate2(q_isRemoved: i32, q_hasLiveProjectile: i32) -> i32 {
+    gates_any(q_isRemoved, gates_not(q_hasLiveProjectile))
+}
+
+priv fn gates_rule_Smokescreen_impact_gate1(q_hit_instanceof_Player: i32, q_hit_getWorld_Differs_castWorld: i32) -> i32 {
+    gates_any(gates_not(q_hit_instanceof_Player), q_hit_getWorld_Differs_castWorld)
+}
+
+priv fn gates_rule_Smokescreen_applyBlindness_gate1(q_p_addPotionEffect_effect: i32, q_effect_equals_p_getPotionEffect_PotionEffectType_BLINDNESS: i32) -> i32 {
+    gates_all(q_p_addPotionEffect_effect, q_effect_equals_p_getPotionEffect_PotionEffectType_BLINDNESS)
+}
+
+priv fn gates_rule_Smokescreen_retire_gate1(q_SNOWBALLS_remove_id_cast: i32, q_cast_projectile_Present: i32, q_cast_projectile_isValid: i32) -> i32 {
+    gates_all(gates_all(q_SNOWBALLS_remove_id_cast, q_cast_projectile_Present), q_cast_projectile_isValid)
+}
+
+priv fn gates_rule_StanceEffects_maintain_gate1(q_player_addPotionEffect_request: i32, q_request_equals_player_getPotionEffect_type: i32) -> i32 {
+    gates_all(q_player_addPotionEffect_request, q_request_equals_player_getPotionEffect_type)
+}
+
+priv fn gates_rule_StanceEffects_clear_gate1(q_prior_Absent: i32, q_player_hasPotionEffect_type: i32, q_player_isDead: i32) -> i32 {
+    gates_any(gates_any(q_prior_Absent, q_player_hasPotionEffect_type), q_player_isDead)
+}
+
+priv fn gates_rule_SwiftKick_SwiftKick_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32, q_hasAbility_player_SwiftKick_class: i32, q_hasAbility_player_RapidPunch_class: i32, q_player_isOnGround: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this)), gates_any(q_hasAbility_player_SwiftKick_class, q_hasAbility_player_RapidPunch_class)), q_player_isOnGround)
+}
+
+priv fn gates_rule_SwiftKick_SwiftKick_gate2(q_ready: i32, q_canAffectTarget_targetentity: i32, q_ChiContact_reachable_player_targetentity_range_false: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_ready), gates_not(q_canAffectTarget_targetentity)), gates_not(q_ChiContact_reachable_player_targetentity_range_false))
+}
+
+priv fn gates_rule_SwiftKick_progress_gate1(q_isStarted: i32, q_isRemoved: i32, q_resolving: i32, q_closing: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_isStarted), q_isRemoved), gates_any(q_resolving, q_closing))
+}
+
+priv fn gates_rule_SwiftKick_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_WarriorStance_WarriorStance_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_WeakeningJab_WeakeningJab_gate1(q_plan_Is_0: i32, q_hasAbility_player_WeakeningJab_class: i32, q_hasAbility_player_RapidPunch_class: i32) -> i32 {
+    gates_any(gates_any(q_plan_Is_0, q_hasAbility_player_WeakeningJab_class), q_hasAbility_player_RapidPunch_class)
+}
+
+priv fn gates_rule_Immobilize_Immobilize_gate1(q_bPlayer_Absent: i32, q_hasAbility_player_RapidPunch_class: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, q_hasAbility_player_RapidPunch_class)
+}
+
+priv fn gates_rule_Immobilize_Immobilize_gate2(q_hasAbility_player_Immobilize_class: i32, q_bPlayer_canBendIgnoreBinds_this: i32, q_canAffectTarget_target: i32, q_ChiContact_reachable_player_target_getRange_false: i32, q_canRestrain: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_hasAbility_player_Immobilize_class, gates_not(q_bPlayer_canBendIgnoreBinds_this)), gates_any(gates_not(q_canAffectTarget_target), gates_not(q_ChiContact_reachable_player_target_getRange_false))), gates_not(q_canRestrain))
+}
+
+priv fn gates_rule_Immobilize_Immobilize_gate3(q_holdReleased: i32, q_isRemoved: i32, q_hold_Differs_acquired: i32, q_canMaintain: i32) -> i32 {
+    gates_any(gates_any(q_holdReleased, q_isRemoved), gates_any(q_hold_Differs_acquired, gates_not(q_canMaintain)))
+}
+
+priv fn gates_rule_Immobilize_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_Camouflage_progress_gate1(q_level_AtLeast_0: i32, q_bPlayer_canBendPassive_this: i32, q_bPlayer_canUsePassive_this: i32, q_isRemoved: i32) -> i32 {
+    gates_all(gates_all(q_level_AtLeast_0, q_bPlayer_canBendPassive_this), gates_all(q_bPlayer_canUsePassive_this, gates_not(q_isRemoved)))
+}
+
+priv fn gates_rule_ChiAgility_progress_gate1(q_player_isSprinting: i32, q_bPlayer_canUsePassive_this: i32, q_bPlayer_canBendPassive_this: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_player_isSprinting), gates_not(q_bPlayer_canUsePassive_this)), gates_not(q_bPlayer_canBendPassive_this))
+}
+
+priv fn gates_rule_ChiPassive_willAbilityChiBlock_gate1(q_reach_Under_0: i32, q_ChiContact_reachable_attacker_victim_reach_false: i32) -> i32 {
+    gates_any(q_reach_Under_0, gates_not(q_ChiContact_reachable_attacker_victim_reach_false))
+}
+
+priv fn gates_rule_ChiPassive_blockChiFor_gate1(q_active_Present: i32, q_active_remove_owner_Present: i32, q_active_isEmpty: i32) -> i32 {
+    gates_all(gates_all(q_active_Present, q_active_remove_owner_Present), q_active_isEmpty)
+}
+
+priv fn gates_rule_ChiPassive_applyBlock_gate1(q_bending_Absent: i32, q_canReceiveChiBlock_player: i32) -> i32 {
+    gates_any(q_bending_Absent, gates_not(q_canReceiveChiBlock_player))
+}
+
+priv fn gates_rule_WeaponProspector_outgoing_gate1(q_TrainingInputs_available_attacker_passive: i32, q_Wilds_hostile_passive_attacker_target: i32) -> i32 {
+    gates_any(gates_not(q_TrainingInputs_available_attacker_passive), gates_not(q_Wilds_hostile_passive_attacker_target))
+}
+
+priv fn gates_rule_AcrobatStance_AcrobatStance_decision1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_AcrobatStance_canMaintainStance_decision1(q_ending: i32, q_isStarted: i32) -> i32 {
+    gates_all(gates_not(q_ending), q_isStarted)
+}
+
+priv fn gates_rule_AcrobatStance_canMaintainStance_decision2(q_started: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_started, q_isRemoved)
+}
+
+priv fn gates_rule_AcrobatStance_canMaintainStance_decision3(q_started: i32, q_removed: i32, q_player_Present: i32, q_bPlayer_Present: i32, q_bPlayer_getStance_Is_this: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_started, gates_not(q_removed)), gates_all(q_player_Present, q_bPlayer_Present)), q_bPlayer_getStance_Is_this)
+}
+
+priv fn gates_rule_AcrobatStance_canMaintainStance_decision4(q_owner: i32, q_player_isOnline: i32) -> i32 {
+    gates_all(q_owner, q_player_isOnline)
+}
+
+priv fn gates_rule_AcrobatStance_canMaintainStance_decision5(q_online: i32, q_player_isDead: i32) -> i32 {
+    gates_all(q_online, q_player_isDead)
+}
+
+priv fn gates_rule_AcrobatStance_canMaintainStance_decision6(q_online: i32, q_dead: i32, q_player_getWorld_Is_castWorld: i32) -> i32 {
+    gates_all(gates_all(q_online, gates_not(q_dead)), q_player_getWorld_Is_castWorld)
+}
+
+priv fn gates_rule_Backstab_Backstab_decision1(q_melee: i32, q_Wilds_flag_this_replaces_melee_BloodTuning_Wilds_Backstab_Replace: i32) -> i32 {
+    gates_all(q_melee, gates_not(q_Wilds_flag_this_replaces_melee_BloodTuning_Wilds_Backstab_Replace))
+}
+
+priv fn gates_rule_Bola_catchTarget_decision1(q_playerHit: i32, q_victim_hasMetadata_NPC: i32, q_victim_getType_name_equals_MANNEQUIN: i32) -> i32 {
+    gates_all(gates_not(q_playerHit), gates_any(q_victim_hasMetadata_NPC, q_victim_getType_name_equals_MANNEQUIN))
+}
+
+priv fn gates_rule_ChiContact_reachable_decision1(q_target_instanceof_LivingEntity: i32, q_BloodRules_finaltraumas_search_range_false_Under_0: i32, q_player_isOnline: i32, q_player_isDead: i32, q_target_isDead: i32, q_target_isValid: i32, q_player_getWorld_Differs_target_getWorld: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_target_instanceof_LivingEntity), q_BloodRules_finaltraumas_search_range_false_Under_0), gates_any(gates_not(q_player_isOnline), q_player_isDead)), gates_any(gates_any(q_target_isDead, gates_not(q_target_isValid)), q_player_getWorld_Differs_target_getWorld))
+}
+
+priv fn gates_rule_ChiContact_visible_decision1(q_path_0_Under_0: i32, q_world_rayTraceBlocks_eye_new_Vector_path_1_path_2_path_3_path_0_F: i32) -> i32 {
+    gates_any(q_path_0_Under_0, q_world_rayTraceBlocks_eye_new_Vector_path_1_path_2_path_3_path_0_F)
+}
+
+priv fn gates_rule_DaggerTerrain_blast_decision1(q_CastChecks_active_cast: i32, q_Wilds_flag_cast_place_fire_BloodTuning_Wilds_DaggerTerrain_PlaceF: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_active_cast), gates_not(q_Wilds_flag_cast_place_fire_BloodTuning_Wilds_DaggerTerrain_PlaceF))
+}
+
+priv fn gates_rule_DaggerTerrain_within_decision1(q_hit_Absent: i32, q_cell_equals_hit_getHitBlock: i32) -> i32 {
+    gates_any(q_hit_Absent, q_cell_equals_hit_getHitBlock)
+}
+
+priv fn gates_rule_DaggerTerrain_supported_decision1(q_cell_getType_isAir: i32, q_PermanentTerrain_available_cast_below: i32, q_below_getType_isSolid: i32, q_below_getType_isOccluding: i32, q_below_getType_isFlammable: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_cell_getType_isAir, q_PermanentTerrain_available_cast_below), gates_all(q_below_getType_isSolid, q_below_getType_isOccluding)), gates_not(q_below_getType_isFlammable))
+}
+
+priv fn gates_rule_DaggerThrow_exposed_decision1(q_distance_Is_0: i32, q_BlockSource_clearAim_from_new_Vector_ray_0_ray_1_ray_2_distance_n: i32) -> i32 {
+    gates_any(q_distance_Is_0, q_BlockSource_clearAim_from_new_Vector_ray_0_ray_1_ray_2_distance_n)
+}
+
+priv fn gates_rule_DaggerThrow_inBounds_decision1(q_at_getWorld_Is_origin_getWorld: i32, q_BloodRules_chi_dagger_bounds_at_distanceSquared_origin_at_distanc: i32, q_CastChecks_permitted_DaggerThrow_this_at: i32) -> i32 {
+    gates_all(gates_all(q_at_getWorld_Is_origin_getWorld, q_BloodRules_chi_dagger_bounds_at_distanceSquared_origin_at_distanc), q_CastChecks_permitted_DaggerThrow_this_at)
+}
+
+priv fn gates_rule_DaggerThrow_strike_decision1(q_accepted_Is_0: i32, q_valid: i32, q_opponent_victim: i32, q_DamageHandler_rapidDamage_victim_Wilds_number_DaggerThrow_this_da: i32) -> i32 {
+    gates_any(gates_any(q_accepted_Is_0, gates_not(q_valid)), gates_any(gates_not(q_opponent_victim), gates_not(q_DamageHandler_rapidDamage_victim_Wilds_number_DaggerThrow_this_da)))
+}
+
+priv fn gates_rule_DaggerThrow_field_decision1(q_action_2_Differs_0: i32, q_CastChecks_canMove_this_target_away: i32) -> i32 {
+    gates_all(q_action_2_Differs_0, gates_not(q_CastChecks_canMove_this_target_away))
+}
+
+priv fn gates_rule_FlyingKick_launchedThisTick_decision1(q_leap_Present: i32, q_leap_launched: i32, q_leap_isRemoved: i32, q_leap_getRunningTicks_Is_leap_timing_LAUNCH_TICK: i32) -> i32 {
+    gates_all(gates_all(q_leap_Present, q_leap_launched), gates_all(gates_not(q_leap_isRemoved), q_leap_getRunningTicks_Is_leap_timing_LAUNCH_TICK))
+}
+
+priv fn gates_rule_FlyingKick_progress_decision1(q_BloodRules_ninja_kick_live_launched_damage_player_getWorld_Is_wor: i32, q_player_isInsideVehicle: i32, q_player_isFlying: i32, q_player_isGliding: i32, q_BlockSource_loaded_under: i32, q_CastChecks_maintain_this_false: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_BloodRules_ninja_kick_live_launched_damage_player_getWorld_Is_wor, q_player_isInsideVehicle), gates_any(q_player_isFlying, q_player_isGliding)), gates_any(gates_not(q_BlockSource_loaded_under), gates_not(q_CastChecks_maintain_this_false)))
+}
+
+priv fn gates_rule_HighJump_attempt_decision1(q_getConfig_getBoolean_path_Enabled_BloodTuning_Read_HighJump_Enabl: i32, q_bPlayer_isOnCooldown_key: i32, q_exempt: i32) -> i32 {
+    gates_any(gates_not(q_getConfig_getBoolean_path_Enabled_BloodTuning_Read_HighJump_Enabl), gates_all(q_bPlayer_isOnCooldown_key, gates_not(q_exempt)))
+}
+
+priv fn gates_rule_Jab_strike_decision1(q_striking: i32, q_checkAccess_BloodRules_finaltraumas_jab_true_contacts_limit_getCu: i32) -> i32 {
+    gates_any(q_striking, gates_not(q_checkAccess_BloodRules_finaltraumas_jab_true_contacts_limit_getCu))
+}
+
+priv fn gates_rule_MartialInputs_onAttack_decision1(q_profile_Present: i32, q_profile_getBoundAbility_instanceof_SwiftKick: i32, q_FlyingKick_launchedThisTick_source: i32) -> i32 {
+    gates_all(gates_all(q_profile_Present, q_profile_getBoundAbility_instanceof_SwiftKick), q_FlyingKick_launchedThisTick_source)
+}
+
+priv fn gates_rule_Paralyze_Paralyze_decision1(q_canAffectTarget_targetentity: i32, q_ChiContact_reachable_player_targetentity_meleeRange_getConfig_get: i32, q_canRestrain: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_canAffectTarget_targetentity), gates_not(q_ChiContact_reachable_player_targetentity_meleeRange_getConfig_get)), gates_not(q_canRestrain))
+}
+
+priv fn gates_rule_QuickHands_catchable_decision1(q_missile: i32, q_object_isOnGround: i32) -> i32 {
+    gates_all(q_missile, q_object_isOnGround)
+}
+
+priv fn gates_rule_QuickHands_catchable_decision2(q_missile: i32, q_grounded: i32, q_object_getWorld_Is_player_getWorld: i32) -> i32 {
+    gates_all(gates_all(q_missile, gates_not(q_grounded)), q_object_getWorld_Is_player_getWorld)
+}
+
+priv fn gates_rule_QuickHands_place_decision1(q_stack_Absent: i32, q_stack_getType_isAir: i32) -> i32 {
+    gates_any(q_stack_Absent, q_stack_getType_isAir)
+}
+
+priv fn gates_rule_RopeArrow_progress_decision1(q_BloodRules_knife_tether_player_getInventory_getHeldItemSlot_slot: i32, q_AirMovementRoute_permitted_this_last_new_Vector_path_0_path_1_pat: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_knife_tether_player_getInventory_getHeldItemSlot_slot), gates_not(q_AirMovementRoute_permitted_this_last_new_Vector_path_0_path_1_pat))
+}
+
+priv fn gates_rule_StanceEffects_matches_decision1(q_effect_Present: i32, q_BloodRules_fists_owned_amplifier_tick_now_duration_effect_isInfin: i32) -> i32 {
+    gates_all(q_effect_Present, q_BloodRules_fists_owned_amplifier_tick_now_duration_effect_isInfin)
+}
+
+priv fn gates_rule_StanceEffects_maintain_decision1(q_previous_Present: i32, q_previous_matches_current_now_duration: i32) -> i32 {
+    gates_all(q_previous_Present, q_previous_matches_current_now_duration)
+}
+
+priv fn gates_rule_SwiftKick_ownsContact_decision1(q_BloodRules_martial_kick_live_closing_isRemoved_player_isOnline_pl: i32, q_canAffectTarget_contact: i32, q_isRemoved: i32, q_target_Is_contact: i32, q_player_getWorld_Is_castWorld: i32, q_contact_getWorld_Is_castWorld: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_BloodRules_martial_kick_live_closing_isRemoved_player_isOnline_pl, q_canAffectTarget_contact), gates_all(gates_not(q_isRemoved), q_target_Is_contact)), gates_all(q_player_getWorld_Is_castWorld, q_contact_getWorld_Is_castWorld))
+}
+
+priv fn gates_rule_ToolsInputs_openVolley_decision1(q_player_Absent: i32, q_cast_getBendingPlayer_Absent: i32, q_BloodRules_tools_volley_capacity_CoreAbility_getAbilities_cast_ge: i32) -> i32 {
+    gates_any(gates_any(q_player_Absent, q_cast_getBendingPlayer_Absent), gates_not(q_BloodRules_tools_volley_capacity_CoreAbility_getAbilities_cast_ge))
+}
+
+priv fn gates_rule_ToolsInputs_temporaryFire_decision1(q_layer_Present: i32, q_layer_getAbility_orElse_null_instanceof_DaggerThrow: i32) -> i32 {
+    gates_all(q_layer_Present, q_layer_getAbility_orElse_null_instanceof_DaggerThrow)
+}
+
+priv fn gates_rule_WarriorStance_WarriorStance_decision1(q_usePotionEffects: i32, q_getConfig_getBoolean_Abilities_Chi_WarriorStance_DamageMultiplier: i32) -> i32 {
+    gates_all(gates_not(q_usePotionEffects), q_getConfig_getBoolean_Abilities_Chi_WarriorStance_DamageMultiplier)
+}
+
+priv fn gates_rule_WarriorStance_WarriorStance_decision2(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_WarriorStance_canMaintainStance_decision1(q_ending: i32, q_isStarted: i32) -> i32 {
+    gates_all(gates_not(q_ending), q_isStarted)
+}
+
+priv fn gates_rule_WarriorStance_canMaintainStance_decision2(q_started: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_started, q_isRemoved)
+}
+
+priv fn gates_rule_WarriorStance_canMaintainStance_decision3(q_started: i32, q_removed: i32, q_player_Present: i32, q_bPlayer_Present: i32, q_bPlayer_getStance_Is_this: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_started, gates_not(q_removed)), gates_all(q_player_Present, q_bPlayer_Present)), q_bPlayer_getStance_Is_this)
+}
+
+priv fn gates_rule_WarriorStance_canMaintainStance_decision4(q_owner: i32, q_player_isOnline: i32) -> i32 {
+    gates_all(q_owner, q_player_isOnline)
+}
+
+priv fn gates_rule_WarriorStance_canMaintainStance_decision5(q_online: i32, q_player_isDead: i32) -> i32 {
+    gates_all(q_online, q_player_isDead)
+}
+
+priv fn gates_rule_WarriorStance_canMaintainStance_decision6(q_online: i32, q_dead: i32, q_player_getWorld_Is_castWorld: i32) -> i32 {
+    gates_all(gates_all(q_online, gates_not(q_dead)), q_player_getWorld_Is_castWorld)
+}
+
+priv fn gates_rule_Immobilize_canMaintain_decision1(q_closing: i32, q_isRemoved: i32, q_holdReleased: i32, q_player_isOnline: i32, q_player_isDead: i32, q_player_getWorld_Is_castWorld: i32, q_heldTarget_Absent: i32, q_victim_Is_heldTarget: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32, q_canAffectTarget_victim: i32, q_target_Is_victim: i32, q_canRestrain: i32, q_victim_getWorld_Is_castWorld: i32, q_player_getWorld_Is_castWorld_2: i32, q_BloodRules_martial_hold_valid_victim_getLocation_distanceSquared: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(gates_not(q_closing), gates_not(q_isRemoved)), gates_all(gates_not(q_holdReleased), q_player_isOnline)), gates_all(gates_all(gates_not(q_player_isDead), q_player_getWorld_Is_castWorld), gates_all(gates_any(q_heldTarget_Absent, q_victim_Is_heldTarget), q_bPlayer_canBendIgnoreBindsCooldowns_this))), gates_all(gates_all(gates_all(q_canAffectTarget_victim, q_target_Is_victim), gates_all(q_canRestrain, q_victim_getWorld_Is_castWorld)), gates_all(q_player_getWorld_Is_castWorld_2, q_BloodRules_martial_hold_valid_victim_getLocation_distanceSquared)))
+}
+
+priv fn gates_rule_ChiPassive_canBlockOnContact_decision1(q_source_Differs_victim: i32, q_profile_getBoundAbilityName_isBlank: i32) -> i32 {
+    gates_all(q_source_Differs_victim, q_profile_getBoundAbilityName_isBlank)
+}
+
+priv fn gates_rule_ChiPassive_willAbilityChiBlock_decision1(q_attacker_Differs_victim: i32, q_attacker_isDead: i32, q_victim_isDead: i32) -> i32 {
+    gates_all(q_attacker_Differs_victim, gates_any(q_attacker_isDead, q_victim_isDead))
+}
+
+priv fn gates_rule_ChiPassive_willAbilityChiBlock_decision2(q_attacker_Differs_victim: i32, q_dead: i32, q_attacker_isOnline: i32, q_victim_isOnline: i32) -> i32 {
+    gates_all(gates_all(q_attacker_Differs_victim, gates_not(q_dead)), gates_all(q_attacker_isOnline, q_victim_isOnline))
+}
+
+priv fn gates_rule_ChiPassive_willAbilityChiBlock_decision3(q_canReceiveChiBlock_victim: i32, q_BloodRules_chi_roll_percentChance_boost_0_ThreadLocalRandom_curre: i32) -> i32 {
+    gates_all(q_canReceiveChiBlock_victim, q_BloodRules_chi_roll_percentChance_boost_0_ThreadLocalRandom_curre)
+}
+
+priv fn gates_rule_ChiPassive_canReceiveChiBlock_decision1(q_bending_Present: i32, q_bending_isAvatarState: i32, q_ConfigManager_avatarStateConfig_get_getBoolean_AvatarState_CanBeC: i32) -> i32 {
+    gates_all(q_bending_Present, gates_any(gates_not(q_bending_isAvatarState), q_ConfigManager_avatarStateConfig_get_getBoolean_AvatarState_CanBeC))
+}
+
+priv fn gates_rule_ChiPassive_applyBlock_decision1(q_player_isOnline: i32, q_player_isDead: i32, q_canReceiveChiBlock_player: i32) -> i32 {
+    gates_all(gates_all(q_player_isOnline, gates_not(q_player_isDead)), q_canReceiveChiBlock_player)
+}
+
+priv fn gates_rule_Dodging_defend_decision1(q_profile_Absent: i32, q_PassiveManager_hasPassive_victim_passive: i32, q_profile_canUsePassive_passive: i32, q_BloodRules_martial_dodge_ThreadLocalRandom_current_nextDouble_Wil: i32) -> i32 {
+    gates_any(gates_any(q_profile_Absent, gates_not(q_PassiveManager_hasPassive_victim_passive)), gates_any(gates_not(q_profile_canUsePassive_passive), gates_not(q_BloodRules_martial_dodge_ThreadLocalRandom_current_nextDouble_Wil)))
+}
+
+priv fn gates_rule_WeaponProspector_outgoing_decision1(q_shooter_Absent: i32, q_event_getCause_Is_DamageCause_ENTITY_ATTACK: i32) -> i32 {
+    gates_all(q_shooter_Absent, q_event_getCause_Is_DamageCause_ENTITY_ATTACK)
+}
+
+priv fn gates_rule_Bola_throwRope_effect1(q_BloodRules_weighted_settle_BloodRules_WEIGHTED_OP_ABORT_used_cool: i32, q_isStarted: i32) -> i32 {
+    gates_all(q_BloodRules_weighted_settle_BloodRules_WEIGHTED_OP_ABORT_used_cool, q_isStarted)
+}
+
+priv fn gates_rule_Bola_catchTarget_effect1(q_Wilds_flag_Bola_this_dismount_BloodTuning_Wilds_Bola_Dismount: i32, q_victim_isInsideVehicle: i32) -> i32 {
+    gates_all(q_Wilds_flag_Bola_this_dismount_BloodTuning_Wilds_Bola_Dismount, q_victim_isInsideVehicle)
+}
+
+priv fn gates_rule_DaggerTerrain_blast_effect1(q_within_cast_at_cell_radius: i32, q_supported_cast_cell: i32) -> i32 {
+    gates_all(q_within_cast_at_cell_radius, q_supported_cast_cell)
+}
+
+priv fn gates_rule_DaggerThrow_launch_effect1(q_used_Is_0: i32, q_isStarted: i32) -> i32 {
+    gates_all(q_used_Is_0, q_isStarted)
+}
+
+priv fn gates_rule_DaggerThrow_hit_effect1(q_event_isCancelled: i32, q_shot_valid: i32) -> i32 {
+    gates_all(gates_not(q_event_isCancelled), q_shot_valid)
+}
+
+priv fn gates_rule_DaggerThrow_strike_effect1(q_water_Present: i32, q_opponent_victim: i32) -> i32 {
+    gates_all(q_water_Present, q_opponent_victim)
+}
+
+priv fn gates_rule_DaggerThrow_explode_effect1(q_CastChecks_active_this: i32, q_CastChecks_permitted_this_at: i32) -> i32 {
+    gates_all(q_CastChecks_active_this, q_CastChecks_permitted_this_at)
+}
+
+priv fn gates_rule_HighJump_HighJump_effect1(q_isStarted: i32, q_isRemoved: i32, q_launch_sneak: i32, q_isRemoved_2: i32) -> i32 {
+    gates_all(gates_all(q_isStarted, gates_not(q_isRemoved)), gates_all(gates_not(q_launch_sneak), gates_not(q_isRemoved_2)))
+}
+
+priv fn gates_rule_MartialInputs_onAttack_effect1(q_stance_Present: i32, q_unarmed_source: i32) -> i32 {
+    gates_all(q_stance_Present, q_unarmed_source)
+}
+
+priv fn gates_rule_MartialInputs_onCommittedHit_effect1(q_stance_Present: i32, q_unarmed_source: i32) -> i32 {
+    gates_all(q_stance_Present, q_unarmed_source)
+}
+
+priv fn gates_rule_QuickHands_craft_effect1(q_i_Is_plan_held: i32, q_plain_stack_Material_STICK: i32) -> i32 {
+    gates_all(q_i_Is_plan_held, q_plain_stack_Material_STICK)
+}
+
+priv fn gates_rule_QuickHands_capacity_effect1(q_stack_Absent: i32, q_stack_getType_isAir: i32) -> i32 {
+    gates_any(q_stack_Absent, q_stack_getType_isAir)
+}
+
+priv fn gates_rule_RapidPunch_RapidPunch_effect1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_RopeArrow_remove_effect1(q_paid_Present: i32, q_BendingPlayer_getBendingPlayer_player_Is_bPlayer: i32) -> i32 {
+    gates_all(q_paid_Present, q_BendingPlayer_getBendingPlayer_player_Is_bPlayer)
+}
+
+priv fn gates_rule_SwiftKick_progress_effect1(q_ownsContact: i32, q_ChiPassive_willAbilityChiBlock_player_victim_blockChance_range: i32, q_ownsContact_2: i32) -> i32 {
+    gates_all(gates_all(q_ownsContact, q_ChiPassive_willAbilityChiBlock_player_victim_blockChance_range), q_ownsContact_2)
+}
+
+priv fn gates_rule_ToolsInputs_openVolley_effect1(q_cast_getBendingPlayer_canBend_cast: i32, q_cast_isRemoved: i32) -> i32 {
+    gates_all(q_cast_getBendingPlayer_canBend_cast, gates_not(q_cast_isRemoved))
+}
+
+priv fn gates_rule_ToolsInputs_spread_effect1(q_DaggerThrow_head_event_getIgnitingEntity: i32, q_temporaryFire_event_getIgnitingBlock: i32) -> i32 {
+    gates_any(q_DaggerThrow_head_event_getIgnitingEntity, q_temporaryFire_event_getIgnitingBlock)
+}
+
+priv fn gates_rule_Immobilize_Immobilize_effect1(q_committed: i32, q_acquired_Present: i32) -> i32 {
+    gates_all(gates_not(q_committed), q_acquired_Present)
+}
+
+priv fn gates_rule_ChiPassive_applyBlock_effect1(q_firstBlock: i32, q_bending_isChiBlocked: i32) -> i32 {
+    gates_all(q_firstBlock, q_bending_isChiBlocked)
+}
+
+priv fn gates_rule_Camouflage_sneakEdge(q_sneaking: i32) -> i32 {
+    gates_not(q_sneaking)
+}
+
+// Decisions at the Spigot event, target and loop boundaries.
+priv fn gates_rule_AcrobatStance_finishStance_branch1(q_selected: i32, q_bPlayer_Absent: i32) -> i32 {
+    gates_any(gates_not(q_selected), q_bPlayer_Absent)
+}
+
+priv fn gates_rule_Bola_catchTarget_branch1(q_applied_Absent: i32, q_applied_getAmplifier_Under_level: i32) -> i32 {
+    gates_any(q_applied_Absent, q_applied_getAmplifier_Under_level)
+}
+
+priv fn gates_rule_Bola_catchTarget_branch2(q_closed: i32, q_allowed_victim: i32) -> i32 {
+    gates_any(q_closed, gates_not(q_allowed_victim))
+}
+
+priv fn gates_rule_Immobilize_progress_branch1(q_hold_Absent: i32, q_canMaintain: i32, q_BloodRules_martial_hold_phase_hold_Present_false_getRunningTicks: i32, q_hold_progress: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_hold_Absent, gates_not(q_canMaintain)), q_BloodRules_martial_hold_phase_hold_Present_false_getRunningTicks), gates_not(q_hold_progress))
+}
+
+priv fn gates_rule_DaggerThrow_impact_branch1(q_flight_point: i32, q_exposed_point_victim: i32) -> i32 {
+    gates_any(gates_not(q_flight_point), gates_not(q_exposed_point_victim))
+}
+
+priv fn gates_rule_DaggerThrow_field_branch1(q_action_grounded_4_1_Differs_0: i32, q_opponent_target: i32) -> i32 {
+    gates_all(q_action_grounded_4_1_Differs_0, q_opponent_target)
+}
+
+priv fn gates_rule_DaggerThrow_handleCollision_branch1(q_shot_valid: i32, q_shot_arrow_getLocation_equals_collision_getLocationFirst: i32) -> i32 {
+    gates_all(q_shot_valid, q_shot_arrow_getLocation_equals_collision_getLocationFirst)
+}
+
+priv fn gates_rule_MartialInputs_onAttack_branch1(q_event_getDamage_AtMost_0: i32, q_GeneralMethods_isFakeEvent_event: i32, q_BendingPlayer_isWorldDisabled_target_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_event_getDamage_AtMost_0, q_GeneralMethods_isFakeEvent_event), q_BendingPlayer_isWorldDisabled_target_getWorld)
+}
+
+priv fn gates_rule_Paralyze_advanceHold_branch1(q_acquired_Absent: i32, q_canMaintain: i32) -> i32 {
+    gates_any(q_acquired_Absent, gates_not(q_canMaintain))
+}
+
+priv fn gates_rule_Camouflage_remove_branch1(q_player_Present: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_player_Present, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_RopeArrow_usable_branch1(q_item_Absent: i32, q_item_getAmount_Under_1: i32) -> i32 {
+    gates_any(q_item_Absent, q_item_getAmount_Under_1)
+}
+
+priv fn gates_rule_RopeArrow_progress_branch1(q_isRemoved: i32, q_player_isSneaking: i32) -> i32 {
+    gates_all(gates_not(q_isRemoved), q_player_isSneaking)
+}
+
+priv fn gates_rule_RopeArrow_hit_branch1(q_allowed: i32, q_cast_attach_event_getHitBlock: i32) -> i32 {
+    gates_all(q_allowed, q_cast_attach_event_getHitBlock)
+}
+
+priv fn gates_rule_Smokescreen_applyBlindness_branch1(q_player_isOnline: i32, q_player_isDead: i32, q_player_getWorld_Differs_castWorld: i32, q_canAffectTarget_p: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_player_isOnline), q_player_isDead), q_player_getWorld_Differs_castWorld), gates_not(q_canAffectTarget_p))
+}
+
+priv fn gates_rule_SwiftKick_open_branch1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_isStarted, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_ToolsInputs_handle_branch1(q_craft_Absent: i32, q_craft_crafting: i32) -> i32 {
+    gates_any(q_craft_Absent, gates_not(q_craft_crafting))
+}
+
+priv fn gates_rule_WarriorStance_finishStance_branch1(q_selected: i32, q_bPlayer_Absent: i32) -> i32 {
+    gates_any(gates_not(q_selected), q_bPlayer_Absent)
+}
+
+priv fn gates_rule_WeakeningJab_markPhase_branch1(q_MARKS_get_victim_getUniqueId_Differs_this: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_MARKS_get_victim_getUniqueId_Differs_this, q_isRemoved)
+}
+
+priv fn gates_rule_WeakeningJab_release_branch1(q_mark_Present: i32, q_mark_victim_Is_victim: i32) -> i32 {
+    gates_all(q_mark_Present, q_mark_victim_Is_victim)
+}

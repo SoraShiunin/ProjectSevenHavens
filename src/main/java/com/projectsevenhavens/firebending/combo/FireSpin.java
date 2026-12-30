@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,8 +50,12 @@ public class FireSpin extends FireAbility implements ComboAbility {
 	public FireSpin(final Player player) {
 		super(player);
 
-		if (bPlayer == null || !bPlayer.canBendIgnoreBindsCooldowns(this) || !FireComboStream.ribbonAvailable()
-				|| bPlayer.isOnCooldown(this) && !bPlayer.isAvatarState()) {
+		var gate1409 = BloodGate.FireSpin_FireSpin_gate1.observe(bPlayer == null);
+		if (gate1409.probe == 2) gate1409 = gate1409.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate1409.probe == 3) gate1409 = gate1409.observe(FireComboStream.ribbonAvailable());
+		if (gate1409.probe == 4) gate1409 = gate1409.observe(bPlayer.isOnCooldown(this));
+		if (gate1409.probe == 5) gate1409 = gate1409.observe(bPlayer.isAvatarState());
+		if (gate1409.accept()) {
 			return;
 		}
 
@@ -68,37 +76,56 @@ public class FireSpin extends FireAbility implements ComboAbility {
 		aim = GeneralMethods.getBendingEye(player).getDirection();
 		if (!validOrigin()) return;
 		this.start();
-		if (isStarted() && !isRemoved()) bPlayer.addCooldown(this);
-		if (isStarted() && !isRemoved()) player.getWorld().playSound(destination, Sound.ITEM_FIRECHARGE_USE, .55F, .85F);
+		var effectGate242 = BloodGate.FireSpin_FireSpin_effect1.observe(isStarted());
+		if (effectGate242.probe == 2) effectGate242 = effectGate242.observe(isRemoved());
+		if (effectGate242.accept()) bPlayer.addCooldown(this);
+		var effectGate243 = BloodGate.FireSpin_FireSpin_effect2.observe(isStarted());
+		if (effectGate243.probe == 2) effectGate243 = effectGate243.observe(isRemoved());
+		if (effectGate243.accept()) player.getWorld().playSound(destination, Sound.ITEM_FIRECHARGE_USE, .55F, .85F);
 	}
 
 	private boolean validOrigin() {
 		var world = destination.getWorld();
-		return world == player.getWorld() && destination.getBlockY() >= world.getMinHeight()
-				&& destination.getBlockY() < world.getMaxHeight()
-				&& world.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, destination);
+		var decision750 = BloodGate.FireSpin_validOrigin_decision1.observe(world == player.getWorld());
+		if (decision750.probe == 2) decision750 = decision750.observe(destination.getBlockY() >= world.getMinHeight());
+		if (decision750.probe == 3) decision750 = decision750.observe(destination.getBlockY() < world.getMaxHeight());
+		if (decision750.probe == 4) decision750 = decision750.observe(world.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4));
+		if (decision750.probe == 5) decision750 = decision750.observe(GeneralMethods.isRegionProtectedFromBuild(this, destination));
+		return decision750.accept();
 	}
+
+	private final double[] emissionAngles = new double[35];
 
 	@Override
 	public void progress() {
 		this.tasks.removeIf(task -> task instanceof FireComboStream stream && stream.isCancelled());
 		age = (int) getRunningTicks();
-		if (age > 180 || !bPlayer.canBendIgnoreBindsCooldowns(this) || !validOrigin()) { remove(); return; }
-		if (age <= 2) { playFirebendingParticles(destination, 3, .08, .08, .08); return; }
-		int due = Math.min(32, (int) Math.ceil(32 * (age - 2) / 12.0));
-		while (emitted < due) {
-			Vector flat = aim.clone().setY(0);
-			if (flat.lengthSquared() < 1E-8) flat = new Vector(0, 0, 1);
-			Vector heading = flat.normalize().rotateAroundY(2 * Math.PI * emitted / 32);
-			FireComboStream stream = new FireComboStream(player, this, heading, destination, range, speed);
-			stream.setKnockback(knockback);
-			stream.setDamage(damage);
-			stream.runTaskTimer(ProjectSevenHavens.plugin, 0, 1L);
-			tasks.add(stream);
-			emitted++;
+		int due = BloodRules.combojet_fan(age, false, emitted, aim.getX(), aim.getZ(), emissionAngles);
+		long actions = BloodRules.speed_fan(false, due, emitted, emissionAngles[34]);
+		for (; actions != 0; actions >>>= 4) {
+			switch ((int) (actions & 15)) {
+				case BloodRules.SPEED_OP_REMOVE -> { remove(); return; }
+				case BloodRules.SPEED_OP_VALIDATE -> {
+					var gate1410 = BloodGate.FireSpin_progress_gate1.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+					if (gate1410.probe == 2) gate1410 = gate1410.observe(validOrigin());
+					if (gate1410.accept()) { remove(); return; }
+				}
+				case BloodRules.SPEED_OP_WINDUP -> playFirebendingParticles(destination, 3, .08, .08, .08);
+				case BloodRules.SPEED_OP_EMIT -> {
+					while (emitted < due) {
+						Vector heading = new Vector(emissionAngles[32], 0, emissionAngles[33]).rotateAroundY(emissionAngles[emitted]);
+						FireComboStream stream = new FireComboStream(player, this, heading, destination, range, speed);
+						stream.setKnockback(knockback);
+						stream.setDamage(damage);
+						stream.runTaskTimer(ProjectSevenHavens.plugin, 0, 1L);
+						tasks.add(stream);
+						emitted++;
+					}
+				}
+				case BloodRules.SPEED_OP_DRAIN -> { if (tasks.isEmpty()) remove(); }
+				default -> throw new IllegalStateException("Unknown fan action");
+			}
 		}
-		if (emitted == 32 && tasks.isEmpty()) remove();
 	}
 
 	@Override
@@ -113,23 +140,8 @@ public class FireSpin extends FireAbility implements ComboAbility {
 	@Override
 	public void handleCollision(final Collision collision) {
 		if (collision.isRemovingFirst()) {
-			final ArrayList<BukkitRunnable> newTasks = new ArrayList<>();
-			final double collisionDistanceSquared = Math.pow(this.getCollisionRadius() + collision.getAbilitySecond().getCollisionRadius(), 2);
-			// Remove all of the streams that are by this specific ourLocation.
-			// Don't just do a single stream at a time or this algorithm becomes O(n^2) with Collision's detection algorithm.
-			for (final BukkitRunnable task : this.getTasks()) {
-				if (task instanceof FireComboStream) {
-					final FireComboStream stream = (FireComboStream) task;
-					if (stream.getLocation().distanceSquared(collision.getLocationSecond()) > collisionDistanceSquared) {
-						newTasks.add(stream);
-					} else {
-						stream.cancel();
-					}
-				} else {
-					newTasks.add(task);
-				}
-			}
-			this.setTasks(newTasks);
+			setTasks(FireComboStream.survivors(getTasks(), getCollisionRadius(),
+					collision.getAbilitySecond().getCollisionRadius(), collision.getLocationSecond()));
 		}
 	}
 
@@ -157,7 +169,7 @@ public class FireSpin extends FireAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireSpin.isSneakAbility;
 	}
 
 	@Override
@@ -177,7 +189,7 @@ public class FireSpin extends FireAbility implements ComboAbility {
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireSpin.isHarmlessAbility;
 	}
 
 	public ArrayList<LivingEntity> getAffectedEntities() {

@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
@@ -38,6 +43,7 @@ public class Berserker extends DarkAbility {
 
     private final List<BlockDisplay> fragments = new ArrayList<>();
     private int burstAge;
+    private double[] poses = new double[1];
     private int surgeTicks;
     private double power = 1;
     private boolean activated, closing;
@@ -45,10 +51,13 @@ public class Berserker extends DarkAbility {
     public Berserker(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBend(this) || CoreAbility.hasAbility(player, Levitation.class)
-                || CoreAbility.hasAbility(player, Berserker.class)
-                || player.getHealth() < player.getMaxHealth() * .5
-                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+        var gate1657 = BloodGate.Berserker_Berserker_gate1.observe(bPlayer == null);
+        if (gate1657.probe == 2) gate1657 = gate1657.observe(bPlayer.canBend(this));
+        if (gate1657.probe == 3) gate1657 = gate1657.observe(CoreAbility.hasAbility(player, Levitation.class));
+        if (gate1657.probe == 4) gate1657 = gate1657.observe(CoreAbility.hasAbility(player, Berserker.class));
+        if (gate1657.probe == 5) gate1657 = gate1657.observe(player.getHealth() < player.getMaxHealth() * .5);
+        if (gate1657.probe == 6) gate1657 = gate1657.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+        if (gate1657.accept()) {
             return;
         }
 
@@ -65,51 +74,54 @@ public class Berserker extends DarkAbility {
 
     private void setFields() {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.DarkSpirit.Berserker.Cooldown");
-        this.surgeTicks = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Berserker.DurationTicks", 200), 1, 1200);
+        this.surgeTicks = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.DarkSpirit.Berserker.DurationTicks", BloodTuning.Read_Spirits_DarkSpirit_Berserker_DurationTicks), BloodTuning.Rule_Berserker_Bounds_Abilities_Spirits_DarkSpirit_Berserker_DurationTicks_Min, BloodTuning.Rule_Berserker_Bounds_Abilities_Spirits_DarkSpirit_Berserker_DurationTicks_Max);
         this.location = player.getLocation();
     }
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.getWorld().equals(location.getWorld())
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+        var gate1658 = BloodGate.Berserker_progress_gate1.observe(player.isOnline());
+        if (gate1658.probe == 2) gate1658 = gate1658.observe(player.isDead());
+        if (gate1658.probe == 3) gate1658 = gate1658.observe(player.getWorld().equals(location.getWorld()));
+        if (gate1658.probe == 4) gate1658 = gate1658.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (gate1658.probe == 5) gate1658 = gate1658.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+        if (gate1658.accept() || closing) {
             remove();
             return;
         }
         if (!activated) {
-            if (!bPlayer.canBend(this) || player.getHealth() < player.getMaxHealth() * .5
-                    || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+            var gate1659 = BloodGate.Berserker_progress_gate2.observe(bPlayer.canBend(this));
+            if (gate1659.probe == 2) gate1659 = gate1659.observe(player.getHealth() < player.getMaxHealth() * .5);
+            if (gate1659.probe == 3) gate1659 = gate1659.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+            // Permission callbacks may have retired the cast before the sacrifice.
+            if (gate1659.accept() || closing || player.getWorld() != location.getWorld()) {
                 remove();
                 return;
             }
             double before = player.getHealth();
-            double cost = Math.min(before - 2, before * .75);
-            if (!Double.isFinite(cost) || cost <= 0) {
-                remove();
-                return;
-            }
-            player.setHealth(Math.max(2, before - cost));
-            double sacrifice = Math.max(0, before - player.getHealth());
-            if (sacrifice <= 0) {
-                remove();
-                return;
-            }
+            double remaining = BloodRules.dark_sacrifice(before);
+            if (remaining <= 0) { remove(); return; }
+            player.setHealth(remaining);
+            int[] buffs = new int[5];
+            double multiplier = BloodRules.dark_berserker(before, player.getHealth(), player.getMaxHealth(), buffs);
+            if (multiplier <= 0) { remove(); return; }
             activated = true;
-            power = 1 + Math.min(1.5, sacrifice / Math.max(1, player.getMaxHealth()) * 2);
-            int points = (int) Math.floor(sacrifice);
-            int ticks = Math.clamp((long) points * 10, 1, 1200);
+            power = multiplier;
+            int ticks = buffs[0];
             buff(PotionEffectType.GLOWING, ticks, 0);
-            buff(PotionEffectType.STRENGTH, ticks, points / 10);
-            buff(PotionEffectType.SPEED, ticks, points / 3);
-            buff(PotionEffectType.DOLPHINS_GRACE, ticks, points / 3);
-            buff(PotionEffectType.RESISTANCE, ticks, points / 15);
-            buff(PotionEffectType.ABSORPTION, ticks, points / 15);
-            if (closing || player.getWorld() != location.getWorld()) return;
+            buff(PotionEffectType.STRENGTH, ticks, buffs[1]);
+            buff(PotionEffectType.SPEED, ticks, buffs[2]);
+            buff(PotionEffectType.DOLPHINS_GRACE, ticks, buffs[2]);
+            buff(PotionEffectType.RESISTANCE, ticks, buffs[3]);
+            buff(PotionEffectType.ABSORPTION, ticks, buffs[3]);
+            var gate1660 = BloodGate.Berserker_progress_gate3.observe(closing);
+            if (gate1660.probe == 2) gate1660 = gate1660.observe(player.getWorld() != location.getWorld());
+            if (gate1660.accept()) return;
             Methods.playSpiritParticles(player, location, .5, .5, .5, 0, 10);
             location.getWorld().playSound(location, Sound.ITEM_TRIDENT_RETURN, 1F, .6F);
             location = player.getLocation().add(0, 1, 0);
-            int count = Math.min(60, (int) Math.ceil(sacrifice * 1.5));
+            int count = buffs[4];
+            poses = new double[1 + count * 5];
             for (int i = 0; i < count; i++) {
                 Material material = SpiritPalette.DARK.segment(i);
                 if (isRemoved()) return;
@@ -123,29 +135,30 @@ public class Berserker extends DarkAbility {
                 fragments.add(shard);
             }
         }
-        if (burstAge >= surgeTicks) {
+        int plan = BloodRules.malice_burst(burstAge, surgeTicks, DisplayMotion.TICKS, fragments.size(),
+                Math.exp(-burstAge / 8.0), poses);
+        if (plan < 0) {
             remove();
             return;
         }
-        if (burstAge % 5 == 0) {
+        if ((plan & 1) != 0) {
             buff(PotionEffectType.SPEED, 7, 1);
             buff(PotionEffectType.JUMP_BOOST, 7, 1);
         }
-        if (burstAge >= 24) {
+        if ((plan & 2) != 0) {
+            if (poses.length > 1) poses = new double[1];
             clearFragments();
             burstAge++;
             return;
         }
-        if (burstAge % DisplayMotion.TICKS != 0) { burstAge++; return; }
-        double radius = .15 + 3 * (1 - Math.exp(-burstAge / 8.0));
+        if ((plan & 4) == 0) { burstAge++; return; }
+        double radius = poses[0];
         for (int i = 0; i < fragments.size(); i++) {
-            double y = 1 - 2 * (i + .5) / fragments.size();
-            double horizontal = Math.sqrt(1 - y * y);
-            double angle = i * 2.399963229728653;
+            double y = poses[i * 5 + 1], horizontal = poses[i * 5 + 2], angle = poses[i * 5 + 3];
             Vector3f axis = new Vector3f((float) (horizontal * Math.cos(angle)), (float) y, (float) (horizontal * Math.sin(angle)));
-            float size = (float) ((.12 + .06 * (i % 3)) * Math.min(1, (24 - burstAge) / 8.0));
+            float size = (float) poses[i * 5 + 4];
             BlockDisplay piece = fragments.get(i);
-            var rotation = new Quaternionf().rotationAxis((float) (burstAge * .12 + i), axis);
+            var rotation = new Quaternionf().rotationAxis((float) poses[i * 5 + 5], axis);
             var offset = new Vector3f(axis).mul((float) radius);
             var pivot = rotation.transform(new Vector3f(size / 2)).add(offset);
             if (!burstMotion.pose(i, piece, location.clone().add(pivot.x, pivot.y, pivot.z), size, size, size, rotation)) continue;
@@ -155,27 +168,38 @@ public class Berserker extends DarkAbility {
     }
 
     private void buff(PotionEffectType effect, int ticks, int level) {
-        if (!closing) player.addPotionEffect(new PotionEffect(effect, ticks, Math.clamp(level, 0, 16)));
+        if (!closing) player.addPotionEffect(new PotionEffect(effect, ticks, Math.clamp(level, BloodTuning.Rule_Berserker_Bounds_level_Min, BloodTuning.Rule_Berserker_Bounds_level_Max)));
     }
 
     public static double outgoingMultiplier(Player owner, org.bukkit.entity.LivingEntity target) {
         Berserker surge = CoreAbility.getAbility(owner, Berserker.class);
-        if (surge == null || !surge.activated || surge.isRemoved() || surge.burstAge >= surge.surgeTicks
-                || !owner.isOnline() || owner.isDead() || owner.getWorld() != surge.location.getWorld()
-                || target.getWorld() != owner.getWorld() || !surge.bPlayer.canBendIgnoreBindsCooldowns(surge)
-                || GeneralMethods.isRegionProtectedFromBuild(surge, owner.getLocation())
-                || GeneralMethods.isRegionProtectedFromBuild(surge, target.getLocation())) return 1;
+        var gate1661 = BloodGate.Berserker_outgoingMultiplier_gate1.observe(surge == null);
+        if (gate1661.probe == 2) gate1661 = gate1661.observe(surge.activated);
+        if (gate1661.probe == 3) gate1661 = gate1661.observe(surge.isRemoved());
+        if (gate1661.probe == 4) gate1661 = gate1661.observe(surge.burstAge >= surge.surgeTicks);
+        if (gate1661.probe == 5) gate1661 = gate1661.observe(owner.isOnline());
+        if (gate1661.probe == 6) gate1661 = gate1661.observe(owner.isDead());
+        if (gate1661.probe == 7) gate1661 = gate1661.observe(owner.getWorld() != surge.location.getWorld());
+        if (gate1661.probe == 8) gate1661 = gate1661.observe(target.getWorld() != owner.getWorld());
+        if (gate1661.probe == 9) gate1661 = gate1661.observe(surge.bPlayer.canBendIgnoreBindsCooldowns(surge));
+        if (gate1661.probe == 10) gate1661 = gate1661.observe(GeneralMethods.isRegionProtectedFromBuild(surge, owner.getLocation()));
+        if (gate1661.probe == 11) gate1661 = gate1661.observe(GeneralMethods.isRegionProtectedFromBuild(surge, target.getLocation()));
+        if (gate1661.accept() || surge.closing) return 1;
         return surge.power;
     }
 
     private void clearFragments() {
-        fragments.forEach(BlockDisplay::remove);
+        if (fragments.isEmpty()) return;
+        var owned = List.copyOf(fragments);
         fragments.clear();
+        owned.forEach(BlockDisplay::remove);
     }
 
     @Override
     public void remove() {
-        if (closing || isRemoved()) return;
+        var gate1662 = BloodGate.Berserker_remove_gate1.observe(closing);
+        if (gate1662.probe == 2) gate1662 = gate1662.observe(isRemoved());
+        if (gate1662.accept()) return;
         closing = true;
         if (activated) {
             activated = false;
@@ -201,21 +225,21 @@ public class Berserker extends DarkAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Berserker.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.Berserker.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Berserker.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Berserker.isSneakAbility;
     }
 }

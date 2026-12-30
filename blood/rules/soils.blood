@@ -1,0 +1,103 @@
+// Compile server material lists together whenever the owner reloads them.
+// Keep custom overlaps. The two plant modes use live vanilla log membership
+// at lookup time so a changed datapack does not require a plugin restart.
+priv const soils_op_earth: i32 = 1
+priv const soils_op_metal: i32 = 2
+priv const soils_op_sand: i32 = 3
+priv const soils_op_ice: i32 = 4
+priv const soils_op_snow: i32 = 5
+priv const soils_op_plant: i32 = 6
+priv const soils_op_foliage: i32 = 7
+priv const soils_op_melt: i32 = 8
+
+pub fn soils_registry(kinds: [i32], mut tags: [i32]) -> bool {
+    if kinds.len() != tags.len() { return false }
+    let plant: i32 = 1 << soils_op_plant
+    let foliage: i32 = 1 << soils_op_foliage
+    let melts: i32 = (1 << soils_op_ice) | (1 << soils_op_snow)
+    for i in 0..kinds.len() {
+        let mask = tags[i]
+        if (mask & plant) != 0 {
+            if (kinds[i] & 128) != 0 { mask -= plant }
+            else if (kinds[i] & 64) == 0 { mask = mask | foliage }
+        }
+        if (mask & melts) != 0 { mask = mask | (1 << soils_op_melt) }
+        tags[i] = mask
+    }
+    true
+}
+
+// Evaluate the same shared terrain filters for natural and leased blocks.
+pub fn soils_bend(tags: i32, kind: i32, mud: bool, use_metal: bool, use_sand: bool, use_lava: bool, use_mud: bool) -> bool {
+    element_earth((tags & (1 << soils_op_earth)) != 0, (tags & (1 << soils_op_metal)) != 0, (tags & (1 << soils_op_sand)) != 0, (kind & 4) != 0, mud, use_metal, use_sand, use_lava, use_mud)
+}
+
+pub fn soils_skilled(tags: i32, skill: i32, allowed: bool, strict: bool, plain: bool) -> bool {
+    let member = if skill == soils_op_ice { (tags & (1 << soils_op_ice)) != 0 }
+        else if skill == soils_op_metal { (tags & (1 << soils_op_metal)) != 0 }
+        else if skill == soils_op_sand { (tags & (1 << soils_op_sand)) != 0 }
+        else { false }
+    allowed && member && (!strict || plain)
+}
+
+// Ordered Spigot callbacks for aimed draws. Permission hooks must finish
+// before looking up profession-specific rights or borrowing a temporary cell.
+priv const soils_op_permission: i32 = 1
+priv const soils_op_license: i32 = 2
+priv const soils_op_source: i32 = 3
+priv const soils_op_exclude_plants: i32 = 4
+priv const soils_op_region: i32 = 5
+priv const soils_op_lava: i32 = 9
+priv const soils_op_water: i32 = 10
+
+pub fn soils_aim(source: i32, allow_plants: bool) -> i64 {
+    let checks: i64 = 0
+    if source == soils_op_water {
+        if !allow_plants { checks = soils_op_exclude_plants.to_i64() }
+        checks = players_first(soils_op_source, checks)
+    } else {
+        if source == soils_op_ice || source == soils_op_plant {
+            checks = soils_op_source.to_i64()
+        } else if source == soils_op_lava {
+            checks = soils_op_region.to_i64()
+        } else if source != soils_op_earth { return 0 }
+        checks = players_first(soils_op_license, checks)
+    }
+    players_first(soils_op_permission, checks)
+}
+
+// Never remove temporary leases, captured inventories or edited cells.
+// The same pair of cells can be visited in different world callbacks.
+priv const soils_op_loaded: i32 = 1
+priv const soils_op_world: i32 = 2
+priv const soils_op_distinct: i32 = 3
+priv const soils_op_temp: i32 = 4
+priv const soils_op_owns: i32 = 5
+priv const soils_op_tile: i32 = 6
+priv const soils_op_fenced: i32 = 7
+priv const soils_op_second: i32 = 8
+
+priv fn soils_pair(kind: i32, tail: i64) -> i64 {
+    players_first(kind, players_first(kind + soils_op_second, tail))
+}
+
+pub fn soils_shift_checks(reverting: bool) -> i64 {
+    let tail = soils_pair(if reverting { soils_op_fenced } else { soils_op_tile }, 0)
+    tail = soils_pair(soils_op_owns, tail)
+    tail = soils_pair(soils_op_temp, tail)
+    if !reverting { tail = players_first(soils_op_world, players_first(soils_op_distinct, tail)) }
+    soils_pair(soils_op_loaded, tail)
+}
+
+priv const soils_op_moved: i32 = 9
+priv const soils_op_air: i32 = 10
+priv const soils_op_fluid: i32 = 11
+
+// For an occupied source we discard the vacancy without overwriting the
+// new occupant. Air or liquid can be restored. Unavailable cells wait.
+pub fn soils_vacancy() -> i64 {
+    let tail = players_first(soils_op_air, soils_op_fluid.to_i64())
+    tail = players_first(soils_op_moved, players_first(soils_op_fenced, tail))
+    tail = players_first(soils_op_temp, players_first(soils_op_owns, tail))
+    players_first(soils_op_loaded, tail)
+}

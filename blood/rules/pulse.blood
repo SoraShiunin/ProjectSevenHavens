@@ -1,0 +1,92 @@
+// Input transitions shared by BloodControl, BloodRip, PlantWhip, Sprout
+// and Reshape. A consumed sneak gesture can legitimately do nothing.
+priv const pulse_ignore: i32 = 0
+priv const pulse_consume: i32 = 1
+priv const pulse_start: i32 = 2
+priv const pulse_punch: i32 = 3
+priv const pulse_release: i32 = 4
+priv const pulse_spread: i32 = 5
+
+pub fn pulse_input(technique: i32, punch: bool, down: bool, up: bool, active: bool, sneaking: bool) -> i32 {
+    if technique == 0 {
+        // Control owns both sneak transitions while the overlay is open.
+        if !active { return if down { pulse_start } else { pulse_ignore } }
+        if punch { return pulse_punch }
+        if down || up { return pulse_consume }
+    } else if technique == 1 {
+        // Charge release consumes sneak-up even after losing its target.
+        if down { return pulse_start }
+        if up { return pulse_release }
+    } else if technique == 2 {
+        // Only a live shoot can punch, turn, or be released.
+        if down && !active { return pulse_start }
+        if punch && active { return pulse_punch }
+        if up && active { return pulse_release }
+    } else if technique == 3 {
+        if punch && sneaking { return pulse_start }
+    } else if technique == 4 {
+        if up && active { return pulse_release }
+        if punch || down {
+            if !active { return pulse_start }
+            return if down { pulse_spread } else { pulse_punch }
+        }
+    }
+    pulse_ignore
+}
+
+// Measure reach against the unpadded body. The caller tests line of sight
+// first to the returned closest point, then to the center if necessary.
+pub fn pulse_reach(x: f64, y: f64, z: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, reach: f64, mut nearest: [f64]) -> bool {
+    if nearest.len() < 3 { return false }
+    let nx = std.num.clamp(x, min_x, max_x)
+    let ny = std.num.clamp(y, min_y, max_y)
+    let nz = std.num.clamp(z, min_z, max_z)
+    let dx = nx - x
+    let dy = ny - y
+    let dz = nz - z
+    nearest[0] = nx
+    nearest[1] = ny
+    nearest[2] = nz
+    dx*dx + dy*dy + dz*dz <= reach*reach
+}
+
+// Each sight check may call region hooks. Return one candidate at a time
+// in world iteration order. Equal-distance bodies can replace an earlier
+// clear one. Eligibility is intentionally checked only for the final body.
+pub fn pulse_focus(dx: f64, dy: f64, dz: f64, aim_x: f64, aim_y: f64, aim_z: f64, reach: f64, best: f64, width: f64) -> f64 {
+    let squared = dx*dx + dy*dy + dz*dz
+    if squared > best { return -1.0 }
+    let radius = std.num.max(0.8, width*0.5)
+    let along = std.num.clamp(dx*aim_x + dy*aim_y + dz*aim_z, 0.0, reach)
+    if squared - along*along > radius*radius { return -1.0 }
+    squared
+}
+
+// Outline placement uses the center of the actual sensed body. Round the
+// scale to display precision before translating by its half-extents.
+pub fn pulse_outline(width: f64, height: f64, mut shape: [f64]) -> bool {
+    if shape.len() < 4 { return false }
+    let w = std.num.clamp(width * 0.75, 0.12, 2.5).to_f32()
+    let h = std.num.clamp(height * 0.8, 0.15, 4.0).to_f32()
+    shape[0] = w.to_f64()
+    shape[1] = h.to_f64()
+    shape[2] = (-w / 2.0).to_f64()
+    shape[3] = (-h / 2.0).to_f64()
+    true
+}
+
+// A leaf points along its diagonal. The host supplies the exact JOML
+// quaternion for the roll and rotates the local corner around the node.
+pub fn pulse_leaf(x: f64, y: f64, z: f64, length: f64, width: f64, mut shape: [f64]) -> bool {
+    let squared = x*x + y*y + z*z
+    if shape.len() < 6 || squared < 0.000001 || length <= 0.001 { return false }
+    let magnitude = std.f64.sqrt(squared)
+    let side = length / std.f64.sqrt(2.0)
+    shape[0] = x/magnitude
+    shape[1] = y/magnitude
+    shape[2] = z/magnitude
+    shape[3] = side
+    shape[4] = width
+    shape[5] = ((-width).to_f32()/2.0).to_f64()
+    true
+}

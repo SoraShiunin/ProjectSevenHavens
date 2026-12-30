@@ -1,0 +1,144 @@
+// TideParcel. The same deadline governs lazy reuse and the tick sweep.
+// Preserve signed tick wrap and discard a mark on the exact expiry tick.
+priv fn finalnetting_live(now: i64, deadline: i64) -> bool {
+    now < deadline
+}
+
+pub fn finalnetting_marks(now: i64, mut deadlines: [i64]) -> i32 {
+    let count: i32 = 0
+    for i in 0..deadlines.len() {
+        if finalnetting_live(now, deadlines[i]) {
+            deadlines[i] = 0
+        } else {
+            deadlines[i] = 1
+            count += 1
+        }
+    }
+    count
+}
+
+// Marking returns the deadline. On reuse, the marked block gets first
+// refusal before dynamic selection, and only in the same hotbar slot.
+pub fn finalnetting_mark(marking: bool, now: i64, ttl: i32, expiry: i64, slot: i32, held: i32, budget: i32) -> i64 {
+    if marking { return now.wrapping_add(ttl.to_i64()) }
+    if slot == held && finalnetting_live(now, expiry) { return -budget.to_i64() }
+    budget.to_i64()
+}
+
+priv const finalnetting_op_maintain: i32 = 1
+priv const finalnetting_op_valid: i32 = 2
+priv const finalnetting_op_visible: i32 = 3
+priv const finalnetting_op_launch: i32 = 4
+priv const finalnetting_op_release: i32 = 5
+
+// Once the punch is accepted, even a vetoed launch releases the held drop.
+// A drying intake ignores the punch and retains its registration.
+pub fn finalnetting_punch(paid: bool, moving: bool, removed: bool, drying: bool, sneak: bool) -> i32 {
+    let action = tidepool_launch(paid, moving, removed, drying, sneak)
+    if action == 0 { return 0 }
+    if action < 0 { return finalnetting_op_release }
+    let apply = fatigue_then(finalnetting_op_launch, finalnetting_op_release)
+    let gates = fatigue_then(finalnetting_op_valid, fatigue_then(finalnetting_op_visible, apply))
+    fatigue_then(finalnetting_op_maintain, gates)
+}
+
+// Fishing. Derive all route tolerances together with the focus radius.
+// The post-event impulse and the pre-event body position use different units.
+pub fn finalnetting_fish(reach: f64, duration: i32, interval: i32, mut options: [f64]) -> bool {
+    if options.len() < 9 || !tide_pool_setup(reach, duration, interval, mut options) { return false }
+    options[3] = options[0]*options[0]
+    options[4] = 1e-8
+    options[5] = 1e-6
+    options[6] = 0.04
+    options[7] = 0.08
+    options[8] = 0.125
+    true
+}
+
+// Pack the ordinary and successful-roll decisions in separate nibbles.
+// A zero bound means there is no reward roll and consumes no random value.
+priv fn finalnetting_school_outcome(action: i32, won: bool) -> i32 {
+    let flags = tidepool_school(action, won)
+    if (flags & 3) == 3 { return flags + 8 }
+    flags
+}
+
+pub fn finalnetting_school(tick: i64, reach: f64, caught: i32, interval: i32) -> i32 {
+    let action = tide_school(tick, reach, caught)
+    if action == 0 { return 0 }
+    let normal = finalnetting_school_outcome(action, false)
+    if action < 2 { return normal }
+    let reward = finalnetting_school_outcome(action, true)
+    normal + reward*16 + interval*256
+}
+
+// WaterBubble. Apply bounds before the attribute pass. Preserve invalid
+// floating input for the ordinary cancellation path in sea_pocket.
+pub fn finalnetting_pocket(radius: f64, speed: f64, mut settings: [f64]) -> bool {
+    if settings.len() < 2 { return false }
+    settings[0] = torrent_limit(radius, 0.1, 8.0)
+    settings[1] = torrent_limit(speed, 0.05, 2.0)
+    true
+}
+
+// A release does not advance radius. A timed transition advances it once.
+// Publish detachment separately, including when a tiny pocket ends at once.
+pub fn finalnetting_step(release: bool, shrinking: bool, held: bool, crouching: bool, paid: bool, empty: bool, age: i64, last: i64, timeout: i64, radius: f64, limit: f64, speed: f64, mut next: [f64]) -> i32 {
+    if next.len() < 3 { return spout_op_cancel }
+    next[2] = 0.0
+    if release {
+        if !paid || empty { return spout_op_cancel }
+        next[2] = 1.0
+        return spout_op_shrink
+    }
+    let phase = spout_pocket_step(shrinking, held, crouching, paid, empty, age, last, timeout, radius, limit, speed, mut next)
+    if !shrinking && (phase == spout_op_shrink || phase == spout_op_finish) { next[2] = 1.0 }
+    phase
+}
+
+// Mend. A charge becomes releasable only after both points of its first
+// ready orbit have cleared protection. The transition never rolls a sound.
+priv const finalnetting_op_gather: i32 = 1
+priv const finalnetting_op_flash: i32 = 2
+priv const finalnetting_op_charged: i32 = 3
+
+pub fn finalnetting_mend(age: i64, charge: i64, charged: bool, radius: f64, angle: f64, mut orbit: [f64]) -> i32 {
+    if orbit.len() < 5 { return 0 }
+    let contraction = wave_pace(0.01, tuning_Water_UtilityRate, false)
+    let rotation = wave_pace(6.0, tuning_Water_UtilityRate, false)
+    if !frost_mend(age, charge, radius, angle, contraction, rotation, mut orbit) { return 0 }
+    if charged {
+        orbit[3] = 2.0
+        orbit[4] = 10.0
+        return finalnetting_op_charged
+    }
+    if age > charge {
+        orbit[3] = 5.0
+        orbit[4] = 0.0
+        return finalnetting_op_flash
+    }
+    orbit[3] = 1.0 + (combo_progress(age, charge)*2.0).to_i32().to_f64()
+    orbit[4] = 40.0
+    finalnetting_op_gather
+}
+
+priv const finalnetting_op_pay: i32 = 1
+priv const finalnetting_op_cooldown: i32 = 2
+priv const finalnetting_op_live: i32 = 3
+priv const finalnetting_op_hunger: i32 = 4
+priv const finalnetting_op_heal: i32 = 5
+priv const finalnetting_op_splash: i32 = 6
+
+// Commit stamina and cooldown before applying Hunger. After Bukkit resolves
+// effect stacking, even a pre-existing stronger Hunger can satisfy the cost.
+pub fn finalnetting_release(charged: bool, applied: bool, infinite: bool, remaining: i32, actual: i32, needed: i32) -> i32 {
+    if !charged { return 0 }
+    if !applied {
+        let cost = fatigue_then(finalnetting_op_live, finalnetting_op_hunger)
+        return fatigue_then(finalnetting_op_pay, fatigue_then(finalnetting_op_cooldown, cost))
+    }
+    // An existing Hunger effect at least as strong satisfies the cost even when permanent.
+    if (!infinite && remaining <= 0) || actual < needed { return 0 }
+    let finish = fatigue_then(finalnetting_op_live, finalnetting_op_splash)
+    fatigue_then(finalnetting_op_live, fatigue_then(finalnetting_op_heal, finish))
+}

@@ -1,5 +1,11 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.util.BoundingBox;
@@ -56,13 +62,9 @@ public final class AirMovementRoute {
 
     /** Ordinary gusts share a five-block movement limit. Preserve direction when limiting diagonal motion. */
     static Vector gustImpulse(Vector direction, Vector momentum, double power, boolean pull) {
-        Vector unit = direction.clone().normalize();
-        Vector push = unit.clone().multiply(power);
-        if (Math.abs(momentum.dot(push)) > power && (pull || momentum.clone().normalize().dot(unit) < .5)) {
-            Vector mixed = unit.add(momentum);
-            if (mixed.lengthSquared() > .000001) push = (pull ? mixed.normalize() : mixed).multiply(power);
-        }
-        return push.lengthSquared() > 25 ? push.normalize().multiply(5) : push;
+        double[] push = {direction.getX(), direction.getY(), direction.getZ()};
+        BloodRules.wind_gust(momentum.getX(), momentum.getY(), momentum.getZ(), power, pull, push);
+        return new Vector(push[0], push[1], push[2]);
     }
 
     static Location aimGust(Player player, String ability, double range) {
@@ -70,40 +72,45 @@ public final class AirMovementRoute {
         if (!loaded(eye) || !Double.isFinite(range)) return eye;
         Vector direction = eye.getDirection();
         Location previous = eye;
-        for (double d = .2; d <= Math.clamp(range, .25, 128); d += .2) {
-            Location next = eye.clone().add(direction.clone().multiply(d));
-            if (!loaded(next) || RegionProtection.isRegionProtected(player, next, ability)
-                    || !eye.getWorld().isChunkLoaded(next.getBlockX() >> 4, previous.getBlockZ() >> 4)
-                    || !eye.getWorld().isChunkLoaded(previous.getBlockX() >> 4, next.getBlockZ() >> 4)
-                    || previous.getWorld().rayTraceBlocks(previous, direction, .2, org.bukkit.FluidCollisionMode.ALWAYS, true) != null) break;
-            previous = next;
-        }
+        double[] points = new double[1 + 3 * 24];
+        points[0] = .2;
+        int used;
+        do {
+            used = BloodRules.sky_aim(direction.getX(), direction.getY(), direction.getZ(), range, points);
+            for (int i = 1; i < used; i += 3) {
+                Location next = eye.clone().add(points[i], points[i+1], points[i+2]);
+                var liveBranch29 = BloodGate.AirMovementRoute_aimGust_branch1.observe(loaded(next));
+                if (liveBranch29.probe == 2) liveBranch29 = liveBranch29.observe(RegionProtection.isRegionProtected(player, next, ability));
+                if (liveBranch29.probe == 3) liveBranch29 = liveBranch29.observe(eye.getWorld().isChunkLoaded(next.getBlockX() >> 4, previous.getBlockZ() >> 4));
+                if (liveBranch29.probe == 4) liveBranch29 = liveBranch29.observe(eye.getWorld().isChunkLoaded(previous.getBlockX() >> 4, next.getBlockZ() >> 4));
+                if (liveBranch29.probe == 5) liveBranch29 = liveBranch29.observe(previous.getWorld().rayTraceBlocks(previous, direction, .2, org.bukkit.FluidCollisionMode.ALWAYS, true) != null);
+                if (liveBranch29.accept())
+                    return previous;
+                previous = next;
+            }
+        } while (used == points.length);
         return previous;
     }
 
     /** Ordinary gusts can only move loose drops and falling blocks. */
     static boolean loose(CoreAbility ability, org.bukkit.entity.Entity entity, Vector motion) {
         Player owner = ability.getPlayer();
-        return (entity instanceof org.bukkit.entity.Item || entity instanceof org.bukkit.entity.FallingBlock)
-                && entity.isValid() && !entity.isDead() && !entity.hasMetadata("BendingImmunity")
-                && !entity.isInsideVehicle() && entity.getPassengers().isEmpty()
-                && entity.getWorld() == owner.getWorld() && entity.getLocation().distanceSquared(owner.getLocation()) <= 64 * 64
-                && motion.lengthSquared() <= 9 && clear(ability, entity.getLocation(), motion, .15);
+        var decision116 = BloodGate.AirMovementRoute_loose_decision1.observe(entity instanceof org.bukkit.entity.Item);
+        if (decision116.probe == 2) decision116 = decision116.observe(entity instanceof org.bukkit.entity.FallingBlock);
+        if (decision116.probe == 3) decision116 = decision116.observe(entity.isValid());
+        if (decision116.probe == 4) decision116 = decision116.observe(entity.isDead());
+        if (decision116.probe == 5) decision116 = decision116.observe(entity.hasMetadata("BendingImmunity"));
+        if (decision116.probe == 6) decision116 = decision116.observe(entity.isInsideVehicle());
+        if (decision116.probe == 7) decision116 = decision116.observe(entity.getPassengers().isEmpty());
+        if (decision116.probe == 8) decision116 = decision116.observe(entity.getWorld() == owner.getWorld());
+        if (decision116.probe == 9) decision116 = decision116.observe(entity.getLocation().distanceSquared(owner.getLocation()) <= BloodTuning.Rule_AirMovementRoute_ReachSquared);
+        if (decision116.probe == 10) decision116 = decision116.observe(motion.lengthSquared() <= 9);
+        if (decision116.probe == 11) decision116 = decision116.observe(clear(ability, entity.getLocation(), motion, .15));
+        return decision116.accept();
     }
 
     public static boolean permitted(CoreAbility ability, Player rider, Location start, Vector motion) {
-        if (start == null || motion == null) return false;
-        var world = start.getWorld();
-        double length = motion.lengthSquared();
-        if (world == null || !Double.isFinite(length) || length > 128 * 128) return false;
-        int steps = Math.max(1, (int) Math.ceil(Math.sqrt(length) / .2));
-        for (int step = 0; step <= steps; step++) {
-            Location next = start.clone().add(motion.clone().multiply(step / (double) steps));
-            if (!loaded(next)
-                    || GeneralMethods.isRegionProtectedFromBuild(ability, next)
-                    || rider != null && RegionProtection.isRegionProtected(rider, next, ability)) return false;
-        }
-        return true;
+        return check(ability, rider, start, motion, 0, false, false, null);
     }
 
     /** Flight passengers must be allowed through the route under their own permissions too. */
@@ -115,43 +122,131 @@ public final class AirMovementRoute {
         return clear(ability, rider, start, motion, radius, gust, null);
     }
 
-    /** A supply line can leave its solid source cell, but no other collision is exempt. */
-    public static boolean clearFromSource(CoreAbility ability, Player rider, Location start, Vector motion, double radius) {
-        return loaded(start) && clear(ability, rider, start, motion, radius, false, start.getBlock());
-    }
+    private static final class Path {
+        // The first nine cells hold the ordered origin and travel checks.
+        // Each physical sample then has six inclusive block limits.
+        private final double[] offsets = new double[3 * 12];
+        private final int[] cells;
+        private final Vector motion;
+        private final Location start;
+        private final boolean physical, gust, rider;
+        private final double radius;
+        private final int steps;
+        private int first;
+        private double x, y, z, sx, sy, sz;
 
-    private static boolean clear(CoreAbility ability, Player rider, Location start, Vector motion, double radius,
-                                 boolean gust, org.bukkit.block.Block source) {
-        if (start == null || motion == null) return false;
-        var world = start.getWorld();
-        double length = motion.lengthSquared();
-        if (world == null || !Double.isFinite(length) || length > 128 * 128
-                || !Double.isFinite(radius) || radius < 0 || radius > 4) return false;
-        int steps = Math.max(1, (int) Math.ceil(Math.sqrt(length) / .2));
-        Location previous = start;
-        for (int step = 0; step <= steps; step++) {
-            Location next = start.clone().add(motion.clone().multiply(step / (double) steps));
-            if (!loaded(next) || !loaded(next.clone().subtract(radius, radius, radius))
-                    || !loaded(next.clone().add(radius, radius, radius))
-                    || GeneralMethods.isRegionProtectedFromBuild(ability, next)
-                    || rider != null && RegionProtection.isRegionProtected(rider, next, ability)) return false;
-            if (step == 0) continue;
-            if (gust && !clearGustCorner(previous, next)) return false;
-            previous = next;
+        Path(Location start, Vector motion, double radius, boolean physical, boolean gust, boolean rider) {
+            this.start = start;
+            this.motion = motion;
+            this.radius = radius;
+            this.physical = physical;
+            this.gust = gust;
+            this.rider = rider;
+            cells = new int[physical ? 9 + 6 * 12 : 9];
+            steps = fill(0, 0);
+        }
+
+        private int fill(int step, int count) {
+            first = step;
+            x = motion.getX();
+            y = motion.getY();
+            z = motion.getZ();
+            sx = start.getX();
+            sy = start.getY();
+            sz = start.getZ();
+            return BloodRules.forcecone_route(sx, sy, sz, x, y, z, radius, step, count,
+                    physical, gust, rider, offsets, cells);
+        }
+
+        Location point(int step) {
+            var liveBranch30 = BloodGate.AirMovementRoute_point_branch1.observe(step - first == offsets.length / 3);
+            if (liveBranch30.probe == 2) liveBranch30 = liveBranch30.observe(x != motion.getX());
+            if (liveBranch30.probe == 3) liveBranch30 = liveBranch30.observe(y != motion.getY());
+            if (liveBranch30.probe == 4) liveBranch30 = liveBranch30.observe(z != motion.getZ());
+            if (liveBranch30.probe == 5) liveBranch30 = liveBranch30.observe(sx != start.getX());
+            if (liveBranch30.probe == 6) liveBranch30 = liveBranch30.observe(sy != start.getY());
+            if (liveBranch30.probe == 7) liveBranch30 = liveBranch30.observe(sz != start.getZ());
+            if (liveBranch30.accept())
+                fill(step, steps);
+            int i = (step - first) * 3;
+            return start.clone().add(offsets[i], offsets[i+1], offsets[i+2]);
+        }
+
+        boolean open(org.bukkit.World world, Location next, int step, org.bukkit.block.Block source) {
+            int sample = step - first;
+            int k = sample * 3;
             BoundingBox box = BoundingBox.of(next.toVector(), radius, radius, radius);
-            for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
-                for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
+            // A region hook can adjust the sample itself. Rebuild that cell range
+            // without moving the remaining samples or repeating any permission check.
+            var liveBranch31 = BloodGate.AirMovementRoute_open_branch1.observe(next.getX() != sx + offsets[k]);
+            if (liveBranch31.probe == 2) liveBranch31 = liveBranch31.observe(next.getY() != sy + offsets[k+1]);
+            if (liveBranch31.probe == 3) liveBranch31 = liveBranch31.observe(next.getZ() != sz + offsets[k+2]);
+            if (liveBranch31.accept()) {
+                if (!BloodRules.forcecone_cells(next.getX(), next.getY(), next.getZ(), radius, sample, cells)) return false;
+            }
+            int j = 9 + sample * 6;
+            for (int x = cells[j]; x <= cells[j+1]; x++) {
+                for (int z = cells[j+2]; z <= cells[j+3]; z++) {
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-                    // Fences and walls can extend above the block they occupy.
-                    for (int y = Math.max(world.getMinHeight(), (int) Math.floor(box.getMinY()) - 1); y <= Math.floor(box.getMaxY()); y++) {
-                        if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
+                    for (int y = Math.max(world.getMinHeight(), cells[j+4]); y <= cells[j+5]; y++) {
+                        var gate168 = BloodGate.AirMovementRoute_open_gate1.observe(y < world.getMinHeight());
+                        if (gate168.probe == 2) gate168 = gate168.observe(y >= world.getMaxHeight());
+                        if (gate168.accept()) return false;
                         var block = world.getBlockAt(x, y, z);
-                        if (source != null && source.equals(block)) continue;
-                        // Bukkit collision shapes are relative to the block, including individual stair steps.
+                        var gate169 = BloodGate.AirMovementRoute_open_gate2.observe(source != null);
+                        if (gate169.probe == 2) gate169 = gate169.observe(source.equals(block));
+                        if (gate169.accept()) continue;
                         if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
                     }
                 }
             }
+            return true;
+        }
+    }
+
+    /** A supply line can leave its solid source cell, but no other collision is exempt. */
+    public static boolean clearFromSource(CoreAbility ability, Player rider, Location start, Vector motion, double radius) {
+        var policy = BloodGate.AirMovementRoute_clearFromSource;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> loaded(start);
+                case 2 -> clear(ability, rider, start, motion, radius, false, start.getBlock());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
+
+    private static boolean clear(CoreAbility ability, Player rider, Location start, Vector motion, double radius,
+                                 boolean gust, org.bukkit.block.Block source) {
+        return check(ability, rider, start, motion, radius, true, gust, source);
+    }
+
+    private static boolean check(CoreAbility ability, Player rider, Location start, Vector motion,
+                                 double radius, boolean physical, boolean gust, org.bukkit.block.Block source) {
+        if (start == null || motion == null) return false;
+        var world = start.getWorld();
+        if (world == null) return false;
+        Path path = new Path(start, motion, radius, physical, gust, rider != null);
+        if (path.steps == 0) return false;
+        Location previous = start;
+        for (int step = 0; step <= path.steps; step++) {
+            Location next = path.point(step);
+            int end = path.cells[step == 0 ? 0 : 1];
+            for (int i = 2; i < end; i++) {
+                boolean allowed = switch (path.cells[i]) {
+                    case 1 -> loaded(next);
+                    case 2 -> loaded(next.clone().subtract(radius, radius, radius));
+                    case 3 -> loaded(next.clone().add(radius, radius, radius));
+                    case 4 -> !GeneralMethods.isRegionProtectedFromBuild(ability, next);
+                    case 5 -> !RegionProtection.isRegionProtected(rider, next, ability);
+                    case 6 -> clearGustCorner(previous, next);
+                    case 7 -> path.open(world, next, step, source);
+                    default -> throw new IllegalStateException("Unknown air route check");
+                };
+                if (!allowed) return false;
+            }
+            if (step != 0) previous = next;
         }
         return true;
     }

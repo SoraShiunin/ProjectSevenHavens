@@ -1,0 +1,368 @@
+// Wilds gesture routing, hit eligibility and shared world queries.
+// Bukkit requests are ordered low nibble first and stop at the first
+// failure. No player state is retained between callbacks.
+pub fn hostile_alias(name: [i32]) -> i32 {
+    if general_exact(name,"whirpool") || general_exact(name,"maelstrom") { return 1 }
+    if general_exact(name,"wakefishing") { return 2 }
+    if general_exact(name,"waterflow") { return 3 }
+    if general_exact(name,"fireshivs") { return 4 }
+    if general_exact(name,"meteordash") { return 5 }
+    0
+}
+
+// Capitalization is supplied by the JVM for non-ASCII UTF-16 code units.
+pub fn hostile_attribute(mut name: [i32], upper: [i32]) -> i32 {
+    let initial = true
+    let pos: u64 = 0
+    for i in 0..name.len() {
+        if name[i] == 45 {
+            initial = true
+        } else {
+            name[pos] = if initial { upper[i] } else { name[i] }
+            pos += 1
+            initial = false
+        }
+    }
+    pos.to_i32()
+}
+
+pub fn hostile_number(value: f64, fallback: f64) -> f64 {
+    if value.is_finite() { value } else { fallback }
+}
+
+priv const hostile_op_attacker: i32 = 1
+priv const hostile_op_distinct: i32 = 2
+priv const hostile_op_world: i32 = 3
+priv const hostile_op_living: i32 = 4
+priv const hostile_op_vulnerable: i32 = 5
+priv const hostile_op_loaded: i32 = 6
+priv const hostile_op_enemy: i32 = 7
+priv const hostile_op_opponent: i32 = 8
+priv const hostile_op_origin: i32 = 9
+priv const hostile_op_target: i32 = 10
+
+pub fn hostile_checks(player: bool) -> i64 {
+    let first = hostile_op_attacker + hostile_op_distinct*16 + hostile_op_world*256 + hostile_op_living*4096
+    let second = hostile_op_vulnerable + hostile_op_loaded*16 + hostile_op_enemy*256
+    let protection = hostile_op_origin + hostile_op_target*16
+    let last = if player { hostile_op_opponent + protection*16 } else { protection }
+    first.to_i64() + second.to_i64()*65536 + last.to_i64()*268435456
+}
+
+// Listener indices are stable constructor identifiers. Early receivers
+// can own an input from an earlier slot. Registration and dispatch must
+// have identical order, including during shutdown and player departure.
+pub fn hostile_controls(mut order: [i32]) -> bool {
+    if order.len() != 24 { return false }
+    order[0] = 12
+    order[1] = 4
+    order[2] = 22
+    order[3] = 8
+    order[4] = 19
+    order[5] = 1
+    order[6] = 11
+    order[7] = 13
+    order[8] = 5
+    order[9] = 23
+    order[10] = 15
+    order[11] = 16
+    order[12] = 14
+    order[13] = 10
+    order[14] = 9
+    order[15] = 3
+    order[16] = 6
+    order[17] = 7
+    order[18] = 21
+    order[19] = 17
+    order[20] = 20
+    order[21] = 0
+    order[22] = 2
+    order[23] = 18
+    true
+}
+
+priv const hostile_op_meditate: i32 = 1
+priv const hostile_op_scout: i32 = 2
+priv const hostile_op_tunnel: i32 = 3
+priv const hostile_op_flame: i32 = 4
+priv const hostile_op_river: i32 = 5
+priv const hostile_op_corruption: i32 = 6
+priv const hostile_op_purity: i32 = 7
+
+pub fn hostile_reservations() -> i32 {
+    let early = hostile_op_meditate + hostile_op_scout*16 + hostile_op_tunnel*256
+    let late = hostile_op_flame + hostile_op_river*16 + hostile_op_corruption*256 + hostile_op_purity*4096
+    early + late*4096
+}
+
+priv const hostile_op_held: i32 = 1
+priv const hostile_op_select: i32 = 2
+priv const hostile_op_weapon: i32 = 3
+priv const hostile_op_offer: i32 = 4
+priv const hostile_op_broadcast: i32 = 5
+
+pub fn hostile_input(action: i32, world: bool, dead: bool, removed: bool, all_off: bool, enabled: bool, blocked: bool) -> i32 {
+    if action == 2 { return hostile_op_select + hostile_op_broadcast*16 }
+    if !avatar_input(world,dead,removed,all_off,enabled,blocked) { return 0 }
+    hostile_op_held + hostile_op_select*16 + hostile_op_weapon*256 + hostile_op_offer*4096
+}
+
+// Resolve a slot-change interrupt before the player profile is queried.
+pub fn hostile_slot(previous: i32, selected: i32, binding: bool) -> i32 {
+    if binding {
+        return if previous == selected.wrapping_add(1) { previous } else { 0 }
+    }
+    if previous == selected { 0 } else { previous.wrapping_add(1) }
+}
+
+// A landing is only effective if it left some damage and actually
+// reduced the final result after the rest of the server's listeners.
+pub fn hostile_landing(damage: f64, reduction: f64) -> f64 {
+    damage - reduction
+}
+
+pub fn hostile_settle(cancelled: bool, damage: f64, observed: f64, before: f64) -> bool {
+    !cancelled && damage > 0.0 && observed < before
+}
+
+// Plan the live probes separately from the gesture decision. LandingDraft
+// asks for crouching only on punch. A held preparation is never queried on
+// sneak-down, and use/jump never look up an ability instance.
+pub fn hostile_probes(id: i32, action: i32) -> i32 {
+    if id < 0 || id >= 10 || action < 0 || action > 2 { return 0 }
+    if action == 0 && id == 1 { return 7 }
+    if action == 0 || action == 2 { 3 } else { 1 }
+}
+
+// Inclusive X/Y/Z region scan. Cache the original corners across calls
+// to the external block filter and resume in the same insertion order.
+pub fn hostile_region(x1: i32, y1: i32, z1: i32, x2: i32, y2: i32, z2: i32, mut page: [i32]) -> i32 {
+    if page.len() < 7 || page[3] < 0 { return 0 }
+    let ymax = std.num.max(y1, y2)
+    let zmax = std.num.max(z1, z2)
+    let xmax = std.num.max(x1, x2)
+    let ymin = std.num.min(y1, y2)
+    let zmin = std.num.min(z1, z2)
+    let x = if page[3] == 0 { std.num.min(x1, x2) } else { page[0] }
+    let y = if page[3] == 0 { ymin } else { page[1] }
+    let z = if page[3] == 0 { zmin } else { page[2] }
+    let pos: u64 = 4
+    while pos+2 < page.len() {
+        page[pos] = x
+        page[pos+1] = y
+        page[pos+2] = z
+        pos += 3
+        if z < zmax {
+            z += 1
+        } else if y < ymax {
+            z = zmin
+            y += 1
+        } else if x < xmax {
+            y = ymin
+            z = zmin
+            x += 1
+        } else {
+            page[3] = -1
+            return pos.to_i32()
+        }
+    }
+    page[0] = x
+    page[1] = y
+    page[2] = z
+    page[3] = 1
+    pos.to_i32()
+}
+
+// A solid column returns the last non-air cell before the first gap.
+// A second leg may revisit cells, so the host must query them again.
+pub fn hostile_column(top: bool, air: bool, positive: i32, negative: i32, mut page: [i32]) -> i32 {
+    if page.len() < 6 { return 0 }
+    if page[3] == 0 {
+        if !shared_column(top,air,positive,negative,mut page) { return 0 }
+        page[2] = 0
+        page[3] = 1
+    }
+    let pos: u64 = 4
+    let y = page[2]
+    while pos+1 < page.len() {
+        if page[3] == 1 && y == page[0] { page[3] = 2 }
+        if page[3] == 2 && y == page[1] {
+            page[3] = -1
+            return pos.to_i32()
+        }
+        if page[3] == 1 {
+            if page[0] > 0 { y += 1 } else { y -= 1 }
+            page[pos+1] = if top { 1 } else { 2 }
+        } else {
+            if top { y -= 1 } else { y += 1 }
+            page[pos+1] = if top { 3 } else { 4 }
+        }
+        page[pos] = y
+        pos += 2
+    }
+    page[2] = y
+    pos.to_i32()
+}
+
+// Snapshot eligible bodies in the world's order. The first equal-distance
+// body wins, including the first accepted body when distance is NaN.
+pub fn hostile_nearest(x: f64, y: f64, z: f64, living: bool, samples: [f64]) -> i32 {
+    let best: i32 = -1
+    let squared: f64 = 0.0
+    for i in 0..(samples.len()/4) {
+        let p = i*4
+        if living && samples[p+3] == 0.0 { continue }
+        let d = general_square(x-samples[p], y-samples[p+1], z-samples[p+2])
+        if best < 0 || d < squared {
+            best = i.to_i32()
+            squared = d
+        }
+    }
+    best
+}
+
+pub fn hostile_players(x: f64, y: f64, z: f64, distance: f64, entries: i32, mut points: [f64]) -> i32 {
+    let count: u64 = 0
+    for i in 0..entries.to_u64() {
+        let d = general_square(points[i*3]-x, points[i*3+1]-y, points[i*3+2]-z)
+        if d <= distance*distance {
+            points[count] = i.to_f64()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+pub fn hostile_target(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, points: [f64]) -> i32 {
+    let limit = reach + 1.0
+    general_target(x,y,z,dx,dy,dz,limit*limit,points)
+}
+
+pub fn hostile_line(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, same_world: bool, mut page: [f64]) -> i32 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    if !same_world || page.len() < 4 { return -1 }
+    let distance = std.f64.sqrt(general_square(dx,dy,dz))
+    if !std.f64.is_finite(distance) { return -1 }
+    // A coincident target still checks its origin. Normalizing a zero
+    // direction would instead hand NaN coordinates to the block lookup.
+    if distance == 0.0 {
+        if page[0] != 0.0 { return 0 }
+        page[0] = 1.0
+        page[1] = x
+        page[2] = y
+        page[3] = z
+        return 3
+    }
+    shared_ray(2,x,y,z,dx,dy,dz,distance,mut page)
+}
+
+pub fn hostile_plane(x: f64, z: f64, tx: f64, tz: f64) -> f64 {
+    std.f64.sqrt((x-tx)*(x-tx)+(z-tz)*(z-tz))
+}
+
+pub fn hostile_face(axis: i32, direction: f64) -> i32 {
+    if axis < 0 || axis > 2 { return -1 }
+    if direction == 0.0 { return 0 }
+    if direction > 0.0 { axis+1 } else { axis+4 }
+}
+
+// Direction, normalized point on line, or raw point ahead. The latter
+// uses the eye vector unchanged even if its length is very nearly one.
+pub fn hostile_vector(mode: i32, x: f64, y: f64, z: f64, reach: f64, mut at: [f64]) -> bool {
+    if at.len() < 3 { return false }
+    if mode == 2 {
+        at[0] += x*reach
+        at[1] += y*reach
+        at[2] += z*reach
+        return true
+    }
+    let dx = x-at[0]
+    let dy = y-at[1]
+    let dz = z-at[2]
+    if mode == 1 { return shared_offset(dx,dy,dz,reach,false,mut at) }
+    at[0] = dx
+    at[1] = dy
+    at[2] = dz
+    true
+}
+
+pub fn hostile_volume(x: f64, y: f64, z: f64, radius: f64, low: i32, high: i32, bottom: i32, ceiling: i32, mut bounds: [i32]) -> bool {
+    if bounds.len() < 4 || !general_bounds(x,y,z,radius,low,high,bottom,ceiling) { return false }
+    bounds[0] = react_floor(x-radius)
+    bounds[1] = react_floor(x+radius)
+    bounds[2] = react_floor(z-radius)
+    bounds[3] = react_floor(z+radius)
+    true
+}
+
+// Redirectable contact, locomotion and a group lift differ in who may
+// receive the resulting velocity. Resolve every occupant's event before
+// validating the set, charging the caster or applying a single lift.
+priv const hostile_op_contact: i32 = 1
+priv const hostile_op_actor: i32 = 2
+priv const hostile_op_propose: i32 = 3
+priv const hostile_op_redirect: i32 = 4
+priv const hostile_op_identity: i32 = 5
+priv const hostile_op_filter: i32 = 6
+priv const hostile_op_apply: i32 = 7
+priv const hostile_op_occupants: i32 = 8
+priv const hostile_op_snapshot: i32 = 9
+priv const hostile_op_validate: i32 = 10
+priv const hostile_op_charge: i32 = 11
+priv const hostile_op_commit: i32 = 12
+
+pub fn hostile_motion(direct: bool, group: bool, filtered: bool) -> i32 {
+    if group {
+        let prepare = hostile_op_occupants + hostile_op_snapshot*16 + hostile_op_validate*256
+        return prepare + hostile_op_charge*4096 + hostile_op_commit*65536
+    }
+    let first = if direct { hostile_op_actor } else { hostile_op_contact }
+    let after = if direct { hostile_op_identity } else { hostile_op_redirect }
+    let finish = if direct || filtered { hostile_op_filter + hostile_op_apply*16 } else { hostile_op_apply }
+    first + hostile_op_propose*16 + after*256 + finish*4096
+}
+
+priv const hostile_op_real: i32 = 1
+priv const hostile_op_visible: i32 = 2
+priv const hostile_op_physical: i32 = 3
+priv const hostile_op_immune: i32 = 4
+priv const hostile_op_self: i32 = 5
+
+// Stable plans are cached by the host. A display never counts as a body,
+// a marker never counts as a target, and only the active caster can waive
+// self exclusion. The self rule intentionally does not filter other tags.
+pub fn hostile_filter(contact: bool, player: bool, stand: bool) -> i32 {
+    if contact {
+        return if player { hostile_op_real + hostile_op_self*16 } else { hostile_op_real }
+    }
+    let base = hostile_op_real + hostile_op_visible*16
+    if player || stand { return base + hostile_op_physical*256 + hostile_op_immune*4096 }
+    base + hostile_op_immune*256
+}
+
+pub fn hostile_block(name: [i32]) -> i32 {
+    if general_exact(name,"fireblast") { return 1 }
+    if general_exact(name,"earthblast") { return 2 }
+    if general_exact(name,"watermanipulation") { return 3 }
+    if general_exact(name,"airswipe") { return 4 }
+    if general_exact(name,"airblast") { return 5 }
+    if general_exact(name,"airsuction") { return 6 }
+    if general_exact(name,"combustion") { return 7 }
+    if general_exact(name,"fireshield") { return 8 }
+    if general_exact(name,"airshield") { return 9 }
+    if general_exact(name,"waterspout") { return 10 }
+    if general_exact(name,"airspout") { return 11 }
+    0
+}
+
+pub fn hostile_weapons(air: bool, water: bool, earth: bool, fire: bool, chi: bool) -> i32 {
+    let disabled: i32 = 0
+    if !air { disabled += 1 }
+    if !water { disabled += 2 }
+    if !earth { disabled += 4 }
+    if !fire { disabled += 8 }
+    if !chi { disabled += 16 }
+    disabled
+}

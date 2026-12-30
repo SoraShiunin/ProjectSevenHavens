@@ -1,5 +1,12 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+import static com.projectsevenhavens.util.BloodRules.*;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.ChargeParticles;
@@ -28,20 +35,17 @@ public class AirBurst extends AirAbility {
 
 	public static void automatic(Player player) {
 		double distance = player.getFallDistance();
-		if (player.isOnGround() || !Double.isFinite(distance) || distance < 1) {
-			forgetFall(player);
-			return;
-		}
-		double threshold = Math.clamp(com.projectsevenhavens.configuration.ConfigManager.getConfig()
-				.getDouble("Abilities.Air.AirBurst.FallThreshold", 10), 1, 1024);
-		if (distance < threshold) {
-			forgetFall(player);
-			return;
-		}
-		if (FALLING.contains(player.getUniqueId())) return;
+		int action = BloodRules.squall_fall(player.isOnGround(), distance,
+				com.projectsevenhavens.configuration.ConfigManager.getConfig()
+						.getDouble("Abilities.Air.AirBurst.FallThreshold", BloodTuning.Read_Air_AirBurst_FallThreshold), FALLING.contains(player.getUniqueId()));
+		if (action < 0) forgetFall(player);
+		if (action <= 0) return;
 		var profile = com.projectsevenhavens.BendingPlayer.getBendingPlayer(player);
-		if (profile == null || !"AirBurst".equalsIgnoreCase(profile.getBoundAbilityName())
-				|| !profile.canCurrentlyBendWithWeapons() || com.projectsevenhavens.BendingListener.spiritInputReserved(player, "AirBurst")) return;
+		var gate156 = BloodGate.AirBurst_automatic_gate1.observe(profile == null);
+		if (gate156.probe == 2) gate156 = gate156.observe("AirBurst".equalsIgnoreCase(profile.getBoundAbilityName()));
+		if (gate156.probe == 3) gate156 = gate156.observe(profile.canCurrentlyBendWithWeapons());
+		if (gate156.probe == 4) gate156 = gate156.observe(com.projectsevenhavens.BendingListener.spiritInputReserved(player, "AirBurst"));
+		if (gate156.accept()) return;
 		new AirBurst(player, true);
 	}
 
@@ -87,12 +91,18 @@ public class AirBurst extends AirAbility {
 
 	public AirBurst(final Player player, final boolean isFallBurst) {
 		super(player);
-		if (bPlayer == null || bPlayer.isOnCooldown(this) || !bPlayer.canBend(this)) return;
-		if (!isFallBurst && getAbilities(player, AirBurst.class).stream().anyMatch(burst ->
-				!burst.isFallBurst && burst.waveOrigin == null && !burst.isRemoved())) return;
-		if (isFallBurst && (!FALLING.add(player.getUniqueId()) || com.projectsevenhavens.BendingListener.spiritInputReserved(player, getName())
-				|| getAbilities(player, AirBurst.class).stream().anyMatch(AirBurst::pendingCharge))) return;
-		if (getAbilities(AirBurst.class).size() >= 256) return;
+		var gate157 = BloodGate.AirBurst_AirBurst_gate1.observe(bPlayer == null);
+		if (gate157.probe == 2) gate157 = gate157.observe(bPlayer.isOnCooldown(this));
+		if (gate157.probe == 3) gate157 = gate157.observe(bPlayer.canBend(this));
+		if (gate157.accept()) return;
+		var decision97 = BloodGate.AirBurst_AirBurst_decision1.observe(isFallBurst);
+		if (decision97.probe == 2) decision97 = decision97.observe(FALLING.add(player.getUniqueId()));
+		if (decision97.probe == 3) decision97 = decision97.observe(com.projectsevenhavens.BendingListener.spiritInputReserved(player, getName()));
+		boolean reserved = decision97.accept();
+		boolean pending = reserved && getAbilities(player, AirBurst.class).stream().anyMatch(burst ->
+				isFallBurst ? burst.pendingCharge() : !burst.isFallBurst && burst.waveOrigin == null && !burst.isRemoved());
+		if (!BloodRules.trace_open(isFallBurst, reserved, pending,
+				reserved && !pending ? getAbilities(AirBurst.class).size() : 0)) return;
 		this.preparedSlots = AirInput.slots(this);
 
 		this.isFallBurst = isFallBurst;
@@ -100,11 +110,14 @@ public class AirBurst extends AirAbility {
 		this.playerFallDistance = player.getFallDistance();
 		this.chargeTime = getConfig().getLong("Abilities.Air.AirBurst.ChargeTime");
 		this.cooldown = getConfig().getLong("Abilities.Air.AirBurst.Cooldown");
-		this.fallThreshold = Math.clamp(getConfig().getDouble("Abilities.Air.AirBurst.FallThreshold"), 1, 1024);
+		double threshold = getConfig().getDouble("Abilities.Air.AirBurst.FallThreshold");
 		this.pushFactor = getConfig().getDouble("Abilities.Air.AirBurst.PushFactor");
 		this.damage = getConfig().getDouble("Abilities.Air.AirBurst.Damage");
-		this.blastAnglePhi = Math.max(1, getConfig().getDouble("Abilities.Air.AirBurst.AnglePhi"));
-		this.blastAngleTheta = Math.max(1, getConfig().getDouble("Abilities.Air.AirBurst.AngleTheta"));
+		double[] angles = {getConfig().getDouble("Abilities.Air.AirBurst.AnglePhi"),
+				getConfig().getDouble("Abilities.Air.AirBurst.AngleTheta")};
+		this.fallThreshold = BloodRules.squall_burst_settings(threshold, angles);
+		this.blastAnglePhi = angles[0];
+		this.blastAngleTheta = angles[1];
 		this.sneakParticles = getConfig().getInt("Abilities.Air.AirBurst.SneakParticles");
 		this.particlePercentage = getConfig().getDouble("Abilities.Air.AirBurst.ParticlePercentage");
 		this.blasts = new ArrayList<>();
@@ -121,78 +134,77 @@ public class AirBurst extends AirAbility {
 			progressWave();
 			return;
 		}
-		if (this.player.getWorld() != this.castWorld || !this.bPlayer.canBendIgnoreBinds(this)
-				|| !isFallBurst && (getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots))) {
+		var decision98 = BloodGate.AirBurst_progress_decision1.observe(player.getWorld() == castWorld);
+		if (decision98.probe == 2) decision98 = decision98.observe(bPlayer.canBendIgnoreBinds(this));
+		boolean eligible = decision98.accept();
+		int preparation = BloodRules.trace_prepare(isFallBurst, eligible && !isFallBurst ? getRunningTicks() : 0, eligible);
+		var gate158 = BloodGate.AirBurst_progress_gate1.observe(preparation == TRACE_OP_STOP);
+		if (gate158.probe == 2) gate158 = gate158.observe(preparation == TRACE_OP_CHECK_BIND);
+		if (gate158.probe == 3) gate158 = gate158.observe(AirInput.retains(this, preparedSlots));
+		if (gate158.accept()) {
 			this.remove();
 			return;
 		}
 
-		if (this.isFallBurst && useWave()) {
-			if (playerFallDistance >= fallThreshold) launchWave(false);
-			else remove();
-			return;
-		}
-		if (this.isFallBurst) {
-			if (this.playerFallDistance >= this.fallThreshold && Stamina.spend(this, false)) {
-				this.fallBurst();
-				this.bPlayer.addCooldown(this);
-			}
-			this.remove();
-			return;
-		}
-
-		if (!this.player.isSneaking()) {
-			if (this.observedSneak) this.resolveHeld(false);
-			else this.remove();
-			return;
-		}
-
-		this.observedSneak = true;
-		boolean ready = this.chargeReady();
+        int phase = BloodRules.squall_phase(isFallBurst, playerFallDistance, fallThreshold,
+                isFallBurst && useWave(), !isFallBurst && player.isSneaking(), observedSneak, getRunningTicks(),
+                chargeTime, isCharged);
+        switch (phase) {
+            case 0 -> { remove(); return; }
+            case 1 -> { launchWave(false); return; }
+            case 2 -> {
+                if (Stamina.spend(this, false)) {
+                    fallBurst();
+                    bPlayer.addCooldown(this);
+                }
+                remove();
+                return;
+            }
+            case 3 -> { resolveHeld(false); return; }
+        }
+        observedSneak = true;
+        boolean ready = isCharged = phase == 5;
 		ChargeParticles.gather(player.getLocation().add(0, .9, 0), getRunningTicks(),
 				CastTiming.ticksFromMillis(chargeTime), ready, sneakParticles,
 				at -> playAirbendingParticles(at, 1, .02, .02, .02));
 	}
 
 	boolean pendingCharge() {
-		return this.isStarted() && !this.isRemoved() && !this.isFallBurst && this.waveOrigin == null && !this.chargeResolved;
+		return BloodRules.squall_pending(isStarted(), isRemoved(), isFallBurst, waveOrigin != null, chargeResolved);
 	}
 
 	private boolean chargeReady() {
-		if (!this.isCharged && (this.chargeTime <= 0 || this.getRunningTicks() >= CastTiming.ticksFromMillis(this.chargeTime))) {
-			this.isCharged = true;
-		}
-		return this.isCharged;
+		this.isCharged = BloodRules.squall_release(getRunningTicks(),
+                chargeTime, isCharged, false) == 2;
+        return this.isCharged;
 	}
 
 	private void resolveHeld(final boolean cone) {
 		if (!this.pendingCharge()) return;
 		// Switching away keeps the charge, but only an AirBurst bind receives the release.
-		if (this.player.getWorld() != this.castWorld || !getName().equalsIgnoreCase(this.bPlayer.getBoundAbilityName())
-				|| !this.bPlayer.canBendIgnoreBinds(this) || getRunningTicks() > 1200 || !AirInput.retains(this, preparedSlots)) {
+		boolean eligible = player.getWorld() == castWorld && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
+				&& bPlayer.canBendIgnoreBinds(this);
+		var liveBranch23 = BloodGate.AirBurst_resolveHeld_branch1.observe(BloodRules.trace_prepare(false, eligible ? getRunningTicks() : 0, eligible) == TRACE_OP_STOP);
+		if (liveBranch23.probe == 2) liveBranch23 = liveBranch23.observe(AirInput.retains(this, preparedSlots));
+		if (liveBranch23.accept()) {
 			this.chargeResolved = true;
 			this.remove();
 			return;
 		}
-		if (!this.chargeReady()) {
-			if (!cone) {
-				this.chargeResolved = true;
-				this.remove();
-			}
-			return;
-		}
-
-		this.chargeResolved = true;
-		if (this.useWave()) {
+		int action = BloodRules.squall_release(getRunningTicks(),
+                chargeTime, isCharged, cone);
+        if (action == 1) return;
+        this.chargeResolved = true;
+        if (action == 0) { remove(); return; }
+        this.isCharged = true;
+        if (this.useWave()) {
 			this.launchWave(cone);
 			return;
 		}
-		if (!Stamina.spend(this, false)) {
-			this.remove();
-			return;
-		}
+		int release = BloodRules.squall_commit(false, Stamina.spend(this, false), false, true, cone);
+		if (release == 0) { remove(); return; }
 		this.bPlayer.addCooldown(this);
-		if (cone) this.startConeBurst();
+		if (release == 1) this.startConeBurst();
 		else this.sphereBurst();
 		this.remove();
 	}
@@ -204,13 +216,19 @@ public class AirBurst extends AirAbility {
 	}
 
 	private boolean useWave() {
-		return getConfig().getBoolean("Abilities.Air.AirBurst.ExpandingWave", true);
+		return getConfig().getBoolean("Abilities.Air.AirBurst.ExpandingWave", BloodTuning.Read_Air_AirBurst_ExpandingWave);
 	}
 
 	private void launchWave(boolean cone) {
 		Location origin = player.getLocation().add(0, 1, 0);
-		if (!AirMovementRoute.loaded(origin) || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, origin)
-				|| !Stamina.spend(this, false) || isRemoved() || player.getWorld() != castWorld) {
+		var decision99 = BloodGate.AirBurst_launchWave_decision1.observe(AirMovementRoute.loaded(origin));
+		if (decision99.probe == 2) decision99 = decision99.observe(com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, origin));
+		if (decision99.probe == 3) decision99 = decision99.observe(Stamina.spend(this, false));
+		boolean paid = decision99.accept();
+		var decision100 = BloodGate.AirBurst_launchWave_decision2.observe(paid);
+		if (decision100.probe == 2) decision100 = decision100.observe(isRemoved());
+		boolean removed = decision100.accept();
+		if (BloodRules.squall_commit(true, paid, removed, paid && !removed && player.getWorld() == castWorld, cone) != 3) {
 			remove();
 			return;
 		}
@@ -225,108 +243,173 @@ public class AirBurst extends AirAbility {
 
 	/** Legacy bursts emit many rays. Only the first accepted one establishes a burst. */
 	private void showBurst(Location origin, AirBlast ray) {
-		if (burstShown || isRemoved() || player.getWorld() != castWorld
-				|| ray != null && (!ray.isStarted() || ray.isRemoved())) return;
+		var decision101 = BloodGate.AirBurst_showBurst_decision1.observe(burstShown);
+		if (decision101.probe == 2) decision101 = decision101.observe(!BloodRules.squall_show(isRemoved(), player.getWorld() == castWorld, ray == null || ray.isStarted(), ray != null && ray.isRemoved()));
+		if (decision101.accept()) return;
 		burstShown = true;
 		ExplosionDebris.burst(this, origin, Material.WHITE_STAINED_GLASS);
 	}
 
 	private boolean reachable(Location point) {
-		Vector offset = point.toVector().subtract(waveOrigin.toVector());
-		double distance = offset.length();
-		if (waveCone && (distance < .001 || offset.dot(waveAim) < .5 * distance)) return false;
-		return AirMovementRoute.clear(this, waveOrigin, offset, .05);
+		double[] p = new double[3];
+		if (!BloodRules.trace_route(waveCone, waveOrigin.getX(), waveOrigin.getY(), waveOrigin.getZ(),
+				point.getX(), point.getY(), point.getZ(), waveAim.getX(), waveAim.getY(), waveAim.getZ(), p)) return false;
+		return AirMovementRoute.clear(this, waveOrigin, new Vector(p[0], p[1], p[2]), .05);
 	}
 
+    private static final double[] WAVE_TRIG = new double[96 * 2];
+    static {
+        for (int i = 0; i < 96; i++) {
+            double theta = i * Math.PI * (3 - Math.sqrt(5));
+            WAVE_TRIG[2*i] = Math.cos(theta);
+            WAVE_TRIG[2*i+1] = Math.sin(theta);
+        }
+    }
+
 	private void progressWave() {
-		if (!AirMovementRoute.loaded(waveOrigin) || player.getWorld() != waveOrigin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this) || com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, waveOrigin)) {
+		var gate159 = BloodGate.AirBurst_progressWave_gate1.observe(AirMovementRoute.loaded(waveOrigin));
+		if (gate159.probe == 2) gate159 = gate159.observe(player.getWorld() != waveOrigin.getWorld());
+		if (gate159.probe == 3) gate159 = gate159.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate159.probe == 4) gate159 = gate159.observe(com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, waveOrigin));
+		if (gate159.accept()) {
 			remove();
 			return;
 		}
-		double maximum = Math.clamp(getConfig().getDouble("Abilities.Air.AirBurst.WaveRadius", 8), .5, 24);
 		double previous = waveRadius;
-		waveRadius = Math.min(maximum, previous + Math.clamp(getConfig().getDouble("Abilities.Air.AirBurst.ExpansionSpeed", .8), .1, 3));
-		for (int i = 0; i < 96; i++) {
-			double y = 1 - 2 * (i + .5) / 96;
-			double horizontal = Math.sqrt(1 - y * y);
-			double theta = i * Math.PI * (3 - Math.sqrt(5));
-			Location at = waveOrigin.clone().add(waveRadius * horizontal * Math.cos(theta), waveRadius * y, waveRadius * horizontal * Math.sin(theta));
-			if (!reachable(at)) continue;
+        double[] front = new double[2 + 96 * 3];
+        int[] commands = new int[97];
+        boolean finished = BloodRules.trace_wave(previous,
+                getConfig().getDouble("Abilities.Air.AirBurst.WaveRadius", BloodTuning.Read_Air_AirBurst_WaveRadius),
+                getConfig().getDouble("Abilities.Air.AirBurst.ExpansionSpeed", BloodTuning.Read_Air_AirBurst_ExpansionSpeed), waveCone,
+                waveOrigin.getX(), waveOrigin.getY(), waveOrigin.getZ(), waveAim.getX(), waveAim.getY(), waveAim.getZ(),
+                WAVE_TRIG, front, commands);
+        waveRadius = front[0];
+        final int cellLimit = commands[96];
+        final double searchPadding = front[1 + 96 * 3];
+        for (int i = 0; i < 96; i++) {
+            if (commands[i] == 0) continue;
+            Location at = waveOrigin.clone().add(front[3*i+1], front[3*i+2], front[3*i+3]);
+            if (!AirMovementRoute.clear(this, waveOrigin, at.toVector().subtract(waveOrigin.toVector()), .05)) continue;
 			ContactFields.intercept(this, at);
 			if (isRemoved()) return;
-			if ((i & 1) == 0) at.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, at, 1, .06, .06, .06, 0);
-			if (waveCells.size() >= 256) continue;
+			if (commands[i] == 2) at.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, at, 1, .06, .06, .06, 0);
+			if (waveCells.size() >= cellLimit) continue;
 			var block = at.getBlock();
 			if (waveCells.contains(block)) continue;
-			if (com.projectsevenhavens.ability.FireAbility.isFire(block.getType())) {
+			boolean fire = com.projectsevenhavens.ability.FireAbility.isFire(block.getType());
+			int effect = BloodRules.trace_wave_cell(fire, !fire && block.getType() == Material.LAVA
+					&& block.getBlockData() instanceof org.bukkit.block.data.Levelled);
+			if (effect != TRACE_OP_SKIP) {
 				waveCells.add(block);
-				AirMechanisms.extinguish(this, block);
-			} else if (block.getType() == org.bukkit.Material.LAVA && block.getBlockData() instanceof org.bukkit.block.data.Levelled level) {
-				waveCells.add(block);
-				if (AirMechanisms.mayBreak(this, block)) {
-					AirMechanisms.harden(this, block);
+				if (effect == TRACE_OP_EXTINGUISH) AirMechanisms.extinguish(this, block);
+				else {
+					var liveBranch24 = BloodGate.AirBurst_progressWave_branch1.observe(effect == TRACE_OP_HARDEN);
+					if (liveBranch24.probe == 2) liveBranch24 = liveBranch24.observe(AirMechanisms.mayBreak(this, block));
+					if (liveBranch24.accept()) AirMechanisms.harden(this, block);
 				}
 			}
-			if (isRemoved() || player.getWorld() != castWorld) return;
+			var gate160 = BloodGate.AirBurst_progressWave_gate2.observe(isRemoved());
+			if (gate160.probe == 2) gate160 = gate160.observe(player.getWorld() != castWorld);
+			if (gate160.accept()) return;
 		}
-		for (Entity entity : com.projectsevenhavens.GeneralMethods.getEntitiesAroundPoint(this, waveOrigin, waveRadius + 2)) {
-			if (!(entity instanceof org.bukkit.entity.LivingEntity living) || entity == player || waveHits.contains(entity.getUniqueId())) continue;
+		for (Entity entity : com.projectsevenhavens.GeneralMethods.getEntitiesAroundPoint(this, waveOrigin, waveRadius + searchPadding)) {
+			if (!(entity instanceof org.bukkit.entity.LivingEntity living)) continue;
+			var liveBranch25 = BloodGate.AirBurst_progressWave_branch2.observe(entity == player);
+			if (liveBranch25.probe == 2) liveBranch25 = liveBranch25.observe(waveHits.contains(entity.getUniqueId()));
+			if (liveBranch25.accept()) continue;
 			if (!AirWallImpact.allowed(this, living)) continue;
-            if (entity instanceof Player other && (com.projectsevenhavens.command.Commands.invincible.contains(other.getName())
-					|| !player.canSee(other))) continue;
+            if (entity instanceof Player other) {
+                var liveBranch26 = BloodGate.AirBurst_progressWave_branch3.observe(com.projectsevenhavens.command.Commands.invincible.contains(other.getName()));
+                if (liveBranch26.probe == 2) liveBranch26 = liveBranch26.observe(player.canSee(other));
+                if (liveBranch26.accept()) continue;
+            }
 			Location center = entity.getBoundingBox().getCenter().toLocation(waveOrigin.getWorld());
 			double distance = center.distance(waveOrigin);
-			if (distance > waveRadius + entity.getWidth() / 2 || distance < previous - 1.5 || AirShield.blocksAttack(this, center)
-					|| !reachable(center) || !AirMovementRoute.clear(this, waveOrigin, center.toVector().subtract(waveOrigin.toVector()), .1)) continue;
+			var decision102 = BloodGate.AirBurst_progressWave_decision1.observe(BloodRules.gust_burst_hit(distance, waveRadius, entity.getWidth(), previous));
+			if (decision102.probe == 2) decision102 = decision102.observe(AirShield.blocksAttack(this, center));
+			if (decision102.probe == 3) decision102 = decision102.observe(reachable(center));
+			if (decision102.probe == 4) decision102 = decision102.observe(AirMovementRoute.clear(this, waveOrigin, center.toVector().subtract(waveOrigin.toVector()), .1));
+			if (decision102.accept()) continue;
 			waveHits.add(entity.getUniqueId());
-			if (damage > 0) {
+			double[] v = new double[3];
+			int contact = BloodRules.finalfunnel_burst(damage, false, 0, 0, 0, 0,
+                    waveOrigin.getX(), waveOrigin.getY(), waveOrigin.getZ(),
+                    center.getX(), center.getY(), center.getZ(), pushFactor, v);
+			if (contact == TRACE_OP_DAMAGE) {
 				double before = living.getHealth() + living.getAbsorptionAmount();
 				com.projectsevenhavens.util.DamageHandler.damageEntity(living, damage, this);
 				if (isRemoved()) return;
-				if (!AirWallImpact.allowed(this, living) || living.getBoundingBox().getCenter().distanceSquared(center.toVector()) > .000001 || living.getHealth() + living.getAbsorptionAmount() >= before) continue;
+				if (!AirWallImpact.allowed(this, living)) continue;
+				contact = BloodRules.finalfunnel_burst(damage, true,
+						living.getBoundingBox().getCenter().distanceSquared(center.toVector()), before,
+						living.getHealth(), living.getAbsorptionAmount(),
+                        waveOrigin.getX(), waveOrigin.getY(), waveOrigin.getZ(),
+                        center.getX(), center.getY(), center.getZ(), pushFactor, v);
 			}
-			Vector push = center.toVector().subtract(waveOrigin.toVector());
-            if (push.lengthSquared() < .000001) push.setY(1);
-            push.normalize().multiply(Math.clamp(pushFactor, 0, 5));
+			if (contact != TRACE_OP_PUSH) continue;
+            Vector push = new Vector(v[0], v[1], v[2]);
 			com.projectsevenhavens.GeneralMethods.trySetVelocity(this, entity, push, (affected, actual) ->
 					affected == entity && !isRemoved() && living.isValid() && !living.hasMetadata("BendingImmunity")
-					&& AirWallImpact.allowed(this, living) && living.getBoundingBox().getCenter().distanceSquared(center.toVector()) < .000001
+					&& AirWallImpact.allowed(this, living) && BloodRules.trace_push_contact(
+							living.getBoundingBox().getCenter().distanceSquared(center.toVector()), true)
 					&& AirMovementRoute.permitsImpulse(this, entity, actual));
 			if (isRemoved()) return;
-			if (entity.getFireTicks() > 0 && AirWallImpact.allowed(this, living)) entity.setFireTicks(0);
+			var effectGate19 = BloodGate.AirBurst_progressWave_effect1.observe(entity.getFireTicks() > 0);
+			if (effectGate19.probe == 2) effectGate19 = effectGate19.observe(AirWallImpact.allowed(this, living));
+			if (effectGate19.accept()) entity.setFireTicks(0);
 		}
-		if (waveRadius >= maximum) remove();
+		if (finished) remove();
 	}
 
 	private void fallBurst() {
-		if (this.bPlayer.isOnCooldown("AirBurst")) {
-			return;
-		}
+		if (!bPlayer.isOnCooldown("AirBurst")) emitRays(player.getLocation(), true, false);
+	}
 
-		final Location location = this.player.getLocation();
-		double x, y, z;
-		final double r = 1;
-
-		for (double theta = 75; theta < 105; theta += this.blastAngleTheta) {
-			final double dphi = this.blastAnglePhi / Math.sin(Math.toRadians(theta));
-			for (double phi = 0; phi < 360; phi += dphi) {
-				final double rphi = Math.toRadians(phi);
-				final double rtheta = Math.toRadians(theta);
-
-				x = r * Math.cos(rphi) * Math.sin(rtheta);
-				y = r * Math.sin(rphi) * Math.sin(rtheta);
-				z = r * Math.cos(rtheta);
-
-				final Vector direction = new Vector(x, z, y);
-				final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
-				blast.setDamage(this.damage);
-				showBurst(location, blast);
-			}
+	// Re-read latitude spacing after each row. A child cast may edit the parent
+	// while it starts. Azimuth spacing is fixed only for that particular row.
+	private void emitRays(Location origin, boolean falling, boolean cone) {
+		Vector aim = cone ? origin.getDirection() : new Vector();
+		double[] row = new double[1 + 4 * 96];
+		double[] cursor = new double[2];
+		boolean first = true;
+		while (BloodRules.finalfunnel_latitude(first, falling, blastAngleTheta, cursor)) {
+			double cutoff = Math.toRadians(cursor[1]);
+			first = false;
+			double latitude = Math.toRadians(cursor[0]);
+			double sine = Math.sin(latitude), cosine = Math.cos(latitude);
+			double spacing = blastAnglePhi;
+			row[0] = 0;
+			boolean more;
+			do {
+				int end = BloodRules.squall_azimuth(spacing, sine, row);
+				for (int i = 1; i < end; i += 4) {
+					double angle = Math.toRadians(row[i]);
+					row[i] = Math.cos(angle);
+					row[i + 1] = Math.sin(angle);
+				}
+				BloodRules.squall_rays(sine, cosine, cone, aim.getX(), aim.getY(), aim.getZ(), end, row);
+				if (cone) {
+					for (int i = 4; i < end; i += 4) row[i] = (float) Math.acos(row[i]);
+				}
+				more = BloodRules.trace_fan(falling, cone, end, cutoff, row);
+				for (int i = 1; i < end; i += 4) {
+					int action = (int) row[i + 3];
+					if (action == TRACE_OP_SKIP) continue;
+					Vector direction = new Vector(row[i], row[i + 1], row[i + 2]);
+					AirBlast blast = new AirBlast(player, origin, direction, pushFactor, this);
+					blast.setDamage(damage);
+					if (action == TRACE_OP_STAGGER) {
+						blast.setShowParticles(false);
+						blasts.add(blast);
+					}
+					showBurst(origin, blast);
+				}
+			} while (more);
 		}
 	}
 
 	public static void coneBurst(final Player player) {
-		if (!player.isSneaking()) return;
+		if (BloodGate.AirBurst_sneakEdge.observe(player.isSneaking()).accept()) return;
 		for (final AirBurst burst : List.copyOf(getAbilities(player, AirBurst.class))) {
 			if (burst.pendingCharge()) {
 				burst.resolveHeld(true);
@@ -336,42 +419,16 @@ public class AirBurst extends AirAbility {
 	}
 
 	private void startConeBurst() {
-		if (this.isCharged) {
-			final Location location = GeneralMethods.getBendingEye(this.player);
-			final Vector vector = location.getDirection();
-			final double angle = Math.toRadians(30);
-			double x, y, z;
-			final double r = 1;
-
-			for (double theta = 0; theta <= 180; theta += this.blastAngleTheta) {
-				final double dphi = this.blastAnglePhi / Math.sin(Math.toRadians(theta));
-				for (double phi = 0; phi < 360; phi += dphi) {
-					final double rphi = Math.toRadians(phi);
-					final double rtheta = Math.toRadians(theta);
-
-					x = r * Math.cos(rphi) * Math.sin(rtheta);
-					y = r * Math.sin(rphi) * Math.sin(rtheta);
-					z = r * Math.cos(rtheta);
-
-					final Vector direction = new Vector(x, z, y);
-					if (direction.angle(vector) <= angle) {
-						final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
-						blast.setDamage(this.damage);
-						showBurst(location, blast);
-					}
-				}
-			}
-		}
+		if (isCharged) emitRays(GeneralMethods.getBendingEye(player), false, true);
 	}
 
 	public void handleSmoothParticles() {
+		int[] delays = new int[96];
+		int next = 0;
 		for (int i = 0; i < this.blasts.size(); i++) {
 			final AirBlast blast = this.blasts.get(i);
-			int toggleTime = 0;
-
-			if (i % 4 != 0) {
-				toggleTime = (int) (i % (100 / this.particlePercentage)) + 3;
-			}
+			if (i == next) next += BloodRules.trace_delays(i, particlePercentage, delays);
+			int toggleTime = delays[i % delays.length];
 			new BukkitRunnable() {
 				@Override
 				public void run() {
@@ -382,33 +439,8 @@ public class AirBurst extends AirAbility {
 	}
 
 	private void sphereBurst() {
-		if (this.isCharged) {
-			final Location location = this.player.getEyeLocation();
-			double x, y, z;
-			final double r = 1;
-
-			for (double theta = 0; theta <= 180; theta += this.blastAngleTheta) {
-				final double dphi = this.blastAnglePhi / Math.sin(Math.toRadians(theta));
-
-				for (double phi = 0; phi < 360; phi += dphi) {
-					final double rphi = Math.toRadians(phi);
-					final double rtheta = Math.toRadians(theta);
-
-					x = r * Math.cos(rphi) * Math.sin(rtheta);
-					y = r * Math.sin(rphi) * Math.sin(rtheta);
-					z = r * Math.cos(rtheta);
-
-					final Vector direction = new Vector(x, z, y);
-					final AirBlast blast = new AirBlast(this.player, location, direction.normalize(), this.pushFactor, this);
-
-					blast.setDamage(this.damage);
-					blast.setShowParticles(false);
-					this.blasts.add(blast);
-					showBurst(location, blast);
-				}
-			}
-		}
-		this.handleSmoothParticles();
+		if (isCharged) emitRays(player.getEyeLocation(), false, false);
+		handleSmoothParticles();
 	}
 
 	@Override
@@ -428,12 +460,12 @@ public class AirBurst extends AirAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.AirBurst.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.AirBurst.isHarmlessAbility;
 	}
 
 	@Override

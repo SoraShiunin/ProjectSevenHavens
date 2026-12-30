@@ -1,0 +1,315 @@
+// Narrow gusts use a second ray to catch thin panes. A visible particle
+// uses the ray even at exactly .001, unlike a collision sample.
+pub fn pressure_ray(visual: bool, width: f64, dx: f64, dy: f64, dz: f64) -> f64 {
+    let length = std.f64.sqrt(wind_size(dx, dy, dz))
+    if visual {
+        if length < 0.001 { return -1.0 }
+        return length
+    }
+    if width < 0.1 && length > 0.001 { return length }
+    -1.0
+}
+
+pub fn pressure_mobile(immune: bool, stopped: bool, mounted: bool, carrying: bool) -> bool {
+    !immune && !stopped && !mounted && !carrying
+}
+
+// Construct both transverse axes together, including the vertical fallback.
+pub fn pressure_basis(x: f64, y: f64, z: f64, mut axes: [f64]) -> f64 {
+    axes[0] = x
+    axes[1] = y
+    axes[2] = z
+    breeze_lateral(mut axes)
+    let a = axes[1]*z - axes[2]*y
+    let b = axes[2]*x - axes[0]*z
+    let c = axes[0]*y - axes[1]*x
+    let length = std.f64.sqrt(wind_size(a,b,c))
+    axes[3] = a / length
+    axes[4] = b / length
+    axes[5] = c / length
+    length
+}
+
+// Write the two ordered offsets separately. The live origin can change
+// between visibility callbacks and the two additions must not be regrouped.
+pub fn pressure_orbits(x: f64, y: f64, z: f64, a: f64, b: f64, c: f64, radius: f64, trig: [f64], mut path: [f64]) -> i32 {
+    for i in 0..(trig.len()/2) {
+        let lateral = radius * trig[2*i]
+        let rise = radius * trig[2*i+1]
+        path[6*i] = x*lateral
+        path[6*i+1] = y*lateral
+        path[6*i+2] = z*lateral
+        path[6*i+3] = a*rise
+        path[6*i+4] = b*rise
+        path[6*i+5] = c*rise
+    }
+    (trig.len()/2).to_i32()
+}
+
+// Meditate. Focus may be interrupted again by the wisp cleanup callbacks.
+pub fn pressure_focus_limits(charge: i32, duration: i32, mut settings: [i32]) -> i32 {
+    settings[0] = std.num.clamp(duration, 1, 12000)
+    std.num.clamp(charge, 0, 1200)
+}
+
+pub fn pressure_focus_stage(hurt: bool, grounded: bool, riding: bool, sneaking: bool, displacement: f64, health: f64, previous: f64, age: i64, charge: i32, cadence: i32, mut frame: [f64]) -> i32 {
+    let stage = gusts_meditation(hurt, grounded, riding, sneaking, displacement, health, previous, age, charge, cadence, mut frame)
+    if stage == 1 {
+        let base: f32 = 0.18
+        let scale: f32 = 0.14
+        frame[7] = (base + scale*frame[0].to_f32()).to_f64()
+    }
+    stage
+}
+
+pub fn pressure_level(level: i32) -> i32 {
+    std.num.clamp(level, 1, 21) - 1
+}
+
+pub fn pressure_ring(age: i64, mut angles: [f64]) -> i32 {
+    for i in 0..12 {
+        angles[i] = i.to_f64()*std.f64.PI/6.0 + age.to_f64()*0.18
+    }
+    12
+}
+
+// Crosswind. A pending placement and a placed stream have separate clocks.
+pub fn pressure_anchor(distance: f64) -> i32 {
+    if distance < 0.16 { return 0 }
+    120
+}
+
+pub fn pressure_selection(age: i64, deadline: i32, distance: f64, reach: f64) -> i32 {
+    let limit = reach + 3.0
+    if age >= deadline.to_i64() || !(distance < limit*limit) { return -1 }
+    if age % 3 == 0 { return 1 }
+    0
+}
+
+pub fn pressure_span(x: f64, y: f64, z: f64, maximum: f64, mut delta: [f64]) -> f64 {
+    delta[0] -= x
+    delta[1] -= y
+    delta[2] -= z
+    gusts_span(maximum, mut delta)
+}
+
+pub fn pressure_current_clock(age: i64, placed: i64, duration: i32, x: f64, y: f64, z: f64, length: f64, mut motion: [f64]) -> i64 {
+    let tick = age.wrapping_sub(placed)
+    if tick >= duration.to_i64() { return -1 }
+    motion[0] = x*length
+    motion[1] = y*length
+    motion[2] = z*length
+    tick
+}
+
+pub fn pressure_current(tick: i64, radius: f64, length: f64, x: f64, y: f64, z: f64, mut frame: [f64]) -> i32 {
+    let count = gusts_current(tick, radius, length, mut frame)
+    if frame[1] == 0.0 { return 0 }
+    frame[20] = x*frame[1]
+    frame[21] = y*frame[1]
+    frame[22] = z*frame[1]
+    frame[23] = if frame[1] < length { 1.0 } else { 0.0 }
+    frame[24] = 5.0
+    frame[25] = 96.0
+    count
+}
+
+// GaleGust. Clamp initial settings before start, then apply live modifiers
+// independently of the unconfirmed damage and the visual tail.
+pub fn pressure_gale_open(distance: f64, mut values: [f64]) -> bool {
+    values[0] = wind_clip(values[0], 0.0, 128.0)
+    values[1] = wind_clip(values[1], 0.2, 3.0)
+    values[2] = wind_clip(values[2], 0.0, 3.0)
+    values[3] = wind_clip(values[3], 0.0, 4.0)
+    values[4] = wind_clip(values[4], 0.0, 1000.0)
+    !(values[2] <= 0.0 || distance > values[0]*values[0])
+}
+
+pub fn pressure_gale_limits(age: i64, mut settings: [f64]) -> bool {
+    settings[0] = wind_clip(settings[0], 0.0, 128.0)
+    settings[1] = wind_clip(settings[1], 0.2, 3.0)
+    age <= 180
+}
+
+pub fn pressure_gale_tick(live: bool, distance: f64, reach: f64, ended: bool) -> i32 {
+    if !live || distance > reach*reach { return -1 }
+    if ended { return 0 }
+    1
+}
+
+pub fn pressure_gale_push(force: f64, mut impulse: [f64]) -> bool {
+    if !(force > 0.0) { return false }
+    let scale = std.f64.minimum(4.0, force)
+    for i in 0..3 { impulse[i] *= scale }
+    true
+}
+
+pub fn pressure_wake(age: i64, size: i32, mut angles: [f64]) -> bool {
+    for i in 0..9 {
+        angles[i] = i.to_f64()*std.f64.PI*2.0/9.0 + age.to_f64()*0.6
+    }
+    size > 24
+}
+
+// EchoCast fixes the destination when the cast opens. A clicked face uses
+// the exact surface point. An empty crosshair uses the clamped distance.
+pub fn pressure_echo_open(reach: f64, hearing: f64, mut values: [f64]) -> f64 {
+    values[0] = wind_clip(hearing, 1.0, 32.0)
+    wind_clip(reach, 1.0, 24.0)
+}
+
+pub fn pressure_travel(distance: f64) -> i32 {
+    if std.f64.is_nan(distance) { return 1 }
+    wind_clip(std.f64.ceil(distance / 2.0), 1.0, 12.0).to_i32()
+}
+
+pub fn pressure_echo(age: i64, travel: i32, x: f64, y: f64, z: f64, mut path: [f64]) -> i32 {
+    path[0] -= x
+    path[1] -= y
+    path[2] -= z
+    let phase = wind_echo(age, travel, mut path)
+    if phase == 3 { return 6 }
+    if phase < 0 { return 4 }
+    phase
+}
+
+pub fn pressure_hear(caster: bool, distance: f64, hearing: f64, sound: bool, age: i64, travel: i32) -> f32 {
+    if !caster && distance > hearing*hearing { return -1.0 }
+    if !sound { return 0.0 }
+    if age == travel.to_i64() { return 0.9 }
+    1.04
+}
+
+// SonicBlast. The open preparations count separately from released pulses.
+pub fn pressure_sonic_open(charge: i32, mut values: [f64]) -> i32 {
+    values[0] = wind_clip(values[0], 0.0, 96.0)
+    values[1] = wind_clip(values[1], 0.05, 3.0)
+    values[2] = wind_clip(values[2], 0.0, 1000.0)
+    std.num.clamp(charge, 0, 200)
+}
+
+pub fn pressure_release(age: i64, charge: i32, reach: f64, flying: bool, mut probe: [f64]) -> bool {
+    if gusts_sonic(age, charge, reach, flying, false, true) < 0 { return false }
+    for i in 0..3 { probe[i] *= 0.2 }
+    true
+}
+
+pub fn pressure_gather(age: i64, charge: i32, pulse: f64, x: f64, y: f64, z: f64, mut frame: [f64]) -> bool {
+    frame[5] = x*0.76
+    frame[6] = y*0.76
+    frame[7] = z*0.76
+    frame[8] = 0.18
+    gusts_notes(age, charge, pulse, mut frame)
+}
+
+// Interleave eighteen sample angles over the pulse. Each index pair gives
+// a start and end within the angles for that substep, in rendering order.
+pub fn pressure_wave(reach: f64, travelled: f64, mut pulse: [f64], mut angles: [f64]) -> i32 {
+    let advance = wind_sonic(reach, travelled, mut pulse)
+    if advance == 0.0 { return 0 }
+    pulse[3] = advance
+    let n: u64 = 0
+    for sample in 0..5 {
+        pulse[4+sample] = n.to_f64()
+        let i = sample
+        while i < 18 {
+            angles[n] = i.to_f64()*std.f64.PI/9.0
+            n += 1
+            i += 5
+        }
+    }
+    pulse[9] = n.to_f64()
+    5
+}
+
+pub fn pressure_wave_finish(travelled: f64, reach: f64, mut pulse: [f64]) -> bool {
+    pulse[3] += travelled
+    pulse[3] >= std.f64.minimum(96.0, reach)
+}
+
+pub fn pressure_disorient(blind: i32, nausea: i32, mut duration: [i32]) -> i32 {
+    duration[0] = std.num.clamp(blind, 0, 1200)
+    duration[1] = std.num.clamp(nausea, 0, 1200)
+    let effects: i32 = 0
+    if duration[0] > 0 { effects += 1 }
+    if duration[1] > 0 { effects += 2 }
+    effects
+}
+
+// SlipstreamStep. Opening executes the first stride immediately. Expiry
+// brakes only the caster's own stride. Lost control aborts without braking.
+pub fn pressure_stride_open(distance: f64, mut settings: [i32]) -> f64 {
+    settings[0] = 4
+    wind_clip(distance, 0.5, 2.5)
+}
+
+pub fn pressure_stride_tick(live: bool, age: i64, strides: i32) -> i32 {
+    if !live { return -1 }
+    if age == 0 { return 0 }
+    if age >= strides.to_i64() { return 2 }
+    1
+}
+
+pub fn pressure_floor_path(grounded: bool, y: f64) -> f64 {
+    if grounded && y < 0.0 { return 0.0 }
+    y
+}
+
+pub fn pressure_stride_commit(drift: f64, opening: bool) -> i32 {
+    if !(drift < 0.000001) { return -1 }
+    if opening { return 1 }
+    0
+}
+
+// DeflectStance. Only a selected stance has a clock and earns cooldown.
+pub fn pressure_stance(selected: bool, owner: bool, world: bool, age: i64, duration: i32) -> bool {
+    selected && owner && world && (duration <= 0 || age < duration.to_i64())
+}
+
+pub fn pressure_reach(range: f64, distance: f64) -> bool {
+    let reach = wind_clip(range, 0.0, 16.0)
+    distance <= reach*reach
+}
+
+pub fn pressure_counter_ready(now: i64, interval: i32) -> i64 {
+    now.wrapping_add(std.num.max(1, interval).to_i64())
+}
+
+pub fn pressure_stance_tick(ready: bool, age: i64, mut spot: [f64]) -> i32 {
+    if !ready { return -1 }
+    if age % 20 != 0 { return 0 }
+    spot[0] = age.to_f64()*0.05
+    spot[1] = 0.5
+    spot[2] = 0.2
+    1
+}
+
+// Charging, expired, quiet tick, speed/jump refresh, refresh with ring.
+// Re-enter after absorption, since a callback may already have removed it.
+pub fn pressure_meditate_tick(live: bool, now: i64, boosted: i64, duration: i32) -> i32 {
+    if !live { return -1 }
+    if boosted < 0 { return 1 }
+    let phase = wind_meditate(now, boosted, duration)
+    if phase <= 0 { return phase }
+    if phase == 2 { return 3 }
+    2
+}
+
+// An accepted hit still bursts if exposure is lost. Secondary effects
+// require a fresh overlap and exposure check after damage was applied.
+pub fn pressure_hit(sonic: bool, confirmed: bool, exposed: bool) -> i32 {
+    if !confirmed { return 0 }
+    if sonic {
+        if exposed { return 3 }
+        return 2
+    }
+    if exposed { return 1 }
+    0
+}
+
+pub fn pressure_echo_goal(x: f64, y: f64, z: f64, distance: f64, mut aim: [f64]) -> f64 {
+    aim[0] = x + aim[0]*distance
+    aim[1] = y + aim[1]*distance
+    aim[2] = z + aim[2]*distance
+    distance
+}

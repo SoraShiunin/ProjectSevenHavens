@@ -1,5 +1,7 @@
 package com.projectsevenhavens.hooks;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import static java.util.stream.Collectors.joining;
 
 import com.projectsevenhavens.configuration.ConfigManager;
@@ -26,8 +28,21 @@ public class PlaceholderAPIHook extends PlaceholderExpansion {
 		this.plugin = plugin;
 	}
 
+	private static int slot(BendingPlayer player, String token) {
+		int current = player.getCurrentSlot();
+		boolean explicit = !token.equals("slot");
+		if (explicit && token.length() != 5) return -1;
+		int digit = explicit ? Character.digit(token.charAt(4), 10) : 0;
+		return digit < 0 ? -1 : BloodRules.records_slot(current, explicit, digit);
+	}
+
+	private static String cooldown(BendingPlayer player, String key) {
+		return TimeUtil.formatTime(BloodRules.records_remaining(player.getCooldown(key), System.currentTimeMillis()));
+	}
+
 	@Override
 	public String onPlaceholderRequest(final Player player, final String params) {
+		if (player == null) return "";
 		if (params.startsWith("spirit_")) {
 			return com.projectsevenhavens.spirit.utilities.SpiritPlaceholder.resolve(player, params.substring("spirit_".length()));
 		}
@@ -37,10 +52,8 @@ public class PlaceholderAPIHook extends PlaceholderExpansion {
 		}
 
 		if (params.startsWith("slot")) {
-			int index = bPlayer.getCurrentSlot() + 1;
-			if (!params.equals("slot")) {
-				index = Math.max(1, Math.min(9, Integer.parseInt(params.substring(params.length() - 1))));
-			}
+			int index = slot(bPlayer, params);
+			if (index < 0) return null;
 			final String ability = bPlayer.getAbilities().get(index);
 			final CoreAbility coreAbil = CoreAbility.getAbility(ability);
 			if (coreAbil == null) {
@@ -51,11 +64,17 @@ public class PlaceholderAPIHook extends PlaceholderExpansion {
 			String e = "Nonbender";
 			ChatColor c = ChatColor.WHITE;
 			String title = ConfigManager.languageConfig.get().getString("Chat.Prefixes.Nonbender", c + "[Nonbender]");
-			if (player.hasPermission("bending.avatar") || (bPlayer.hasElement(Element.AIR) && bPlayer.hasElement(Element.EARTH) && bPlayer.hasElement(Element.FIRE) && bPlayer.hasElement(Element.WATER))) {
+			boolean grant = player.hasPermission("bending.avatar");
+			boolean air = !grant && bPlayer.hasElement(Element.AIR);
+			boolean earth = air && bPlayer.hasElement(Element.EARTH);
+			boolean fire = earth && bPlayer.hasElement(Element.FIRE);
+			boolean water = fire && bPlayer.hasElement(Element.WATER);
+			int identity = BloodRules.records_identity(false, bPlayer.getElements().size(), grant, air, earth, fire, water);
+			if (identity == 2) {
 				c = Element.AVATAR.getColor();
 				e = Element.AVATAR.getName();
 				title = ConfigManager.languageConfig.get().getString("Chat.Prefixes.Avatar", c + "[Avatar]");
-			} else if (bPlayer.getElements().size() > 0) {
+			} else if (identity == 1) {
 				c = bPlayer.getElements().get(0).getColor();
 				e = bPlayer.getElements().get(0).getName();
 				title = ConfigManager.languageConfig.get().getString("Chat.Prefixes." + e, c + "[" + e + "]");
@@ -75,18 +94,16 @@ public class PlaceholderAPIHook extends PlaceholderExpansion {
 			String string = params.substring("cooldown_".length());
 
 			if (string.startsWith("slot")) {
-				int index = bPlayer.getCurrentSlot() + 1;
-				if (!string.equals("slot")) {
-					index = Math.max(1, Math.min(9, Integer.parseInt(string.substring(string.length() - 1))));
-				}
+				int index = slot(bPlayer, string);
+				if (index < 0) return null;
 				final String ability = bPlayer.getAbilities().get(index);
-				return TimeUtil.formatTime(bPlayer.getCooldown(ability) == -1 ? 0 : bPlayer.getCooldown(ability) - System.currentTimeMillis());
+				return cooldown(bPlayer, ability);
 			} else if (string.equals("choose") || string.equals("rechoose")) {
-				return TimeUtil.formatTime(bPlayer.getCooldown("RechooseCooldown") == -1 ? 0 : bPlayer.getCooldown("RechooseCooldown") - System.currentTimeMillis());
+				return cooldown(bPlayer, "RechooseCooldown");
 			} else {
 				CoreAbility abil = CoreAbility.getAbility(string);
 				if (abil != null) {
-					return TimeUtil.formatTime(bPlayer.getCooldown(string) == -1 ? 0 : bPlayer.getCooldown(string) - System.currentTimeMillis());
+					return cooldown(bPlayer, abil.getName());
 				}
 			}
 		}

@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending.plant;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,7 +39,7 @@ public final class VineSwing extends PlantAbility implements HeldTechnique, Cont
     private Location pivot;
     private EffectTravel.Flight growth;
     private long attached = -1;
-    private int duration;
+    private int duration, units;
     private Vector momentum;
     private boolean lifted;
     private double minRange, range, speed, length;
@@ -43,90 +48,154 @@ public final class VineSwing extends PlantAbility implements HeldTechnique, Cont
     public VineSwing(Player player) {
         super(player);
         CastChecks.open(this, () -> {
-            range = Math.clamp(Wilds.number(this, "range", 12), 4, 16);
-            minRange = Math.clamp(Wilds.number(this, "minimum-range", 2), 2, range);
-            speed = Math.clamp(Wilds.number(this, "speed", .9), .1, .9);
-            duration = Math.clamp(Wilds.ticks(this, "duration", 50), 1, 120);
-            cooldown = Wilds.cooldown(this, 5000);
-            if (!free()) return;
-            Block plant = getPlantSourceBlock(player, range, false);
-            if (plant == null || plant.getType() == Material.GRASS_BLOCK || plant.getType() == Material.DEAD_BUSH
-                    || !WaterSourceVolume.canDraw(this, plant, 1)) return;
-            root = WaterSourceVolume.Selection.capture(plant);
-            // A side attachment runs through its own branch when the player swings past it.
-            Location underside = SourceExit.outside(plant, BlockFace.DOWN, 0);
-            pivot = inReach(underside, grip()) && SourceExit.clear(this, underside, grip(), 0)
-                    ? underside : SourceExit.toward(this, plant, grip(), 0);
-            if (pivot == null || !inReach(pivot, grip())) return;
-            start(false);
-            if (!CastChecks.active(this)) return;
-            Location hand = grip();
-            if (!valid(hand) || !inReach(pivot, hand)) { remove(); return; }
-            growth = new EffectTravel.Flight(pivot, 1.2);
-            if (getConfig().getBoolean("Properties.Water.PlaySound"))
-                pivot.getWorld().playSound(pivot, Sound.BLOCK_VINE_PLACE, .5f, .8f);
+            double[] options = {Wilds.number(this, "range", BloodTuning.Wilds_VineSwing_Range), Wilds.number(this, "minimum-range", BloodTuning.Wilds_VineSwing_MinimumRange),
+                    Wilds.number(this, "speed", BloodTuning.Wilds_VineSwing_Speed), 0};
+            int[] actions = new int[12];
+            duration = BloodRules.vineward_open(Wilds.ticks(this, "duration", BloodTuning.Wilds_VineSwing_Duration),
+                    options, actions);
+            range = options[0];
+            minRange = options[1];
+            speed = options[2];
+            units = (int) options[3];
+            cooldown = Wilds.cooldown(this, BloodTuning.Wilds_VineSwing_Cooldown);
+            Block plant = null;
+            double stride = 0;
+            for (int action : actions) {
+                switch (action) {
+                    case BloodRules.VINEWARD_OP_FREE -> { if (!free()) return; }
+                    case BloodRules.VINEWARD_OP_SELECT -> {
+                        plant = getPlantSourceBlock(player, range, false);
+                        if (plant == null) return;
+                    }
+                    case BloodRules.VINEWARD_OP_PLAN -> {
+                        stride = BloodRules.vineward_anchor(plant.getType() == Material.GRASS_BLOCK,
+                                plant.getType() == Material.DEAD_BUSH, actions);
+                        if (stride == 0) return;
+                    }
+                    case BloodRules.VINEWARD_OP_SUPPLY -> { if (!WaterSourceVolume.canDraw(this, plant, units)) return; }
+                    case BloodRules.VINEWARD_OP_CAPTURE -> root = WaterSourceVolume.Selection.capture(plant);
+                    case BloodRules.THORNS_OP_UNDER -> {
+                        Location underside = SourceExit.outside(plant, BlockFace.DOWN, 0);
+                        var effectGate577 = BloodGate.VineSwing_VineSwing_effect1.observe(inReach(underside, grip()));
+                        if (effectGate577.probe == 2) effectGate577 = effectGate577.observe(SourceExit.clear(this, underside, grip(), 0));
+                        if (effectGate577.accept()) pivot = underside;
+                    }
+                    case BloodRules.THORNS_OP_SIDE -> {
+                        if (pivot == null) pivot = SourceExit.toward(this, plant, grip(), 0);
+                    }
+                    case BloodRules.THORNS_OP_REACH -> { var liveBranch788 = BloodGate.VineSwing_open_branch1.observe(pivot == null);
+                    if (liveBranch788.probe == 2) liveBranch788 = liveBranch788.observe(inReach(pivot, grip()));
+                    if (liveBranch788.accept()) return; }
+                    case BloodRules.THORNS_OP_START -> {
+                        start(false);
+                        if (!CastChecks.active(this)) return;
+                    }
+                    case BloodRules.THORNS_OP_RECHECK -> {
+                        Location hand = grip();
+                        var gate3056 = BloodGate.VineSwing_VineSwing_gate1.observe(valid(hand));
+                        if (gate3056.probe == 2) gate3056 = gate3056.observe(inReach(pivot, hand));
+                        if (gate3056.accept()) { remove(); return; }
+                    }
+                    case BloodRules.THORNS_OP_GROW -> growth = new EffectTravel.Flight(pivot, stride);
+                    case BloodRules.VINEWARD_OP_PLACE -> {
+                        if (getConfig().getBoolean("Properties.Water.PlaySound"))
+                            pivot.getWorld().playSound(pivot, Sound.BLOCK_VINE_PLACE, .5f, .8f);
+                    }
+                    default -> throw new IllegalStateException("Unknown vine pivot action");
+                }
+            }
         });
     }
 
     private boolean free() {
-        return !player.isFlying() && !player.isGliding() && !player.isRiptiding()
-                && !player.isInsideVehicle() && !player.isClimbing() && !player.isInWater()
-                && !player.hasMetadata("BendingMovementImmunity") && !bPlayer.isBloodbent()
-                && !bPlayer.isControlledByMetalClips() && !bPlayer.isParalyzed() && bPlayer.canPlantbend();
+        var decision1444 = BloodGate.VineSwing_free_decision1.observe(BloodRules.ivy_free(player.isFlying(), player.isGliding(), player.isRiptiding(), player.isInsideVehicle(), player.isClimbing(), player.isInWater(), player.hasMetadata("BendingMovementImmunity"), bPlayer.isBloodbent(), bPlayer.isControlledByMetalClips(), bPlayer.isParalyzed()));
+        if (decision1444.probe == 2) decision1444 = decision1444.observe(bPlayer.canPlantbend());
+        return decision1444.accept();
     }
 
-    private Location grip() { return player.getLocation().add(0, Math.min(1.12, player.getHeight() * .74), 0); }
+    private Location grip() { return player.getLocation().add(0, BloodRules.thorns_height(true, player.getHeight()), 0); }
 
     private boolean inReach(Location anchor, Location grip) {
         double d = anchor.distanceSquared(grip);
-        return anchor.getY() > player.getBoundingBox().getMaxY() && d >= minRange * minRange && d <= range * range;
+        return BloodRules.ivy_anchor(player.getBoundingBox().getMaxY(), anchor.getY(), d, minRange, range);
     }
 
-    private boolean valid(Location grip) {
-        return free() && CastChecks.maintain(this, true)
-                && pivot.getWorld() == player.getWorld() && root.matches(root.source())
-                && WaterSourceVolume.canDraw(this, root.source(), 1) && CastChecks.permitted(this, root.source().getLocation())
-                && SourceExit.clear(this, pivot, grip, 0) && !isRemoved();
+    private static final long ATTACHMENT_CHECKS = BloodRules.vineward_guards(false, 0);
+
+    private boolean valid(Location grip) { return valid(grip, ATTACHMENT_CHECKS); }
+
+    private boolean valid(Location hand, long checks) {
+        while (checks != 0) {
+            boolean pass = switch ((int) (checks & 15)) {
+                case BloodRules.VINEWARD_OP_SNEAK -> player.isSneaking();
+                case BloodRules.VINEWARD_OP_FREE -> free();
+                case BloodRules.VINEWARD_OP_MAINTAIN -> CastChecks.maintain(this, true);
+                case BloodRules.VINEWARD_OP_WORLD -> pivot.getWorld() == player.getWorld();
+                case BloodRules.VINEWARD_OP_ROOT -> root.matches(root.source());
+                case BloodRules.VINEWARD_OP_SUPPLY -> WaterSourceVolume.canDraw(this, root.source(), units);
+                case BloodRules.VINEWARD_OP_PERMITTED -> CastChecks.permitted(this, root.source().getLocation());
+                case BloodRules.VINEWARD_OP_PATH -> SourceExit.clear(this, pivot, hand, 0);
+                case BloodRules.VINEWARD_OP_LIVE -> !isRemoved();
+                default -> throw new IllegalStateException("Unknown vine guard");
+            };
+            if (!pass) return false;
+            checks >>>= 4;
+        }
+        return true;
     }
 
     private void grow(Location hand) {
-        if (getRunningTicks() > 24 || pivot.distanceSquared(hand) > (range + 3) * (range + 3)
-                || !growth.advance(this, hand)) { remove(); return; }
+        if (!growth.advance(this, hand)) { remove(); return; }
         Location tip = growth.head();
         if (!SourceExit.clear(this, pivot, tip, 0)) { remove(); return; }
         draw(tip, growth.arrived());
-        if (isRemoved()) return;
-        if (!growth.arrived()) {
-            tip.getWorld().spawnParticle(Particle.BLOCK, tip, 3, .035, .035, .035, .004,
-                    Material.AZALEA_LEAVES.createBlockData());
-            return;
+        boolean removed = isRemoved();
+        var decision1445 = BloodGate.VineSwing_grow_decision1.observe(removed);
+        if (decision1445.probe == 2) decision1445 = decision1445.observe(growth.arrived());
+        boolean arrived = decision1445.accept();
+        var decision1446 = BloodGate.VineSwing_grow_decision2.observe(arrived);
+        if (decision1446.probe == 2) decision1446 = decision1446.observe(valid(hand));
+        boolean ready = decision1446.accept();
+        double height = ready ? pivot.getY() : 0;
+        double top = ready ? player.getBoundingBox().getMaxY() : 0;
+        int actions = BloodRules.vineward_catch(removed, arrived, ready, height, top,
+                ready && height > top ? hand.distanceSquared(grip()) : 0);
+        for (; actions != 0; actions >>>= 4) {
+            switch (actions & 15) {
+                case BloodRules.VINEWARD_OP_CANCEL -> { remove(); return; }
+                case BloodRules.VINEWARD_OP_TRAIL -> tip.getWorld().spawnParticle(Particle.BLOCK, tip, 3,
+                        .035, .035, .035, .004, Material.AZALEA_LEAVES.createBlockData());
+                case BloodRules.VINEWARD_OP_LAUNCH -> { if (!swing(hand, true)) { remove(); return; } }
+                case BloodRules.VINEWARD_OP_ATTACH -> {
+                    attached = getRunningTicks();
+                    growth = null;
+                }
+                case BloodRules.VINEWARD_OP_COOL -> bPlayer.addCooldown(this);
+                case BloodRules.VINEWARD_OP_CUE -> {
+                    if (getConfig().getBoolean("Properties.Water.PlaySound"))
+                        hand.getWorld().playSound(hand, Sound.BLOCK_VINE_PLACE, .7f, 1.35f);
+                }
+                default -> throw new IllegalStateException("Unknown vine catch action");
+            }
         }
-        if (!valid(hand) || pivot.getY() <= player.getBoundingBox().getMaxY() || hand.distanceSquared(grip()) > .000001) {
-            remove(); return;
-        }
-        Vector toward = pivot.toVector().subtract(hand.toVector()).setY(0);
-        if (toward.lengthSquared() < .25) toward = CastChecks.horizontal(player);
-        // Take up slack relative to the actual landing height, not the height at selection.
-        length = Math.max(1.05, pivot.getY() - hand.getY() - .9);
-        momentum = toward.normalize().multiply(speed * .81).setY(Math.min(.46, speed * .55));
-        if (!swing(hand, true)) { remove(); return; }
-        attached = getRunningTicks();
-        growth = null;
-        bPlayer.addCooldown(this);
-        if (getConfig().getBoolean("Properties.Water.PlaySound"))
-            hand.getWorld().playSound(hand, Sound.BLOCK_VINE_PLACE, .7f, 1.35f);
     }
 
     private void draw(Location grip, boolean catching) {
         Vector line = grip.toVector().subtract(pivot.toVector());
-        int n = Math.clamp((int) Math.ceil(line.length() / .38), 1, 48);
-        List<Location> samples = new ArrayList<>(n + 1);
-        for (int i = 0; i <= n; i++) samples.add(pivot.clone().add(line.clone().multiply(i / (double) n)));
-        ContactFields.publish(this, samples, .45);
+        double[] offsets = new double[49 * 3 + 1];
+        int n = BloodRules.thorns_line(line.getX(), line.getY(), line.getZ(), 0, true, offsets);
+        if (n < 0) throw new IllegalStateException("Incomplete swing contacts");
+        List<Location> samples = new ArrayList<>(n);
+        for (int i = 0; i < n; i++)
+            samples.add(pivot.clone().add(offsets[3*i], offsets[3*i+1], offsets[3*i+2]));
+        ContactFields.publish(this, samples, offsets[offsets.length - 1]);
         if (isRemoved()) return;
         boolean shown = catching ? vine.catchVine(pivot, grip, getRunningTicks())
                 : vine.vine(pivot, grip, getRunningTicks(), null);
-        if (!shown && !isRemoved() && (catching || getRunningTicks() % 2 == 0)) {
+        var liveBranch789 = BloodGate.VineSwing_draw_branch1.observe(shown);
+        if (liveBranch789.probe == 2) liveBranch789 = liveBranch789.observe(isRemoved());
+        if (liveBranch789.probe == 3) liveBranch789 = liveBranch789.observe(BloodRules.thorns_leaves(catching, catching ? 0 : getRunningTicks()));
+        if (liveBranch789.accept()) {
             for (Location point : samples) point.getWorld().spawnParticle(Particle.BLOCK, point, 1,
                     .04, .04, .04, .001, Material.AZALEA_LEAVES.createBlockData());
         }
@@ -134,51 +203,72 @@ public final class VineSwing extends PlantAbility implements HeldTechnique, Cont
 
     private boolean swing(Location hand, boolean opening) {
         Vector radial = hand.toVector().subtract(pivot.toVector());
-        double d = radial.length();
-        if (d < .1 || d > range + 3) return false;
-        // Bukkit does not reliably report the client's horizontal motion. Carry the last
-        // accepted impulse, add gravity once, and let the taut vine redirect it.
-        Vector motion = momentum.clone();
-        if (!opening) motion.multiply(.99).setY(momentum.getY() - .08);
-        if (motion.lengthSquared() > speed * speed) motion.normalize().multiply(speed);
-        double radius = Math.max(length, d - speed * .55);
-        Vector end = radial.clone().add(motion);
-        if (end.lengthSquared() > radius * radius) motion = end.normalize().multiply(radius).subtract(radial);
-        // Keep the head below the canopy while passing the branch.
-        double headroom = pivot.getY() - player.getBoundingBox().getMaxY() - .06;
-        motion.setY(Math.min(motion.getY(), Math.max(0, headroom)));
-        if (motion.lengthSquared() > speed * speed) motion.normalize().multiply(speed);
-        Vector next = motion;
+        Vector look = opening ? CastChecks.horizontal(player) : null;
+        double[] impulse = opening ? new double[5] : new double[]{momentum.getX(), momentum.getY(), momentum.getZ(), length, 0};
+        int[] gates = new int[5];
+        int motion = BloodRules.thorns_motion(radial.getX(), radial.getY(), radial.getZ(), range, speed,
+                pivot.getY() - player.getBoundingBox().getMaxY(), opening,
+                opening ? look.getX() : 0, opening ? look.getZ() : 0, impulse, gates);
+        if (motion == 0) return false;
+        length = impulse[3];
+        Vector next = new Vector(impulse[0], impulse[1], impulse[2]);
         if (!CastChecks.canMove(this, player, next) || !SourceExit.clear(this, pivot, hand.clone().add(next), 0)
-                || !GeneralMethods.tryDirectMotion(this, player, next.clone(), (actor, adjusted) ->
-                actor == player && adjusted.equals(next) && valid(hand) && hand.distanceSquared(grip()) < .000001
-                        && CastChecks.canMove(this, player, adjusted) && (!opening || CastChecks.pay(this)))) return false;
+                || !GeneralMethods.tryDirectMotion(this, player, next.clone(), (actor, adjusted) -> {
+                    for (int i = 0; i < motion; i++) {
+                        boolean ok = switch (gates[i]) {
+                            case BloodRules.THORNS_OP_ACTOR -> actor == player && adjusted.equals(next);
+                            case BloodRules.THORNS_OP_VALIDATE -> valid(hand);
+                            case BloodRules.THORNS_OP_DRIFT -> hand.distanceSquared(grip()) < impulse[4];
+                            case BloodRules.THORNS_OP_CLEAR -> CastChecks.canMove(this, player, adjusted);
+                            case BloodRules.THORNS_OP_PAY -> CastChecks.pay(this);
+                            default -> throw new IllegalStateException("Unknown vine motion check");
+                        };
+                        if (!ok) return false;
+                    }
+                    return true;
+                })) return false;
         momentum = next;
         return true;
     }
 
     @Override public void progress() {
-        if (getRunningTicks() == 0) return;
+        long checks = BloodRules.vineward_guards(true, getRunningTicks());
+        if (checks == 0) return;
         Location hand = grip();
-        if (!player.isSneaking() || !valid(hand)) { remove(); return; }
-        if (attached < 0) { grow(hand); return; }
-        long age = getRunningTicks() - attached;
-        if (age >= duration) { remove(); return; }
-        // Ground state can still describe the tick before the client received the catch.
-        if (!player.isOnGround()) lifted = true;
-        else if (age > 4 && (lifted || age >= 8)) { remove(); return; }
-        if (!swing(hand, false)) { remove(); return; }
-        draw(hand, false);
+        boolean live = valid(hand, checks);
+        int[] actions = new int[3];
+        int count = BloodRules.vineward_step(live, live ? getRunningTicks() : 0, attached,
+                duration, live && player.isOnGround(), lifted, range,
+                live && attached < 0 ? pivot.distanceSquared(hand) : 0, actions);
+        for (int i = 0; i < count; i++) {
+            switch (actions[i]) {
+                case BloodRules.VINEWARD_OP_CANCEL -> { remove(); return; }
+                case BloodRules.THORNS_OP_GROW -> grow(hand);
+                case BloodRules.THORNS_OP_LIFT -> lifted = true;
+                case BloodRules.THORNS_OP_SWING -> { if (!swing(hand, false)) { remove(); return; } }
+                case BloodRules.THORNS_OP_RENDER -> draw(hand, false);
+                default -> throw new IllegalStateException("Unknown vine step");
+            }
+        }
     }
 
     @Override public boolean accepts(Reaction reaction, CoreAbility source, Location where) {
-        return reaction == Reaction.HEAT_BURNS_PLANTS && !isRemoved() && root.matches(root.source());
+        int probes = BloodRules.vineward_reaction(false, reaction == Reaction.HEAT_BURNS_PLANTS);
+        var decision1447 = BloodGate.VineSwing_accepts_decision1.observe(probes != 0);
+        if (decision1447.probe == 2) decision1447 = decision1447.observe(valid(null, probes));
+        return decision1447.accept();
     }
 
     @Override public boolean receive(Reaction reaction, CoreAbility source, Location where) {
-        where.getWorld().spawnParticle(Particle.SMOKE, where, 6, .15, .15, .15, .02);
-        remove();
-        return true;
+        for (int steps = BloodRules.vineward_reaction(true, false); steps != 0; steps >>>= 4) {
+            switch (steps & 15) {
+                case BloodRules.VINEWARD_OP_SMOKE -> where.getWorld().spawnParticle(Particle.SMOKE, where, 6, .15, .15, .15, .02);
+                case BloodRules.VINEWARD_OP_REMOVE -> remove();
+                case BloodRules.VINEWARD_OP_USED -> { return true; }
+                default -> throw new IllegalStateException("Unknown vine contact action");
+            }
+        }
+        return false;
     }
 
     @Override public void remove() {
@@ -186,13 +276,13 @@ public final class VineSwing extends PlantAbility implements HeldTechnique, Cont
         try { super.remove(); } finally { vine.close(); }
     }
 
-    @Override public boolean holding() { return true; }
-    @Override public boolean consumesSustainedStamina() { return false; }
+    @Override public boolean holding() { return com.projectsevenhavens.util.BloodCatalog.VineSwing.holding; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.VineSwing.consumesSustainedStamina; }
     @Override public String getName() { return "VineSwing"; }
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return growth != null ? growth.head() : pivot == null ? null : pivot.clone(); }
     @Override public ElementalPart elementAt(Location loc) { return ElementalPart.VINE; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.VineSwing.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.VineSwing.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.VineSwing.isHarmlessAbility; }
 }

@@ -1,0 +1,140 @@
+// Shared Purify/Corrupt targeting. The clock stays in milliseconds until
+// the configured charge is known. A missing charge means half a duration.
+pub fn drain_prepare(duration: i64, mut clock: [i64], mut path: [f64]) -> i64 {
+    let span = std.num.max(duration, 50)
+    clock[0] = span/2
+    path[0] = 0.35
+    path[1] = 0.95
+    span
+}
+
+// Direct and area casts share contact geometry and protection ordering.
+// Dark casts additionally need permission to harm the recipient.
+pub fn drain_contact(light: bool, height: f64, mut point: [f64]) -> bool {
+    point[1] += 0.35*height
+    !light
+}
+
+// Replacement range applies only to mobs. Player switches may reach the
+// configured limit. The final health check follows the live route hooks.
+pub fn drain_transform(player: bool, distance_sq: f64) -> f64 {
+    if !player && distance_sq > 24.0*24.0 { return -1.0 }
+    0.08
+}
+
+pub fn drain_effects(light: bool, human: bool, ordinary: f64, personal: f64, settings: [i32], mut effects: [i32]) -> f64 {
+    let spark: i32 = if light { 1 } else { 2 }
+    effects[0] = if human { spark } else { 0 }
+    effects[1] = spark
+    effects[2] = 12
+    if settings[2] != 0 { personal } else { ordinary }
+}
+
+// Generic purification alone rolls a rare Allay. Known species never
+// consume randomness. Codes follow the immutable species table.
+pub fn drain_species(roll: i32) -> i32 {
+    if roll < 2 { 15 } else { 16 }
+}
+
+// Land spells include contacts on each face. Expand each edge after the
+// original subtraction/addition to retain the boundary rounding.
+pub fn drain_cube(x: f64, y: f64, z: f64, radius: f64, mut edges: [f64]) -> bool {
+    if edges.len() < 6 { return false }
+    edges[0] = x-radius-1e-7
+    edges[1] = y-radius-1e-7
+    edges[2] = z-radius-1e-7
+    edges[3] = x+radius+1e-7
+    edges[4] = y+radius+1e-7
+    edges[5] = z+radius+1e-7
+    true
+}
+
+// Regular validity and a paid release use the same inclusive expiry.
+pub fn drain_window(age: i64, duration: i64, charge: i64, releasing: bool) -> bool {
+    age <= duration && (!releasing || age >= charge)
+}
+
+// Swap uses the same five live rechecks in different orders before and
+// after each teleport. A refusal immediately hands control back to the
+// rollback state machine. Never move an endpoint after a failed guard.
+priv const drain_owner_site: i32 = 1
+priv const drain_target_site: i32 = 2
+priv const drain_owner_home: i32 = 3
+priv const drain_target_home: i32 = 4
+priv const drain_active: i32 = 5
+priv const drain_send_target: i32 = 6
+priv const drain_enemy: i32 = 7
+priv const drain_send_owner: i32 = 8
+priv const drain_target_arrived: i32 = 9
+priv const drain_reset_owner: i32 = 10
+priv const drain_reset_target: i32 = 11
+priv const drain_owner_arrived: i32 = 12
+
+pub fn drain_swap(phase: i32, mut checks: [i32]) -> i32 {
+    if checks.len() < 9 { return 0 }
+    if phase == 1 {
+        checks[0] = drain_owner_site
+        checks[1] = drain_target_site
+        checks[2] = drain_owner_home
+        checks[3] = drain_target_home
+        checks[4] = drain_active
+        return 5
+    }
+    if phase == 2 || phase == 3 {
+        checks[0] = if phase == 2 { drain_send_target } else { drain_send_owner }
+        checks[1] = if phase == 2 { drain_owner_home } else { drain_target_arrived }
+        checks[2] = drain_active
+        checks[3] = drain_enemy
+        checks[4] = drain_owner_site
+        // Enemy and site permission hooks can move either endpoint or retire the cast.
+        // Verify both positions before sending the owner and again before committing.
+        if phase == 2 {
+            checks[5] = drain_owner_home
+            checks[6] = drain_target_arrived
+            checks[7] = drain_active
+            return 8
+        }
+        checks[5] = drain_target_site
+        checks[6] = drain_owner_arrived
+        checks[7] = drain_target_arrived
+        checks[8] = drain_active
+        return 9
+    }
+    if phase == 4 || phase == 5 || phase == 6 {
+        checks[0] = if phase == 4 { drain_reset_owner } else { drain_reset_target }
+        return 1
+    }
+    0
+}
+
+pub fn drain_footprint(xmin: f64, xmax: f64, zmin: f64, zmax: f64, ymax: f64, mut span: [i32]) -> bool {
+    if span.len() < 7 { return false }
+    span[2] = soil_floor(xmin)
+    span[3] = rock_ceil(xmax)
+    span[4] = soil_floor(zmin)
+    span[5] = rock_ceil(zmax)
+    span[6] = rock_ceil(ymax)
+    true
+}
+
+// A crouching volley gets three portal launches. The cast owns its
+// clearance margins, ring sizes and recast window throughout its lifetime.
+pub fn drain_volley(sneaking: bool, radius: f64, mut spec: [f64]) -> i32 {
+    spec[0] = 0.2
+    spec[1] = 0.05
+    spec[2] = 0.02
+    spec[3] = 0.0
+    spec[4] = radius
+    spec[5] = 0.2
+    spec[6] = 0.35
+    spec[7] = 100.0
+    if sneaking { 3 } else { 1 }
+}
+
+// A contact consumes the portal even when the exchange is refused.
+// Sample distance after the route callbacks, before publishing movement.
+pub fn drain_portal(traveled: f64, step: f64, struck: bool, mut delta: [f64]) -> bool {
+    if struck { return false }
+    delta[3] = traveled + step
+    true
+}

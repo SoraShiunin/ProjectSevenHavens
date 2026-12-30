@@ -1,5 +1,11 @@
 package com.projectsevenhavens.team;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -40,16 +46,31 @@ import com.projectsevenhavens.util.ProjectileContact;
 
 /** Fire feeds the tail. Air steers the flying head, the only part that strikes. */
 public final class DragonDance extends CooperativeMove implements ContactFields.Receiver {
-    private static final int TICKS = 80, SPANS = 14;
-    private static final double SPEED = .36, RADIUS = .39, TURN = Math.toRadians(14);
+    private static final int TICKS = BloodTuning.Constant_DragonDance_TICKS, SPANS = BloodTuning.Constant_DragonDance_SPANS;
+    private static final double SPEED = BloodTuning.Constant_DragonDance_SPEED, RADIUS = BloodTuning.Constant_DragonDance_RADIUS, TURN = Math.toRadians(14);
     private static final Display.Brightness LIT = new Display.Brightness(15, 15);
+    private static final int[] GATES = new int[50];
+    static {
+        if (!BloodRules.teamwork_dragon(GATES)) throw new IllegalStateException("Invalid team contact plan");
+    }
     private final Map<UUID, Integer> nextHit = new HashMap<>();
     private final List<Location> flight = new ArrayList<>(TICKS + 1);
     private final Location[] spine = new Location[SPANS + 1];
     private final double[] flare = new double[SPANS];
+    private final double[] frame = new double[8 + 8 * SPANS];
+    private final double[] route = new double[6 * SPANS];
+    private final double[] rays = new double[6 * SPANS];
+    private final double[] beat = new double[7];
+    private final double[] flickers = new double[3];
+    private final double[] poses = new double[5 * 8];
     private final BeamRope body = new BeamRope(this, SPANS);
     private final BlockDisplay[] flames = new BlockDisplay[5];
     private final DisplayMotion motion = new DisplayMotion();
+    private enum Flight { VERIFY, FORGET, STEER, MOVE, REACT, ARRIVE, TRACE, DRAW, PUBLISH, STRIKE, FINISH, REMOVE }
+    private enum Hit { CHECK, PERMIT, RESERVE, DAMAGE, CRIT, SOUND, PUSH }
+    private final int[] hitProgram = new int[7];
+    private static final Flight[] FLIGHT = Flight.values();
+    private static final Hit[] HITS = Hit.values();
     private Location head;
     private Vector heading;
     private Material flame, ember;
@@ -58,24 +79,43 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
     public DragonDance(Player player) { super(player); }
 
     private boolean open(Location point) {
-        if (!CastChecks.permitted(this, point)) return false;
-        Player other = partner();
-        if (other != null && other != player && (point.getWorld() != other.getWorld()
-                || RegionProtection.isRegionProtected(other, point, this))) return false;
-        if (isRemoved() || AirShield.blocksAttack(this, point) || FireShield.isWithinShield(point, player)) return false;
-        var cell = point.getBlock();
-        return cell.isPassable() && !(cell.isLiquid() ? BlockSource.liquidStopsFire(cell)
-                : ElementalAbility.isWater(cell.getBlockData()));
+        Player other = null;
+        org.bukkit.block.Block cell = null;
+        int op = 1;
+        while (op > 0) {
+            boolean result = switch (op) {
+                case 1 -> CastChecks.permitted(this, point);
+                case 2 -> (other = partner()) != null;
+                case 3 -> other != player;
+                case 4 -> point.getWorld() == other.getWorld();
+                case 5 -> RegionProtection.isRegionProtected(other, point, this);
+                case 6 -> isRemoved();
+                case 7 -> AirShield.blocksAttack(this, point);
+                case 8 -> FireShield.isWithinShield(point, player);
+                case 9 -> (cell = point.getBlock()).isPassable();
+                case 10 -> cell.isLiquid();
+                case 11 -> BlockSource.liquidStopsFire(cell);
+                case 12 -> ElementalAbility.isWater(cell.getBlockData());
+                default -> throw new IllegalStateException("Unknown team contact check");
+            };
+            op = GATES[op * 2 + (result ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     @Override protected boolean prepare() {
         heading = openerDirection();
-        return open(contact()) && open(arrival());
+        var decision1049 = BloodGate.DragonDance_prepare_decision1.observe(open(contact()));
+        if (decision1049.probe == 2) decision1049 = decision1049.observe(open(arrival()));
+        return decision1049.accept();
     }
 
     @Override protected boolean activate() {
         Location start = contact();
-        if (!open(start) || !clear(start, start.clone().add(heading.clone().multiply(SPEED)))) return false;
+        if (!open(start)) return false;
+        var decision1050 = BloodGate.DragonDance_activate_decision1.observe(BloodRules.arcdance_launch(heading.getX(), heading.getY(), heading.getZ(), SPEED, frame));
+        if (decision1050.probe == 2) decision1050 = decision1050.observe(clear(start, start.clone().add(frame[0], frame[1], frame[2])));
+        if (decision1050.accept()) return false;
         // Keep the FireBlast opener's palette for the whole cast, including the particle fallback.
         flame = openerCast() instanceof FireAbility fire ? fire.getFireType() : Material.FIRE;
         ember = flame == Material.SOUL_FIRE ? Material.SEA_LANTERN : Material.MAGMA_BLOCK;
@@ -86,165 +126,245 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
     }
 
     private boolean clear(Location from, Location to) {
-        Vector step = to.toVector().subtract(from.toVector());
-        return open(to) && !AirShield.blocksAttack(this, from, to)
-                && AirMovementRoute.clear(this, partner(), from, step, RADIUS)
-                && BlockSource.fireObstacle(from, step.normalize(), SPEED) == null && !isRemoved();
+        double[] ray = new double[6];
+        double range = BloodRules.arcdance_ray(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), true, SPEED, ray);
+        Vector step = new Vector(ray[0], ray[1], ray[2]);
+        int op = 13;
+        while (op > 0) {
+            boolean result = switch (op) {
+                case 13 -> open(to);
+                case 14 -> AirShield.blocksAttack(this, from, to);
+                case 15 -> AirMovementRoute.clear(this, partner(), from, step, RADIUS);
+                case 16 -> BlockSource.fireObstacle(from, new Vector(ray[3], ray[4], ray[5]), range) == null;
+                case 17 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown team contact check");
+            };
+            op = GATES[op * 2 + (result ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     /** A reversed aim needs a deterministic turn axis, even when looking straight up. */
     private void steer(Vector aim) {
-        double dot = Math.clamp(heading.dot(aim), -1, 1);
-        // Carry the turn down the tail. A brief flick still reaches the next spark sample.
-        for (int i = flare.length - 1; i > 0; i--) flare[i] = flare[i - 1];
-        double turn = Math.min(1, (1 - dot) / (1 - Math.cos(TURN)));
-        flare[0] = Math.max(turn, Math.max(0, flare[0] - .15));
-        if (dot >= Math.cos(TURN)) {
-            heading = aim;
-            return;
-        }
-        Vector axis = heading.clone().crossProduct(aim);
-        if (axis.lengthSquared() < 1e-10)
-            axis = heading.clone().crossProduct(Math.abs(heading.getY()) < .9 ? new Vector(0, 1, 0) : new Vector(1, 0, 0));
-        heading.rotateAroundAxis(axis.normalize(), TURN).normalize();
+        double[] axis = new double[3];
+        heading = BloodRules.finalresonance_steer(heading.getX(), heading.getY(), heading.getZ(), aim.getX(),
+                aim.getY(), aim.getZ(), Math.cos(TURN), Math.sin(TURN), flare, axis)
+                ? new Vector(axis[0], axis[1], axis[2]) : aim;
     }
 
     @Override protected void advance(int tick) {
         Location source = flight.getFirst();
-        if (tick > TICKS || !open(source) || !open(head)) { remove(); return; }
-        ContactFields.forget(this);
-        if (tick > 1) steer(GeneralMethods.getBendingEye(partner()).getDirection());
-        Location before = head;
-        Vector step = heading.clone().multiply(SPEED);
-        Location next = before.clone().add(step);
-        if (!clear(before, next) || reactAlong(before, step) || !open(next)) { remove(); return; }
-        head = next;
-        flight.add(head);
-        if (!trace(source, tick)) { remove(); return; }
-        drawHead(tick);
-        if (isRemoved()) return;
-        head.getWorld().spawnParticle(sparks, head, 7, .19, .16, .19, .015);
-        if (tick == 1 && getConfig().getBoolean("Properties.Fire.PlaySound"))
-            head.getWorld().playSound(head, Sound.ENTITY_BLAZE_SHOOT, .85f, .65f);
-        ContactFields.publish(this, List.of(head), RADIUS);
-        for (var candidate : ProjectileContact.between(this, before, head, RADIUS)) {
-            if (isRemoved()) return;
-            if (candidate instanceof LivingEntity target && !(target instanceof ArmorStand)
-                    && nextHit.getOrDefault(target.getUniqueId(), 0) <= tick && enemy(target)) {
-                strike(target, tick);
+        int[] actions = new int[12];
+        int count = BloodRules.arcdance_flight(tick, TICKS, actions);
+        Location before = null, next = null;
+        Vector step = null;
+        int spans = 0;
+        for (int i = 0; i < count; i++) {
+            switch (FLIGHT[actions[i]]) {
+                case VERIFY -> { var liveBranch642 = BloodGate.DragonDance_advance_branch1.observe(open(source));
+                if (liveBranch642.probe == 2) liveBranch642 = liveBranch642.observe(open(head));
+                if (liveBranch642.accept()) { remove(); return; } }
+                case FORGET -> ContactFields.forget(this);
+                case STEER -> steer(GeneralMethods.getBendingEye(partner()).getDirection());
+                case MOVE -> {
+                    before = head;
+                    spans = BloodRules.dance_dragon(tick, TICKS, flight.size(), SPANS, heading.getX(),
+                            heading.getY(), heading.getZ(), SPEED, Math.PI, frame, beat);
+                    step = new Vector(frame[0], frame[1], frame[2]);
+                    next = before.clone().add(step);
+                    if (!clear(before, next)) { remove(); return; }
+                }
+                case REACT -> { var liveBranch643 = BloodGate.DragonDance_advance_branch2.observe(reactAlong(before, step));
+                if (liveBranch643.probe == 2) liveBranch643 = liveBranch643.observe(open(next));
+                if (liveBranch643.accept()) { remove(); return; } }
+                case ARRIVE -> { head = next; flight.add(head); }
+                case TRACE -> { if (!trace(source, tick, spans)) { remove(); return; } }
+                case DRAW -> {
+                    drawHead(tick);
+                    if (isRemoved()) return;
+                    head.getWorld().spawnParticle(sparks, head, 7, .19, .16, .19, .015);
+                    var effectGate427 = BloodGate.DragonDance_advance_effect1.observe(beat[1] != 0);
+                    if (effectGate427.probe == 2) effectGate427 = effectGate427.observe(getConfig().getBoolean("Properties.Fire.PlaySound"));
+                    if (effectGate427.accept())
+                        head.getWorld().playSound(head, Sound.ENTITY_BLAZE_SHOOT, .85f, .65f);
+                }
+                case PUBLISH -> ContactFields.publish(this, List.of(head), RADIUS);
+                case STRIKE -> {
+                    for (var candidate : ProjectileContact.between(this, before, head, RADIUS)) {
+                        if (isRemoved()) return;
+                        if (!(candidate instanceof LivingEntity target)) continue;
+                        boolean stand = target instanceof ArmorStand;
+                        int due = stand ? 0 : nextHit.getOrDefault(target.getUniqueId(), 0);
+                        int length = BloodRules.arcdance_attack(tick, due, stand, hitProgram);
+                        var effectGate428 = BloodGate.DragonDance_advance_effect2.observe(length != 0);
+                        if (effectGate428.probe == 2) effectGate428 = effectGate428.observe(enemy(target));
+                        if (effectGate428.accept()) strike(target, (int) frame[6]);
+                    }
+                }
+                case FINISH -> { if (frame[7] != 0) remove(); }
+                case REMOVE -> { remove(); return; }
             }
         }
-        if (tick >= TICKS) remove();
     }
 
-    private void strike(LivingEntity target, int tick) {
+    private void strike(LivingEntity target, int ready) {
         Location center = target.getBoundingBox().getCenter().toLocation(target.getWorld());
-        if (!open(center) || AirShield.blocksAttack(this, head, center)) return;
-        Vector ray = center.toVector().subtract(head.toVector());
-        if (!AirMovementRoute.permitted(this, partner(), head, ray) || ray.lengthSquared() > .000001
-                && !BlockSource.clearAim(head, ray.clone().normalize(), ray.length(), null)) return;
-        Location before = target.getLocation();
-        nextHit.put(target.getUniqueId(), tick + 12);
-        if (!DamageHandler.damageEntityConfirmed(target, 6, this) || isRemoved()) return;
-        head.getWorld().spawnParticle(Particle.CRIT, head, 12, .21, .22, .21, .18);
-        if (getConfig().getBoolean("Properties.Fire.PlaySound"))
-            head.getWorld().playSound(head, Sound.ITEM_FIRECHARGE_USE, .8f, .85f);
-        Vector push = heading.clone().multiply(.46).setY(.18);
-        if (canPush(target, before, push)) {
-            GeneralMethods.tryDirectMotion(this, target, push,
-                    (actual, adjusted) -> actual == target && canPush(target, before, adjusted));
+        Location saved = null;
+        for (int opcode : hitProgram) {
+            switch (HITS[opcode]) {
+                case CHECK -> { var liveBranch644 = BloodGate.DragonDance_strike_branch1.observe(open(center));
+                if (liveBranch644.probe == 2) liveBranch644 = liveBranch644.observe(AirShield.blocksAttack(this, head, center));
+                if (liveBranch644.accept()) return; }
+                case PERMIT -> {
+                    double[] ray = new double[6];
+                    double range = BloodRules.arcdance_ray(head.getX(), head.getY(), head.getZ(), center.getX(),
+                            center.getY(), center.getZ(), false, SPEED, ray);
+                    var gate2229 = BloodGate.DragonDance_strike_gate1.observe(AirMovementRoute.permitted(this, partner(), head, new Vector(ray[0], ray[1], ray[2])));
+                    if (gate2229.probe == 2) gate2229 = gate2229.observe(range > 0);
+                    if (gate2229.probe == 3) gate2229 = gate2229.observe(BlockSource.clearAim(head, new Vector(ray[3], ray[4], ray[5]), range, null));
+                    if (gate2229.accept()) return;
+                }
+                case RESERVE -> {
+                    saved = target.getLocation();
+                    nextHit.put(target.getUniqueId(), ready);
+                }
+                case DAMAGE -> { var liveBranch645 = BloodGate.DragonDance_strike_branch2.observe(DamageHandler.damageEntityConfirmed(target, beat[0], this));
+                if (liveBranch645.probe == 2) liveBranch645 = liveBranch645.observe(isRemoved());
+                if (liveBranch645.accept()) return; }
+                case CRIT -> head.getWorld().spawnParticle(Particle.CRIT, head, 12, .21, .22, .21, .18);
+                case SOUND -> {
+                    if (getConfig().getBoolean("Properties.Fire.PlaySound"))
+                        head.getWorld().playSound(head, Sound.ITEM_FIRECHARGE_USE, .8f, .85f);
+                }
+                case PUSH -> {
+                    Location before = saved;
+                    Vector push = new Vector(frame[3], frame[4], frame[5]);
+                    if (canPush(target, before, push)) GeneralMethods.tryDirectMotion(this, target, push,
+                            (actual, adjusted) -> actual == target && canPush(target, before, adjusted));
+                }
+            }
         }
     }
 
     // A velocity listener can redirect the push across the airbender's region boundary.
     private boolean canPush(LivingEntity target, Location before, Vector push) {
-        return maintained() && target.getWorld() == before.getWorld()
-                && target.getLocation().distanceSquared(before) < .000001 && enemy(target)
-                && GeneralMethods.canContact(this, target) && CastChecks.canMove(this, target, push)
-                && (solo() || AirMovementRoute.permitted(this, partner(), before, push)) && !isRemoved();
+        var gate2230 = BloodGate.DragonDance_canPush_gate1.observe(maintained());
+        if (gate2230.probe == 2) gate2230 = gate2230.observe(target.getWorld() != before.getWorld());
+        if (gate2230.accept()) return false;
+        int routeCheck = BloodRules.arcdance_push(target.getLocation().distanceSquared(before), solo());
+        var decision1051 = BloodGate.DragonDance_canPush_decision1.observe(routeCheck != 0);
+        if (decision1051.probe == 2) decision1051 = decision1051.observe(enemy(target));
+        if (decision1051.probe == 3) decision1051 = decision1051.observe(GeneralMethods.canContact(this, target));
+        if (decision1051.probe == 4) decision1051 = decision1051.observe(CastChecks.canMove(this, target, push));
+        if (decision1051.probe == 5) decision1051 = decision1051.observe(routeCheck == 1);
+        if (decision1051.probe == 6) decision1051 = decision1051.observe(AirMovementRoute.permitted(this, partner(), before, push));
+        if (decision1051.probe == 7) decision1051 = decision1051.observe(isRemoved());
+        return decision1051.accept();
     }
 
     /** Keep the original tail anchored where the gust reached the fire. */
-    private boolean trace(Location source, int tick) {
-        int last = flight.size() - 1;
-        int spans = Math.min(SPANS, (last + 2) / 3);
+    private boolean trace(Location source, int tick, int spans) {
         spine[0] = source;
         for (int i = 1; i < spans; i++) {
-            double t = i / (double) spans;
-            double position = last * t;
-            int index = (int) position;
-            Location at = flight.get(index);
-            Vector along = flight.get(index + 1).toVector().subtract(at.toVector());
-            double wave = Math.sin(t * Math.PI) * Math.sin(position * .34 - tick * .47);
-            spine[i] = at.clone().add(along.getZ() * wave, .12 * wave, -along.getX() * wave)
-                    .add(along.multiply(position - index));
+            int b = 8 + 8 * i;
+            int index = (int) frame[b + 2];
+            Location at = flight.get(index), next = flight.get(index + 1);
+            spine[i] = at.clone();
+            frame[b] = Math.sin(frame[b]) * Math.sin(frame[b + 1]);
+            int p = i * 6;
+            route[p] = at.getX();
+            route[p + 1] = at.getY();
+            route[p + 2] = at.getZ();
+            route[p + 3] = next.getX();
+            route[p + 4] = next.getY();
+            route[p + 5] = next.getZ();
+        }
+        int probes = BloodRules.dance_spine(tick, spans, flare, route, source.getX(), source.getY(), source.getZ(),
+                head.getX(), head.getY(), head.getZ(), frame, rays);
+        for (int i = 1; i < spans; i++) {
+            int b = 8 + 8 * i;
+            spine[i].setX(frame[b]);
+            spine[i].setY(frame[b + 1]);
+            spine[i].setZ(frame[b + 2]);
         }
         spine[spans] = head;
-        for (int i = 1; i <= spans; i++) {
-            Location from = spine[i - 1], to = spine[i];
-            Vector delta = to.toVector().subtract(from.toVector());
-            double length = delta.length();
-            if (length > 5 || !open(to)
-                    || !from.getWorld().isChunkLoaded(from.getBlockX() >> 4, to.getBlockZ() >> 4)
-                    || !from.getWorld().isChunkLoaded(to.getBlockX() >> 4, from.getBlockZ() >> 4)
-                    || length > .001 && BlockSource.fireObstacle(from, delta.normalize(), length) != null) return false;
+        for (int i = 0; i < probes; i++) {
+            Location from = spine[i], to = spine[i + 1];
+            int p = i * 6;
+            double length = rays[p + 3];
+            var gate2231 = BloodGate.DragonDance_trace_gate1.observe(length < 0);
+            if (gate2231.probe == 2) gate2231 = gate2231.observe(open(to));
+            if (gate2231.probe == 3) gate2231 = gate2231.observe(!from.getWorld().isChunkLoaded(from.getBlockX() >> 4, to.getBlockZ() >> 4));
+            if (gate2231.probe == 4) gate2231 = gate2231.observe(!from.getWorld().isChunkLoaded(to.getBlockX() >> 4, from.getBlockZ() >> 4));
+            if (gate2231.probe == 5) gate2231 = gate2231.observe(length > 0);
+            if (gate2231.probe == 6) gate2231 = gate2231.observe(BlockSource.fireObstacle(from, new Vector(rays[p], rays[p + 1], rays[p + 2]), length) != null);
+            if (gate2231.accept()) return false;
         }
-        body.begin(spans, i -> spine[i], i -> girth(i, spans));
+        body.begin(spans, i -> spine[i], i -> frame[11 + i * 8]);
         for (int i = 0; i < spans; i++) {
-            boolean shown = body.segment(spine[i], spine[i + 1], ember, flame, flame, girth(i, spans));
+            boolean shown = body.segment(spine[i], spine[i + 1], ember, flame, flame, frame[11 + i * 8]);
             if (isRemoved()) return false;
-            if (!shown || (tick + i) % 4 == 0) {
-                double heat = flare[spans - 1 - i];
-                double spread = .075 + .09 * heat;
-                int count = (shown ? 1 : 4) + (int) Math.round(5 * heat);
-                source.getWorld().spawnParticle(sparks, spine[i], count, spread, spread + .045 * heat,
-                        spread, .01 + .018 * heat);
+            int b = 8 + i * 8;
+            int count = (int) (shown ? rays[i * 6 + 5] : frame[b + 5]);
+            if (count > 0) {
+                double spread = frame[b + 4];
+                source.getWorld().spawnParticle(sparks, spine[i], count, spread, rays[i * 6 + 4],
+                        spread, frame[b + 6]);
             }
         }
         body.end();
         return !isRemoved();
     }
 
-    private double girth(int index, int spans) {
-        return .075 + .30 * (index + 1) / spans;
-    }
-
     private void drawHead(int tick) {
         if (!motion.due()) return;
         Quaternionf aim = new Quaternionf().rotateY((float) Math.atan2(heading.getX(), heading.getZ()))
-                .rotateX((float) -Math.asin(Math.clamp(heading.getY(), -1, 1)));
-        float pulse = (float) Math.sin(.42 * tick);
-        float core = .39f + .025f * pulse;
-        piece(0, aim, ember, 0, 0, .04f, core, core, core, .48f, .58f);
-        piece(1, aim, flame, 0, -.07f, -.03f, .72f, .56f, .67f, -.28f + .08f * pulse, .12f);
-
-        // Sweep the animated fire textures back from the core, each stretching on its own beat.
-        for (int i = 0; i < 3; i++) {
-            float flicker = (float) Math.sin(tick * (.31 + .06 * i) + 2.4 * i);
-            float length = .68f + .18f * flicker;
-            Quaternionf around = new Quaternionf(aim).rotateZ(2.1f * i + .18f * flicker);
-            piece(i + 2, around, flame, 0, .14f, .08f - length * .5f,
-                    .39f, length, .32f, -1.43f + .12f * flicker, .32f * i);
+                .rotateX((float) -Math.asin(beat[6]));
+        for (int i = 0; i < flickers.length; i++) flickers[i] = Math.sin(beat[3 + i]);
+        int count = BloodRules.dance_head((float) Math.sin(beat[2]), flickers, poses);
+        for (int i = 0; i < count; i++) {
+            int b = i * 8;
+            Quaternionf axis = i < 2 ? aim : new Quaternionf(aim).rotateZ((float) poses[b + 7]);
+            piece(i, axis, i == 0 ? ember : flame, 0, (float) poses[b], (float) poses[b + 1],
+                    (float) poses[b + 2], (float) poses[b + 3], (float) poses[b + 4],
+                    (float) poses[b + 5], (float) poses[b + 6]);
         }
     }
 
     private void piece(int index, Quaternionf aim, Material material, float x, float y, float z,
                        float width, float height, float depth, float pitch, float yaw) {
-        if (isRemoved()) return;
-        Vector3f offset = aim.transform(new Vector3f(x, y, z));
-        Location at = head.clone().add(offset.x, offset.y, offset.z);
-        BlockDisplay part = flames[index];
-        if (part == null || !part.isValid()) {
-            part = MovingBlock.spawn(this, at, material.createBlockData(), width);
-            if (part == null) return;
-            part.setBrightness(LIT);
-            flames[index] = part;
-        } else if (!MovingBlock.move(this, part, at)) {
-            part.remove();
-            flames[index] = null;
-            return;
+        Location at = null;
+        BlockDisplay part = null;
+        int op = 18;
+        while (op > 0) {
+            boolean passed = switch (op) {
+                case 18 -> isRemoved();
+                case 19 -> {
+                    Vector3f offset = aim.transform(new Vector3f(x, y, z));
+                    at = head.clone().add(offset.x, offset.y, offset.z);
+                    part = flames[index];
+                    yield part != null && part.isValid();
+                }
+                case 20 -> (part = MovingBlock.spawn(this, at, material.createBlockData(), width)) != null;
+                case 21 -> {
+                    part.setBrightness(LIT);
+                    flames[index] = part;
+                    yield true;
+                }
+                case 22 -> MovingBlock.move(this, part, at);
+                case 23 -> {
+                    part.remove();
+                    flames[index] = null;
+                    yield true;
+                }
+                case 24 -> {
+                    MovingBlock.pose(part, width, height, depth, new Quaternionf(aim).rotateX(pitch).rotateY(yaw));
+                    yield true;
+                }
+                default -> throw new IllegalStateException("Unknown team operation");
+            };
+            op = GATES[op * 2 + (passed ? 1 : 0)];
         }
-        MovingBlock.pose(part, width, height, depth, new Quaternionf(aim).rotateX(pitch).rotateY(yaw));
     }
 
     @Override public Location getLocation() {
@@ -252,15 +372,19 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
         return player == null ? null : player.getLocation();
     }
 
-    @Override public boolean isCollidable() { return head != null && !isRemoved() && flight.size() > 1; }
+    private boolean collides(boolean probe, Reaction reaction) {
+        return BloodRules.arcdance_collision(head != null, isRemoved(), flight == null ? 0 : flight.size(), probe,
+                reaction == Reaction.FIRE_ABSORPTION, reaction == Reaction.WATER_EXTINGUISHES_FIRE, reaction == Reaction.AIR_EXTINGUISHES_FIRE);
+    }
+
+    @Override public boolean isCollidable() { return collides(true, null); }
     @Override public double getCollisionRadius() { return RADIUS; }
     @Override public List<Location> getLocations() { return isCollidable() ? List.of(head.clone()) : List.of(); }
     @Override public ElementalPart elementAt(Location point) { return head == null ? ElementalPart.NONE : ElementalPart.FIRE_SHOT; }
     @Override public ElementalPart material(CoreAbility cast, Location point) { return ElementalPart.FLAME; }
 
     @Override public boolean accepts(Reaction reaction, CoreAbility source, Location where) {
-        return isCollidable() && (reaction == Reaction.FIRE_ABSORPTION || reaction == Reaction.WATER_EXTINGUISHES_FIRE
-                || reaction == Reaction.AIR_EXTINGUISHES_FIRE);
+        return collides(false, reaction);
     }
 
     @Override public boolean breaksOn(Reaction reaction) { return true; }

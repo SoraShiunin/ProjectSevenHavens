@@ -1,0 +1,140 @@
+// Extend the immutable gesture admission table. The indexed branches
+// contain no player data and can be shared by nested plugin callbacks.
+// Slot 0 is the full history. Slot 1 reserves room for a candidate input.
+pub fn chaincast_table(mut plan: [i32]) -> i32 {
+    if plan.len() < 208 { return 0 }
+    plan[0] = 32
+    plan[1] = plan[0] - 1
+
+    // A held finish must still be the same registration. Only after the
+    // operator check may this cast acquire the player's recursion guard.
+    gestures_edge(mut plan, 33, 0, 34)
+    gestures_edge(mut plan, 34, 0, 35)
+    gestures_edge(mut plan, 35, 0, 36)
+    gestures_edge(mut plan, 36, 0, 37)
+    gestures_edge(mut plan, 37, 0, -1)
+
+    // Retire the existing shield only for a started, still-active cast.
+    gestures_edge(mut plan, 38, 0, 39)
+    gestures_edge(mut plan, 39, 0, 40)
+    gestures_edge(mut plan, 40, 0, 41)
+    gestures_edge(mut plan, 41, 42, 0)
+    gestures_edge(mut plan, 42, 0, 0)
+
+    // After the final eligibility callback, revalidate the connection,
+    // world, binding, exact history tail, and shield. Operator casts have
+    // already checked the world and must check the registration instead.
+    gestures_edge(mut plan, 43, 0, 44)
+    gestures_edge(mut plan, 44, 45, 0)
+    gestures_edge(mut plan, 45, 0, 46)
+    gestures_edge(mut plan, 46, 0, 47)
+    gestures_edge(mut plan, 47, 0, 48)
+    gestures_edge(mut plan, 48, 0, 49)
+    gestures_edge(mut plan, 49, 0, 50)
+    gestures_edge(mut plan, 50, 0, -1)
+    gestures_edge(mut plan, 51, 0, 52)
+    gestures_edge(mut plan, 52, 0, 53)
+    gestures_edge(mut plan, 53, 0, 50)
+
+    // A real binding change forgets both input and debounce history if
+    // the previous ability was used. A withdrawn click only removes the
+    // current tick's last step, checking its type after confirming the tick.
+    gestures_edge(mut plan, 54, 55, 0)
+    gestures_edge(mut plan, 55, 0, 56)
+    gestures_edge(mut plan, 56, 0, 57)
+    gestures_edge(mut plan, 57, 0, 0)
+    gestures_edge(mut plan, 58, 0, 59)
+    gestures_edge(mut plan, 59, 0, 60)
+    gestures_edge(mut plan, 60, 0, 61)
+    gestures_edge(mut plan, 61, 0, 62)
+    gestures_edge(mut plan, 62, 0, 0)
+
+    // Search in registration order. Automatic link recipes stay visible
+    // in the catalog but never satisfy a manual gesture. Keep the primary
+    // getter ahead of the alternate to respect overriding add-ons.
+    gestures_edge(mut plan, 63, 0, 64)
+    gestures_edge(mut plan, 64, 65, 63)
+    gestures_edge(mut plan, 65, 66, -1)
+    gestures_edge(mut plan, 66, 63, -1)
+
+    // Only the held-prefix probe may ignore the final-name prefilter.
+    // Plain input, primary and alternate lists can share a single native
+    // comparison (-1). Overridden getters need ordered comparisons (-2).
+    gestures_edge(mut plan, 67, 68, 70)
+    gestures_edge(mut plan, 68, 69, 70)
+    gestures_edge(mut plan, 69, 0, 70)
+    gestures_edge(mut plan, 70, -2, 71)
+    gestures_edge(mut plan, 71, -2, 72)
+    gestures_edge(mut plan, 72, -2, -1)
+
+    // The final name is decisive only for two built-in steps. Never
+    // prefilter a custom comparator even if its spell name differs.
+    gestures_edge(mut plan, 73, 0, 74)
+    gestures_edge(mut plan, 74, 75, 0)
+    gestures_edge(mut plan, 75, 0, 76)
+    gestures_edge(mut plan, 76, -1, 77)
+    gestures_edge(mut plan, 77, -1, 78)
+    gestures_edge(mut plan, 78, 0, -1)
+
+    // Snapshot the actual result of the constructor. Ending Overtake
+    // suppresses further queries. Domes report their own success; only
+    // normal started casts are queried for immediate removal.
+    gestures_edge(mut plan, 79, 80, 85)
+    gestures_edge(mut plan, 80, 82, 81)
+    gestures_edge(mut plan, 81, 85, 85)
+    gestures_edge(mut plan, 82, 85, 83)
+    gestures_edge(mut plan, 83, 85, 84)
+    gestures_edge(mut plan, 84, 85, 85)
+    gestures_edge(mut plan, 85, 0, 103)
+    gestures_edge(mut plan, 103, 0, 0) // release the shield on a committed cast
+
+    // Never install a null combination. Parse alternates first, then
+    // prefer the short Twister finish only for the two exact stock lists.
+    gestures_edge(mut plan, 86, 0, 87)
+    gestures_edge(mut plan, 87, 88, 89)
+    gestures_edge(mut plan, 88, 89, 89)
+    gestures_edge(mut plan, 89, 93, 90)
+    gestures_edge(mut plan, 90, 93, 91)
+    gestures_edge(mut plan, 91, 93, 92)
+    gestures_edge(mut plan, 92, 93, 93)
+    gestures_edge(mut plan, 93, 0, 0)
+
+    // Enter the correct recipe for each chain_resolve phase. A partial
+    // probe uses the proper prefix and the full comparison matrix.
+    for i in 1..5 {
+        plan[188 + i] = if i == 1 || i == 3 { 1 } else { 0 }
+        plan[192 + i] = if i >= 3 { 1 } else { 0 }
+    }
+    plan[197] = 1
+    plan[198] = 3
+
+    // Name equality is the low bit. A custom mismatch (bit 1) can still
+    // match a general contact gesture of the same name. An explicit
+    // custom match (bit 2) is authoritative regardless of spelling.
+    plan[199] = 0
+    plan[200] = 1
+    plan[201] = 0
+    plan[202] = 3
+    plan[203] = 2
+    plan[204] = 2
+    1
+}
+
+// The high word is the suffix width; the low word is the row stride.
+// A partial probe must be shorter than the full recipe. Returning zero
+// still advances chain_resolve through every remaining eligible phase.
+pub fn chaincast_layout(partial: bool, history: i32, recipe: i32) -> i64 {
+    if recipe <= 0 { return 0 }
+    let width = if partial { std.num.min(history, recipe - 1) } else { recipe }
+    if width <= 0 { return 0 }
+    let stride: i32 = if partial { width } else { 1 }
+    width.to_i64() * 65536 * 65536 + stride.to_i64()
+}
+
+// Return the first input in the requested suffix. A nonpositive request
+// produces an empty copy, including the minimum signed integer.
+pub fn chaincast_suffix(count: i32, requested: i32) -> i32 {
+    if requested <= 0 { return count }
+    if requested >= count { return 0 }
+    count - requested
+}

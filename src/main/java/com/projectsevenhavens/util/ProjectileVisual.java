@@ -22,13 +22,16 @@ public final class ProjectileVisual implements AutoCloseable {
     public enum Shape { ICE, LIGHT, DARK }
 
     // Reserve complete models on the server thread. Excess shots keep their particle trails.
-    private static final int MAX_PARTS = 256;
+    private static final Material[] MATERIALS = { Material.PACKED_ICE, Material.BLUE_ICE,
+            SpiritPalette.LIGHT.core, SpiritPalette.LIGHT.body, SpiritPalette.LIGHT.accent,
+            SpiritPalette.DARK.core, SpiritPalette.DARK.accent };
     private static int activeParts;
     private final Shape shape;
     private final int count;
     private final SpiritDisplayParts parts;
     private boolean closed;
     private int frame;
+    private final double[] pose = new double[44];
     private boolean launching;
 
     private ProjectileVisual(Shape shape, int count) {
@@ -39,8 +42,8 @@ public final class ProjectileVisual implements AutoCloseable {
     }
 
     public static ProjectileVisual create(Shape shape, boolean enabled) {
-        int count = shape == Shape.ICE ? 2 : 3;
-        return enabled && activeParts + count <= MAX_PARTS ? new ProjectileVisual(shape, count) : null;
+        int count = BloodRules.motion_reserve(shape == Shape.ICE, enabled, activeParts);
+        return count == 0 ? null : new ProjectileVisual(shape, count);
     }
 
     /** Pose a newly fired shot at the caster before its first swept movement. */
@@ -58,47 +61,31 @@ public final class ProjectileVisual implements AutoCloseable {
     /** A vetoed display or unloaded chunk must never stop the actual projectile. */
     public boolean move(Location at, Vector heading) {
         if (closed) return false;
-        double length = heading.length();
-        if (!Double.isFinite(length) || length < 1E-6 || at.getWorld() == null
-                || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)) {
+        int lighting = BloodRules.flying_model(shape.ordinal(), frame, heading.getX(), heading.getY(),
+                heading.getZ(), launching, pose);
+        var gate2346 = BloodGate.ProjectileVisual_move_gate1.observe(lighting == 0);
+        if (gate2346.probe == 2) gate2346 = gate2346.observe(!at.isWorldLoaded());
+        if (gate2346.probe == 3) gate2346 = gate2346.observe(!at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4));
+        if (gate2346.accept()) {
             close();
             return false;
         }
         Location anchor = at.clone();
         anchor.setYaw(0);
         anchor.setPitch(0);
-        Quaternionf aim = new Quaternionf().rotationTo(0, 0, 1, (float) (heading.getX() / length),
-                (float) (heading.getY() / length), (float) (heading.getZ() / length));
-        float spin = frame * .31f;
+        Quaternionf aim = new Quaternionf().rotationTo(0, 0, 1, (float)pose[27], (float)pose[28], (float)pose[29]);
         try {
-            boolean shown = switch (shape) {
-                case ICE -> {
-                    // A long diamond-section shaft with a blue ice point, rolling around the shot axis.
-                    aim.rotateZ(.7854f + spin);
-                    yield part(0, anchor, Material.PACKED_ICE, aim, 0, 0, -.07f, .22f, .22f, .54f, 0, 0)
-                            && part(1, anchor, Material.BLUE_ICE, aim, 0, 0, .18f, .22f, .22f, .22f, .61548f, .7854f);
-                }
-                case LIGHT -> {
-                    // Counter-rotating ivory and gold vanes leave the luminous core visible.
-                    boolean core = part(0, anchor, SpiritPalette.LIGHT.core, new Quaternionf(aim).rotateZ(-spin),
-                            0, 0, 0, .32f, .32f, .32f, .61548f, .7854f);
-                    aim.rotateZ(spin);
-                    yield core && part(1, anchor, SpiritPalette.LIGHT.body, aim,
-                            .24f, 0, -.09f, .10f, .21f, .50f, 0, -.38f)
-                            && part(2, anchor, SpiritPalette.LIGHT.accent, aim,
-                            -.24f, 0, -.09f, .10f, .21f, .50f, 0, .38f);
-                }
-                case DARK -> {
-                    // A tumbling obsidian core with two unequal, orbiting amethyst fragments.
-                    boolean core = part(0, anchor, SpiritPalette.DARK.core, aim, 0, 0, 0,
-                            .40f, .40f, .40f, spin * .55f, spin * .33f);
-                    aim.rotateZ(-spin);
-                    yield core && part(1, anchor, SpiritPalette.DARK.accent, aim,
-                            .40f, 0, .04f, .14f, .14f, .23f, spin, .65f)
-                            && part(2, anchor, SpiritPalette.DARK.accent, aim,
-                            -.38f, 0, -.13f, .12f, .12f, .18f, -spin, -.65f);
-                }
-            };
+            boolean shown = true;
+            for (int i = 0; shown && i < count; i++) {
+                Material material = MATERIALS[(int)pose[31+i]];
+                int p = i * 9;
+                Quaternionf axis = i < (int)pose[43] ? aim
+                        : new Quaternionf(aim).rotateZ((float)pose[p]);
+                shown = part(i, anchor, material, axis, lighting,
+                        (float)pose[p+1], (float)pose[p+2], (float)pose[p+3],
+                        (float)pose[p+4], (float)pose[p+5], (float)pose[p+6],
+                        (float)pose[p+7], (float)pose[p+8]);
+            }
             if (!shown) close();
             frame++;
             return shown;
@@ -108,25 +95,31 @@ public final class ProjectileVisual implements AutoCloseable {
         }
     }
 
-    private boolean part(int index, Location at, Material material, Quaternionf axis,
+    private boolean part(int index, Location at, Material material, Quaternionf axis, int lighting,
                          float x, float y, float z, float width, float height, float depth, float pitch, float yaw) {
         if (!parts.due(index)) return true;
         Quaternionf rotation = new Quaternionf(axis).rotateX(pitch).rotateY(yaw);
         Vector3f center = axis.transform(new Vector3f(x, y, z));
-        if (launching) center.mul(.45f);
+        if (launching) center.mul((float)pose[30]);
         if (!parts.offsetPose(index, at, center, material, width, height, depth, rotation)) return true;
+        int corner = 34 + 3 * index;
+        Vector3f offset = new Vector3f((float)pose[corner], (float)pose[corner+1], (float)pose[corner+2]);
         var display = parts.place(index, at, material);
-        if (display == null || closed) return false;
+        var liveBranch666 = BloodGate.ProjectileVisual_part_branch1.observe(display == null);
+        if (liveBranch666.probe == 2) liveBranch666 = liveBranch666.observe(closed);
+        if (liveBranch666.accept()) return false;
         // A tracking plugin may remove one piece. Reapply these settings if place() replaced it.
-        if (frame == 0 || display.getTeleportDuration() == 0) {
+        var liveBranch667 = BloodGate.ProjectileVisual_part_branch2.observe(frame == 0);
+        if (liveBranch667.probe == 2) liveBranch667 = liveBranch667.observe(display.getTeleportDuration() == 0);
+        if (liveBranch667.accept()) {
             display.setInvulnerable(true);
             display.setGravity(false);
             DisplayMotion.smooth(display);
             display.setShadowRadius(0);
-            if (shape == Shape.LIGHT) display.setBrightness(SpiritPalette.LIGHT.brightness);
-            if (shape == Shape.DARK) display.setBrightness(SpiritPalette.DARK.brightness);
+            if (lighting == BloodRules.FLYING_OP_LIGHT) display.setBrightness(SpiritPalette.LIGHT.brightness);
+            if (lighting == BloodRules.FLYING_OP_DARK) display.setBrightness(SpiritPalette.DARK.brightness);
         }
-        Vector3f offset = rotation.transform(new Vector3f(-width / 2, -height / 2, -depth / 2));
+        rotation.transform(offset);
         offset.add(center);
         DisplayMotion.transform(display, new Transformation(offset, rotation, new Vector3f(width, height, depth), new Quaternionf()));
         return true;

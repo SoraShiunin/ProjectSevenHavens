@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.ArrayList;
@@ -21,6 +23,7 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.ChargeParticles;
@@ -52,15 +55,43 @@ public class EarthSmash extends EarthAbility {
 	int castSlot;
 	private boolean requestedLift;
 
+	private static final State[] STATES = State.values();
+	private static final int[] MODES = new int[STATES.length];
+	private static final int[] MATERIALS;
+	private static final long[] BOARDING = new long[STATES.length * 2];
+	private static final double SUPPORT_DEPTH;
+	private static final int SLOT = 1, SUSTAIN = 2, HELD = 4, RIDING = 8, LAUNCHED = 16, STARTING = 64, RAISING = 128;
+
+	static {
+		Material[] types = Material.values();
+		MATERIALS = new int[types.length];
+		for (Material type : types) MATERIALS[type.ordinal()] = materialKind(type);
+		if (!BloodRules.landslide_modes(MODES, MATERIALS)) throw new IllegalStateException("Incomplete boulder policy");
+		SUPPORT_DEPTH = BloodRules.hardstone_board(MODES, BOARDING);
+	}
+
+	private boolean hasMode(int flag) {
+		var policy = BloodGate.EarthSmash_hasMode;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> state != null;
+		        case 2 -> (MODES[state.ordinal()] & flag) != 0;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
+	}
+
 	boolean tiedToSlot() {
-		return state == State.START || state == State.LIFTING || state == State.GRABBED;
+		return hasMode(SLOT);
 	}
 
 	void releaseInput() {
-		if (state == State.START) {
-			if (getRunningTicks() * 50L < chargeTime) remove();
-			else requestedLift = true;
-		} else if (state == State.GRABBED || state == State.FLYING) state = State.LIFTED;
+		switch (BloodRules.rocks_smash_release(state == null ? -1 : state.ordinal(), getRunningTicks(), chargeTime)) {
+			case -1 -> remove();
+			case 1 -> requestedLift = true;
+			case 2 -> state = State.LIFTED;
+		}
 	}
 	private int requiredBendableBlocks;
 	private int maxBlocksToPassThrough;
@@ -76,6 +107,8 @@ public class EarthSmash extends EarthAbility {
 	private long flightStartTime;
 	private long flightStartedTick;
 	private long shootAnimationInterval;
+	private final long[] shotSchedule = new long[1];
+	private final double[] rideHeight = new double[1];
 	private long flightAnimationInterval;
 	private long liftAnimationInterval;
 	@Attribute(Attribute.SELECT_RANGE)
@@ -110,7 +143,17 @@ public class EarthSmash extends EarthAbility {
     private final List<TempBlock> excavated = new ArrayList<>();
     private boolean liftedSource;
 
-	public EarthSmash(final Player player, final ClickType type) {
+	private enum CastAction {
+        IGNORE, FIND_RIDE, FIND_GRAB, START, THROW, BOARD, RIDE, GRAB, PAY_RIDE, PAY_GRAB;
+        static final CastAction[] PLAN = values();
+    }
+
+    private enum Frame {
+        WAIT, CHARGE, READY, SELECT, LIFT, GRAB, SHOT, RIDE, RELEASE, REMOVE;
+        static final Frame[] PLAN = values();
+    }
+
+    public EarthSmash(final Player player, final ClickType type) {
 		super(player);
 
 		this.state = State.START;
@@ -121,55 +164,71 @@ public class EarthSmash extends EarthAbility {
 		this.currentBlocks = new ArrayList<>();
 		this.affectedBlocks = new ArrayList<>();
 
-		if (type == ClickType.SHIFT_DOWN || type == ClickType.SHIFT_UP && !player.isSneaking()) {
-			final EarthSmash flySmash = flyingInSmashCheck(player);
-			if (flySmash != null && bPlayer.canBendIgnoreCooldowns(this) && canTake(flySmash)) {
-				if (flySmash.player != player && !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return;
-				flySmash.state = State.FLYING;
-				flySmash.setPlayer(player);
-				flySmash.setFields();
-				flySmash.setFlightStartTime(System.currentTimeMillis());
-				return;
-			}
+		var decision453 = BloodGate.EarthSmash_EarthSmash_decision1.observe(type == ClickType.SHIFT_UP);
+		if (decision453.probe == 2) decision453 = decision453.observe(type == ClickType.LEFT_CLICK);
+		if (decision453.probe == 3) decision453 = decision453.observe(type == ClickType.RIGHT_CLICK);
+		if (decision453.probe == 4) decision453 = decision453.observe(player.isSneaking());
+		boolean sneaking = decision453.accept();
+        int[] transfer = new int[3];
+        CastAction action = CastAction.PLAN[BloodRules.landslide_input(type == null ? -1 : type.ordinal(), sneaking, 0, false, false, transfer)];
+        EarthSmash target = null;
+        while (action == CastAction.FIND_RIDE || action == CastAction.FIND_GRAB) {
+            boolean feet = action == CastAction.FIND_RIDE;
+            target = feet ? flyingInSmashCheck(player) : aimingAtSmashCheck(player);
+            var decision454 = BloodGate.EarthSmash_EarthSmash_decision2.observe(target != null);
+            if (decision454.probe == 2) decision454 = decision454.observe(bPlayer.canBendIgnoreCooldowns(this));
+            if (decision454.probe == 3) decision454 = decision454.observe(canTake(target));
+            boolean eligible = decision454.accept();
+            action = CastAction.PLAN[BloodRules.landslide_input(0, false, feet ? 1 : 2, eligible,
+                    eligible && target.player == player, transfer)];
+        }
+        var gate726 = BloodGate.EarthSmash_EarthSmash_gate1.observe(transfer[0] != 0);
+        if (gate726.probe == 2) gate726 = gate726.observe(com.projectsevenhavens.ability.util.Stamina.spend(this, false));
+        if (gate726.accept()) return;
+        switch (action) {
+            case RIDE, PAY_RIDE, GRAB, PAY_GRAB -> {
+                boolean grab = transfer[2] != 0;
+                if (grab) target.affectedEntities.clear();
+                target.state = STATES[transfer[1]];
+                if (grab) {
+                    target.grabbedDistance = 0;
+                    if (target.location.getWorld().equals(player.getWorld())) {
+                        Location at = target.location, eye = player.getEyeLocation();
+                        target.grabbedDistance = BloodRules.landslide_range(at.getX(), at.getY(), at.getZ(), eye.getX(), eye.getY(), eye.getZ());
+                    }
+                }
+                target.setPlayer(player);
+                target.setFields();
+                if (!grab) target.setFlightStartTime(System.currentTimeMillis());
+            }
+            case START -> { if (bPlayer.canBend(this)) start(false); }
+            case THROW -> {
+                for (EarthSmash held : getAbilities(EarthSmash.class)) {
+                    var gate727 = BloodGate.EarthSmash_EarthSmash_gate2.observe(held.hasMode(HELD));
+                    if (gate727.probe == 2) gate727 = gate727.observe(held.player != player);
+                    if (gate727.accept()) continue;
+                    if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(held, "Throw")) return;
+                    held.state = STATES[transfer[1]];
+                    int radius = BloodRules.landslide_throw(held.getRunningTicks(), held.shotSchedule);
+                    held.delay = held.shotSchedule[0];
+                    held.destination = GeneralMethods.pointAhead(player, held.shootRange);
+                    held.location.getWorld().playEffect(held.location, Effect.GHAST_SHOOT, 0, radius);
+                }
+            }
+            case BOARD -> {
+                for (EarthSmash held : getAbilities(player, EarthSmash.class)) {
+                    var gate728 = BloodGate.EarthSmash_EarthSmash_gate3.observe(held.hasMode(HELD));
+                    if (gate728.probe == 2) gate728 = gate728.observe(held.allowFlight);
+                    if (gate728.accept()) continue;
+                    held.board();
+                    return;
+                }
+            }
+            default -> {}
+        }
+    }
 
-			EarthSmash grabbedSmash = this.aimingAtSmashCheck(player);
-
-			if (grabbedSmash != null && bPlayer.canBendIgnoreCooldowns(this) && canTake(grabbedSmash)) {
-				if (grabbedSmash.player != player && !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) return;
-				grabbedSmash.affectedEntities.clear();
-				grabbedSmash.state = State.GRABBED;
-				grabbedSmash.grabbedDistance = 0;
-				if (grabbedSmash.location.getWorld().equals(player.getWorld())) {
-					grabbedSmash.grabbedDistance = grabbedSmash.location.distance(player.getEyeLocation());
-				}
-				grabbedSmash.setPlayer(player);
-				grabbedSmash.setFields();
-				return;
-			}
-
-			if (bPlayer.canBend(this)) this.start(false);
-		} else if (type == ClickType.LEFT_CLICK && player.isSneaking()) {
-			for (final EarthSmash smash : getAbilities(EarthSmash.class)) {
-				if (smash.state == State.GRABBED && smash.player == player) {
-					if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(smash, "Throw")) return;
-					smash.state = State.SHOT;
-					smash.delay = smash.getRunningTicks() * 50L;
-					smash.destination = GeneralMethods.pointAhead(player, smash.shootRange);
-					smash.location.getWorld().playEffect(smash.location, Effect.GHAST_SHOOT, 0, 10);
-				}
-			}
-			return;
-		} else if (type == ClickType.RIGHT_CLICK && player.isSneaking()) {
-			for (EarthSmash held : getAbilities(player, EarthSmash.class)) {
-				if (held.state != State.GRABBED || !held.allowFlight) continue;
-				held.board();
-				return;
-			}
-			return;
-		}
-	}
-
-	public void setFields() {
+    public void setFields() {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(this.player);
 		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
 		this.shootAnimationInterval = getConfig().getLong("Abilities.Earth.EarthSmash.Shoot.AnimationInterval");
@@ -197,204 +256,237 @@ public class EarthSmash extends EarthAbility {
 	}
 
 	@Override
-    public boolean consumesSustainedStamina() {
-        return state == State.GRABBED || state == State.FLYING;
+    public boolean consumesSustainedStamina() { return BloodGate.EarthSmash_consumesSustainedStamina.observe(hasMode(SUSTAIN)).accept();
     }
 
     @Override
 	public void progress() {
 		this.progressCounter++;
-		if (this.state == State.LIFTED && this.duration > 0 && this.getRunningTicks() * 50L > this.duration) {
-			this.remove();
-			return;
-		}
+		int phase = BloodRules.rocks_smash_phase(state == null ? -1 : state.ordinal(), getRunningTicks(), duration);
+		if (phase < 0) { remove(); return; }
 
-        boolean preparing = state == State.START;
-        boolean steering = state == State.LIFTING || state == State.GRABBED;
-        if (tiedToSlot() && castSlot != bPlayer.getCurrentSlot() + 1
-                || (preparing && !bPlayer.canBend(this)) || (steering && !bPlayer.canBendIgnoreCooldowns(this))
-                || state == State.FLYING && (!EarthInput.bound(player, castSlot, getName()) || !bPlayer.canBendIgnoreBindsCooldowns(this))
-                || (location != null && (location.getWorld() != player.getWorld() || !EarthAim.loaded(location)
-                        || GeneralMethods.isRegionProtectedFromBuild(this, location)))) {
+        boolean preparing = phase == 1;
+        boolean steering = phase == 2;
+        var gate729 = BloodGate.EarthSmash_progress_gate1.observe(phase > 0);
+        if (gate729.probe == 2) gate729 = gate729.observe(castSlot != bPlayer.getCurrentSlot() + 1);
+        if (gate729.probe == 3) gate729 = gate729.observe(preparing);
+        if (gate729.probe == 4) gate729 = gate729.observe(bPlayer.canBend(this));
+        if (gate729.probe == 5) gate729 = gate729.observe(steering);
+        if (gate729.probe == 6) gate729 = gate729.observe(bPlayer.canBendIgnoreCooldowns(this));
+        if (gate729.probe == 7) gate729 = gate729.observe(hasMode(RIDING));
+        if (gate729.probe == 8) gate729 = gate729.observe(EarthInput.bound(player, castSlot, getName()));
+        if (gate729.probe == 9) gate729 = gate729.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (gate729.probe == 10) gate729 = gate729.observe(location != null);
+        if (gate729.probe == 11) gate729 = gate729.observe(location.getWorld() != player.getWorld());
+        if (gate729.probe == 12) gate729 = gate729.observe(EarthAim.loaded(location));
+        if (gate729.probe == 13) gate729 = gate729.observe(GeneralMethods.isRegionProtectedFromBuild(this, location));
+        if (gate729.accept()) {
             remove();
             return;
         }
-		if (this.state == State.START && this.progressCounter > 1) {
-			if (requestedLift || !this.player.isSneaking()) {
-				if (this.getRunningTicks() * 50L >= this.chargeTime) {
-					this.origin = EarthAim.resolve(this, selectRange, 24, this::canLiftNearby);
-					if (this.origin == null) {
-						this.remove();
-						return;
-					} else if (!eligibleSource(this.origin)) {
-						this.remove();
-						return;
-					}
-					this.location = this.origin.getLocation();
-					this.state = State.LIFTING;
-					this.minDamage = applyMetalPowerFactor(this.minDamage, this.origin);
-					this.maxDamage = applyMetalPowerFactor(this.maxDamage, this.origin);
-				} else {
-					this.remove();
-					return;
-				}
-			} else {
-				long age = getRunningTicks();
-				ChargeParticles.gather(GeneralMethods.pointAhead(player, 1.2).subtract(0, .35, 0),
-						age, CastTiming.ticksFromMillis(chargeTime), age * 50L >= chargeTime, 5,
-						at -> at.getWorld().spawnParticle(Particle.SMOKE, at, 1, .01, .01, .01, 0, null, true));
-			}
-		} else if (this.state == State.LIFTING) {
-			if (animationCounter == 0 || getRunningTicks() * 50L - this.delay >= this.liftAnimationInterval) {
-				this.delay = getRunningTicks() * 50L;
-				this.animateLift();
-			}
-		} else if (this.state == State.GRABBED) {
-			if (this.player.isSneaking()) {
-				final Location oldLoc = this.location.clone();
-				Location aim = GeneralMethods.pointAhead(player, grabbedDistance);
-				Vector movement = aim.toVector().subtract(location.toVector());
-				if (movement.lengthSquared() > .36) movement.normalize().multiply(.6);
-				Location next = oldLoc.clone().add(movement);
-				if (oldLoc.getBlock().equals(next.getBlock())) {
-					checkRemainingBlocks();
-					if (currentBlocks.isEmpty()) remove();
-					else location = next;
-					return;
-				}
-				revert();
-				if (canFit(next)) location = next;
-				this.draw();
-				return;
-			} else {
-				this.state = State.LIFTED;
-				return;
-			}
-		} else if (this.state == State.SHOT) {
-			if (getRunningTicks() * 50L - this.delay >= this.shootAnimationInterval) {
-				// Carry the fraction of a tick instead of rounding every 67 ms step up to 100 ms.
-				long now = getRunningTicks() * 50L;
-				this.delay = shootAnimationInterval > 0 ? Math.max(now - 49, delay + shootAnimationInterval) : now;
-				if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
-					this.remove();
-					return;
-				}
+		long age = getRunningTicks();
+        var decision455 = BloodGate.EarthSmash_progress_decision1.observe(hasMode(HELD | RIDING));
+        if (decision455.probe == 2) decision455 = decision455.observe(hasMode(STARTING));
+        if (decision455.probe == 3) decision455 = decision455.observe(progressCounter > StoneCast.CHARGE_GRACE);
+        if (decision455.probe == 4) decision455 = decision455.observe(requestedLift);
+        if (decision455.probe == 5) decision455 = decision455.observe(player.isSneaking());
+        boolean sneak = decision455.accept();
+        Frame action = Frame.PLAN[BloodRules.smash_frame(state == null ? -1 : state.ordinal(),
+                progressCounter, requestedLift, sneak, age, chargeTime, animationCounter, delay,
+                liftAnimationInterval, shootAnimationInterval, flightStartedTick, flightDuration,
+                flightAnimationInterval, shotSchedule)];
+        switch (action) {
+            case WAIT -> {}
+            case REMOVE -> remove();
+            case RELEASE -> state = State.LIFTED;
+            case CHARGE, READY -> ChargeParticles.gather(GeneralMethods.pointAhead(player, 1.2).subtract(0, .35, 0),
+                    age, CastTiming.ticksFromMillis(chargeTime), action == Frame.READY, 5,
+                    at -> at.getWorld().spawnParticle(Particle.SMOKE, at, 1, .01, .01, .01, 0, null, true));
+            case SELECT -> {
+                origin = EarthAim.resolve(this, selectRange, StoneCast.QUARRY_CANDIDATES, this::canLiftNearby);
+                var gate730 = BloodGate.EarthSmash_progress_gate2.observe(origin == null);
+                if (gate730.probe == 2) gate730 = gate730.observe(eligibleSource(origin));
+                if (gate730.accept()) { remove(); return; }
+                location = origin.getLocation();
+                state = State.LIFTING;
+                minDamage = applyMetalPowerFactor(minDamage, origin);
+                maxDamage = applyMetalPowerFactor(maxDamage, origin);
+            }
+            case LIFT -> { delay = shotSchedule[0]; animateLift(); }
+            case GRAB -> moveHeld();
+            case SHOT -> { delay = shotSchedule[0]; advanceShot(); }
+            case RIDE -> { delay = shotSchedule[0]; advanceRide(); }
+        }
+    }
 
-				this.revert();
-				Vector motion = GeneralMethods.getDirection(this.location, this.destination).normalize();
-				this.location.add(motion);
-				if (this.location.distanceSquared(this.destination) < 4) {
-					this.remove();
-					return;
-				}
+    private void moveHeld() {
+        final Location oldLoc = this.location.clone();
+        Location aim = GeneralMethods.pointAhead(player, grabbedDistance);
+        double[] point = new double[6];
+        BloodRules.landslide_grab(location.getX(), location.getY(), location.getZ(), aim.getX(), aim.getY(), aim.getZ(),
+                oldLoc.getX(), oldLoc.getY(), oldLoc.getZ(), point);
+        Location next = oldLoc.clone();
+        next.setX(point[0]);
+        next.setY(point[1]);
+        next.setZ(point[2]);
+        if (oldLoc.getBlock().equals(next.getBlock())) {
+            checkRemainingBlocks();
+            if (currentBlocks.isEmpty()) remove();
+            else location = next;
+            return;
+        }
+        revert();
+        if (canFit(next)) location = next;
+        this.draw();
+        return;
+    }
 
-                final List<Block> shotPieces = currentBlocks.stream().map(this::shotPieceCell).toList();
-                final EarthSmash clash = overlappingSmash(shotPieces);
-                final var footprint = new HashSet<>(getBlocks());
-                footprint.addAll(shotPieces);
-                if (footprint.stream().anyMatch(cell -> !loadedShotCell(cell.getLocation())
-                        || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
-                        || cell.getState() instanceof org.bukkit.block.TileState)) {
+    private void advanceShot() {
+        if (GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
+            this.remove();
+            return;
+        }
+
+        this.revert();
+        double[] point = new double[6];
+        boolean travelling = BloodRules.blast_motion(location.getX(), location.getY(), location.getZ(),
+                destination.getX(), destination.getY(), destination.getZ(), false, true, point);
+        Vector motion = new Vector(point[3], point[4], point[5]);
+        location.setX(point[0]);
+        location.setY(point[1]);
+        location.setZ(point[2]);
+        if (!travelling) {
+            this.remove();
+            return;
+        }
+
+        final List<Block> shotPieces = currentBlocks.stream().map(this::shotPieceCell).toList();
+        final EarthSmash clash = overlappingSmash(shotPieces);
+        final var footprint = new HashSet<>(getBlocks());
+        footprint.addAll(shotPieces);
+        if (footprint.stream().anyMatch(cell -> !loadedShotCell(cell.getLocation())
+                || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
+                || cell.getState() instanceof org.bukkit.block.TileState)) {
+            remove();
+            return;
+        }
+        // Only a surviving thrown piece can hit a pillar. Check before foreign terrain stops the shot.
+        if (TeamLinks.partner(player.getUniqueId()) != null) {
+            for (Block cell : shotPieces) {
+                var gate731 = BloodGate.EarthSmash_advanceShot_gate1.observe(cell.getType().isSolid());
+                if (gate731.probe == 2) gate731 = gate731.observe(TeamContact.sample(this, cell.getLocation().add(.5, .5, .5)));
+                if (gate731.accept()) {
                     remove();
                     return;
                 }
-                // Only a surviving thrown piece can hit a pillar. Check before foreign terrain stops the shot.
-                if (TeamLinks.partner(player.getUniqueId()) != null) {
-                    for (Block cell : shotPieces) {
-                        if (cell.getType().isSolid() && TeamContact.sample(this, cell.getLocation().add(.5, .5, .5))) {
-                            remove();
-                            return;
-                        }
-                    }
-                }
-                if (footprint.stream().anyMatch(cell -> foreignTemporary(cell) && (clash == null || !shotPieces.contains(cell)
-                                || !clash.occupiesBoulderCell(cell)))) {
-                    remove();
-                    return;
-                }
-                // If an earthsmash runs into too many blocks we should remove it.
-                var obstructed = new ArrayList<BlockRepresenter>();
-                for (BlockRepresenter piece : currentBlocks) {
-                    final Block cell = shotPieceCell(piece);
-                    if (clash != null && clash.occupiesBoulderCell(cell)) continue;
-                    if (!cell.isPassable() || cell.isLiquid()) obstructed.add(piece);
-                }
-                if (obstructed.size() > maxBlocksToPassThrough) {
-                    stopOnObstruction(obstructed, motion);
-                    return;
-                }
-                currentBlocks.removeAll(obstructed);
-                if (currentBlocks.isEmpty()) {
-                    stopOnObstruction(obstructed, motion);
-                    return;
-                }
-				if (ContactFields.intercept(this, location, elementAt(location), motion)) { remove(); return; }
-				this.shootingCollisionDetection();
-                if (clash != null) {
-                    if (!isRemoved() && canClashWith(clash) && currentBlocks.stream()
-                            .map(this::shotPieceCell).anyMatch(cell -> loadedShotCell(cell.getLocation())
-                                    && !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
-                                    && clash.occupiesBoulderCell(cell))) {
-                        breakAgainst(clash);
-                        return;
-                    }
-                    if (!isRemoved()) remove();
-                    return;
-                }
-				this.draw();
-				if (!isRemoved()) this.smashToSmashCollisionDetection();
-			}
-			return;
-		} else if (this.state == State.FLYING) {
-			if (!player.isSneaking()) {
-				state = State.LIFTED;
-				return;
-			}
-			if ((this.getRunningTicks() - this.flightStartedTick) * 50L > this.flightDuration) {
-				this.remove();
-				return;
-			}
-			if (getRunningTicks() * 50L - delay >= flightAnimationInterval) {
-				delay = getRunningTicks() * 50L;
-				revert();
-				Location next = groundStep();
-				if (canFit(next) && clearSeat(next)) location = next;
-				draw();
-				if (isRemoved()) return;
-				Vector motion = seat(location).toVector().subtract(player.getLocation().toVector());
-				if (motion.lengthSquared() > 1) motion.normalize();
-				applyBoulderImpulse(player, motion);
-			}
-		}
-	}
+            }
+        }
+        if (footprint.stream().anyMatch(cell -> foreignTemporary(cell) && (clash == null || !shotPieces.contains(cell)
+                        || !clash.occupiesBoulderCell(cell)))) {
+            remove();
+            return;
+        }
+        int[] contacts = new int[Math.max(1, currentBlocks.size())];
+        int index = 0;
+        for (BlockRepresenter piece : currentBlocks) {
+            Block cell = shotPieceCell(piece);
+            var effectGate125 = BloodGate.EarthSmash_advanceShot_effect1.observe(clash == null);
+            if (effectGate125.probe == 2) effectGate125 = effectGate125.observe(clash.occupiesBoulderCell(cell));
+            if (effectGate125.probe == 3) effectGate125 = effectGate125.observe(cell.isPassable());
+            if (effectGate125.probe == 4) effectGate125 = effectGate125.observe(cell.isLiquid());
+            if (effectGate125.accept())
+                contacts[index] = 1;
+            index++;
+        }
+        int[] report = new int[1];
+        int impact = BloodRules.landslide_impact(maxBlocksToPassThrough, currentBlocks.size(), clash != null, contacts, report);
+        var obstructed = new ArrayList<BlockRepresenter>(report[0]);
+        for (int i = 0; i < report[0]; i++) obstructed.add(currentBlocks.get(contacts[i]));
+        if (impact != 0) currentBlocks.removeAll(obstructed);
+        var gate732 = BloodGate.EarthSmash_advanceShot_gate2.observe(impact < 2);
+        if (gate732.probe == 2) gate732 = gate732.observe(currentBlocks.isEmpty());
+        if (gate732.accept()) {
+            stopOnObstruction(obstructed, motion);
+            return;
+        }
+        if (ContactFields.intercept(this, location, elementAt(location), motion)) { remove(); return; }
+        this.shootingCollisionDetection();
+        if (impact == 3) {
+            if (!isRemoved() && canClashWith(clash) && currentBlocks.stream()
+                    .map(this::shotPieceCell).anyMatch(cell -> loadedShotCell(cell.getLocation())
+                            && !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
+                            && clash.occupiesBoulderCell(cell))) {
+                breakAgainst(clash);
+                return;
+            }
+            if (!isRemoved()) remove();
+            return;
+        }
+        this.draw();
+        if (!isRemoved()) this.smashToSmashCollisionDetection();
+    }
 
-	private static Location seat(Location center) {
-		Location at = center.clone().add(.5, 0, .5);
-		at.setY(center.getBlockY() + 2.02);
-		return at;
-	}
+    private void advanceRide() {
+        revert();
+        Location next = groundStep();
+        var effectGate126 = BloodGate.EarthSmash_advanceRide_effect1.observe(canFit(next));
+        if (effectGate126.probe == 2) effectGate126 = effectGate126.observe(clearSeat(next));
+        if (effectGate126.accept()) location = next;
+        draw();
+        if (isRemoved()) return;
+        Location at = location, feet = player.getLocation();
+        double[] seatMotion = new double[3];
+        if (BloodRules.landslide_follow(at.getX(), at.getBlockY(), at.getZ(), feet.getX(), feet.getY(), feet.getZ(), seatMotion))
+            applyBoulderImpulse(player, new Vector(seatMotion[0], seatMotion[1], seatMotion[2]));
+    }
 
-	private boolean clearSeat(Location center) {
-		Location at = seat(center);
-		for (double x : new double[]{-.3, .3}) for (double z : new double[]{-.3, .3}) {
-			for (int y = 0; y <= 1; y++) {
-				Location point = at.clone().add(x, y, z);
-				if (!EarthAim.loaded(point) || !point.getWorld().getWorldBorder().isInside(point)
-						|| !point.getBlock().isPassable() || point.getBlock().isLiquid()
-						|| GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
-			}
-		}
-		return !isRemoved();
+    private static Location boulderPoint(Location center, double[] coordinates, int offset) {
+        Location point = center.clone();
+        point.setX(coordinates[offset]);
+        point.setY(coordinates[offset + 1]);
+        point.setZ(coordinates[offset + 2]);
+        return point;
+    }
+
+    private static Location seat(Location center) {
+        double[] probes = new double[27];
+        BloodRules.landslide_seat(center.getX(), center.getBlockY(), center.getZ(), probes);
+        return boulderPoint(center, probes, 24);
+    }
+
+    private boolean clearSeat(Location center) {
+        double[] probes = new double[27];
+        Location original = center.clone();
+        int end = BloodRules.landslide_seat(center.getX(), center.getBlockY(), center.getZ(), probes);
+        for (int i = 0; i < end; i += 3) {
+            Location point = boulderPoint(original, probes, i);
+            var gate733 = BloodGate.EarthSmash_clearSeat_gate1.observe(EarthAim.loaded(point));
+            if (gate733.probe == 2) gate733 = gate733.observe(point.getWorld().getWorldBorder().isInside(point));
+            if (gate733.probe == 3) gate733 = gate733.observe(point.getBlock().isPassable());
+            if (gate733.probe == 4) gate733 = gate733.observe(point.getBlock().isLiquid());
+            if (gate733.probe == 5) gate733 = gate733.observe(GeneralMethods.isRegionProtectedFromBuild(this, point));
+            if (gate733.accept()) return false;
+        }
+        return !isRemoved();
 	}
 
 	private void board() {
-		if (!bPlayer.canBendIgnoreCooldowns(this) || castSlot != bPlayer.getCurrentSlot() + 1
-				|| location == null || location.getWorld() != player.getWorld() || !clearSeat(location)) return;
+		var gate734 = BloodGate.EarthSmash_board_gate1.observe(bPlayer.canBendIgnoreCooldowns(this));
+		if (gate734.probe == 2) gate734 = gate734.observe(castSlot != bPlayer.getCurrentSlot() + 1);
+		if (gate734.probe == 3) gate734 = gate734.observe(location == null);
+		if (gate734.probe == 4) gate734 = gate734.observe(location.getWorld() != player.getWorld());
+		if (gate734.probe == 5) gate734 = gate734.observe(clearSeat(location));
+		if (gate734.accept()) return;
 		Location target = seat(location);
 		target.setDirection(GeneralMethods.getBendingEye(player).getDirection());
-		if (!player.teleport(target) || state != State.GRABBED || isRemoved()
-				|| player.getWorld() != target.getWorld() || player.getLocation().distanceSquared(target) > .01
-				|| !player.isSneaking() || !clearSeat(location)) return;
+		var gate735 = BloodGate.EarthSmash_board_gate2.observe(player.teleport(target));
+		if (gate735.probe == 2) gate735 = gate735.observe(hasMode(HELD));
+		if (gate735.probe == 3) gate735 = gate735.observe(isRemoved());
+		if (gate735.probe == 4) gate735 = gate735.observe(player.getWorld() != target.getWorld());
+		if (gate735.probe == 5) gate735 = gate735.observe(player.getLocation().distanceSquared(target) > StoneCast.ANCHOR_DRIFT_SQ);
+		if (gate735.probe == 6) gate735 = gate735.observe(player.isSneaking());
+		if (gate735.probe == 7) gate735 = gate735.observe(clearSeat(location));
+		if (gate735.accept()) return;
 		state = State.FLYING;
 		setFlightStartTime(System.currentTimeMillis());
 	}
@@ -402,48 +494,78 @@ public class EarthSmash extends EarthAbility {
 	private boolean canFit(Location center) {
 		for (BlockRepresenter piece : currentBlocks) {
 			Location at = center.clone().add(piece.x, piece.y, piece.z);
-			if (!EarthAim.loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
+			var gate736 = BloodGate.EarthSmash_canFit_gate1.observe(EarthAim.loaded(at));
+			if (gate736.probe == 2) gate736 = gate736.observe(GeneralMethods.isRegionProtectedFromBuild(this, at));
+			if (gate736.accept()) return false;
 			Block cell = at.getBlock();
-			if (!cell.isPassable() || cell.isLiquid() || isWater(cell.getBlockData()) || foreignTemporary(cell)
-					|| cell.getState() instanceof org.bukkit.block.TileState || getPreventEarthbendingBlocks().contains(cell)) return false;
+			var gate737 = BloodGate.EarthSmash_canFit_gate2.observe(cell.isPassable());
+			if (gate737.probe == 2) gate737 = gate737.observe(cell.isLiquid());
+			if (gate737.probe == 3) gate737 = gate737.observe(isWater(cell.getBlockData()));
+			if (gate737.probe == 4) gate737 = gate737.observe(foreignTemporary(cell));
+			if (gate737.probe == 5) gate737 = gate737.observe(cell.getState() instanceof org.bukkit.block.TileState);
+			if (gate737.probe == 6) gate737 = gate737.observe(getPreventEarthbendingBlocks().contains(cell));
+			if (gate737.accept()) return false;
 		}
-		return !isRemoved() && !currentBlocks.isEmpty();
+		var decision456 = BloodGate.EarthSmash_canFit_decision1.observe(isRemoved());
+		if (decision456.probe == 2) decision456 = decision456.observe(currentBlocks.isEmpty());
+		return decision456.accept();
 	}
 
 	// Use only the lowest surviving piece per column. A hollow pit must not pull the rim through intact terrain.
 	private double supportHeight(Location center, BlockRepresenter[] feet) {
-		double support = Double.NEGATIVE_INFINITY;
+		int[] contacts = new int[feet.length * 2];
+		double[] scan = new double[66];
+		int used = 0;
 		for (BlockRepresenter foot : feet) {
 			if (foot == null) continue;
-			Location sample = center.clone().add(foot.x, foot.y + 1, foot.z);
-			for (int depth = 0; depth < 64 && sample.getBlockY() >= center.getWorld().getMinHeight(); depth++, sample.subtract(0, 1, 0)) {
+			Location sample = center.clone();
+			int end = BloodRules.landslide_support(center.getX(), center.getY(), center.getZ(),
+					foot.x, foot.y, foot.z, center.getWorld().getMinHeight(), scan);
+			sample.setX(scan[0]);
+			sample.setZ(scan[1]);
+			for (int p = 2; p < end; p++) {
+				sample.setY(scan[p]);
 				if (!EarthAim.loaded(sample)) return Double.NaN;
 				Block below = sample.getBlock();
-				if (!below.getType().isSolid() || below.isPassable() || below.isLiquid()) continue;
+				var gate738 = BloodGate.EarthSmash_supportHeight_gate1.observe(below.getType().isSolid());
+				if (gate738.probe == 2) gate738 = gate738.observe(below.isPassable());
+				if (gate738.probe == 3) gate738 = gate738.observe(below.isLiquid());
+				if (gate738.accept()) continue;
 				if (GeneralMethods.isRegionProtectedFromBuild(this, sample)) return Double.NaN;
-				support = Math.max(support, below.getY() + 1 - foot.y);
+				contacts[used++] = below.getY();
+                contacts[used++] = foot.y;
 				break;
 			}
 		}
-		return Double.isFinite(support) ? support : center.getY() - 4;
+		return BloodRules.smash_altitude(center.getY(), contacts, used);
 	}
 
 	private Location groundStep() {
-		BlockRepresenter[] feet = new BlockRepresenter[9];
+		int[] pieces = new int[currentBlocks.size() * 3];
+		int cursor = 0;
 		for (BlockRepresenter piece : currentBlocks) {
-			if (Math.abs(piece.x) > 1 || Math.abs(piece.z) > 1) return location;
-			int index = (piece.x + 1) * 3 + piece.z + 1;
-			if (feet[index] == null || feet[index].y > piece.y) feet[index] = piece;
+			pieces[cursor++] = piece.x;
+			pieces[cursor++] = piece.y;
+			pieces[cursor++] = piece.z;
 		}
+		int[] columns = new int[9];
+		double[] target = new double[2];
 		Location eye = GeneralMethods.getBendingEye(player);
-		Vector step = eye.toVector().add(eye.getDirection().multiply(6)).subtract(location.toVector()).setY(0);
-		if (step.lengthSquared() > .0001) step.normalize().multiply(Math.clamp(flightSpeed, .1, .5));
-		Location next = location.clone().add(step);
-		double floor = Math.max(supportHeight(location, feet), supportHeight(next, feet));
-		double rise = floor - location.getY();
-		if (!Double.isFinite(rise) || rise > 2.01) return location;
-		if (Math.abs(rise) > .05) return location.clone().add(0, Math.clamp(rise, -.35, .35), 0);
-		next.setY(floor);
+		Vector look = eye.getDirection();
+		if (!BloodRules.blast_steer(pieces, eye.getX(), eye.getZ(), look.getX(), look.getZ(),
+				location.getX(), location.getZ(), flightSpeed, columns, target)) return location;
+		BlockRepresenter[] feet = new BlockRepresenter[9];
+		for (int i = 0; i < columns.length; ++i) {
+			if (columns[i] >= 0) feet[i] = currentBlocks.get(columns[i]);
+		}
+		Location next = location.clone();
+		next.setX(target[0]);
+		next.setZ(target[1]);
+		int action = BloodRules.rock_ground(supportHeight(location, feet), supportHeight(next, feet),
+				location.getY(), rideHeight);
+		if (action == 0) return location;
+		if (action == 1) return location.clone().add(0, rideHeight[0], 0);
+		next.setY(rideHeight[0]);
 		return next;
 	}
 
@@ -453,19 +575,23 @@ public class EarthSmash extends EarthAbility {
 	private boolean canLiftNearby(Block center) {
 		var feet = player.getLocation();
 		// Inferred boulders must not take the caster's footing.
-		return (Math.abs(center.getX() - feet.getBlockX()) > 1 || Math.abs(center.getZ() - feet.getBlockZ()) > 1)
+		return BloodRules.landslide_footing(center.getX(), center.getZ(), feet.getBlockX(), feet.getBlockZ())
 				&& quarry(center) != null;
 	}
 
 	/** Plan the same footprint and vertical clearance for search and for the actual lift. */
 	private Quarry quarry(Block center) {
-		if (!eligibleSource(center) || center.getY() <= center.getWorld().getMinHeight()
-				|| center.getY() + 4 >= center.getWorld().getMaxHeight()) return null;
+		if (!eligibleSource(center)) return null;
+		int[] offsets = new int[54];
+		int end = BloodRules.rocks_quarry(center.getY(), center.getWorld().getMinHeight(), center.getWorld().getMaxHeight(), offsets);
+		if (end == 0) return null;
 		var covers = new java.util.LinkedHashMap<Block, EarthLayers.SnowCover>();
 		var selected = new java.util.LinkedHashMap<Block, EarthLayers.Source>();
-		for (int x = -1; x <= 1; x++) for (int y = -1; y <= 0; y++) for (int z = -1; z <= 1; z++) {
-			Location at = center.getLocation().add(x, y, z);
-			if (!EarthAim.loaded(at) || GeneralMethods.isRegionProtectedFromBuild(this, at)) return null;
+		for (int i = 0; i < end; i += 3) {
+			Location at = center.getLocation().add(offsets[i], offsets[i + 1], offsets[i + 2]);
+			var gate739 = BloodGate.EarthSmash_quarry_gate1.observe(EarthAim.loaded(at));
+			if (gate739.probe == 2) gate739 = gate739.observe(GeneralMethods.isRegionProtectedFromBuild(this, at));
+			if (gate739.accept()) return null;
 			Block block = at.getBlock();
 			if (!eligibleSource(block)) continue;
 			var cover = EarthLayers.snowOver(this, block);
@@ -473,12 +599,16 @@ public class EarthSmash extends EarthAbility {
 			covers.put(block, cover);
 			selected.put(block, new EarthLayers.Source(block));
 		}
-		if (selected.size() < requiredBendableBlocks || !selected.containsKey(center)) return null;
-		for (int y = 1; y <= 4; y++) {
-			Block above = center.getRelative(0, y, 0);
-			if (!EarthAim.loaded(above.getLocation()) || (y == 1 ? !EarthLayers.openSurface(this, above) : !above.isPassable())
-					|| above.isLiquid() || TempBlock.isTempBlock(above)
-					|| GeneralMethods.isRegionProtectedFromBuild(this, above.getLocation())) return null;
+		int height = BloodRules.landslide_clearance(selected.size(), requiredBendableBlocks, selected.containsKey(center), offsets);
+		if (height == 0) return null;
+		for (int i = 0; i < height; i++) {
+			Block above = center.getRelative(0, Math.abs(offsets[i]), 0);
+			var liveBranch315 = BloodGate.EarthSmash_quarry_branch1.observe(EarthAim.loaded(above.getLocation()));
+			if (liveBranch315.probe == 2) liveBranch315 = liveBranch315.observe(offsets[i] < 0 ? !EarthLayers.openSurface(this, above) : !above.isPassable());
+			if (liveBranch315.probe == 3) liveBranch315 = liveBranch315.observe(above.isLiquid());
+			if (liveBranch315.probe == 4) liveBranch315 = liveBranch315.observe(TempBlock.isTempBlock(above));
+			if (liveBranch315.probe == 5) liveBranch315 = liveBranch315.observe(GeneralMethods.isRegionProtectedFromBuild(this, above.getLocation()));
+			if (liveBranch315.accept()) return null;
 		}
 		return isRemoved() ? null : new Quarry(covers, selected);
 	}
@@ -491,11 +621,16 @@ public class EarthSmash extends EarthAbility {
 	 * enough Earthbendable material for it to be created.
 	 */
 	public void animateLift() {
-		if (this.animationCounter < 4) {
+		int[] body = new int[39], dig = new int[39], lift = new int[5];
+        int step = animationCounter;
+        int frame = BloodRules.landslide_lift(step, body, dig, lift);
+        if (frame < 0) { remove(); return; }
+        if (frame != 0) {
 			this.revert();
-			this.location.add(0, 1, 0);
+			this.location.add(0, lift[0], 0);
 			// Remove the blocks underneath the rising smash.
-			if (this.animationCounter == 0) {
+			if (animationCounter != step) frame = BloodRules.landslide_lift(animationCounter, body, dig, lift);
+            if (lift[4] != 0) {
 				Quarry plan = quarry(origin);
 				if (plan == null) { remove(); return; }
 				var covers = plan.covers();
@@ -505,46 +640,40 @@ public class EarthSmash extends EarthAbility {
 					return;
 				}
 				bPlayer.addCooldown(this);
-				if (isRemoved() || state != State.LIFTING || location.getWorld() != player.getWorld()) return;
+				var gate740 = BloodGate.EarthSmash_animateLift_gate1.observe(isRemoved());
+				if (gate740.probe == 2) gate740 = gate740.observe(hasMode(RAISING));
+				if (gate740.probe == 3) gate740 = gate740.observe(location.getWorld() != player.getWorld());
+				if (gate740.accept()) return;
 				// Clear each captured layer before taking its support, including off-centre pieces.
 				for (var entry : covers.entrySet()) {
-					if (!eligibleSource(entry.getKey()) || !selected.get(entry.getKey()).matches(entry.getKey())
-							|| !entry.getValue().borrow(this, excavated)) { remove(); return; }
+					var gate741 = BloodGate.EarthSmash_animateLift_gate2.observe(eligibleSource(entry.getKey()));
+					if (gate741.probe == 2) gate741 = gate741.observe(selected.get(entry.getKey()).matches(entry.getKey()));
+					if (gate741.probe == 3) gate741 = gate741.observe(entry.getValue().borrow(this, excavated));
+					if (gate741.accept()) { remove(); return; }
 				}
 
 				// Design what this EarthSmash looks like by using BlockRepresenters.
-				final Location tempLoc = this.location.clone().add(0, -2, 0);
-				for (int x = -1; x <= 1; x++) {
-					for (int y = -1; y <= 1; y++) {
-						for (int z = -1; z <= 1; z++) {
-							if ((Math.abs(x) + Math.abs(y) + Math.abs(z)) % 2 == 0) {
-								final Block block = tempLoc.clone().add(x, y, z).getBlock();
-								boolean captured = eligibleSource(block);
-								Material material = selectMaterial(captured ? block.getType() : origin.getType());
-								currentBlocks.add(new BlockRepresenter(x, y, z, material,
-										captured && block.getType() == material ? block.getBlockData() : material.createBlockData()));
-							}
-						}
-					}
+				final Location tempLoc = this.location.clone().add(0, lift[1], 0);
+				int[] offsets = body;
+				int count = frame;
+				for (int i = 0; i < count; i++) {
+					int x = offsets[i * 3], y = offsets[i * 3 + 1], z = offsets[i * 3 + 2];
+					final Block block = tempLoc.clone().add(x, y, z).getBlock();
+					boolean captured = eligibleSource(block);
+					Material material = selectMaterial(captured ? block.getType() : origin.getType());
+					currentBlocks.add(new BlockRepresenter(x, y, z, material,
+							captured && block.getType() == material ? block.getBlockData() : material.createBlockData()));
 				}
 
-				// Remove the design of the second level of removed dirt.
-				for (int x = -1; x <= 1; x++) {
-					for (int z = -1; z <= 1; z++) {
-						if ((Math.abs(x) + Math.abs(z)) % 2 == 1) {
-							final Block block = this.location.clone().add(x, -2, z).getBlock();
-							if (covers.containsKey(block) && (!eligibleSource(block) || !selected.get(block).take(this, block, excavated))) {
-								remove();
-								return;
-							}
-						}
-
-						// Remove the first level of dirt.
-						final Block block = this.location.clone().add(x, -1, z).getBlock();
-						if (covers.containsKey(block) && (!eligibleSource(block) || !selected.get(block).take(this, block, excavated))) {
-							remove();
-							return;
-						}
+				offsets = dig;
+				for (int i = 0; i < count; i++) {
+					final Block block = location.clone().add(offsets[i * 3], offsets[i * 3 + 1], offsets[i * 3 + 2]).getBlock();
+					var gate742 = BloodGate.EarthSmash_animateLift_gate3.observe(covers.containsKey(block));
+					if (gate742.probe == 2) gate742 = gate742.observe(eligibleSource(block));
+					if (gate742.probe == 3) gate742 = gate742.observe(selected.get(block).take(this, block, excavated));
+					if (gate742.accept()) {
+						remove();
+						return;
 					}
 				}
 
@@ -556,7 +685,7 @@ public class EarthSmash extends EarthAbility {
 				 * want to animate it starting from the original bending block.
 				 * We must readjust the location back to what it originally was.
 				 */
-				this.location.add(0, -1, 0);
+				this.location.add(0, lift[2], 0);
 
 				// Move any entities that are above the rock.
 				final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this, this.location, this.liftRange);
@@ -567,7 +696,7 @@ public class EarthSmash extends EarthAbility {
 				}
 			}
 
-			this.location.getWorld().playEffect(this.location, Effect.GHAST_SHOOT, 0, 7);
+			this.location.getWorld().playEffect(this.location, Effect.GHAST_SHOOT, 0, lift[3]);
 			this.draw();
 		} else {
 			this.state = State.LIFTED;
@@ -579,15 +708,30 @@ public class EarthSmash extends EarthAbility {
 	 * Redraws the blocks for this instance of EarthSmash.
 	 */
     private boolean eligibleSource(Block block) {
-        return EarthAim.loaded(block.getLocation()) && block.getType().isSolid() && !block.isLiquid()
-                && !isWater(block.getBlockData()) && (EarthColumnGuard.unclaimed(block) || EarthLayers.settledSource(block))
-                && !(block.getState() instanceof org.bukkit.block.TileState)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) && isEarthbendable(block);
+        var policy = BloodGate.EarthSmash_eligibleSource;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> EarthAim.loaded(block.getLocation());
+                case 2 -> block.getType().isSolid();
+                case 3 -> block.isLiquid();
+                case 4 -> isWater(block.getBlockData());
+                case 5 -> EarthColumnGuard.unclaimed(block);
+                case 6 -> EarthLayers.settledSource(block);
+                case 7 -> block.getState() instanceof org.bukkit.block.TileState;
+                case 8 -> GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation());
+                case 9 -> isEarthbendable(block);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean foreignTemporary(Block block) {
         TempBlock lease = TempBlock.get(block);
-        return lease != null && (!excavated.contains(lease) || !lease.isExposed());
+        var decision457 = BloodGate.EarthSmash_foreignTemporary_decision1.observe(lease != null);
+        if (decision457.probe == 2) decision457 = decision457.observe(excavated.contains(lease));
+        if (decision457.probe == 3) decision457 = decision457.observe(lease.isExposed());
+        return decision457.accept();
     }
 
     private Block shotPieceCell(final BlockRepresenter piece) {
@@ -596,14 +740,19 @@ public class EarthSmash extends EarthAbility {
 
     private static boolean loadedShotCell(final Location at) {
         final var world = at.getWorld();
-        return at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
-                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+        var decision458 = BloodGate.EarthSmash_loadedShotCell_decision1.observe(at.getBlockY() >= world.getMinHeight());
+        if (decision458.probe == 2) decision458 = decision458.observe(at.getBlockY() < world.getMaxHeight());
+        if (decision458.probe == 3) decision458 = decision458.observe(world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4));
+        return decision458.accept();
     }
 
     private boolean occupiesBoulderCell(final Block cell) {
         final TempBlock lease = TempBlock.get(cell);
-        return lease != null && lease.getAbility().orElse(null) == this
-                && affectedBlocks.contains(lease) && lease.isExposed();
+        var decision459 = BloodGate.EarthSmash_occupiesBoulderCell_decision1.observe(lease != null);
+        if (decision459.probe == 2) decision459 = decision459.observe(lease.getAbility().orElse(null) == this);
+        if (decision459.probe == 3) decision459 = decision459.observe(affectedBlocks.contains(lease));
+        if (decision459.probe == 4) decision459 = decision459.observe(lease.isExposed());
+        return decision459.accept();
     }
 
     Material debrisMaterial() {
@@ -614,29 +763,55 @@ public class EarthSmash extends EarthAbility {
         // A liquid can end a shot as well. Only a solid impact breaks the boulder into chips.
         BlockRepresenter impact = blocked.stream().filter(piece -> shotPieceCell(piece).getType().isSolid())
                 .findFirst().orElse(null);
-        Location at = location.clone();
-        if (!at.getBlock().isPassable()) at.subtract(motion);
-        boolean burst = impact != null && !isRemoved() && !AirShield.blocksAttack(this, at);
+        Location center = location.clone();
+        boolean inside = !center.getBlock().isPassable();
+        double[] point = new double[3];
+        boolean chips = BloodRules.landslide_break(false, impact != null, false, impact != null && isRemoved(), inside,
+                center.getX(), center.getY(), center.getZ(), motion.getX(), motion.getY(), motion.getZ(), point);
+        Location at = boulderPoint(center, point, 0);
+        var decision460 = BloodGate.EarthSmash_stopOnObstruction_decision1.observe(chips);
+        if (decision460.probe == 2) decision460 = decision460.observe(AirShield.blocksAttack(this, at));
+        boolean burst = decision460.accept();
         remove();
         if (burst) ExplosionDebris.burst(this, at, impact.getType());
     }
 
     private void breakAgainst(EarthSmash other) {
-        Location at = location.clone().add(other.location).multiply(.5);
+        Location center = location.clone(), second = other.location;
+        if (second == null || center.getWorld() != second.getWorld())
+            throw new IllegalArgumentException("Cannot add Locations of differing worlds");
         Material material = debrisMaterial();
-        boolean burst = state == State.SHOT && !isRemoved() && !AirShield.blocksAttack(this, at);
+        double[] point = new double[3];
+        boolean chips = BloodRules.landslide_break(true, true, hasMode(LAUNCHED), hasMode(LAUNCHED) && isRemoved(), false,
+                center.getX(), center.getY(), center.getZ(), second.getX(), second.getY(), second.getZ(), point);
+        Location at = boulderPoint(center, point, 0);
+        var decision461 = BloodGate.EarthSmash_breakAgainst_decision1.observe(chips);
+        if (decision461.probe == 2) decision461 = decision461.observe(AirShield.blocksAttack(this, at));
+        boolean burst = decision461.accept();
         other.remove();
         if (!isRemoved()) remove();
         if (burst) ExplosionDebris.burst(this, at, material);
     }
 
     private boolean canClashWith(final EarthSmash other) {
-        if (other == this || !other.isStarted() || other.isRemoved() || other.state == State.REMOVED
-                || location == null || other.location == null || location.getWorld() != other.location.getWorld()
-                || !loadedShotCell(other.location) || other.currentBlocks.isEmpty()) return false;
-        final double radius = Math.max(0, this.flightDetectionRadius);
-        return other.location.distanceSquared(location) < radius * radius
-                && !GeneralMethods.isRegionProtectedFromBuild(this, other.location);
+        var gate743 = BloodGate.EarthSmash_canClashWith_gate1.observe(other == this);
+        if (gate743.probe == 2) gate743 = gate743.observe(other.isStarted());
+        if (gate743.probe == 3) gate743 = gate743.observe(other.isRemoved());
+        if (gate743.probe == 4) gate743 = gate743.observe(other.state == State.REMOVED);
+        if (gate743.probe == 5) gate743 = gate743.observe(location == null);
+        if (gate743.probe == 6) gate743 = gate743.observe(other.location == null);
+        if (gate743.probe == 7) gate743 = gate743.observe(location.getWorld() != other.location.getWorld());
+        if (gate743.probe == 8) gate743 = gate743.observe(loadedShotCell(other.location));
+        if (gate743.probe == 9) gate743 = gate743.observe(other.currentBlocks.isEmpty());
+        if (gate743.accept()) return false;
+        var decision462 = BloodGate.EarthSmash_canClashWith_decision1.observe(nearBoulder(false, other.location, location, flightDetectionRadius));
+        if (decision462.probe == 2) decision462 = decision462.observe(GeneralMethods.isRegionProtectedFromBuild(this, other.location));
+        return decision462.accept();
+    }
+
+    private static boolean nearBoulder(boolean ride, Location center, Location target, double radius) {
+        return BloodRules.landslide_near(ride, radius, center.getX(), center.getY(), center.getZ(),
+                target.getX(), target.getY(), target.getZ());
     }
 
     private EarthSmash overlappingSmash(final List<Block> pieces) {
@@ -645,7 +820,9 @@ public class EarthSmash extends EarthAbility {
         for (final EarthSmash other : getAbilities(EarthSmash.class)) {
             if (!canClashWith(other)) continue;
             final double distance = other.location.distanceSquared(location);
-            if (distance < best && pieces.stream().anyMatch(other::occupiesBoulderCell)) {
+            var gate744 = BloodGate.EarthSmash_overlappingSmash_gate1.observe(distance < best);
+            if (gate744.probe == 2) gate744 = gate744.observe(pieces.stream().anyMatch(other::occupiesBoulderCell));
+            if (gate744.accept()) {
                 nearest = other;
                 best = distance;
             }
@@ -654,18 +831,26 @@ public class EarthSmash extends EarthAbility {
     }
 
     private boolean canTake(EarthSmash smash) {
-        if (smash.isRemoved() || smash.location == null || !EarthAim.loaded(smash.location)
-                || GeneralMethods.isRegionProtectedFromBuild(this, smash.location)
-                || smash.player != player && !mayAffect(smash.player)) return false;
+        var gate745 = BloodGate.EarthSmash_canTake_gate1.observe(smash.isRemoved());
+        if (gate745.probe == 2) gate745 = gate745.observe(smash.location == null);
+        if (gate745.probe == 3) gate745 = gate745.observe(EarthAim.loaded(smash.location));
+        if (gate745.probe == 4) gate745 = gate745.observe(GeneralMethods.isRegionProtectedFromBuild(this, smash.location));
+        if (gate745.probe == 5) gate745 = gate745.observe(smash.player != player);
+        if (gate745.probe == 6) gate745 = gate745.observe(mayAffect(smash.player));
+        if (gate745.accept()) return false;
         smash.checkRemainingBlocks();
         for (BlockRepresenter piece : List.copyOf(smash.currentBlocks)) {
             Block cell = smash.shotPieceCell(piece);
-            if (!EarthAim.loaded(cell.getLocation()) || !smash.occupiesBoulderCell(cell)
-                    || cell.getType() != piece.getType() || !EarthAbility.isEarthbendable(
-                            piece.getType(), bPlayer.canMetalbend(), bPlayer.canSandbend(), bPlayer.canLavabend())
-                    || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) return false;
+            var gate746 = BloodGate.EarthSmash_canTake_gate2.observe(EarthAim.loaded(cell.getLocation()));
+            if (gate746.probe == 2) gate746 = gate746.observe(smash.occupiesBoulderCell(cell));
+            if (gate746.probe == 3) gate746 = gate746.observe(cell.getType() != piece.getType());
+            if (gate746.probe == 4) gate746 = gate746.observe(EarthAbility.isEarthbendable( piece.getType(), bPlayer.canMetalbend(), bPlayer.canSandbend(), bPlayer.canLavabend()));
+            if (gate746.probe == 5) gate746 = gate746.observe(GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation()));
+            if (gate746.accept()) return false;
         }
-        return !smash.currentBlocks.isEmpty() && !smash.isRemoved();
+        var decision463 = BloodGate.EarthSmash_canTake_decision1.observe(smash.currentBlocks.isEmpty());
+        if (decision463.probe == 2) decision463 = decision463.observe(smash.isRemoved());
+        return decision463.accept();
     }
 
     private boolean mayAffect(Entity target) {
@@ -678,12 +863,10 @@ public class EarthSmash extends EarthAbility {
         return !BendingBoardManager.isTeammate(player, target);
     }
     private void applyBoulderImpulse(final LivingEntity target, final Vector requested) {
-        if (!Double.isFinite(requested.lengthSquared())) return;
         // Check the normal velocity cap before dispatch; validate the event's actual result independently.
-        final Vector bounded = requested.clone()
-                .setX(Math.clamp(requested.getX(), -4, 4))
-                .setY(Math.clamp(requested.getY(), -4, 4))
-                .setZ(Math.clamp(requested.getZ(), -4, 4));
+        double[] capped = new double[3];
+        if (!BloodRules.landslide_impulse(requested.getX(), requested.getY(), requested.getZ(), capped)) return;
+        final Vector bounded = requested.clone().setX(capped[0]).setY(capped[1]).setZ(capped[2]);
         if (permitsBoulderImpulse(target, bounded)) {
             GeneralMethods.tryDirectMotion(this, target, requested,
                     (affected, motion) -> affected == target && permitsBoulderImpulse(target, motion));
@@ -692,22 +875,44 @@ public class EarthSmash extends EarthAbility {
 
     private boolean permitsBoulderImpulse(final LivingEntity target, final Vector motion) {
         final double distance = motion.length();
-        if (isRemoved() || location == null || !player.isOnline() || player.isDead()
-                || !target.isValid() || target.isDead() || !Double.isFinite(distance) || distance < .00001
-                || target.getWorld() != location.getWorld() || player.getWorld() != target.getWorld()) return false;
-        if (target == player && state != State.FLYING) return false;
-        if (target != player && target instanceof Player other
-                && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)) return false;
+        var gate747 = BloodGate.EarthSmash_permitsBoulderImpulse_gate1.observe(isRemoved());
+        if (gate747.probe == 2) gate747 = gate747.observe(location == null);
+        if (gate747.probe == 3) gate747 = gate747.observe(player.isOnline());
+        if (gate747.probe == 4) gate747 = gate747.observe(player.isDead());
+        if (gate747.probe == 5) gate747 = gate747.observe(target.isValid());
+        if (gate747.probe == 6) gate747 = gate747.observe(target.isDead());
+        if (gate747.probe == 7) gate747 = gate747.observe(Double.isFinite(distance));
+        if (gate747.probe == 8) gate747 = gate747.observe(distance < StoneCast.MIN_SWEEP);
+        if (gate747.probe == 9) gate747 = gate747.observe(target.getWorld() != location.getWorld());
+        if (gate747.probe == 10) gate747 = gate747.observe(player.getWorld() != target.getWorld());
+        if (gate747.accept()) return false;
+        boolean protectedMode = target != player && target instanceof Player other
+                && (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR);
+        double[] fractions = new double[40], path = new double[120];
+        int offset = 0;
+        int count = BloodRules.landslide_sweep(distance, target == player, hasMode(RIDING), protectedMode, offset,
+                motion.getX(), motion.getY(), motion.getZ(), fractions, path);
+        if (count == 0) return false;
         final Location start = target.getLocation();
         final var world = target.getWorld();
-        final int steps = Math.max(1, (int) Math.ceil(distance / .2));
-        for (int i = 0; i <= steps; i++) {
-            final Location point = start.clone().add(motion.clone().multiply(i / (double) steps));
-            if (point.getBlockY() < world.getMinHeight() || point.getBlockY() >= world.getMaxHeight()
-                    || !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
-                    || !world.getWorldBorder().isInside(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+        while (count != 0) {
+            for (int i = 0; i < count; i++) {
+                Location point = start.clone().add(path[3*i], path[3*i+1], path[3*i+2]);
+                var gate748 = BloodGate.EarthSmash_permitsBoulderImpulse_gate2.observe(point.getBlockY() < world.getMinHeight());
+                if (gate748.probe == 2) gate748 = gate748.observe(point.getBlockY() >= world.getMaxHeight());
+                if (gate748.probe == 3) gate748 = gate748.observe(!world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4));
+                if (gate748.probe == 4) gate748 = gate748.observe(world.getWorldBorder().isInside(point));
+                if (gate748.probe == 5) gate748 = gate748.observe(GeneralMethods.isRegionProtectedFromBuild(this, point));
+                if (gate748.accept()) return false;
+            }
+            if (count < fractions.length) break;
+            offset += count;
+            count = BloodRules.landslide_sweep(distance, false, false, false, offset,
+                    motion.getX(), motion.getY(), motion.getZ(), fractions, path);
         }
-        return target == player || mayAffect(target);
+        var decision464 = BloodGate.EarthSmash_permitsBoulderImpulse_decision1.observe(target == player);
+        if (decision464.probe == 2) decision464 = decision464.observe(mayAffect(target));
+        return decision464.accept();
     }
 
 	public void draw() {
@@ -754,10 +959,25 @@ public class EarthSmash extends EarthAbility {
 	 * block shows up in that map.
 	 */
 	public void checkRemainingBlocks() {
+        int[] matches = null, removals = null;
         for (TempBlock lease : affectedBlocks) {
             Block block = lease.getBlock();
-            if (lease.isExposed()) continue;
-            currentBlocks.removeIf(piece -> location.clone().add(piece.getX(), piece.getY(), piece.getZ()).getBlock().equals(block));
+            var gate749 = BloodGate.EarthSmash_checkRemainingBlocks_gate1.observe(lease.isExposed());
+            if (gate749.probe == 2) gate749 = gate749.observe(currentBlocks.isEmpty());
+            if (gate749.accept()) continue;
+            var gate750 = BloodGate.EarthSmash_checkRemainingBlocks_gate2.observe(matches == null);
+            if (gate750.probe == 2) gate750 = gate750.observe(matches.length < currentBlocks.size());
+            if (gate750.accept()) {
+                matches = new int[currentBlocks.size()];
+                removals = new int[matches.length];
+            }
+            int size = 0;
+            for (BlockRepresenter piece : currentBlocks) {
+                Block occupied = location.clone().add(piece.getX(), piece.getY(), piece.getZ()).getBlock();
+                matches[size++] = occupied.equals(block) ? 1 : 0;
+            }
+            int count = BloodRules.hardstone_prune(size, matches, removals);
+            for (int n = 0; n < count; n++) currentBlocks.remove(removals[n]);
         }
     }
 
@@ -776,17 +996,16 @@ public class EarthSmash extends EarthAbility {
 	 * blocks that should be Air, and only returns the ones that are dirt.
 	 */
 	public List<Block> getBlocks() {
+		return blastBlocks(false);
+	}
+
+	private List<Block> blastBlocks(boolean full) {
 		final List<Block> blocks = new ArrayList<Block>();
-		for (int x = -1; x <= 1; x++) {
-			for (int y = -1; y <= 1; y++) {
-				for (int z = -1; z <= 1; z++) {
-					if ((Math.abs(x) + Math.abs(y) + Math.abs(z)) % 2 == 0) { // Give it the cool shape.
-						if (this.location != null) {
-							blocks.add(this.location.getWorld().getBlockAt(this.location.clone().add(x, y, z)));
-						}
-					}
-				}
-			}
+		if (location == null) return blocks;
+		int[] offsets = new int[81];
+		int count = BloodRules.blast_shape(full, false, offsets);
+		for (int i = 0; i < count; i++) {
+			blocks.add(location.getWorld().getBlockAt(location.clone().add(offsets[i * 3], offsets[i * 3 + 1], offsets[i * 3 + 2])));
 		}
 		return blocks;
 	}
@@ -796,17 +1015,7 @@ public class EarthSmash extends EarthAbility {
 	 * the blocks surrounding the loc, including dirt and air.
 	 */
 	public List<Block> getBlocksIncludingInner() {
-		final List<Block> blocks = new ArrayList<Block>();
-		for (int x = -1; x <= 1; x++) {
-			for (int y = -1; y <= 1; y++) {
-				for (int z = -1; z <= 1; z++) {
-					if (this.location != null) {
-						blocks.add(this.location.getWorld().getBlockAt(this.location.clone().add(x, y, z)));
-					}
-				}
-			}
-		}
-		return blocks;
+		return blastBlocks(true);
 	}
 
 	/**
@@ -814,26 +1023,21 @@ public class EarthSmash extends EarthAbility {
 	 * respectively, since gravel and sand cannot be bent due to gravity.
 	 */
 	public static Material selectMaterial(final Material mat) {
-		if (mat == Material.SAND) {
-			return Material.SANDSTONE;
-		} else if (mat == Material.GRAVEL) {
-			return Material.STONE;
-		} else {
-			return mat;
-		}
+		if (mat == null) return null;
+		return switch (MATERIALS[mat.ordinal()]) {
+			case 1 -> Material.SANDSTONE;
+			case 2 -> Material.STONE;
+			default -> mat;
+		};
 	}
 
 	public Material selectMaterialForRepresenter(final Material mat) {
-		final Material tempMat = selectMaterial(mat);
-		final Random rand = new Random();
-		if (!isEarthbendable(tempMat, true, true, true) && !this.isMetalbendable(tempMat)) {
-			if (this.currentBlocks.size() < 1) {
-				return Material.DIRT;
-			} else {
-				return this.currentBlocks.get(rand.nextInt(this.currentBlocks.size())).getType();
-			}
-		}
-		return tempMat;
+		Material material = selectMaterial(mat);
+		Random random = new Random();
+		boolean earth = isEarthbendable(material, true, true, true);
+		int selection = BloodRules.landslide_material(earth, !earth && isMetalbendable(material), currentBlocks.size());
+		if (selection < 0) return material;
+		return selection == 0 ? Material.DIRT : currentBlocks.get(random.nextInt(selection)).getType();
 	}
 
 	/**
@@ -850,13 +1054,13 @@ public class EarthSmash extends EarthAbility {
         EarthSmash nearest = null;
         double nearestDistance = grabRange;
         for (EarthSmash smash : getAbilities(EarthSmash.class)) {
-            if (smash.location == null || smash.location.getWorld() != eye.getWorld()
-                    || smash.state != State.LIFTED && smash.state != State.SHOT) continue;
-            Vector offset = smash.location.clone().add(.5, .5, .5).toVector().subtract(eye.toVector());
-            double along = offset.dot(aim);
-            if (along < 0 || along > nearestDistance
-                    || offset.subtract(aim.clone().multiply(along)).lengthSquared() > grabDetectionRadius * grabDetectionRadius
-                    || !canTake(smash)) continue;
+            if (smash.location == null || smash.location.getWorld() != eye.getWorld()) continue;
+            double along = BloodRules.smash_target(smash.state == null ? -1 : smash.state.ordinal(),
+                    smash.location.getX(), smash.location.getY(), smash.location.getZ(), eye.getX(), eye.getY(), eye.getZ(),
+                    aim.getX(), aim.getY(), aim.getZ(), nearestDistance, grabDetectionRadius);
+            var gate751 = BloodGate.EarthSmash_aimingAtSmashCheck_gate1.observe(along < 0);
+            if (gate751.probe == 2) gate751 = gate751.observe(canTake(smash));
+            if (gate751.accept()) continue;
             nearest = smash;
             nearestDistance = along;
         }
@@ -871,24 +1075,40 @@ public class EarthSmash extends EarthAbility {
 	public void shootingCollisionDetection() {
 		final List<Entity> entities = GeneralMethods.getEntitiesAroundPoint(this, this.location, this.hitRadius);
 		if (entities.isEmpty()) return;
-		var pieces = currentBlocks.stream().map(this::shotPieceCell).map(org.bukkit.util.BoundingBox::of).toList();
+		int[] pieces = new int[3 * currentBlocks.size()];
+        int cursor = 0;
+        for (BlockRepresenter piece : currentBlocks) {
+            Block cell = shotPieceCell(piece);
+            pieces[cursor++] = cell.getX();
+            pieces[cursor++] = cell.getY();
+            pieces[cursor++] = cell.getZ();
+        }
+		double[] receipt = new double[1];
 		for (final Entity entity : entities) {
-			if (entity instanceof LivingEntity && entity != this.player && !this.affectedEntities.contains(entity)) {
-                if (pieces.stream().noneMatch(entity.getBoundingBox()::overlaps)) continue;
-                if (!mayAffect(entity) || com.projectsevenhavens.airbending.AirShield.blocksAttack(
-                        this, entity.getLocation().add(0, entity.getHeight() / 2, 0))) continue;
+			var gate752 = BloodGate.EarthSmash_shootingCollisionDetection_gate1.observe(entity instanceof LivingEntity);
+			if (gate752.probe == 2) gate752 = gate752.observe(entity != this.player);
+			if (gate752.probe == 3) gate752 = gate752.observe(this.affectedEntities.contains(entity));
+			if (gate752.accept()) {
+                var box = entity.getBoundingBox();
+                var decision465 = BloodGate.EarthSmash_shootingCollisionDetection_decision1.observe(pieces.length == 0);
+                if (decision465.probe == 2) decision465 = decision465.observe(BloodRules.smash_contact(pieces, box.getMinX(), box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(), box.getMaxZ()));
+                if (decision465.accept()) continue;
+                var gate753 = BloodGate.EarthSmash_shootingCollisionDetection_gate2.observe(mayAffect(entity));
+                if (gate753.probe == 2) gate753 = gate753.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack( this, entity.getLocation().add(0, entity.getHeight() / 2, 0)));
+                if (gate753.accept()) continue;
 				this.affectedEntities.add(entity);
-				double damage = this.currentBlocks.size() / 13.0 * this.maxDamage;
-				if (damage < this.minDamage) {
-					damage = this.minDamage;
-				}
-
 				LivingEntity victim = (LivingEntity) entity;
-				double health = victim.getHealth() + victim.getAbsorptionAmount();
-				if (!DamageHandler.damageEntityConfirmed(victim, damage, this)
-						|| victim.getHealth() + victim.getAbsorptionAmount() >= health || isRemoved() || !mayAffect(victim)) continue;
+				double damage = BloodRules.finalquake_strike(currentBlocks.size(), minDamage, maxDamage,
+						victim.getHealth(), victim.getAbsorptionAmount(), receipt);
+				var gate754 = BloodGate.EarthSmash_shootingCollisionDetection_gate3.observe(DamageHandler.damageEntityConfirmed(victim, damage, this));
+				if (gate754.probe == 2) gate754 = gate754.observe(victim.getHealth() + victim.getAbsorptionAmount() >= receipt[0]);
+				if (gate754.probe == 3) gate754 = gate754.observe(isRemoved());
+				if (gate754.probe == 4) gate754 = gate754.observe(mayAffect(victim));
+				if (gate754.accept()) continue;
 				final Vector travelVec = GeneralMethods.getDirection(this.location, entity.getLocation());
-				applyBoulderImpulse(victim, travelVec.setY(this.knockup).normalize().multiply(this.knockback));
+				double[] impulse = new double[3];
+				if (BloodRules.rocks_knock(travelVec.getX(), knockup, travelVec.getZ(), knockback, false, impulse))
+					applyBoulderImpulse(victim, new Vector(impulse[0], impulse[1], impulse[2]));
 			}
 		}
 	}
@@ -914,18 +1134,24 @@ public class EarthSmash extends EarthAbility {
 	 * the earthsmash and holding shift.
 	 */
 	private static EarthSmash flyingInSmashCheck(final Player player) {
-		for (final EarthSmash smash : getAbilities(EarthSmash.class)) {
-			if (!smash.allowFlight) {
-				continue;
+		candidates: for (final EarthSmash smash : getAbilities(EarthSmash.class)) {
+			if (smash.state == null) continue;
+			int key = smash.state.ordinal() + (smash.allowFlight ? STATES.length : 0);
+			long plan = BOARDING[key];
+			if (plan == 0) continue;
+			for (; plan != 0; plan >>>= 4) {
+				boolean ready = switch ((int) (plan & 15)) {
+					case BloodRules.HARDSTONE_OP_WORLD -> smash.location.getWorld().equals(player.getWorld());
+					case BloodRules.HARDSTONE_OP_GROUND -> player.isOnGround();
+					case BloodRules.HARDSTONE_OP_SUPPORT -> smash.occupiesBoulderCell(
+							player.getLocation().subtract(0, SUPPORT_DEPTH, 0).getBlock());
+					case BloodRules.HARDSTONE_OP_PROXIMITY -> nearBoulder(
+							true, smash.location, player.getLocation(), smash.flightDetectionRadius);
+					default -> false;
+				};
+				if (!ready) continue candidates;
 			}
-			// Check to see if the player is standing on top of the smash.
-			if (smash.state == State.LIFTED) {
-				if (smash.location.getWorld().equals(player.getWorld()) && player.isOnGround()
-						&& smash.occupiesBoulderCell(player.getLocation().subtract(0, .1, 0).getBlock())
-						&& smash.location.clone().add(0, 2, 0).distanceSquared(player.getLocation()) <= Math.pow(smash.flightDetectionRadius, 2)) {
-					return smash;
-				}
-			}
+			return smash;
 		}
 		return null;
 	}
@@ -1039,12 +1265,12 @@ public class EarthSmash extends EarthAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.EarthSmash.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthSmash.isHarmlessAbility;
 	}
 
 	@Override
@@ -1258,7 +1484,7 @@ public class EarthSmash extends EarthAbility {
 	}
 
 	@Override public ElementalPart elementAt(Location point) {
-		return ElementalPart.earth(Material.STONE, state == State.SHOT
+		return ElementalPart.earth(Material.STONE, hasMode(LAUNCHED)
 				? ElementalPart.State.LAUNCHED
 				: ElementalPart.State.HELD);
 	}

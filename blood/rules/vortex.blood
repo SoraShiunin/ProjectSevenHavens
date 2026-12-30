@@ -1,0 +1,180 @@
+// AirBlast paths use repeated addition. A hook that changes the origin,
+// direction or speed invalidates the remaining batch, but not the tick count.
+priv fn vortex_samples(distance: f64) -> i32 {
+    std.num.max((-std.f64.floor(-(distance / 0.2))).to_i32(), 1)
+}
+
+pub fn vortex_blast_path(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, speed: f64, count: i32, consumed: i32, mut path: [f64]) -> i32 {
+    let steps = if count == 0 { vortex_samples(speed) } else { count }
+    let stride = speed / steps.to_f64()
+    let px = x
+    let py = y
+    let pz = z
+    let size = std.num.min((steps - consumed).to_u64(), path.len() / 3)
+    for i in 0..size {
+        px += dx * stride
+        py += dy * stride
+        pz += dz * stride
+        path[i*3] = px
+        path[i*3+1] = py
+        path[i*3+2] = pz
+    }
+    steps
+}
+
+// Unlike the travelling head, clearance samples use absolute fractional
+// offsets. Include the starting point for caster motion, omit it for fire.
+pub fn vortex_clearance(x: f64, y: f64, z: f64, length: f64, first: i32, mut path: [f64]) -> i32 {
+    let steps = vortex_samples(length)
+    let available = (steps - first).to_u64() + 1
+    let size = std.num.min(available, path.len() / 3)
+    for i in 0..size {
+        let scale = (first.to_f64() + i.to_f64()) / steps.to_f64()
+        path[i*3] = x * scale
+        path[i*3+1] = y * scale
+        path[i*3+2] = z * scale
+    }
+    steps
+}
+
+// Record only chunk crossings and the distance reached before each crossing.
+// For diagonal movement both side chunks must be readable in the same order.
+priv fn vortex_crossing(mut probes: [f64], at: u64, x: i32, z: i32, before: f64) -> u64 {
+    probes[at] = x.to_f64()
+    probes[at+1] = z.to_f64()
+    probes[at+2] = before
+    at + 3
+}
+
+pub fn vortex_ray(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, min_y: i32, max_y: i32, maximum: f64, start: f64, mut probes: [f64]) -> i32 {
+    let reached = start
+    let last_x = std.f64.floor(x + dx * start).to_i32() >> 4
+    let last_z = std.f64.floor(z + dz * start).to_i32() >> 4
+    let used: u64 = 2
+    probes[1] = 0.0
+    while reached < maximum && used + 9 <= probes.len() {
+        let probe = gust_min(maximum, reached + 1.0)
+        let by = std.f64.floor(y + dy * probe).to_i32()
+        if by < min_y || by >= max_y {
+            probes[1] = 1.0
+            break
+        }
+        let cx = std.f64.floor(x + dx * probe).to_i32() >> 4
+        let cz = std.f64.floor(z + dz * probe).to_i32() >> 4
+        if cx != last_x || cz != last_z {
+            used = vortex_crossing(mut probes, used, cx, cz, reached)
+            if cx != last_x && cz != last_z {
+                used = vortex_crossing(mut probes, used, last_x, cz, reached)
+                used = vortex_crossing(mut probes, used, cx, last_z, reached)
+            }
+        }
+        last_x = cx
+        last_z = cz
+        reached = probe
+    }
+    probes[0] = reached
+    used.to_i32()
+}
+
+pub fn vortex_ceiling(x: f64, z: f64, bottom: f64, layer: i32, height: f64, clearance: f64, boxes: [f64]) -> f64 {
+    let limit = height
+    let y = layer.to_f64()
+    let count = boxes.len() / 6
+    for i in 0..count {
+        let base = i * 6
+        if x < boxes[base] || x > boxes[base+1] || z < boxes[base+2] || z > boxes[base+3] || y + boxes[base+5] <= bottom { continue }
+        limit = gust_min(limit, y + boxes[base+4] - bottom - clearance)
+    }
+    limit
+}
+
+pub fn vortex_steer(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, mut step: [f64]) -> f64 {
+    let dx = tx - x
+    let dy = ty - y
+    let dz = tz - z
+    let length = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    let limit = gust_max(0.0, gust_min(3.0, speed))
+    if length > limit {
+        step[0] = dx / length * limit
+        step[1] = dy / length * limit
+        return dz / length * limit
+    }
+    step[0] = dx
+    step[1] = dy
+    dz
+}
+
+// Caster lift uses a sphere around the feet. Ordinary tangential motion
+// requires a clear ray from the funnel axis to the center of the player.
+pub fn vortex_caster(x: f64, y: f64, z: f64, mid: f64, horizontal: f64, height: f64, radius: f64, grown: f64, power: f64, mut motion: [f64]) -> i32 {
+    let core_radius = gust_max(1.0, radius * 0.6)
+    if y >= -0.5 && y <= height && x*x + y*y + z*z < core_radius * core_radius {
+        motion[0] = 0.0
+        motion[1] = 0.0
+        motion[2] = 0.45
+        return 1
+    }
+    let center = y + mid
+    if !gust_in_funnel(center, horizontal, height, radius, grown, true) { return 0 }
+    let lift = gust_spin(x, z, horizontal, std.f64.sqrt(x*x + z*z), power, mut motion)
+    motion[2] = lift
+    motion[3] = gust_max(0.2, center)
+    2
+}
+
+// Leave target width live until the host has checked terminal protection.
+// Return 0 to reject, 1 for a direct sample, 2 for an endpoint overlap.
+pub fn vortex_beam(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, living: bool, mut contact: [f64]) -> i32 {
+    let depth = x*dx + y*dy + z*dz
+    let sample = gust_breath_sample(depth, reach, living, std.f64.floor(reach))
+    if sample < 0.0 { return 0 }
+    let a = x - dx * sample
+    let b = y - dy * sample
+    let c = z - dz * sample
+    contact[0] = sample
+    contact[1] = std.f64.sqrt(a*a + b*b + c*c)
+    contact[2] = 1.5 + sample * 0.01
+    if depth > reach { return 2 }
+    1
+}
+
+// Force is applied before the velocity cap, so launch recoil and ordinary
+// contact retain the original direction when clamped at terminal speed.
+pub fn vortex_accelerate(recoil: bool, strength: f64, lift: f64, reach: f64, distance: f64, x: f64, y: f64, z: f64, knockback: f64, recoil_cap: f64, mut velocity: [f64]) -> f64 {
+    let cap = gust_breath_push(recoil, strength, lift, reach, distance, x, y, z, knockback, recoil_cap, mut velocity)
+    let square = velocity[0]*velocity[0] + velocity[1]*velocity[1] + velocity[2]*velocity[2]
+    let length = std.f64.sqrt(square)
+    if length > cap {
+        for i in 0..3 {
+            velocity[i] = velocity[i] / length * cap
+        }
+    }
+    velocity[1]
+}
+
+// Enumerate block centers in x/y/z order. The cap bounds the search cube,
+// not the radial comparison. Keep the original rounded Euclidean distance.
+pub fn vortex_terrain(x: f64, y: f64, z: f64, radius: f64, span: i32, mut offsets: [i32]) -> i32 {
+    let side = (span * 2 + 1).to_u64()
+    let count: u64 = 0
+    for ix in 0..side {
+        let dx = ix.to_i32() - span
+        let cx = std.f64.floor(x + dx.to_f64()) + 0.5 - x
+        for iy in 0..side {
+            let dy = iy.to_i32() - span
+            let cy = std.f64.floor(y + dy.to_f64()) + 0.5 - y
+            let square = cx*cx + cy*cy
+            for iz in 0..side {
+                let dz = iz.to_i32() - span
+                let cz = std.f64.floor(z + dz.to_f64()) + 0.5 - z
+                if std.f64.sqrt(square + cz*cz) > radius { continue }
+                offsets[count] = dx
+                offsets[count+1] = dy
+                offsets[count+2] = dz
+                count += 3
+            }
+        }
+    }
+    count.to_i32()
+}
+

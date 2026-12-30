@@ -1,0 +1,181 @@
+// Torrent's lifecycle. Apply only the fields changed by the operation:
+// events can change any of the public controls during a protection check.
+priv const surgecrest_op_focus: i32 = 1
+priv const surgecrest_op_gather: i32 = 2
+priv const surgecrest_op_paid: i32 = 3
+priv const surgecrest_op_ready: i32 = 4
+priv const surgecrest_op_queue: i32 = 5
+priv const surgecrest_op_throw: i32 = 6
+priv const surgecrest_op_freeze: i32 = 7
+priv const surgecrest_op_detach: i32 = 8
+priv const surgecrest_op_handoff: i32 = 9
+priv const surgecrest_op_refund: i32 = 10
+priv const surgecrest_op_surrender: i32 = 11
+priv const surgecrest_op_restore: i32 = 12
+
+// State slots: selected, gathering, forming, formed, launch, flying,
+// crosshair-only, freeze requested, returnable, recover-on-end.
+pub fn surgecrest_transition(event: i32, flag: bool, mut state: [i32]) -> bool {
+    if state.len() < 10 { return false }
+    let credit = state[8] != 0
+    if event == surgecrest_op_focus {
+        state[0] = 1
+    } else if event == surgecrest_op_gather {
+        state[0] = 0
+        state[1] = 1
+    } else if event == surgecrest_op_paid {
+        state[8] = if flag { 1 } else { 0 }
+        state[1] = 0
+        state[2] = 1
+    } else if event == surgecrest_op_ready {
+        state[2] = 0
+        state[3] = 1
+    } else if event == surgecrest_op_queue {
+        state[6] = if flag { 1 } else { 0 }
+        state[4] = 1
+    } else if event == surgecrest_op_throw {
+        state[5] = 1
+        state[4] = 0
+        state[3] = 0
+    } else if event == surgecrest_op_freeze {
+        state[7] = 1
+    } else if event == surgecrest_op_detach {
+        state[5] = 0
+    } else if event == surgecrest_op_handoff {
+        state[3] = 0
+        state[8] = 0
+    } else if event == surgecrest_op_refund {
+        state[9] = if flag { 1 } else { 0 }
+    } else if event == surgecrest_op_surrender {
+        state[8] = 0
+    } else if event == surgecrest_op_restore {
+        state[8] = if flag { 1 } else { 0 }
+    }
+    credit
+}
+
+// Output flags govern slot following, input reservation, sustained stamina,
+// collision and the material offered to elemental contacts. A detached
+// freeze outlives the controls of the cast that created it.
+pub fn surgecrest_control(detached: bool, forming: bool, ready: bool, queued: bool, flying: bool) -> i32 {
+    let mask: i32 = 0
+    if !detached {
+        mask += 2
+        if !queued && !flying { mask += 1 }
+        if flying { mask += 4 }
+    }
+    if forming || ready || queued || flying { mask += 8 }
+    if ready && !queued { mask += 64 }
+    if flying { return mask + 16 }
+    if detached { return mask + 32 }
+    if ready { return mask + 48 }
+    mask
+}
+
+pub fn surgecrest_setup(layers: i32, mut settings: [f64]) -> i32 {
+    settings[0] = 0.5
+    settings[1] = 0.92
+    settings[2] = 0.5
+    settings[3] = 1.0
+    settings[4] = 50.0
+    settings[5] = 20.0
+    std.num.clamp(layers, 1, 6)
+}
+
+// A recovered portion has priority over the selected terrain. During
+// intake, revalidate its identity and permission, not the physical budget.
+pub fn surgecrest_source(paid: bool, carried: bool, present: bool, distance2: f64, reach: f64, gathering: bool) -> i32 {
+    if paid { return surgecrest_op_paid }
+    if carried { return surgecrest_op_restore }
+    if !present || !(distance2 <= reach*reach) { return 0 }
+    if gathering { surgecrest_op_gather } else { surgecrest_op_focus }
+}
+
+// Every successful placement is charged for the entire detached cast, even
+// after another ability has thawed or harvested the corresponding layer.
+pub fn surgecrest_freeze(layer: i32, maximum: i32, budget: i32, mut frame: [f64]) -> bool {
+    if layer >= maximum { return false }
+    frame[0] = layer.wrapping_add(1).to_f64()
+    frame[1] = 2.25
+    frame[2] = budget.to_f64()
+    true
+}
+
+pub fn surgecrest_detach(age: i64) -> i64 {
+    age.wrapping_add(1)
+}
+
+pub fn surgecrest_cleanup(loaded: bool, distance2: f64, limit: f64) -> bool {
+    !loaded || distance2 > limit*limit
+}
+
+// Java's floating remainder truncates toward zero. Reduce by scaled
+// multiples of the period so even large API bearings keep their low bits.
+priv fn surgecrest_bearing(previous: f64) -> f64 {
+    let value = previous + 30.0
+    if !value.is_finite() { return value - value }
+    let rem = if value < 0.0 { -value } else { value }
+    let period: f64 = 360.0
+    while period <= rem*0.5 { period *= 2.0 }
+    while period >= 360.0 {
+        if rem >= period { rem -= period }
+        period *= 0.5
+    }
+    if value < 0.0 { -rem } else { rem }
+}
+
+pub fn surgecrest_spin(previous: f64, arc: f64, mut points: [f64]) -> bool {
+    let bearing = surgecrest_bearing(previous)
+    let complete = torrent_arc(arc, bearing, mut points)
+    points[13] = bearing
+    complete
+}
+
+// Placement and the later contact query can observe different radii.
+pub fn surgecrest_reach(radius: f64, guided: bool, mut distance: [f64]) -> f64 {
+    if !guided { return radius + 2.0 }
+    let reach = if radius > 128.0 { 128.0 } else { radius }
+    distance[0] = reach * reach
+    reach
+}
+
+// Five bubbles along the current look vector mark a crosshair-only throw.
+pub fn surgecrest_cue(x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    for i in 0..(points.len()/3) {
+        let factor = i.to_f64()-2.0
+        points[3*i] = x*0.2*factor
+        points[3*i+1] = y*0.2*factor
+        points[3*i+2] = z*0.2*factor
+    }
+    points.len().to_i32()
+}
+
+
+// Advance closest only after both opponent and visibility hooks succeed.
+pub fn surgecrest_candidate(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, closest: f64, mut distance: [f64]) -> bool {
+    if !torrent_aim(dx, dy, dz, x, y, z, closest) { return false }
+    distance[0] = dx*dx + dy*dy + dz*dz
+    true
+}
+
+// Commit the count only on a confirmed hit. The push may already have
+// fired a velocity event and changed the cast's configured damage.
+pub fn surgecrest_hit(now: i64, last: i64, count: i32, cap: i32, interval: i64, initial: f64, successive: f64, mut result: [f64]) -> i32 {
+    let hit = torrent_hit(now, last, count, cap, interval)
+    if hit == 0 { return 0 }
+    result[0] = if hit == 1 { initial } else { successive }
+    count.wrapping_add(1)
+}
+
+// The aim query happens only while a valid flight is possible.
+pub fn surgecrest_guide(distance: f64, crosshair: bool) -> i32 {
+    if !distance.is_finite() || distance <= 0.0 { return 0 }
+    if crosshair { 1 } else { 2 }
+}
+
+pub fn surgecrest_flight(impact: bool, consumed: bool, detached: bool, removed: bool, count: i32, paid: bool, age: i64, mut frame: [f64]) -> i32 {
+    let motion = tentacle_flight(impact, consumed, detached, removed, count, paid)
+    frame[0] = if age % 12 == 0 { 1.0 } else { 0.0 }
+    frame[1] = if motion == 5 { 1.0 } else { 0.0 }
+    motion
+}

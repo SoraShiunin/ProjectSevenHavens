@@ -1,0 +1,81 @@
+// HealingWaters pulses, regeneration leases and river hand gestures.
+// Packed steps execute least significant nibble first. A failed
+// eligibility probe must never lead to a second region query.
+priv const healingtide_op_recheck: i32 = 1
+priv const healingtide_op_release: i32 = 2
+priv const healingtide_op_stop: i32 = 3
+priv const healingtide_op_apply: i32 = 4
+priv const healingtide_op_cleanse: i32 = 5
+
+pub fn healingtide_pulse(eligible: bool, allowed: bool) -> i32 {
+    if !eligible { return healingtide_op_recheck }
+    if !allowed { return healingtide_op_release | (healingtide_op_stop << 4) }
+    healingtide_op_apply | (healingtide_op_cleanse << 4)
+}
+
+// Refresh the original channel even at full health. Releasing another
+// recipient or refreshing a potion can synchronously close this cast.
+priv const healingtide_op_acquire: i32 = 3
+priv const healingtide_op_refresh: i32 = 4
+priv const healingtide_op_interrupt: i32 = 5
+priv const healingtide_op_self: i32 = 6
+priv const healingtide_op_other: i32 = 7
+pub fn healingtide_lease(protected_cell: bool, same: bool, self_cast: bool) -> i32 {
+    if protected_cell { return 0 }
+    let status = if self_cast { healingtide_op_self } else { healingtide_op_other }
+    let steps = healingtide_op_refresh | (healingtide_op_interrupt << 4) | (status << 8)
+    if same { return steps }
+    healingtide_op_release | (healingtide_op_acquire << 4) | (steps << 8)
+}
+
+// Reuse this sequence for each active potion. Recipient identity and
+// reach are live checks because removing a previous effect can retarget.
+priv const healingtide_op_current: i32 = 1
+priv const healingtide_op_reach: i32 = 2
+priv const healingtide_op_negative: i32 = 3
+priv const healingtide_op_smoke: i32 = 4
+priv const healingtide_op_strip: i32 = 5
+pub fn healingtide_cleanse(remote: bool, player: bool) -> i32 {
+    let tail = healingtide_op_strip
+    if player { tail = healingtide_op_smoke | (tail << 4) }
+    tail = healingtide_op_negative | (tail << 4)
+    if remote { tail = healingtide_op_reach | (tail << 4) }
+    healingtide_op_current | (tail << 4)
+}
+
+// Release only an unpaid stream. A paid stream keeps travelling, but
+// both forms consume the release. Freeze has priority over starting a
+// new stream even when the player is still sneaking.
+priv const healingtide_op_stream: i32 = 1
+priv const healingtide_op_whip: i32 = 2
+priv const healingtide_op_consume: i32 = 3
+priv const healingtide_op_prefix: i32 = 4
+priv const healingtide_op_cast_stream: i32 = 5
+priv const healingtide_op_cast_whip: i32 = 6
+priv const healingtide_op_freeze: i32 = 7
+priv const healingtide_op_unpaid: i32 = 8
+priv const healingtide_op_finish: i32 = 9
+
+pub fn healingtide_gesture(name: [i32], down: bool, up: bool, punch: bool, sneaking: bool, controlling: bool, frozen: bool, stream: bool, whip: bool) -> i32 {
+    let kind: i32 = 0
+    if tools_name(name, "Stream") { kind = 1 } else if tools_name(name, "Whip") { kind = 2 } else if tools_name(name, "WaterManipulation") || tools_name(name, "Torrent") { kind = 3 }
+    let action = tide_hands(kind, down, up, punch, sneaking, controlling, frozen, stream, whip)
+    if action == healingtide_op_stream {
+        return action | (healingtide_op_unpaid << 4) | (healingtide_op_consume << 8)
+    }
+    if action == healingtide_op_whip {
+        return action | (healingtide_op_finish << 4) | (healingtide_op_consume << 8)
+    }
+    if action == healingtide_op_freeze || action == healingtide_op_cast_stream || action == healingtide_op_cast_whip {
+        return action | (healingtide_op_consume << 4)
+    }
+    action
+}
+
+// Arithmetic shifts preserve the negative side of chunk boundaries.
+// No valid signed 28-bit chunk index can occupy the sentinel's low word.
+pub fn healingtide_cell(x: i32, y: i32, z: i32, bottom: i32, top: i32) -> i64 {
+    if y < bottom || y >= top { return 2147483647 }
+    let mask: i64 = 4294967295
+    ((x >> 4).to_i64() << 32) | ((z >> 4).to_i64() & mask)
+}

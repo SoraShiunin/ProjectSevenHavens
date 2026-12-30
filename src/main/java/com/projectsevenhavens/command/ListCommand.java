@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.configuration.ConfigManager;
@@ -48,9 +51,13 @@ public class ListCommand extends BendingCommand {
 
     void refreshPassives(Player player) {
         String saved = player.getPersistentDataContainer().get(view, PersistentDataType.STRING);
-        if (saved == null || !player.hasPermission("bending.command.list")) return;
+        var liveBranch216 = BloodGate.ListCommand_refreshPassives_branch1.observe(saved == null);
+        if (liveBranch216.probe == 2) liveBranch216 = liveBranch216.observe(player.hasPermission("bending.command.list"));
+        if (liveBranch216.accept()) return;
         String[] parts = saved.split(" ");
-        if (parts.length == 4 && parts[1].equals("Passives")) execute(player, List.of(parts));
+        var liveBranch217 = BloodGate.ListCommand_refreshPassives_branch2.observe(parts.length == 4);
+        if (liveBranch217.probe == 2) liveBranch217 = liveBranch217.observe(parts[1].equals("Passives"));
+        if (liveBranch217.accept()) execute(player, List.of(parts));
     }
 
     private String category(CoreAbility ability) {
@@ -61,7 +68,9 @@ public class ListCommand extends BendingCommand {
 
     static TextComponent abilityLabel(CoreAbility ability) {
         var label = UiColors.text(ability.getElement().withIcon(ability.getName()), ability.getElement().getColor());
-        if (ability instanceof ComboAbility || ability instanceof TeamComboAbility) label.setUnderlined(true);
+        var liveBranch218 = BloodGate.ListCommand_abilityLabel_branch1.observe(ability instanceof ComboAbility);
+        if (liveBranch218.probe == 2) liveBranch218 = liveBranch218.observe(ability instanceof TeamComboAbility);
+        if (liveBranch218.accept()) label.setUnderlined(true);
         return label;
     }
 
@@ -91,35 +100,17 @@ public class ListCommand extends BendingCommand {
         var words = new ArrayList<>(args);
         if (words.isEmpty()) return words;
         String scope = DisplayCommand.expandAbbreviation(words.getFirst().toLowerCase(Locale.ROOT));
-        if (tabName(scope) == null) {
-            for (String suffix : List.of("combos", "combo", "passives", "passive")) {
-                if (!scope.endsWith(suffix)) continue;
-                words.add(1, tabName(suffix));
-                scope = scope.substring(0, scope.length() - suffix.length());
-                break;
-            }
+        int[] parsed = new int[13];
+        int size = BloodRules.registergate_expand(scope.chars().toArray(), tabName(scope) != null, parsed);
+        if (parsed[1] >= 0) words.add(1, TABS.get(parsed[1]));
+        scope = scope.substring(0, parsed[0]);
+        if (size > 0) scope = new String(parsed, 2, size);
+        else {
+            var liveBranch219 = BloodGate.ListCommand_expand_branch1.observe(size < 0);
+            if (liveBranch219.probe == 2) liveBranch219 = liveBranch219.observe(Element.getElement(scope) == null);
+            if (liveBranch219.accept()) scope = scope.substring(0, scope.length() + size);
         }
-        String key = switch (scope) {
-            case "all", "abilities" -> "all";
-            case "active", "actives" -> "active";
-            case "a", "airbender" -> "air";
-            case "av", "avy", "aang", "korra" -> "avatar";
-            case "w", "waterbender" -> "water";
-            case "f", "firebender" -> "fire";
-            case "e", "earthbender" -> "earth";
-            case "c", "chiblocking", "chiblocker" -> "chi";
-            case "fl" -> "flight";
-            case "sp", "spiritualprojection" -> "spiritual";
-            case "bb" -> "blood";
-            case "ib" -> "ice";
-            case "mb" -> "metal";
-            case "lb" -> "lava";
-            case "sb" -> "sand";
-            case "cb" -> "combustion";
-            default -> scope.endsWith("bending") && Element.getElement(scope) == null
-                    ? scope.substring(0, scope.length() - "bending".length()) : scope;
-        };
-        words.set(0, key);
+        words.set(0, scope);
         return words;
     }
 
@@ -161,10 +152,18 @@ public class ListCommand extends BendingCommand {
         boolean all = requested.equalsIgnoreCase("all") || requested.equalsIgnoreCase("abilities");
         boolean activeOnly = requested.equalsIgnoreCase("active") || requested.equalsIgnoreCase("actives");
         Element element = all || activeOnly ? null : requested.equalsIgnoreCase("global") ? Element.GLOBAL : Element.fromString(requested);
-        if (!words.isEmpty() || element == null && !all && !activeOnly || page < 1) { help(sender, false); return; }
+        var liveBranch220 = BloodGate.ListCommand_execute_branch1.observe(words.isEmpty());
+        if (liveBranch220.probe == 2) liveBranch220 = liveBranch220.observe(element == null);
+        if (liveBranch220.probe == 3) liveBranch220 = liveBranch220.observe(all);
+        if (liveBranch220.probe == 4) liveBranch220 = liveBranch220.observe(activeOnly);
+        if (liveBranch220.probe == 5) liveBranch220 = liveBranch220.observe(page < 1);
+        if (liveBranch220.accept()) { help(sender, false); return; }
         String scope = all ? "all" : activeOnly ? "active" : element.getName();
         var bp = ChatUtil.viewerProfile(player);
-        if (player != null && bp == null && !catalog) {
+        var liveBranch221 = BloodGate.ListCommand_execute_branch2.observe(player != null);
+        if (liveBranch221.probe == 2) liveBranch221 = liveBranch221.observe(bp == null);
+        if (liveBranch221.probe == 3) liveBranch221 = liveBranch221.observe(catalog);
+        if (liveBranch221.accept()) {
             sender.sendMessage(UiColors.WARNING + ConfigManager.languageConfig.get().getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
             return;
         }
@@ -175,18 +174,38 @@ public class ListCommand extends BendingCommand {
                 .filter(a -> element == null || includes(element, a.getElement()))
                 .filter(a -> catalog || player == null || known.test(a))
                 .sorted(Comparator.comparing(CoreAbility::getName, String.CASE_INSENSITIVE_ORDER)).toList();
-        String selected = tab == null ? TABS.stream().filter(t -> abilities.stream().anyMatch(a -> category(a).equals(t))).findFirst().orElse("Combat") : tab;
-        var entries = abilities.stream().filter(a -> category(a).equals(selected)).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        int[] tabsByMove = abilities.stream().mapToInt(a -> TABS.indexOf(category(a))).toArray();
+        int[] counts = new int[TABS.size()];
+        int selectedTab = BloodRules.menu_catalog(tabsByMove, tab == null ? -1 : TABS.indexOf(tab), counts);
+        String selected = TABS.get(selectedTab);
+        var entries = new ArrayList<CoreAbility>(counts[selectedTab]);
+        for (int i = 0; i < tabsByMove.length; i++) {
+            if (tabsByMove[i] == selectedTab) entries.add(abilities.get(i));
+        }
         // Check the shared gates without invoking admission hooks or trying to start a combo.
         boolean combosEnabled = bp != null && selected.equals("Combos") && !bp.isPermaRemoved()
                 && !Commands.isToggledForAll && bp.isToggled() && bp.canBendInWorld() && !bp.isChiBlocked();
         Predicate<CoreAbility> comboEnabled = a -> combosEnabled && bp.isElementToggled(a.getElement());
-        if (bp != null && selected.equals("Combos")) {
-            entries.sort(Comparator.comparingInt(a -> !known.test(a) ? 2
-                    : comboEnabled.test(a) && missingBinds(bp, a).filter(List::isEmpty).isPresent() ? 0 : 1));
+        var liveBranch222 = BloodGate.ListCommand_execute_branch3.observe(bp != null);
+        if (liveBranch222.probe == 2) liveBranch222 = liveBranch222.observe(selected.equals("Combos"));
+        if (liveBranch222.accept()) {
+            int[] learned = new int[entries.size()], ready = new int[entries.size()], order = new int[entries.size()];
+            for (int i = 0; i < entries.size(); i++) {
+                var move = entries.get(i);
+                if (!known.test(move)) continue;
+                learned[i] = 1;
+                var liveBranch223 = BloodGate.ListCommand_execute_branch4.observe(comboEnabled.test(move));
+                if (liveBranch223.probe == 2) liveBranch223 = liveBranch223.observe(missingBinds(bp, move).filter(List::isEmpty).isPresent());
+                if (liveBranch223.accept()) ready[i] = 1;
+            }
+            int size = BloodRules.menu_combo_order(learned, ready, order);
+            var sorted = new ArrayList<CoreAbility>(size);
+            for (int i = 0; i < size; i++) sorted.add(entries.get(order[i]));
+            entries = sorted;
         }
-        int pages = Math.max(1, (entries.size() + 7) / 8);
-        page = Math.min(page, pages);
+        MenuPage window = menuPage(entries.size(), 8, page);
+        int pages = window.pages();
+        page = window.page();
         String filter = catalog ? "catalog" : "learned";
         String prefix = scope + " " + selected + " ";
         if (player != null) player.getPersistentDataContainer().set(view, PersistentDataType.STRING, prefix + page + " " + filter);
@@ -202,14 +221,18 @@ public class ListCommand extends BendingCommand {
         nav.addExtra(catalog ? link("Learned", prefix + "1 learned") : UiColors.selected("Learned"));
         nav.addExtra(UiColors.text(" / ", UiColors.DIVIDER));
         nav.addExtra(catalog ? UiColors.selected("Catalog") : link("Catalog", prefix + "1 catalog"));
-        if (player != null && player.hasPermission("bending.command.display")) {
+        var liveBranch224 = BloodGate.ListCommand_execute_branch5.observe(player != null);
+        if (liveBranch224.probe == 2) liveBranch224 = liveBranch224.observe(player.hasPermission("bending.command.display"));
+        if (liveBranch224.accept()) {
             nav.addExtra(UiColors.text(" · ", UiColors.DIVIDER));
             var binds = UiColors.text("My binds", UiColors.POSITIVE);
             binds.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b display binds"));
             nav.addExtra(binds);
         }
         sender.spigot().sendMessage(nav);
-        if (all || element != null) {
+        var liveBranch225 = BloodGate.ListCommand_execute_branch6.observe(all);
+        if (liveBranch225.probe == 2) liveBranch225 = liveBranch225.observe(element != null);
+        if (liveBranch225.accept()) {
             var elements = new TextComponent();
             var additional = new TextComponent();
             // Keep the Spirit names and their icons together on the second line of the full catalog.
@@ -230,8 +253,11 @@ public class ListCommand extends BendingCommand {
         }
         var tabs = new TextComponent();
         for (String t : TABS) {
-            if (activeOnly && (t.equals("Combos") || t.equals("Passives"))) continue;
-            long count = abilities.stream().filter(a -> category(a).equals(t)).count();
+            var liveBranch226 = BloodGate.ListCommand_execute_branch7.observe(activeOnly);
+            if (liveBranch226.probe == 2) liveBranch226 = liveBranch226.observe(t.equals("Combos"));
+            if (liveBranch226.probe == 3) liveBranch226 = liveBranch226.observe(t.equals("Passives"));
+            if (liveBranch226.accept()) continue;
+            long count = counts[TABS.indexOf(t)];
             if (tabs.getExtra() != null) tabs.addExtra(all ? " " : "  ");
             if (t.equals(selected)) {
                 var active = UiColors.selected(t + " " + count);
@@ -255,7 +281,7 @@ public class ListCommand extends BendingCommand {
             sender.sendMessage(UiColors.MUTED + (catalog ? "No abilities in this tab." : "No learned abilities in this tab."));
             return;
         }
-        for (var a : entries.subList((page - 1) * 8, Math.min(page * 8, entries.size()))) {
+        for (var a : entries.subList(window.first(), window.end())) {
             // Isolate name formatting from status badges and bind buttons on the same row.
             var name = new TextComponent();
             name.addExtra(abilityLabel(a));
@@ -275,13 +301,18 @@ public class ListCommand extends BendingCommand {
             if (a instanceof TeamComboAbility) badge(name, "Team Combo", UiColors.POSITIVE);
             if (bp != null && !known.test(a)) {
                 badge(name, "Unavailable", UiColors.WARNING);
-            } else if (bp != null && a instanceof ComboAbility) {
+            } else {
+                var liveBranch227 = BloodGate.ListCommand_execute_branch8.observe(bp != null);
+                if (liveBranch227.probe == 2) liveBranch227 = liveBranch227.observe(a instanceof ComboAbility);
+                if (liveBranch227.accept()) {
                 if (HelpCommand.automatic(a.getName()) != null) {
                     badge(name, "Automatic", UiColors.SETTING);
                     if (!comboEnabled.test(a)) badge(name, "Unavailable", UiColors.WARNING);
                 } else {
-                    if (player != null && ComboManager.canDebugBind(player, a)
-                            && !com.projectsevenhavens.object.Preset.editingMode(player)) {
+                    var liveBranch228 = BloodGate.ListCommand_execute_branch9.observe(player != null);
+                    if (liveBranch228.probe == 2) liveBranch228 = liveBranch228.observe(ComboManager.canDebugBind(player, a));
+                    if (liveBranch228.probe == 3) liveBranch228 = liveBranch228.observe(com.projectsevenhavens.object.Preset.editingMode(player));
+                    if (liveBranch228.accept()) {
                         name.addExtra(HelpCommand.debugBind(a));
                     }
                     missingBinds(bp, a).ifPresent(missing -> {
@@ -299,8 +330,13 @@ public class ListCommand extends BendingCommand {
                         }
                     }
                 }
-            } else if (bp != null && a instanceof PassiveAbility) {
+            } else {
+                var liveBranch229 = BloodGate.ListCommand_execute_branch10.observe(bp != null);
+                if (liveBranch229.probe == 2) liveBranch229 = liveBranch229.observe(a instanceof PassiveAbility);
+                if (liveBranch229.accept()) {
                 name.addExtra(PassiveCommand.status(player, bp, a, PassiveCommand.View.BROWSER));
+            }
+            }
             }
             name.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, new Text(TextComponent.fromLegacyText(UiColors.TEXT + hover.toString()))));
             sender.spigot().sendMessage(name);
@@ -321,14 +357,32 @@ public class ListCommand extends BendingCommand {
         boolean showLoans = !bender.isPermaRemoved() && !Commands.isToggledForAll && bender.isToggled() && bender.canBendInWorld();
         Set<Element> borrowed = showLoans ? TrueConnections.displayedElements(session) : Set.of();
         Predicate<CoreAbility> primal = showLoans ? PrimalConnectionLease.displayedLoans(session) : ability -> false;
+        int[] checks = new int[7];
+        int count = BloodRules.registergate_catalog(showLoans, checks);
         var results = new IdentityHashMap<CoreAbility, Boolean>();
         return ability -> results.computeIfAbsent(ability, move -> {
-            if (move instanceof PassiveAbility) return PassiveCommand.available(player, bender, move);
-            if (!com.projectsevenhavens.wilds.Wilds.permits(player, move)
-                    || !player.hasPermission("bending.ability." + move.getName())) return false;
-            Element element = move.getElement();
-            return bender.hasElement(element) || move instanceof AvatarAbility avatar && !avatar.requireAvatar()
-                    || (borrowed.contains(element) || primal.test(move)) && bender.isElementToggled(element);
+            Element element = null;
+            for (int i = 0; i < count; i++) {
+                int step = checks[i];
+                if (step == BloodRules.REGISTERGATE_OP_PASSIVE) {
+                    if (move instanceof PassiveAbility) return PassiveCommand.available(player, bender, move);
+                    continue;
+                }
+                boolean passed = switch (Math.abs(step)) {
+                    case BloodRules.REGISTERGATE_OP_WILDS -> com.projectsevenhavens.wilds.Wilds.permits(player, move);
+                    case BloodRules.REGISTERGATE_OP_PERMISSION -> player.hasPermission("bending.ability." + move.getName());
+                    case BloodRules.REGISTERGATE_OP_OWNED -> {
+                        element = move.getElement();
+                        yield bender.hasElement(element);
+                    }
+                    case BloodRules.REGISTERGATE_OP_AVATAR -> move instanceof AvatarAbility avatar && !avatar.requireAvatar();
+                    case BloodRules.REGISTERGATE_OP_LOAN -> borrowed.contains(element) || primal.test(move);
+                    case BloodRules.REGISTERGATE_OP_TOGGLED -> bender.isElementToggled(element);
+                    default -> throw new IllegalStateException("Unknown ability listing check");
+                };
+                if (passed == (step > 0)) return passed;
+            }
+            return false;
         });
     }
 
@@ -339,11 +393,22 @@ public class ListCommand extends BendingCommand {
         Set<String> bound = new HashSet<>();
         bender.savedBinds().values().stream()
                 .filter(Objects::nonNull).map(n -> n.toLowerCase(Locale.ROOT)).forEach(bound::add);
-        return Stream.of(recipe.getAbilities(), recipe.getAlternateAbilities())
-                .filter(sequence -> sequence != null && !sequence.isEmpty())
-                .map(sequence -> sequence.stream().map(ComboManager.AbilityInformation::getAbilityName)
-                        .distinct().filter(name -> !bound.contains(name.toLowerCase(Locale.ROOT))).toList())
-                .min(Comparator.comparingInt(List::size));
+        List<String> names = new ArrayList<>();
+        var first = recipe.getAbilities();
+        var second = recipe.getAlternateAbilities();
+        if (first != null) first.forEach(step -> names.add(step.getAbilityName()));
+        int split = names.size();
+        if (second != null) second.forEach(step -> names.add(step.getAbilityName()));
+        // Binding checks ignore case, while duplicate steps use the original exact spelling.
+        var ids = new java.util.HashMap<String, Integer>();
+        int[] steps = new int[names.size()], selected = new int[names.size()];
+        for (int i = 0; i < steps.length; i++) {
+            String name = names.get(i);
+            if (!bound.contains(name.toLowerCase(Locale.ROOT))) steps[i] = ids.computeIfAbsent(name, n -> ids.size() + 1);
+        }
+        int count = BloodRules.chat_missing(steps, split, new int[ids.size() + 1], selected);
+        if (count < 0) return java.util.Optional.empty();
+        return java.util.Optional.of(java.util.stream.IntStream.range(0, count).mapToObj(i -> names.get(selected[i])).toList());
     }
 
     @Override

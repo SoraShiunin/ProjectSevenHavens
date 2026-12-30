@@ -1,0 +1,287 @@
+// Molten terrain transactions, fronts, salvo streams and both surge modes.
+// Each action ends at a vetoable world operation. Resume with fresh state.
+priv const volcano_op_stop: i32 = 1
+priv const volcano_op_pay: i32 = 2
+priv const volcano_op_place: i32 = 3
+priv const volcano_op_hold: i32 = 4
+priv const volcano_op_cool: i32 = 5
+priv const volcano_op_expand: i32 = 6
+priv const volcano_op_advance: i32 = 7
+priv const volcano_op_truncate: i32 = 8
+priv const volcano_op_close: i32 = 9
+priv const volcano_op_focus: i32 = 10
+priv const volcano_op_lift: i32 = 11
+priv const volcano_op_wall: i32 = 12
+priv const volcano_op_crack: i32 = 13
+priv const volcano_op_erupt: i32 = 14
+priv const volcano_op_contact: i32 = 15
+
+// Clear a two-piece plant from the top down. Recheck support after placing
+// the covers and check every owned layer again across the stamina event.
+pub fn volcano_strip(cover: i32, mut order: [i32]) -> i32 {
+    if cover < 0 || cover > 2 || order.len() < 2 { return -1 }
+    for i in 0..cover.to_u64() { order[i] = cover - i.to_i32() - 1 }
+    cover
+}
+
+pub fn volcano_install(paid: bool, removed: bool, exposed: bool) -> i32 {
+    if removed || !exposed { return volcano_op_stop }
+    if !paid { volcano_op_pay } else { volcano_op_place }
+}
+
+pub fn volcano_lease(available: bool, air: bool, lifetime: i32) -> i64 {
+    if !available || !air { return -1 }
+    lifetime.to_i64()*50
+}
+
+@overflow(wrap)
+pub fn volcano_heat(damage: f64, active: bool, now: i64, last: i64) -> bool {
+    !(damage <= 0.0) && active && now-last >= 20
+}
+
+// N, E, S, W and up in callback order. The underside is deliberately
+// excluded. One cache per cast avoids sampling the same directions per cell.
+pub fn volcano_neighbors(mut offsets: [i32]) -> i32 {
+    if offsets.len() < 15 { return 0 }
+    for i in 0..15 { offsets[i] = 0 }
+    offsets[2] = -1
+    offsets[3] = 1
+    offsets[8] = 1
+    offsets[9] = -1
+    offsets[13] = 1
+    5
+}
+
+// Horizontal facing is a unit vector. Round component ties toward positive
+// infinity and preserve diagonal starts without a second normalization.
+priv fn volcano_axis(v: f64) -> i32 {
+    if v < -0.5 { return -1 }
+    if v >= 0.5 { return 1 }
+    0
+}
+
+pub fn volcano_origin(x: f64, z: f64, fissure: bool, mut origin: [i32]) -> i32 {
+    if origin.len() < 5 { return 0 }
+    origin[0] = -volcano_axis(z)
+    origin[1] = volcano_axis(x)
+    origin[2] = 2*origin[1]
+    origin[3] = -2*origin[0]
+    origin[4] = if fissure { 140 } else { 80 }
+    if fissure { 12 } else { 10 }
+}
+
+pub fn volcano_corner(x: i32, y: i32, z: i32, mut path: [i32]) -> bool {
+    if x == 0 || z == 0 || path.len() < 3 { return false }
+    path[0] = x
+    path[1] = std.num.max(0, y) + 1
+    path[2] = z
+    true
+}
+
+// Frame slots carry movement credit, time remaining, and a widening
+// budget. Widening can synchronously close the cast so subtract afterwards.
+pub fn volcano_front(closing: bool, index: i32, rows: i32, remaining: i32, movement: i32, delay: i32, mut frame: [i32]) -> i32 {
+    if frame.len() < 3 { return volcano_op_stop }
+    let phase = magma_front(closing, index == rows && remaining > 0, movement, delay, mut frame)
+    frame[1] = remaining
+    frame[2] = 2
+    if phase == 3 { return volcano_op_cool }
+    if phase == 2 { return volcano_op_expand }
+    if phase == 0 { return volcano_op_hold }
+    volcano_op_advance
+}
+
+@overflow(wrap)
+pub fn volcano_settle(expanding: bool, success: bool, paid: bool, removed: bool, index: i32, rows: i32, remaining: i32, duration: i32, mut frame: [i32]) -> i32 {
+    if frame.len() < 2 { return volcano_op_stop }
+    frame[1] = remaining
+    if expanding {
+        frame[1] = remaining - 1
+        if frame[1] <= 0 { return volcano_op_close }
+        return volcano_op_hold
+    }
+    if !success {
+        if !paid { return volcano_op_stop }
+        if removed { return volcano_op_hold }
+        frame[1] = duration
+        return volcano_op_truncate
+    }
+    if index == rows { frame[1] = duration }
+    volcano_op_hold
+}
+
+// An uncovered wave creates a temporary crest. Plant cover and fissures
+// use the same contact box without introducing another moving lava layer.
+pub fn volcano_crest(wave: bool, bare: bool, delay: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return 0 }
+    plan[0] = 0.5
+    plan[1] = 0.26
+    if wave && bare { delay*3 } else { 0 }
+}
+
+// Expand the two lane boundaries separately. Dropped edges do not cause
+// their neighbours to switch direction on the next tap.
+pub fn volcano_edges(width: i32, maximum: i32, dx: i32, dz: i32, mut edges: [i32], mut offsets: [i32]) -> i32 {
+    let next = melt_lanes(width, maximum, dx, dz, mut offsets)
+    if next == 0 { return 0 }
+    for i in 0..(edges.len()/2) {
+        let n = 2*i
+        let side: u64 = if edges[n] < 0 { 0 } else { 2 }
+        edges[n] = offsets[side]
+        edges[n+1] = offsets[side+1]
+    }
+    next
+}
+
+// A wall travels first to the target height then horizontally. The wave
+// moves on a single normalized ray extended to the full configured range.
+pub fn volcano_launch(wall: bool, gap: f64, sx: f64, sy: f64, sz: f64, tx: f64, ty: f64, tz: f64, reach: f64, mut path: [f64]) -> i32 {
+    if gap <= 1.0 || path.len() < 6 { return volcano_op_hold }
+    if !wall {
+        if !melt_trajectory(true, tx-sx, ty-sy, tz-sz, reach, mut path) { return volcano_op_stop }
+        return volcano_op_advance
+    }
+    path[0] = sx-sx
+    path[1] = ty-sy
+    path[2] = sz-sz
+    path[3] = tx-sx
+    path[4] = ty-ty
+    path[5] = tz-sz
+    volcano_op_lift
+}
+
+// Keep the projection grid uncapped. The live radius can change between
+// rings. The disk adapter resolves changes of direction at every sample.
+pub fn volcano_surge(now: i64, last: i64, wall: bool, interval: i64, wave_interval: f64, moving: bool, sneak: bool, forming: bool, mut grid: [f64]) -> i32 {
+    let phase = melt_surge_tick(now, last, wall, interval, wave_interval, moving, sneak, forming)
+    if phase < 0 { return volcano_op_stop }
+    if phase == 0 { return volcano_op_hold }
+    if phase == 1 { return volcano_op_focus }
+    if phase == 3 && wall { return volcano_op_advance }
+    if grid.len() < 38 { return volcano_op_stop }
+    grid[0] = 0.5
+    grid[1] = 2.0
+    for i in 0..36 { grid[i+2] = i.to_f64()*10.0 }
+    if wall { volcano_op_wall } else { volcano_op_expand }
+}
+
+// Select the current leg on the same tick as lift completion, including
+// a rejected stride. The host checks world access on the exact next point.
+pub fn volcano_stride(lifting: bool, gap: f64, x: f64, y: f64, z: f64, first_x: f64, first_y: f64, first_z: f64, last_x: f64, last_y: f64, last_z: f64, mut stride: [f64]) -> bool {
+    if stride.len() < 4 { return false }
+    let first = lifting && !(gap < 0.000001)
+    stride[3] = if first { 1.0 } else { 0.0 }
+    let dx = if first { first_x } else { last_x }
+    let dy = if first { first_y } else { last_y }
+    let dz = if first { first_z } else { last_z }
+    if !std.f64.is_finite(dx) || !std.f64.is_finite(dy) || !std.f64.is_finite(dz) { return false }
+    let square = dx*dx + dy*dy + dz*dz
+    if !magma_wall(dx, dy, dz, square, std.f64.sqrt(square), mut stride) { return false }
+    stride[0] = x + stride[0]
+    stride[1] = y + stride[1]
+    stride[2] = z + stride[2]
+    true
+}
+
+// Read the destination again after block placement and protection hooks.
+pub fn volcano_arrive(wall: bool, moving: bool, gap: f64, radius: f64, maximum: f64, mut next: [f64]) -> i32 {
+    if wall {
+        if gap < 1.0 { return volcano_op_wall }
+        return volcano_op_advance
+    }
+    if !melt_arrive(moving, gap, radius, maximum, mut next) { return volcano_op_stop }
+    volcano_op_advance
+}
+
+// A wave checks exposed cells afresh for every entity. Velocity callbacks
+// may mutate subsequent contacts. The burn and fall counters reset on push.
+pub fn volcano_push(x: f64, y: f64, z: f64, horizontal: f64, vertical: f64, vx: f64, vy: f64, vz: f64, mut push: [f64]) -> bool {
+    if push.len() < 5 || !magma_surge_push(x, y, z, horizontal, vertical, vx, vy, vz, mut push) { return false }
+    push[3] = 0.0
+    push[4] = 0.0
+    true
+}
+
+// A fracture consumes a single iterator cell and deliberately installs two
+// lava layers there. On resume query live eruption state after both callbacks.
+pub fn volcano_volley(erupting: bool, opening: bool, more: bool, fired: i32, maximum: i32, now: i64, start: i64, interval: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 3 { return volcano_op_hold }
+    let phase = melt_volley(erupting, opening, more, fired, maximum, now, start, interval)
+    plan[0] = 2
+    plan[1] = 100
+    plan[2] = 1
+    if phase == 1 { return volcano_op_crack }
+    if phase == 2 { return volcano_op_close }
+    if phase == 3 { return volcano_op_contact }
+    if phase == 4 { return volcano_op_erupt }
+    volcano_op_hold
+}
+
+pub fn volcano_eruption(x: f64, y: f64, z: f64, range: f64, earth: bool, mut heading: [f64]) -> i32 {
+    if !melt_trajectory(false, x, y, z, range, mut heading) { return volcano_op_stop }
+    if earth { volcano_op_crack } else { volcano_op_erupt }
+}
+
+// A LavaThrow salvo retains one origin. Additional shots require a new
+// source within three blocks of it. An aimed wake falls through to recall.
+pub fn volcano_salvo_settings(select_range: f64, range: f64, shots: i32, window: i32, cap: i32, mut options: [f64]) -> i32 {
+    if options.len() < 5 { return 0 }
+    options[0] = rock_clamp(select_range, 1.0, 16.0) + 3.0
+    options[1] = rock_clamp(range, 1.0, 96.0)
+    options[2] = options[0] + 0.875
+    options[3] = 9.0
+    options[4] = std.num.clamp(window, 1, cap).to_f64()
+    std.num.clamp(shots, 1, 16)
+}
+
+pub fn volcano_draw(now: i64, deadline: i64, current: i32, slot: i32) -> bool {
+    now < deadline && current == slot
+}
+
+pub fn volcano_anchor(pool: bool, owned: bool, exposed: bool, empty: bool) -> bool {
+    pool || (owned && exposed && empty)
+}
+
+// The initial two wake blocks must both survive before taking the source.
+// A failed lift is rolled back by handle, never by block coordinates.
+pub fn volcano_aim(direct: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, sx: f64, sy: f64, sz: f64, reach: f64, mut aim: [f64]) -> bool {
+    if aim.len() < 6 || !melt_aim(direct, x, y, z, dx, dy, dz, sx, sy, sz, reach, mut aim) { return false }
+    aim[3] = 2.0
+    aim[4] = 0.44
+    aim[5] = 4.0
+    true
+}
+
+// Closing the drawing window bills only once. The last departing shot
+// either clears just its wakes or retires the closed salvo entirely.
+pub fn volcano_finish(close_window: bool, closed: bool, paid: bool, empty: bool, removed: bool) -> i32 {
+    if close_window {
+        if closed { return volcano_op_hold }
+        if paid { return volcano_op_pay }
+        return volcano_op_close
+    }
+    if removed || !empty { return volcano_op_hold }
+    if closed { volcano_op_stop } else { volcano_op_cool }
+}
+
+// Flight work is batched per tick. The first probe always checks for a
+// victim. Later probes do so only when their live block has changed.
+// A reaction can change the motion, so resolve cell identity in the host.
+pub fn volcano_stream(distance: f64, reach: f64, dx: f64, dy: f64, dz: f64, mut probes: [f64]) -> i32 {
+    if probes.len() < 18 { return 0 }
+    let count = magma_stream(distance, reach, dx, dy, dz, mut probes)
+    probes[12] = 4.0
+    probes[13] = probes[12]*50.0
+    probes[14] = 1.0
+    probes[15] = 0.0
+    probes[16] = 0.0
+    let walked = if count > 0 { probes[count.to_u64()*4 - 1] } else { distance }
+    probes[17] = if walked < reach { 1.0 } else { 0.0 }
+    count
+}
+
+// A confirmed hit ends the flight even when protection blocks the fire.
+pub fn volcano_ignite(removed: bool, hostile: bool, ticks: i32) -> i32 {
+    if removed || !hostile { return 0 }
+    std.num.min(1200, ticks)
+}

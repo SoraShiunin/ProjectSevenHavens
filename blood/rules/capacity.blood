@@ -1,0 +1,15 @@
+// Counts are observed immediately before each admission or retention gate.
+// Expand both policies at boot, with one extra cell for all larger counts.
+// Registry reservations (including nested attempts) are part of the count.
+// A cast taking the last place may continue, but the next one cannot start.
+pub fn capacity_slots(limit: i32, mut actions: [i32]) -> bool {
+    if limit < 0 || limit.to_u64() + 2 != actions.len() { return false }
+    for i in 0..actions.len() {
+        let n = i.to_i32()
+        let result: i32 = 0
+        if n < limit { result |= 1 }
+        if n <= limit { result |= 2 }
+        actions[i] = result
+    }
+    true
+}

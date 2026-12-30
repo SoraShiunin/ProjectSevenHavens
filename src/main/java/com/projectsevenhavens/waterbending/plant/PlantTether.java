@@ -1,5 +1,8 @@
 package com.projectsevenhavens.waterbending.plant;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.PlantAbility;
 import com.projectsevenhavens.attribute.Attribute;
@@ -49,48 +52,44 @@ public class PlantTether extends PlantAbility {
 
 	@Override
 	public void progress() {
-		switch (this.currentState) {
-			case SEARCHING:
-				Block newSource = BlockSource.getWaterSourceBlock(this.player, this.selectRange, ClickType.SHIFT_DOWN, false, false, this.bPlayer.canPlantbend(), false, false);
-				Entity entity = GeneralMethods.getTargetedEntity(this.player, this.selectRange);
-				if (entity != null) {
-					this.currentState = State.ENTITYPULL;
-					this.target = entity;
-					if (!PlantRegrowth.drain(this, this.source, true)) {
-						this.remove();
-						return;
-					}
-				} else if (newSource != null) {
-					if (this.source.getLocation().equals(newSource.getLocation())) {
-						this.currentState = State.ENTITYPULL;
-						this.target = this.player;
-					} else {
-						this.source = newSource;
-						this.originLoc = this.source.getLocation();
-						this.currentState = State.INITIAL;
-						this.timeOut = 0;
-					}
-				} else {
-					this.currentState = State.INITIAL;
-				}
-				break;
-			case ENTITYPULL:
-				this.playPlantbendingParticles(this.target.getLocation().clone().add(-0.5, 0, -0.5), 4, 0.2, 0.5, 0.2);
-
-				if ((this.timeOut > 15000) || (this.target.getLocation().distance(this.originLoc) < 0.5)) {
-					this.bPlayer.addCooldown("PlantTether", this.getCooldown());
-					this.remove();
-				}
-				break;
-			case INITIAL:
-				if (this.timeOut > 1000) {
-					this.remove();
-				}
-				break;
-			default:
-				break;
+		State phase = currentState;
+		Block next = null;
+		Entity entity = null;
+		if (phase == State.SEARCHING) {
+			next = BlockSource.getWaterSourceBlock(player, selectRange, ClickType.SHIFT_DOWN,
+					false, false, bPlayer.canPlantbend(), false, false);
+			entity = GeneralMethods.getTargetedEntity(player, selectRange);
+		} else if (phase == State.ENTITYPULL) {
+			playPlantbendingParticles(target.getLocation().clone().add(-0.5, 0, -0.5), 4, 0.2, 0.5, 0.2);
 		}
-
+		int action = BloodRules.grove_tether(phase.ordinal(), timeOut, entity != null, next != null,
+				entity == null && next != null && source.getLocation().equals(next.getLocation()), false, 0);
+		if (action == 5) action = BloodRules.grove_tether(phase.ordinal(), timeOut, false, false, false,
+				true, target.getLocation().distance(originLoc));
+		switch (action) {
+			case -2 -> {
+				bPlayer.addCooldown("PlantTether", getCooldown());
+				remove();
+			}
+			case -1 -> remove();
+			case 1, 2 -> {
+				currentState = State.ENTITYPULL;
+				target = action == 1 ? entity : player;
+				var gate3005 = BloodGate.PlantTether_progress_gate1.observe(action == 1);
+				if (gate3005.probe == 2) gate3005 = gate3005.observe(PlantRegrowth.drain(this, source, true));
+				if (gate3005.accept()) {
+					remove();
+					return;
+				}
+			}
+			case 3 -> {
+				source = next;
+				originLoc = source.getLocation();
+				currentState = State.INITIAL;
+				timeOut = 0;
+			}
+			case 4 -> currentState = State.INITIAL;
+		}
 
 		this.playPlantbendingParticles(this.originLoc, 3, 0.2, 0.5, 0.2);
 		this.timeOut += 1;
@@ -107,12 +106,12 @@ public class PlantTether extends PlantAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.PlantTether.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.PlantTether.isHarmlessAbility;
 	}
 
 	@Override
@@ -132,6 +131,6 @@ public class PlantTether extends PlantAbility {
 
 	@Override
 	public boolean isEnabled() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.PlantTether.isEnabled;
 	}
 }

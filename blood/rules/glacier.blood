@@ -1,0 +1,175 @@
+// Stream augments, ice mobility, projectile and passive rules.
+// The host applies the decisions in order, preserving live permissions and events.
+
+// Keep the original one-block exclusion at the source, vertical setup,
+// then the minimum separation from the final flight line.
+pub fn glacier_spike(dx: f64, dz: f64, source_y: f64, aim_y: f64, mut lift: [f64]) -> i32 {
+    let dy = aim_y - source_y
+    if dx * dx + dy * dy + dz * dz < 1.0 { return 0 }
+    let y = if dy > 2.0 { aim_y - 1.0 } else { source_y + 2.0 }
+    let gap = y - aim_y
+    lift[0] = y
+    if dx * dx + gap * gap + dz * dz < 0.001 { 1 } else { 2 }
+}
+
+pub fn glacier_deflect(dx: f64, dy: f64, dz: f64, lx: f64, ly: f64, lz: f64, range: f64, miss: f64, width: f64) -> bool {
+    if dx * dx + dy * dy + dz * dz > range * range { return false }
+    if dx * lx + dy * ly + dz * lz <= 0.0 { return false }
+    !(miss >= width)
+}
+
+// 0 waiting, 1 charging cue, 2 spend to fire, 3 active, 4 drain existing cuffs.
+pub fn glacier_breath(tick: i64, fired: i64, charge: i32, duration: i64) -> i32 {
+    if fired < 0 {
+        if tick >= charge.to_i64() { return 2 }
+        if tick % 2 == 0 { return 1 }
+        return 0
+    }
+    if tick - fired > std.num.max(duration, 1) { return 4 }
+    if tick == fired { 0 } else { 3 }
+}
+
+// The graphical spread controls contact width within the configured limits.
+// Each cloud's position is relative to the original eye, never the last cloud.
+pub fn glacier_cloud(front: f64, expansion: f64, dx: f64, dy: f64, dz: f64, mut points: [f64]) -> i32 {
+    let spread = if expansion < 0.0 { 0.0 } else { expansion }
+    let width = spread * 2.0
+    points[0] = spread
+    points[1] = if width < 0.25 { 0.25 } else if width > 1.5 { 1.5 } else { width }
+    let n: i32 = 0
+    while n < 16 && (n + 1).to_f64() <= front {
+        let index = 2 + n.to_u64() * 3
+        n += 1
+        points[index] = dx * n.to_f64()
+        points[index + 1] = dy * n.to_f64()
+        points[index + 2] = dz * n.to_f64()
+    }
+    n
+}
+
+// The detached terrain and a held spear share the cast's existing deadline.
+// Wall-clock limits reserve space for the block scheduler's grace period.
+pub fn glacier_lifetime(held: bool, duration: i64, now: i64, expires: i64) -> i64 {
+    if held { return std.num.max(expires - now, 1) * 50 }
+    let ceiling: i64 = 9223372036854775807
+    std.num.clamp(duration, 1, ceiling - now - 1000)
+}
+
+// Both arm projectiles cap travel at 64. Freeze releases its hand after four
+// ticks without interrupting the shot. Spear already consumed its hand.
+pub fn glacier_flight(range: f64, used: f64, tick: i64, freeze: bool, mut budget: [f64]) -> i32 {
+    let limit = if range > 64.0 { 64.0 } else { range }
+    if used >= limit { return 0 }
+    budget[0] = limit - used
+    if freeze && tick >= 4 { 2 } else { 1 }
+}
+
+pub fn glacier_spear_trace(length: f64, x: f64, y: f64, z: f64, mut offsets: [f64]) -> i32 {
+    let n: i32 = 1
+    while n.to_f64() < length - 0.000001 && n < 16 { n += 1 }
+    let i: i32 = 0
+    while i < n {
+        let scale = (i + 1).to_f64() / n.to_f64()
+        let p = i.to_u64() * 3
+        offsets[p] = x * scale
+        offsets[p + 1] = y * scale
+        offsets[p + 2] = z * scale
+        i += 1
+    }
+    n
+}
+
+// Held shelves display supply every fifth tick until aimed. Placed shelves
+// warn for the final second, alternating a silent pulse with a warning sound.
+pub fn glacier_shelf(held: bool, aimed: bool, tick: i64, timeout: i32, formed: i64, duration: i32) -> i32 {
+    if held {
+        if aimed { return 2 }
+        if tick >= timeout.to_i64() { return -1 }
+        if tick % 5 == 0 { return 1 }
+        return 0
+    }
+    let left = duration.to_i64() - (tick - formed)
+    if left <= 0 { return -1 }
+    if left > 20 || left % 5 != 0 { return 0 }
+    if left % 10 == 0 { 4 } else { 3 }
+}
+
+// IceWalk considers all six faces in the same order as the Bukkit face list.
+// A second vertical column extends above the swimmer's ordinary radius.
+pub fn glacier_pockets(center: [f64], bx: i32, block_y: i32, bz: i32, overhead: i32, radius: f64, mut candidates: [i32]) -> i32 {
+    let i: i32 = 0
+    let count: u64 = 0
+    while i < 6 {
+        let x: i32 = if i == 1 { 1 } else if i == 3 { -1 } else { 0 }
+        let y: i32 = if i == 4 { 1 } else if i == 5 { -1 } else { 0 }
+        let z: i32 = if i == 0 { -1 } else if i == 2 { 1 } else { 0 }
+        let a = center[0] + x.to_f64() - center[3]
+        let b = center[1] + y.to_f64() - center[4]
+        let c = center[2] + z.to_f64() - center[5]
+        let column = bx + x == 0 && bz + z == 0 && block_y + y >= 0 && block_y + y <= overhead
+        if a * a + b * b + c * c <= radius * radius || column {
+            candidates[count] = i
+            count += 1
+        }
+        i += 1
+    }
+    count.to_i32()
+}
+
+// Rotation angles and hand-relative center offsets are shared by preview
+// and launch. The host still checks the full path of each exposed tip.
+pub fn glacier_claws(sprint: bool, pitch: f64, side_x: f64, side_z: f64, mut blades: [f64]) -> f64 {
+    let fan = sprint && pitch > -75.0 && pitch < 75.0
+    blades[0] = side_x * 0.15
+    blades[1] = side_z * 0.15
+    blades[2] = if fan { 12.0 } else { 0.0 }
+    blades[3] = 0.0
+    blades[4] = if fan { -12.0 } else { 0.0 }
+    if fan { 0.75 } else { 1.0 }
+}
+
+// Detached waves still maintain their spheres. Only a detached cast is
+// retired on an empty field, and a live ride does not use this deadline.
+pub fn glacier_wave(active: bool, valid: bool, tick: i64, detached: i64, limit: i64) -> i32 {
+    if !active { return 0 }
+    if !valid { return -1 }
+    if detached < 0 { return 1 }
+    if tick - detached >= limit { -1 } else { 1 }
+}
+
+// A flash may augment just one progressing stream. Once its hit is accepted
+// the cuff replaces the stream, and has its own independent expiry.
+pub fn glacier_flash(armed: bool, tick: i64, cuff: bool) -> i32 {
+    if !armed {
+        if cuff { return 2 }
+        return -1
+    }
+    if tick >= 100 { return -1 }
+    if tick % 2 == 0 { 1 } else { 0 }
+}
+
+// Surface classification is intentionally ordered. Only frozen surfaces
+// need the subsequent permission-sensitive waterbendability query.
+pub fn glacier_surface(plant: bool, wet: bool, water: bool, ice: bool, snow: bool) -> i32 {
+    if plant { return 0 }
+    if wet || water { return 1 }
+    if ice || snow { return 2 }
+    0
+}
+
+// Decide whether to refresh a swimmer's existing grace effect, create one,
+// or release it. Never apply a movement vector from this passive.
+pub fn glacier_jet(swimming: bool, wet: bool, allowed: bool, owned: bool, amplifier: i32) -> i32 {
+    if !swimming || !wet || !allowed {
+        if owned { return -2 }
+        return -1
+    }
+    std.num.clamp(amplifier, 0, 255)
+}
+
+// Regeneration remains finite. An existing effect only suppresses its
+// application, not the water cue that accompanies a qualifying pulse.
+pub fn glacier_affinity(tick: i64, interval: i64, health: f64, threshold: f64, wet: bool) -> bool {
+    if interval <= 0 || tick % interval != 0 { return false }
+    !(health > threshold) && wet
+}

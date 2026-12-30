@@ -1,0 +1,157 @@
+// Command decisions use live permissions and canonical material, element,
+// ability and player identities resolved by the server.
+
+// Hotbar snapshot: 0 empty, 1 not selectable, 2 hook denied, 3 accepted.
+// Refuse a wholly rejected loadout, but allow a genuinely empty loadout to
+// clear the destination. Preserve any out-of-bar entries in the saved map.
+pub fn commands_copy(total: i32, slots: [i32], mut rejected: [i32]) -> i32 {
+    if slots.len() != 9 || rejected.len() < slots.len() { return -1 }
+    let skipped: i32 = 0
+    for i in 0..slots.len() {
+        if slots[i] == 1 || slots[i] == 2 {
+            rejected[skipped.to_u64()] = i.to_i32() + 1
+            skipped += 1
+        }
+    }
+    if skipped > 0 && skipped == total { return -1 }
+    skipped
+}
+
+// Keep the grant review and eventual edit order identical. Temporary
+// access is deliberately absent from the permanent membership snapshot.
+pub fn commands_grants(multiple: bool, owned: [i32], mut indices: [i32]) -> i32 {
+    if indices.len() < owned.len() { return 0 }
+    let size: i32 = 0
+    for i in 0..owned.len() {
+        if owned[i] == 0 {
+            indices[size.to_u64()] = i.to_i32()
+            size += 1
+        }
+    }
+    // A negative count requires review. Zero means no eligible changes.
+    if multiple { return -size }
+    size
+}
+
+// An explicit temporary record wins over a simultaneous permanent grant.
+// Removing all is different: only permanent grants participate.
+pub fn commands_remove(all: bool, parents: bool, children: bool, temporary: bool, recorded: bool, permanent: bool) -> i32 {
+    if all {
+        if parents || children { return 0 }
+        return if temporary { 1 } else { 2 }
+    }
+    if temporary && recorded { return 3 }
+    if !permanent { return 4 }
+    0
+}
+
+// Temp grants distinguish owned, already-running, expired and inherited
+// timers. A child following a parent has no independent time to adjust.
+pub fn commands_temp(adding: bool, child: bool, permanent: bool, expiry: i64, now: i64, linked: bool) -> i32 {
+    if adding {
+        if permanent { return if child { 2 } else { 1 } }
+        if expiry > now { return if child { 4 } else { 3 } }
+        return 0
+    }
+    if expiry > now { return 0 }
+    if child && linked { return 5 }
+    6
+}
+
+// Team command words in order: leave, solo, accept, decline, invite.
+// A reserved name remains addressable through the explicit invite form.
+pub fn commands_team_action(size: i32, verb: i32) -> i32 {
+    if size == 0 { return 0 }
+    if size == 1 {
+        if verb == 0 { return 1 }
+        if verb == 1 { return 2 }
+        if verb == 2 || verb == 3 { return 0 }
+        return 3
+    }
+    if size == 2 {
+        if verb == 2 { return 4 }
+        if verb == 3 { return 5 }
+        if verb == 4 { return 6 }
+    }
+    -1
+}
+
+// Use monotonic nanoseconds throughout. Only the displayed countdown is
+// rounded, never the invitation lifetime or the shorter resend interval.
+pub fn commands_invite_time(now: i64, sent: i64, resend: bool) -> i64 {
+    let elapsed = now.wrapping_sub(sent)
+    let duration: i64 = if resend { 15000000000 } else { 60000000000 }
+    let remaining = duration.wrapping_sub(elapsed)
+    if remaining <= 0 { return remaining / 1000000000 }
+    1 + (remaining - 1) / 1000000000
+}
+
+// Toggle syntax is ambiguous for two arguments. The passive form takes
+// precedence over the admin form, which only accepts a top-level element.
+pub fn commands_toggle(size: i32, player: bool, all: bool, passives: bool, suffix: bool, root: bool) -> i32 {
+    if size == 0 { return 0 }
+    if size == 2 && player {
+        if passives { return 1 }
+        if root { return 2 }
+    }
+    if size != 1 { return -1 }
+    if all { return 3 }
+    if !player { return -1 }
+    if passives { return 4 }
+    if suffix { return 5 }
+    6
+}
+
+// Suppression precedes individual preference. Only ask the live ability
+// hook about temporary inactivity after all group toggles allow the move.
+pub fn commands_passive(disabled: bool, group: bool, element: bool, passive: bool) -> i32 {
+    if disabled { return 1 }
+    if !group { return 2 }
+    if !element || !passive { return 3 }
+    0
+}
+
+// Single-bind variants have no slot numbers. Keep the two spirit forms'
+// fixed hotbars separate from registered multi-ability slots.
+pub fn commands_modes(dagger: bool, beam: bool, colors: bool, light_form: bool, scale: bool) -> i32 {
+    if beam && !colors { return 0 }
+    if beam || dagger { return 1 }
+    if light_form { return 2 }
+    if scale { return 3 }
+    4
+}
+
+// Filter registered abilities in one batch per element. A subelement's
+// combo registry may include a recipe declared against another element.
+pub fn commands_display(combos: bool, flags: [i32], mut indices: [i32]) -> i32 {
+    if indices.len() < flags.len() { return 0 }
+    let size: i32 = 0
+    for i in 0..flags.len() {
+        let bits = flags[i]
+        if (bits & 1) == 0 || (bits & 2) != 0 { continue }
+        if combos {
+            if (bits & 4) == 0 { continue }
+        } else if (bits & 4) != 0 || (bits & 8) != 0 || (bits & 16) == 0 {
+            continue
+        }
+        indices[size.to_u64()] = i.to_i32()
+        size += 1
+    }
+    size
+}
+
+// Host groups timer labels case-insensitively. Keep the latest live
+// deadline per group, converting to remaining milliseconds only once.
+pub fn commands_status(now: i64, labels: [i32], deadlines: [i64], mut remaining: [i64]) -> i32 {
+    if deadlines.len() != labels.len() { return 0 }
+    let count: i32 = 0
+    for i in 0..labels.len() {
+        if deadlines[i] <= now || labels[i] < 0 { continue }
+        let group = labels[i].to_u64()
+        if group >= remaining.len() { continue }
+        if remaining[group] == 0 { count += 1 }
+        let duration = deadlines[i] - now
+        if duration > remaining[group] { remaining[group] = duration }
+    }
+    count
+}

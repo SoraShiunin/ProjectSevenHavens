@@ -1,0 +1,175 @@
+// Dagger mode and trace data are fixed for the lifetime of the plugin.
+// Only the exact platform trig pair is supplied by the Spigot adapter.
+// Mode rows contain successor, field timer, and lethal impact policy.
+pub fn daggers_layout(pi: f64, mut modes: [i32], mut cloud: [f64], mut field: [f64], mut geometry: [f64]) -> bool {
+    if modes.len() != 15 || cloud.len() != 64 || field.len() != 40 || geometry.len() < 7 { return false }
+    for i in 0..5 {
+        let kind = i.to_i32()
+        modes[3*i] = (kind + 1) % 5
+        modes[3*i+1] = if kind == dagger_field { 1 } else { 0 }
+        modes[3*i+2] = if kind == dagger_explosive { 1 } else { 0 }
+    }
+    for i in 0..32 { cloud[2*i] = i.to_f64()*2.4 }
+    for i in 0..20 { field[2*i] = i.to_f64()*pi/10.0 }
+    geometry[0] = 0.03
+    geometry[1] = 0.0001
+    geometry[2] = 0.01
+    geometry[3] = 0.005
+    geometry[4] = 0.5
+    geometry[5] = 0.05
+    geometry[6] = 128.0*128.0
+    true
+}
+
+// Start only the first arrow. Further throws require all three live
+// checks as well, even when the previous arrow has already disappeared.
+priv const daggers_op_start: i32 = 1
+priv const daggers_op_active: i32 = 2
+priv const daggers_op_access: i32 = 3
+priv const daggers_op_ammo: i32 = 4
+
+pub fn daggers_launch(available: i32, flying: i64, used: i32) -> i64 {
+    if available <= 0 || flying >= available.to_i64() { return 0 }
+    let plan = players_first(daggers_op_access,daggers_op_ammo.to_i64())
+    plan = players_first(daggers_op_active,plan)
+    if used == 0 { return players_first(daggers_op_start,plan) }
+    plan
+}
+
+// A cooldown does not retire shots already in flight. Forced removal
+// releases every tracked resource before initiating any owed recovery.
+priv const daggers_op_shots: i32 = 1
+priv const daggers_op_holds: i32 = 2
+priv const daggers_op_clouds: i32 = 3
+priv const daggers_op_recover: i32 = 4
+priv const daggers_op_end: i32 = 5
+
+pub fn daggers_retire(forced: bool, cooling: bool, used: i32, shots: i32, holds: i32, clouds: i32) -> i64 {
+    if !forced {
+        if cooling && shots == 0 && holds == 0 && clouds == 0 { return daggers_op_end.to_i64() }
+        return 0
+    }
+    let plan: i64 = 0
+    if !cooling && used != 0 { plan = daggers_op_recover.to_i64() }
+    plan = players_first(daggers_op_clouds,plan)
+    plan = players_first(daggers_op_holds,plan)
+    players_first(daggers_op_shots,plan)
+}
+
+// The sight probe starts at the reported point.
+// A nearly coincident center is visible without a second block ray.
+pub fn daggers_sight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut unit: [f64]) -> f64 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let length = std.f64.sqrt(chi_length2(dx,dy,dz))
+    if length < 0.001 { return 0.0 }
+    unit[0] = dx/length
+    unit[1] = dy/length
+    unit[2] = dz/length
+    length
+}
+
+// An actual projectile step checks destination permissions before the
+// route and solids. Reaction hooks may invalidate this very arrow.
+priv const daggers_op_permit: i32 = 1
+priv const daggers_op_route: i32 = 2
+priv const daggers_op_clear: i32 = 3
+priv const daggers_op_react: i32 = 4
+priv const daggers_op_valid: i32 = 5
+
+pub fn daggers_segment(sweep: i32) -> i64 {
+    if sweep < 0 { return 0 }
+    let plan = players_first(daggers_op_react,daggers_op_valid.to_i64())
+    if sweep > 0 { plan = players_first(daggers_op_clear,plan) }
+    plan = players_first(daggers_op_route,plan)
+    players_first(daggers_op_permit,plan)
+}
+
+priv const daggers_op_face: i32 = 1
+priv const daggers_op_flight: i32 = 2
+priv const daggers_op_target: i32 = 3
+priv const daggers_op_contact: i32 = 4
+priv const daggers_op_exposed: i32 = 5
+priv const daggers_op_strike: i32 = 6
+
+// A face hit is retraced from the last clear position. On entity hits
+// Spigot may still report the start of the tick. Sweep to the projectile
+// position before sampling any live target bounds for the second segment.
+pub fn daggers_impact(route: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut endpoint: [f64]) -> i64 {
+    if route < 0 { return 0 }
+    if route == 1 { return daggers_op_face.to_i64() }
+    endpoint[0] = x+dx
+    endpoint[1] = y+dy
+    endpoint[2] = z+dz
+    let plan = players_first(daggers_op_exposed,daggers_op_strike.to_i64())
+    plan = players_first(daggers_op_contact,plan)
+    plan = players_first(daggers_op_target,plan)
+    players_first(daggers_op_flight,plan)
+}
+
+// Keep all bounds and squared-distance tests on the same captured range.
+pub fn daggers_range(configured: f64) -> f64 {
+    chi_limit(configured,1.0,80.0)
+}
+
+// Trace the complete shell before visiting any targets.
+priv const daggers_op_center: i32 = 1
+priv const daggers_op_shell: i32 = 2
+priv const daggers_op_poison: i32 = 3
+
+priv fn daggers_translate(x: f64, y: f64, z: f64, samples: u64, mut vertices: [f64]) {
+    for i in 0..samples {
+        let p = i*3
+        vertices[p] += x
+        vertices[p+1] += y
+        vertices[p+2] += z
+    }
+}
+
+pub fn daggers_cloud(radius: f64, x: f64, y: f64, z: f64, mut vertices: [f64]) -> i64 {
+    if radius == 0.0 { return 0 }
+    let samples = vertices.len()/3
+    daggers_translate(x,y,z,samples,mut vertices)
+    let plan = players_first(daggers_op_shell,daggers_op_poison.to_i64())
+    players_first(daggers_op_center,plan)
+}
+
+// Breadth-first traversal accepts a queued target only after opposition
+// and movement immunity gates. Revalidate after applying the restraint.
+// A released lease must not propagate another arc or create a hold.
+priv const daggers_op_enemy: i32 = 1
+priv const daggers_op_mobile: i32 = 2
+priv const daggers_op_lease: i32 = 3
+priv const daggers_op_verify: i32 = 4
+priv const daggers_op_hold: i32 = 5
+priv const daggers_op_expand: i32 = 6
+priv const daggers_op_release: i32 = 7
+priv const daggers_op_follow: i32 = 8
+priv const daggers_op_spark: i32 = 9
+priv const daggers_op_distance: i32 = 10
+
+pub fn daggers_chain(maximum: i32, radius: f64) -> i64 {
+    let plan: i64 = 0
+    if maximum > 1 && !(radius <= 0.0) { plan = daggers_op_expand.to_i64() }
+    plan = players_first(daggers_op_hold,plan)
+    plan = players_first(daggers_op_verify,plan)
+    plan = players_first(daggers_op_lease,plan)
+    plan = players_first(daggers_op_mobile,plan)
+    players_first(daggers_op_enemy,plan)
+}
+
+pub fn daggers_arc(x: f64, y: f64, z: f64, count: i32, quota: i32, mut arc: [f64]) -> i32 {
+    if quota <= 0 || count < 0 || count.to_u64()*3 > arc.len() { return 0 }
+    daggers_translate(x,y,z,count.to_u64(),mut arc)
+    quota-1
+}
+
+pub fn daggers_restraint(phase: i32) -> i64 {
+    if phase == 0 { return daggers_op_release.to_i64() }
+    let plan: i64 = 0
+    if phase == 2 { plan = daggers_op_spark.to_i64() }
+    plan = players_first(daggers_op_follow,plan)
+    plan = players_first(daggers_op_distance,plan)
+    players_first(daggers_op_enemy,plan)
+}

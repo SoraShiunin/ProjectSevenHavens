@@ -1,0 +1,191 @@
+// Collision dispatch and the visible response to a validated impact.
+// Defense keys are -1. Projectile keys are nonnegative squared distances.
+// Use a stable merge to preserve registration order and traversal order on ties.
+// Both halves of order are scratch space. Return the offset of the sorted half.
+pub fn impact_order(keys: [f64], mut order: [i32]) -> i32 {
+    let count = keys.len()
+    if count > 2048 || order.len() < count*2 { return -1 }
+    for i in 0..count {
+        order[i] = i.to_i32()
+    }
+    let stride: u64 = 1
+    let src: u64 = 0
+    while stride < count {
+        let dst = count - src
+        let start: u64 = 0
+        while start < count {
+            let mid = std.num.min(start + stride, count)
+            let end = std.num.min(mid + stride, count)
+            let left = start
+            let right = mid
+            for i in start..end {
+                if right == end || (left < mid && keys[order[src+left].to_u64()] <= keys[order[src+right].to_u64()]) {
+                    order[dst+i] = order[src+left]
+                    left += 1
+                } else {
+                    order[dst+i] = order[src+right]
+                    right += 1
+                }
+            }
+            start = end
+        }
+        src = dst
+        stride *= 2
+    }
+    src.to_i32()
+}
+
+// Each output row is particle count, horizontal and vertical spread, and speed.
+// The Java host looks up the palette and block data only for emitted rows.
+priv fn impact_particle(kind: i32, index: u64, mut plan: [f64]) {
+    let count: f64 = 6.0
+    let width: f64 = 0.16
+    let height: f64 = 0.12
+    let speed: f64 = 0.08
+    if kind == 1 {
+        count = 5.0
+        width = 0.12
+        height = 0.06
+        speed = 0.1
+    } else if kind == 3 {
+        speed = 0.07
+    } else if kind == 5 {
+        count = 5.0
+        width = 0.1
+        height = 0.1
+        speed = 0.12
+    } else if kind == 6 {
+        count = 5.0
+        width = 0.15
+        speed = 0.05
+    } else if kind == 7 {
+        width = 0.18
+        height = 0.18
+        speed = 0.0
+    } else if kind == 8 {
+        count = 5.0
+        width = 0.18
+        height = 0.15
+    } else if kind == 0 {
+        count = 4.0
+        width = 0.12
+    }
+    plan[index] = count
+    plan[index+1] = width
+    plan[index+2] = height
+    plan[index+3] = speed
+}
+
+priv fn impact_steam(a: i32, b: i32) -> bool {
+    (a == 6 || a == 8) && (b == 3 || b == 4)
+}
+
+// Zero means steam, otherwise return the number of particle rows.
+pub fn impact_burst(first: i32, second: i32, same: bool, mut plan: [f64]) -> i32 {
+    if plan.len() < 8 { return -1 }
+    if impact_steam(first, second) || impact_steam(second, first) {
+        plan[0] = 5.0
+        plan[1] = 0.15
+        plan[2] = 0.12
+        plan[3] = 0.045
+        plan[4] = 4.0
+        plan[5] = 0.18
+        plan[6] = 0.08
+        plan[7] = 0.06
+        return 0
+    }
+    impact_particle(first, 0, mut plan)
+    if same { return 1 }
+    impact_particle(second, 4, mut plan)
+    2
+}
+
+// Store five normalized aims, newest first. How many consecutive repeated
+// samples are at the front determines whether the entire beam is settled.
+pub fn impact_sample(x: f64, y: f64, z: f64, repeated: i32, mut history: [f64]) -> i32 {
+    if history.len() < 15 { return repeated }
+    let square = x*x + y*y + z*z
+    if square < 0.000000000001 { return repeated }
+    let length = std.f64.sqrt(square)
+    let nx = x / length
+    let ny = y / length
+    let nz = z / length
+    if repeated < 0 {
+        for i in 0..5 {
+            history[3*i] = nx
+            history[3*i+1] = ny
+            history[3*i+2] = nz
+        }
+        return 4
+    }
+    let dx = nx - history[0]
+    let dy = ny - history[1]
+    let dz = nz - history[2]
+    for i in 0..12 {
+        history[14-i] = history[11-i]
+    }
+    if dx*dx + dy*dy + dz*dz < 0.000000000000000000000001 {
+        return std.num.min(4, repeated+1)
+    }
+    history[0] = nx
+    history[1] = ny
+    history[2] = nz
+    0
+}
+
+// Terrain snapshots are taken on the main thread. A protected or stale
+// snapshot vetoes the whole transaction. Pruning dry plants is the only
+// operation that doesn't require an empty body volume.
+// Return 0 for veto, 1 for an occupancy probe and 2 for safe pruning.
+pub fn impact_cell(claimed: bool, stale: bool, liquid: bool, waterlogged: bool, changed: bool, passable: bool, solid: bool, powder: bool, snow: bool, air_after: bool) -> i32 {
+    if claimed || stale || liquid || waterlogged { return 0 }
+    if changed && passable && !solid && !powder && !snow && air_after { return 2 }
+    1
+}
+
+// Reject wet, liquid and tile-entity replacements as a unit, including a
+// no-op transaction. Unchanged cells still participate in the host's checks.
+// Each row holds changed, water, lava, tile entity and waterlogged flags.
+pub fn impact_edits(rows: [i32]) -> bool {
+    if rows.len() == 0 || rows.len() % 5 != 0 { return false }
+    let changes = false
+    for i in 0..(rows.len()/5) {
+        let start = 5*i
+        if rows[start] == 0 { continue }
+        if rows[start+1] != 0 || rows[start+2] != 0 || rows[start+3] != 0 || rows[start+4] != 0 { return false }
+        changes = true
+    }
+    changes
+}
+
+// Independent cast registries claim projectiles before motion is offered.
+// Separate kind eligibility from free motion so passengers and immunity
+// metadata are queried only for objects with a valid trajectory.
+pub fn impact_object(allow_loose: bool, projectile: bool, hook: bool, embedded: bool, smoke: bool, item: bool, tnt: bool, cart: bool, boat: bool, falling: bool, leased: bool, lava: bool) -> bool {
+    if projectile && !hook && !embedded && !smoke { return true }
+    allow_loose && (item || tnt || cart || boat || (falling && !leased && !lava))
+}
+
+// Return 0 for an unusable surface, 1 for solids/rods, 2 for a fluid hit.
+pub fn impact_surface(solid: bool, conductors: bool, water: bool, rod: bool) -> i32 {
+    if conductors && water { return 2 }
+    if solid || (conductors && rod) { return 1 }
+    0
+}
+
+pub fn impact_ground(ground: bool, mounted: bool, gliding: bool, flying: bool, swimming: bool, submerged: bool, climbing: bool) -> bool {
+    ground && !mounted && !gliding && !flying && !swimming && !submerged && !climbing
+}
+
+// Select a visual anchor independent of the ability's damage ray.
+pub fn impact_origin(height: f64, forehead: bool) -> f64 {
+    if forehead { height * 0.88 } else { std.f64.minimum(1.0, height * 0.6) }
+}
+
+// Instant poses publish a transform without issuing a new interpolation
+// event. Completely unchanged transforms leave both client clocks alone.
+pub fn impact_pose(same_corner: bool, same_scale: bool, same_rotation: bool, duration: i32, delay: i32) -> i32 {
+    if same_corner && same_scale && same_rotation { return 0 }
+    if duration != 0 || delay != 0 { return 2 }
+    1
+}

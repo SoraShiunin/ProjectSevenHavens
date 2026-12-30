@@ -1,0 +1,114 @@
+// Combustion. Keep the two clocks separate. The exposed counter advances
+// during preparation and flight only. The launch tick anchors steering.
+pub fn driving_phase(now: i64, launched: bool, ticks: i32, fuse: [i64], mut frame: [i32]) -> i32 {
+    let phase = boom_phase(now, launched, fuse)
+    if frame.len() < 2 { return phase }
+    frame[0] = if phase < 2 { ticks.wrapping_add(1) } else { ticks }
+    frame[1] = 10
+    phase
+}
+
+// Record the steering window only after any synchronous launch. Keep
+// configuration reads lazy on the host. A later hook can change the end
+// marker, so its span is sampled again after rendering.
+pub fn driving_window(now: i64, launched: i64, delay: i32, classic: bool, mut clock: [i64]) -> bool {
+    if clock.len() == 0 { return false }
+    let age = now.wrapping_sub(launched)
+    clock[0] = age
+    classic && age >= delay.to_i64()
+}
+
+pub fn driving_marker(age: i64, delay: i32, span: i32) -> bool {
+    boom_boundary(age, delay, delay.wrapping_add(span))
+}
+
+// Clamp the rotation in radians. JVM supplies the exact inverse cosine,
+// sine and cosine to match the heading at the steering boundary.
+pub fn driving_angle(budget: f64, angle: f64) -> f64 {
+    if budget != budget || budget < angle { return budget }
+    angle
+}
+
+// Check the range of the next half-block, after the chunk guard and
+// before the protection hook. A body lock uses a strict squared radius.
+pub fn driving_visible(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, limit: f64, body: bool) -> bool {
+    let a = x - tx
+    let b = y - ty
+    let c = z - tz
+    let squared = a*a + b*b + c*c
+    if body { return squared < limit }
+    !(std.f64.sqrt(squared) > limit)
+}
+
+// A nearly stationary chord advances the parameter and consumes travel
+// without replacing the previous heading.
+pub fn driving_curve(points: [f64], x: f64, y: f64, z: f64, progress: f64, speed: f64, length: f64, mut next: [f64]) -> bool {
+    if next.len() < 5 { return false }
+    let chord = volt_curve_advance(points, x, y, z, progress, speed, length, mut next)
+    next[4] = chord
+    chord > 0.000001
+}
+
+// A protected or intercepted tip vanishes without a fuse. A solid wall
+// primes at the previous accepted point. Only accepted steps emit rings.
+pub fn driving_collision(denied: bool, open: bool, reaction: bool, pulse: f64) -> i32 {
+    if denied { return -1 }
+    if !open { return 0 }
+    if reaction { return -1 }
+    if pulse != 0.0 { 2 } else { 1 }
+}
+
+// After entity hooks the active speed, heading and range may all differ
+// from the captured sweep. Resolve contact before considering a replan.
+// 0 keep the current path, 1 regenerate the remainder, 2 prime.
+pub fn driving_contact(touch: bool, distance: f64, range: f64, speed: f64, planned: f64, advanced: f64, row: i32, count: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, curve: f64) -> i32 {
+    if touch { return 2 }
+    let state = firestorm_follow(distance, range, speed, planned, advanced, row+1 == count, x, y, z, dx, dy, dz, curve)
+    if state < 0 { 2 } else { state }
+}
+
+// An exhausted curve with zero travel still has to prime, even when the
+// last callback changed the speed and the replacement sweep is empty.
+pub fn driving_flight(progress: f64, speed: f64, distance: f64, angle: f64, pi: f64, x: f64, y: f64, z: f64, curve: f64, mut steps: [f64]) -> i32 {
+    let count = boom_flight(progress, speed, distance, angle, pi, x, y, z, mut steps)
+    if count == 0 && curve >= 1.0 { return -1 }
+    count
+}
+
+// A cancellation locks preparation but bypasses stamina. A forfeit
+// pays exactly once and arms a stationary fuse instead of a launch.
+pub fn driving_release(age: i32, minimum: i32, maximum: i32, sneaking: bool, unstable: bool) -> i32 {
+    let choice = combo_charge(age, minimum, maximum, sneaking, false, unstable)
+    if choice == 0 { return 0 }
+    if choice == 1 { return -1 }
+    if choice == 3 { 2 } else { 1 }
+}
+
+pub fn driving_commit(decision: i32, paid: bool, cooldown: i64, penalty: i64, mut fuse: [i64]) -> i32 {
+    if decision < 1 || !paid { return -1 }
+    if boom_paid(cooldown, penalty, decision == 2, mut fuse) { 0 } else { 1 }
+}
+
+pub fn driving_unwind(mut fuse: [i64]) -> i64 {
+    if fuse.len() < 3 { return 0 }
+    let duration = fuse[2]
+    fuse[2] = 0
+    duration
+}
+
+// Capture the original body displacement before region and shield events.
+// The later velocity event uses this original displacement for the impulse.
+pub fn driving_center(x: f64, y: f64, z: f64, height: f64, ox: f64, oy: f64, oz: f64, mut line: [f64]) -> bool {
+    if line.len() < 6 { return false }
+    line[0] = x + 0.0
+    line[1] = y + height / 2.0
+    line[2] = z + 0.0
+    line[3] = line[0] - ox
+    line[4] = line[1] - oy
+    line[5] = line[2] - oz
+    true
+}
+
+pub fn driving_trail(length: f64, gap: f64, traveled: f64, limit: f64, budget: i32, ends: [f64], x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, mut heading: [f64]) -> i32 {
+    boom_stride(length, gap, traveled, limit, budget, ends, x-ox, y-oy, z-oz, mut heading)
+}

@@ -1,0 +1,161 @@
+// Earth leases, safe reversion, snow covers and permanent terrain transactions.
+// A packed plan runs low nibble first. Only the order of probes is planned
+// in advance. Bukkit answers each probe live, including after callbacks.
+priv const bedrock_op_refresh: i32 = 1
+priv const bedrock_op_ready: i32 = 2
+priv const bedrock_op_permit: i32 = 3
+priv const bedrock_op_apply: i32 = 4
+priv const bedrock_op_break: i32 = 5
+priv const bedrock_op_change: i32 = 6
+priv const bedrock_op_place: i32 = 7
+priv const bedrock_op_recheck: i32 = 8
+
+// All cells, including unchanged path cells, are checked twice as a unit.
+// No debit can occur between the break and placement permission events.
+pub fn bedrock_transaction(rows: [i32], maximum: i32) -> i32 {
+    if maximum <= 0 || rows.len() / 5 > maximum.to_u64() || !impact_edits(rows) { return 0 }
+    let inspect = bedrock_op_refresh | (bedrock_op_ready << 4)
+    inspect | (bedrock_op_permit << 8) | (inspect << 12) | (bedrock_op_apply << 20)
+}
+
+pub fn bedrock_permissions(before_air: bool) -> i32 {
+    let events = bedrock_op_change | (bedrock_op_recheck << 4) | (bedrock_op_place << 8)
+    if !before_air { events = bedrock_op_break | (bedrock_op_recheck << 4) | (events << 8) }
+    events
+}
+
+// Natural air is eligible even though it has no breakable block state.
+// Tile contents, containers and unbreakable blocks are never displaced.
+pub fn bedrock_natural(air: bool, tile: bool, container: bool, hardness: f32) -> bool {
+    air || (!tile && !container && hardness >= 0.0)
+}
+
+// An expired moved block must be available at both ends. Air has only
+// the original endpoint. Recheck the whole route at dequeue time.
+pub fn bedrock_scan(enabled: bool, configured: i64, mut paths: [i32]) -> i64 {
+    if !enabled || paths.len() < 2 { return -1 }
+    paths[0] = recover_op_moved | (recover_op_origin << 4)
+    paths[1] = recover_op_origin
+    std.num.max(0, configured)
+}
+
+// Support reuse is restricted to settled, reusable solid earth. Lava
+// can have a reuse effect too, but cannot supply a solid column.
+pub fn bedrock_settled(settled: bool, earth: bool, sand: bool, metal: bool, reusable: bool) -> bool {
+    settled && reusable && (earth || sand || metal)
+}
+
+priv const bedrock_op_stack: i32 = 1
+priv const bedrock_op_borrow: i32 = 2
+pub fn bedrock_shift(expected: bool, occupied: bool, same_cast: bool, active: bool, world: bool, reusable: bool, reversible: bool) -> i32 {
+    if !expected { return 0 }
+    if !occupied || same_cast { return bedrock_op_stack }
+    if active && world && reusable && reversible { return bedrock_op_borrow }
+    0
+}
+
+pub fn bedrock_place(active: bool, same_world: bool, loaded: bool, occupied: bool, same_cast: bool, visible: bool) -> bool {
+    active && same_world && loaded && (!occupied || (same_cast && visible))
+}
+
+// Snow intersecting the swept body is an obstruction. Test each box
+// relative to the cell, retaining the tolerance at the rider's soles.
+pub fn bedrock_feet(y: i32, feet: f64, tops: [f64]) -> bool {
+    if y.to_f64() > feet { return false }
+    for i in 0..tops.len() {
+        if y.to_f64() + tops[i] > feet + 0.000001 { return false }
+    }
+    true
+}
+
+priv const bedrock_op_empty: i32 = 1
+priv const bedrock_op_snow: i32 = 2
+pub fn bedrock_cover(ceiling: bool, loaded: bool, covered: bool, snow: bool, readable: bool, matches_data: bool) -> i32 {
+    if ceiling { return bedrock_op_empty }
+    if !loaded { return 0 }
+    if !covered { return if snow { 0 } else { bedrock_op_empty } }
+    if readable && matches_data { return bedrock_op_snow }
+    0
+}
+
+// Live receipt and pre-break evidence are different views of ownership.
+// A recently displaced snapshot takes priority over a newly stacked lease.
+priv const bedrock_op_displaced: i32 = 1
+priv const bedrock_op_record: i32 = 2
+priv const bedrock_op_snapshot: i32 = 3
+priv const bedrock_op_live: i32 = 4
+pub fn bedrock_ownership(has_layer: bool, before: bool, displaced: bool) -> i32 {
+    if before && displaced { return bedrock_op_displaced }
+    if !has_layer { return bedrock_op_record }
+    if before { return bedrock_op_snapshot }
+    bedrock_op_live
+}
+
+priv const bedrock_op_callback: i32 = 1
+priv const bedrock_op_revert: i32 = 2
+pub fn bedrock_release(requested: bool, published: bool, callback: bool) -> i32 {
+    if !requested || !published { return 0 }
+    if callback { bedrock_op_callback } else { bedrock_op_revert }
+}
+
+// When installation throws, only a fully restored prior receipt permits
+// detaching. A silent replacement belongs to the external editor instead.
+priv const bedrock_op_detach: i32 = 1
+priv const bedrock_op_retry: i32 = 2
+priv const bedrock_op_displace: i32 = 3
+pub fn bedrock_install(exception: bool, superseded: bool, prior_restored: bool) -> i32 {
+    if !exception && !superseded { return 0 }
+    if prior_restored { return bedrock_op_detach }
+    if exception { bedrock_op_retry } else { bedrock_op_displace }
+}
+
+priv const bedrock_op_defer: i32 = 4
+priv const bedrock_op_clear: i32 = 5
+priv const bedrock_op_receipt: i32 = 6
+priv const bedrock_op_restore: i32 = 7
+priv const bedrock_op_lower: i32 = 8
+priv const bedrock_op_finish: i32 = 9
+
+// Check occupancy before moving proof ownership, then retire the
+// handle before any physics callback. Hidden layers never touch state.
+pub fn bedrock_unwind(head: bool, loaded: bool, superseded: bool, depth: i32) -> i32 {
+    let route = terrain_unwind(head, loaded, superseded, depth)
+    if route == 1 { return bedrock_op_defer }
+    if route == 2 { return bedrock_op_displace }
+    if route == 0 { return bedrock_op_detach | (bedrock_op_finish << 4) }
+    let restore = bedrock_op_detach | (bedrock_op_restore << 4)
+    if route == 3 {
+        return bedrock_op_lower | (bedrock_op_clear << 4) | (bedrock_op_receipt << 8) | (restore << 12)
+    }
+    bedrock_op_clear | (restore << 4)
+}
+
+// If physics rejected a restore, reopening is conditional on the same
+// lower head and its proof. Failed proof handoff needs a fresh lower check.
+pub fn bedrock_restored(restored: bool, lower: bool, same_head: bool, loaded: bool, matches_layer: bool) -> i32 {
+    if restored {
+        if lower { return bedrock_op_finish }
+        return recover_op_forget | (bedrock_op_finish << 4)
+    }
+    let recovery = recover_rejected(lower, same_head, loaded, matches_layer)
+    if recovery == recover_op_reopen && lower {
+        return recover_op_reopen | (recover_op_check_lower << 4) | (bedrock_op_finish << 8)
+    }
+    if recovery == 0 { return bedrock_op_finish }
+    recovery | (bedrock_op_finish << 4)
+}
+
+// A lease retained over unload may only be rebound to a fresh wrapper
+// for the same world coordinate. A live replacement always wins.
+priv const bedrock_op_rebind: i32 = 1
+priv const bedrock_op_collect: i32 = 2
+pub fn bedrock_reload(same_world: bool, pending: bool, y: i32, bottom: i32, top: i32) -> i32 {
+    if same_world { return bedrock_op_collect }
+    if !pending { return 0 }
+    if y < bottom || y >= top { return bedrock_op_displace }
+    bedrock_op_rebind
+}
+
+pub fn bedrock_state(active: bool, pending: bool, placed: bool, same_block: bool, new_tile: bool, old_tile: bool) -> bool {
+    active && !pending && placed && same_block && !new_tile && !old_tile
+}

@@ -1,0 +1,79 @@
+// Flight routing for WaterManipulation. Probe lists are immutable. Each
+// Bukkit condition remains lazy, especially teammate and visibility checks.
+priv const waterflight_op_self: i32 = 1
+priv const waterflight_op_invalid: i32 = 2
+priv const waterflight_op_dead: i32 = 3
+priv const waterflight_op_stand: i32 = 4
+priv const waterflight_op_immune: i32 = 5
+priv const waterflight_op_invulnerable: i32 = 6
+priv const waterflight_op_teammate: i32 = 7
+priv const waterflight_op_offline: i32 = 8
+priv const waterflight_op_hidden: i32 = 9
+priv const waterflight_op_creative: i32 = 10
+priv const waterflight_op_spectator: i32 = 11
+priv const waterflight_op_peaceful: i32 = 12
+priv const waterflight_op_invincible: i32 = 13
+
+priv const waterflight_op_steer: i32 = 1
+priv const waterflight_op_eligible: i32 = 2
+priv const waterflight_op_stationary: i32 = 3
+priv const waterflight_op_permitted: i32 = 4
+priv const waterflight_op_live: i32 = 5
+priv const waterflight_op_debit: i32 = 6
+priv const waterflight_op_commit: i32 = 7
+
+// Build two complete target policies and a post-start interception plan.
+// Revalidate the actual incoming shot after steering and before payment.
+pub fn waterflight_routes(mut targets: [i64], mut tuning: [f64]) -> i64 {
+    if targets.len() < 2 || tuning.len() < 4 { return 0 }
+    let player = players_first(waterflight_op_peaceful, waterflight_op_invincible.to_i64())
+    player = players_first(waterflight_op_creative, players_first(waterflight_op_spectator, player))
+    player = players_first(waterflight_op_offline, players_first(waterflight_op_hidden, player))
+    for i in 0..2 {
+        let tail: i64 = if i == 0 { 0 } else { player }
+        tail = players_first(waterflight_op_invulnerable, players_first(waterflight_op_teammate, tail))
+        tail = players_first(waterflight_op_stand, players_first(waterflight_op_immune, tail))
+        tail = players_first(waterflight_op_invalid, players_first(waterflight_op_dead, tail))
+        targets[i] = players_first(waterflight_op_self, tail)
+    }
+    tuning[0] = 0.03 // swept shot and entity sight radius
+    tuning[1] = 0.01 // deflection sight radius
+    tuning[2] = 0.5 // cell center
+    tuning[3] = 5.0 // crossing bubbles
+    let route = players_first(waterflight_op_debit, waterflight_op_commit.to_i64())
+    route = players_first(waterflight_op_permitted, players_first(waterflight_op_live, route))
+    route = players_first(waterflight_op_eligible, players_first(waterflight_op_stationary, route))
+    players_first(waterflight_op_steer, route)
+}
+
+// Keep the original three clock words intact. The last two select the
+// heading and random sound cadence only on frames that actually move.
+priv const waterflight_op_vertical: i32 = 1
+priv const waterflight_op_direct: i32 = 2
+priv const waterflight_op_displace: i32 = 3
+
+pub fn waterflight_tick(valid: bool, release: bool, tick: i64, interval: i64, falling: bool, flying: bool, rising: bool, displacing: bool, height: f64, top: f64, mut clock: [i64]) -> i32 {
+    if clock.len() < 5 { return -3 }
+    let frame = draw_tick(valid, release, tick, interval, falling, flying, rising, displacing, height, top, mut clock)
+    if frame <= 2 { return frame }
+    let heading: i32 = if frame == 3 { waterflight_op_vertical } else if frame == 5 { waterflight_op_displace } else { waterflight_op_direct }
+    clock[3] = heading.to_i64()
+    clock[4] = if heading == waterflight_op_displace { 0 } else { 4 }
+    frame
+}
+
+// Collision permits the host to cancel or resume progression during any
+// damage or motion callback. Pick the correct post-callback continuation.
+priv const waterflight_op_recover: i32 = 1
+priv const waterflight_op_trail: i32 = 2
+priv const waterflight_op_transfer: i32 = 3
+priv const waterflight_op_abort: i32 = 4
+
+pub fn waterflight_contacts(transferred: bool, removed: bool, displacing: bool, rising: bool, radius: f64) -> i32 {
+    let budget = spray_contacts(transferred, removed, displacing, rising, radius)
+    if budget < 0 {
+        let stop = if budget == -2 { waterflight_op_transfer } else { waterflight_op_abort }
+        return stop | (stop << 4)
+    }
+    (budget << 8) | (waterflight_op_trail << 4) | waterflight_op_recover
+}

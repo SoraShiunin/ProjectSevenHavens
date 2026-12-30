@@ -1,0 +1,75 @@
+// Torrent charge and ring timing. The first pulse starts just shy of full credit.
+pub fn finalingress_setup(layers: i32, mut settings: [f64], mut clock: [i64]) -> i32 {
+    clock[0] = 19
+    clock[1] = -1
+    settings[6] = 4.0
+    surgecrest_setup(layers, mut settings)
+}
+
+pub fn finalingress_pulse(allowed: bool, detached: bool, tick: i64, frozen: i64, revert: bool, delay: i64, timeout: i64, layer: i32, limit: i32, raising: bool, portable: bool, throwing: bool, interval: i64, selected: bool, mut clock: [i64]) -> i32 {
+    // Match Math.round, including negative half ticks, without adding 0.5 to a large float.
+    let ticks = timeout.to_f64() / 50.0
+    let whole = ticks.to_i64()
+    let fraction = ticks - whole.to_f64()
+    let charge = if fraction >= 0.5 { whole + 1 } else if fraction < -0.5 { whole - 1 } else { whole }
+    let action = tentacle_pulse(allowed, detached, tick, frozen, revert, delay, timeout, charge, layer, limit, raising, portable, throwing, interval, selected, mut clock)
+    clock[2] = 0
+    if action >= 3 { clock[2] = 1 }
+    action
+}
+
+// The pose controls which segments can be placed. A setter during a block
+// callback can change the height between placing a root, its joint and its tip.
+pub fn finalingress_height(height: f64) -> i32 {
+    let parts: i32 = 0
+    if height >= 1.0 { parts = 1 }
+    if !(height < 1.0) { parts += 2 }
+    if !(height < 2.0) { parts += 4 }
+    parts
+}
+
+pub fn finalingress_pose(raising: bool, portable: bool, selected: bool, growing: bool, formed: bool, tick: i64, interval: i64, start: f64, angle: f64, height: f64, counter: i32, stride: i32, phase: i32, mut clock: [i64], mut pose: [f64]) -> i32 {
+    let action = tentacle_octopus(raising, portable, selected, growing, formed, tick, interval, start, angle, height, counter, stride, phase, mut clock, mut pose)
+    if action == 4 || action == 5 { pose[4] = finalingress_height(pose[1]).to_f64() }
+    action
+}
+
+// Hand, source and stream clearances are sampled at different points. The
+// contact field encloses each full block, centered on its occupied cell.
+pub fn finalingress_channel(mut limits: [f64]) -> f64 {
+    limits[0] = 0.5
+    limits[1] = 0.92
+    limits[2] = 0.025
+    limits[3] = 0.85
+    limits[4] = 0.05
+    limits[5] = 0.04
+    limits[6] = 1.0
+    std.f64.sqrt(0.75)
+}
+
+// Keep both path vectors for swept checks, and provide corresponding absolute
+// heads in order. A blocked lift must still suppress the forwarding segment.
+pub fn finalingress_intake(origin: bool, source_y: i32, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, finish: bool, mut segment: [f64]) -> i32 {
+    let status = liquid_intake(origin, source_y, x, y, z, tx, ty, tz, finish, mut segment)
+    let hx = x
+    let hy = y
+    let hz = z
+    let steps = segment[10].to_i32()
+    for i in 0..steps.to_u64() {
+        let p = 4 + i*3
+        hx += segment[p]
+        hy += segment[p+1]
+        hz += segment[p+2]
+        segment[p+7] = hx
+        segment[p+8] = hy
+        segment[p+9] = hz
+    }
+    status
+}
+
+// One decision per held draw. Only non-portable marks need a source reach.
+pub fn finalingress_prepare(tick: i64, window: i64, owner_slot: i32, held_slot: i32, bound: bool, portable: bool, reach: f64, mut plan: [f64]) -> i32 {
+    let mode = sea_prepare(tick, window, owner_slot, held_slot, bound, portable)
+    if mode == 2 { plan[8] = seas_radius(reach, true) }
+    mode
+}

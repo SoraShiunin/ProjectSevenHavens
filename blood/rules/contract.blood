@@ -1,0 +1,80 @@
+// TeamComboManager runs against live server handles. Compile the branches
+// once, never the answers. Each transaction selects one row using the request
+// and four bits for identity, ownership, passenger and cooperative move.
+// Discovery reuses the first two bits for a saved link and matching UUID.
+// Slot zero is the entry point; each subsequent edge is indexed by the
+// operation and its result. Zero rejects and -1 accepts.
+priv fn contract_row(request: i32, flags: u64, mut row: [i32]) -> () {
+    for i in 0..row.len() { row[i] = 0 }
+    let same = flags%2 != 0
+    let owner = (flags/2)%2 != 0
+    let passenger = (flags/4)%2 != 0
+    let cooperative = flags >= 8
+    if request >= 8 {
+        let start = pattern_partner(request-8,same,owner,mut row)
+        row[0] = start
+    } else {
+        // Opt-out and expiration can both enter cancellation. Release the
+        // live owner's reservation before checking for prior removal, even
+        // when a callback has replaced one of the registration handles.
+        let cancel = pattern_reservation(6,same,false,false,false,mut row)
+        let start = pattern_reservation(request,same,owner,passenger,cooperative,mut row)
+        row[0] = start
+        for i in 0..row.len() {
+            if row[i] == 10 { row[i] = cancel }
+        }
+    }
+
+    // Only the operator branch checks one player's game state. Explicit
+    // teammate queries still require distinct UUIDs, even for one handle.
+    if row[5] == 4 {
+        row[5] = 18
+        let no = row[8]
+        let yes = row[9]
+        gestures_edge(mut row,18,no,yes)
+    }
+
+    // A successful reservation writes both keys, even when they coincide.
+    // Releasing a self-link removes just the caster entry. The map host uses
+    // conditional remove(key,pair) for each side, never a blind key delete.
+    gestures_edge(mut row,8,16,16)
+    gestures_edge(mut row,16,-1,-1)
+    gestures_edge(mut row,11,-1,-1)
+    gestures_edge(mut row,12,17,17)
+    gestures_edge(mut row,17,-1,-1)
+}
+
+// Maintenance enters at tick, shutdown or departure. Take the snapshot
+// after advancing or retiring contacts; ownership must be read from the
+// current map for every shutdown candidate, including the duplicate rider.
+priv fn contract_cycle(mut cycle: [i32]) -> () {
+    cycle[0] = 2
+    cycle[1] = 7
+    cycle[2] = 12
+    gestures_edge(mut cycle,2,3,3)       // advance trails
+    gestures_edge(mut cycle,3,4,0)       // no participants
+    gestures_edge(mut cycle,4,5,5)       // capture entries
+    gestures_edge(mut cycle,5,0,6)       // another entry
+    gestures_edge(mut cycle,6,5,5)       // expiration check
+    gestures_edge(mut cycle,7,8,8)       // retire all trails
+    gestures_edge(mut cycle,8,9,9)       // capture values
+    gestures_edge(mut cycle,9,11,10)     // another reservation
+    gestures_edge(mut cycle,10,9,9)      // shutdown check
+    gestures_edge(mut cycle,11,0,0)      // clear registrations
+    gestures_edge(mut cycle,12,13,13)    // forget departing caster's trails
+    gestures_edge(mut cycle,13,0,14)     // still registered
+    gestures_edge(mut cycle,14,0,0)      // cancel that exact registration
+}
+
+pub fn contract_routes(mut row: [i32], mut routes: [i32], mut cycle: [i32]) -> bool {
+    if row.len() != 40 || routes.len() != 11*16*40 || cycle.len() < 30 { return false }
+    for request in 0..11 {
+        for flags in 0..16 {
+            contract_row(request.to_i32(),flags,mut row)
+            let base = (request*16+flags)*row.len()
+            for i in 0..row.len() { routes[base+i] = row[i] }
+        }
+    }
+    contract_cycle(mut cycle)
+    true
+}

@@ -1,5 +1,9 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.HashMap;
 import java.util.List;
@@ -54,16 +58,20 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
 
     @Override final void configure(Material source) {
         boolean whip = this instanceof Whip;
-        damage = Math.clamp(Wilds.number(this, "damage", whip ? 4 : 2), 0, 100);
-        range = Math.clamp(Wilds.number(this, "range", whip ? 11 : 15), 1, 64);
-        if (isPlantSource(source)) {
+        double[] stats = new double[2];
+        int material = BloodRules.wave_lash(whip, isPlantSource(source),
+                isSnow(source) || source == Material.POWDER_SNOW_CAULDRON, WaterSourceVolume.isIceMaterial(source),
+                Wilds.number(this, "damage", whip ? 4 : 2), Wilds.number(this, "range", whip ? 11 : 15), stats);
+        damage = stats[0];
+        range = stats[1];
+        if (material == 1) {
             part = ElementalPart.VINE;
             data = whip ? Material.SHORT_GRASS.createBlockData()
                     : Material.OAK_LEAVES.createBlockData(block -> ((Leaves) block).setPersistent(true));
-        } else if (whip && (isSnow(source) || source == Material.POWDER_SNOW_CAULDRON)) {
+        } else if (material == 2) {
             part = ElementalPart.ICE_SHOT;
             data = Material.SNOW_BLOCK.createBlockData();
-        } else if (WaterSourceVolume.isIceMaterial(source)) {
+        } else if (material == 3) {
             part = ElementalPart.ICE_SHOT;
             data = (whip ? source : Material.ICE).createBlockData();
         } else {
@@ -73,16 +81,35 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
     }
 
     final boolean due(WaterPace pace) {
-        for (var entry : List.copyOf(trail.entrySet())) {
+        var entries = List.copyOf(trail.entrySet());
+        long[] wakes = new long[entries.isEmpty() ? 1 : entries.size() * 2];
+        for (int i = 0; i < entries.size(); i++) wakes[2*i] = entries.get(i).getValue().until();
+        long age = entries.isEmpty() ? 0 : getRunningTicks();
+        long interval = BloodRules.finalafloat_wakes(age, 0, wakes);
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
             Wake wake = entry.getValue();
-            if (getRunningTicks() >= wake.until() || !wake.layer().isExposed()
-                    || !CastChecks.permitted(this, wake.layer().getLocation())) {
+            long tick = i == 0 ? age : getRunningTicks();
+            var gate2577 = BloodGate.WaterLash_due_gate1.observe(tick != age);
+            if (gate2577.probe == 2) gate2577 = gate2577.observe(wake.until() != wakes[2*i]);
+            if (gate2577.accept()) {
+                // A callback in an earlier cell may have refreshed this layer.
+                age = tick;
+                wakes[2*i] = wake.until();
+                interval = BloodRules.finalafloat_wakes(age, i, wakes);
+            }
+            var gate2578 = BloodGate.WaterLash_due_gate2.observe(wakes[2*i+1] != 0);
+            if (gate2578.probe == 2) gate2578 = gate2578.observe(wake.layer().isExposed());
+            if (gate2578.probe == 3) gate2578 = gate2578.observe(CastChecks.permitted(this, wake.layer().getLocation()));
+            if (gate2578.accept()) {
                 trail.remove(entry.getKey());
                 WaterSourceVolume.releaseLayer(wake.layer());
                 if (entry.getKey().equals(tip)) { remove(); return false; }
             }
         }
-        return !isRemoved() && cadence.due(getRunningTicks(), 50, pace);
+        var decision1221 = BloodGate.WaterLash_due_decision1.observe(isRemoved());
+        if (decision1221.probe == 2) decision1221 = decision1221.observe(cadence.due(getRunningTicks(), interval, pace));
+        return decision1221.accept();
     }
 
     private boolean owns(Block cell) {
@@ -96,29 +123,44 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
         if (reactAlong(head, motion)) { remove(); return; }
         head = next;
         if (!showHead()) { finish(); return; }
-        if (drawing) return;
-        if (getRunningTicks() % 4 == 0) {
-            if (part == ElementalPart.VINE) playPlantbendingSound(head);
-            else if (part == ElementalPart.ICE_SHOT) playIcebendingSound(head);
-            else playWaterbendingSound(head);
+        int[] contact = new int[5];
+        int cue = BloodRules.tidepool_lash(drawing, getRunningTicks(), part == ElementalPart.VINE,
+                part == ElementalPart.ICE_SHOT, this instanceof Stream, this instanceof Whip, contact);
+        switch (cue) {
+            case -1 -> { return; }
+            case 1 -> playPlantbendingSound(head);
+            case 2 -> playIcebendingSound(head);
+            case 3 -> playWaterbendingSound(head);
         }
         if (part == ElementalPart.WATER_SHOT) head.getWorld().spawnParticle(Particle.SPLASH, head, 4, .26, .2, .26, .01);
         ContactFields.publish(this, List.of(center()), .5);
-        int budget = 64;
+        int budget = contact[0];
         for (var entity : ProjectileContact.inBlock(this, tip, .5)) {
-            if (--budget < 0 || !isCollidable()) break;
+            var liveBranch825 = BloodGate.WaterLash_advance_branch1.observe(--budget < 0);
+            if (liveBranch825.probe == 2) liveBranch825 = liveBranch825.observe(isCollidable());
+            if (liveBranch825.accept()) break;
             if (!(entity instanceof LivingEntity living)) {
-                if (this instanceof Stream && loose(entity)) CastChecks.move(this, entity, push.clone());
+                var effectGate491 = BloodGate.WaterLash_advance_effect1.observe(contact[1] != 0);
+                if (effectGate491.probe == 2) effectGate491 = effectGate491.observe(loose(entity));
+                if (effectGate491.accept()) CastChecks.move(this, entity, push.clone());
                 continue;
             }
-            if (this instanceof Stream stream && stream.recalling()) continue;
-            if (!Wilds.hostile(this, living)
-                    || !DamageHandler.damageEntityConfirmed(living, damage, this)
-                    || !isCollidable() || !Wilds.hostile(this, living)) continue;
+            var gate2579 = BloodGate.WaterLash_advance_gate1.observe(contact[1] != 0);
+            if (gate2579.probe == 2) gate2579 = gate2579.observe(((Stream) this).recalling());
+            if (gate2579.accept()) continue;
+            var gate2580 = BloodGate.WaterLash_advance_gate2.observe(Wilds.hostile(this, living));
+            if (gate2580.probe == 2) gate2580 = gate2580.observe(DamageHandler.damageEntityConfirmed(living, damage, this));
+            if (gate2580.probe == 3) gate2580 = gate2580.observe(isCollidable());
+            if (gate2580.probe == 4) gate2580 = gate2580.observe(Wilds.hostile(this, living));
+            if (gate2580.accept()) continue;
             CastChecks.move(this, living, push.clone());
-            if (this instanceof Whip && isCollidable() && Wilds.hostile(this, living) && part != ElementalPart.WATER_SHOT) {
+            var gate2581 = BloodGate.WaterLash_advance_gate3.observe(contact[2] != 0);
+            if (gate2581.probe == 2) gate2581 = gate2581.observe(isCollidable());
+            if (gate2581.probe == 3) gate2581 = gate2581.observe(Wilds.hostile(this, living));
+            if (gate2581.probe == 4) gate2581 = gate2581.observe(part != ElementalPart.WATER_SHOT);
+            if (gate2581.accept()) {
                 var effect = data.getMaterial() == Material.SNOW_BLOCK ? PotionEffectType.BLINDNESS : PotionEffectType.SLOWNESS;
-                living.addPotionEffect(new PotionEffect(effect, 60, 2));
+                living.addPotionEffect(new PotionEffect(effect, contact[3], contact[4]));
             }
         }
     }
@@ -133,31 +175,41 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
     private boolean showHead() {
         Block block = head.getBlock();
         Wake old = trail.get(block);
-        if (old != null && !old.layer().isExposed()) return false;
-        int lifetime = this instanceof Stream ? 12 : part == ElementalPart.ICE_SHOT ? 24 : 16;
-        if (old == null && !open(head)) return false;
-        // A solid cannot be placed inside a body. Use the same one-cell model for
-        // contact here, and keep the original terrain and entity collision free.
-        if (old == null && TempBlock.occupied(block, data)) {
+        boolean icy = part == ElementalPart.ICE_SHOT;
+        boolean available = old != null ? old.layer().isExposed() : open(head);
+        long[] lifetime = new long[1];
+        int action = BloodRules.sea_head(old != null, available,
+                available && old == null && TempBlock.occupied(block, data), this instanceof Stream,
+                icy, lifetime);
+        if (action < 0) return false;
+        if (action == 0) {
             if (!preview(block.getLocation().add(.5, .5, .5), data, 1)) return false;
         } else {
             hide();
-            TempBlock layer = old == null ? new TempBlock(block, data, this) : old.layer();
-            if (layer.isExposed() && !layer.getBlockData().equals(data)) layer.setType(data);
-            if (isRemoved() || !layer.isExposed() || !layer.getBlockData().equals(data)) {
+            TempBlock layer = action == 2 ? new TempBlock(block, data, this) : old.layer();
+            var effectGate492 = BloodGate.WaterLash_showHead_effect1.observe(layer.isExposed());
+            if (effectGate492.probe == 2) effectGate492 = effectGate492.observe(layer.getBlockData().equals(data));
+            if (effectGate492.accept()) layer.setType(data);
+            var gate2582 = BloodGate.WaterLash_showHead_gate1.observe(isRemoved());
+            if (gate2582.probe == 2) gate2582 = gate2582.observe(layer.isExposed());
+            if (gate2582.probe == 3) gate2582 = gate2582.observe(layer.getBlockData().equals(data));
+            if (gate2582.accept()) {
                 WaterSourceVolume.releaseLayer(layer);
                 return false;
             }
             layer.surface(part, WaterSourceVolume::releaseLayer);
-            trail.put(block, new Wake(layer, getRunningTicks() + lifetime));
+            trail.put(block, new Wake(layer, getRunningTicks() + lifetime[0]));
         }
         tip = block;
         return true;
     }
 
     private boolean preview(Location at, BlockData block, float scale) {
-        if (model != null && (!model.getBlock().equals(block) || !MovingBlock.move(this, model, at,
-                displayMotion.due() && displayMotion.position(0, model, at)))) hide();
+        var liveBranch826 = BloodGate.WaterLash_preview_branch1.observe(model != null);
+        if (liveBranch826.probe == 2) liveBranch826 = liveBranch826.observe(model.getBlock().equals(block));
+        if (liveBranch826.probe == 3) liveBranch826 = liveBranch826.observe(MovingBlock.move(this, model, at,
+                displayMotion.due() && displayMotion.position(0, model, at)));
+        if (liveBranch826.accept()) hide();
         if (model == null) {
             model = MovingBlock.spawn(this, at, block, scale);
             if (model == null) return false;
@@ -172,7 +224,9 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
     }
 
     final void finish() {
-        if (tip != null && owns(tip)) recall(trail.get(tip).layer());
+        var liveBranch827 = BloodGate.WaterLash_finish_branch1.observe(tip != null);
+        if (liveBranch827.probe == 2) liveBranch827 = liveBranch827.observe(owns(tip));
+        if (liveBranch827.accept()) recall(trail.get(tip).layer());
         remove();
     }
 
@@ -186,29 +240,48 @@ abstract class WaterLash extends RiverCast implements ContactFields.Receiver {
     private Location center() { return tip.getLocation().add(.5, .5, .5); }
 
     @Override public boolean isCollidable() {
-        return super.isCollidable() && !isRemoved() && tip != null && (owns(tip) || model != null && model.isValid());
+        var policy = BloodGate.WaterLash_isCollidable;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> super.isCollidable();
+                case 2 -> isRemoved();
+                case 3 -> tip != null;
+                case 4 -> owns(tip);
+                case 5 -> model != null;
+                case 6 -> model.isValid();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override public List<Location> getLocations() { return isCollidable() ? List.of(center()) : List.of(); }
     @Override public ElementalPart elementAt(Location point) { return !paid || part == null ? ElementalPart.NONE : part; }
 
     @Override public boolean accepts(Reaction rule, CoreAbility source, Location where) {
-        return isCollidable() && CastChecks.permitted(this, head) && switch (rule) {
-            case HEAT_BURNS_PLANTS -> part == ElementalPart.VINE;
-            case HEAT_THAWS_ICE -> part == ElementalPart.ICE_SHOT;
-            case COLD_FREEZES_WATER -> part == ElementalPart.WATER_SHOT && bPlayer.canIcebend()
-                    && !TempBlock.occupied(tip, Material.ICE.createBlockData());
-            default -> false;
-        };
+        var gate2583 = BloodGate.WaterLash_accepts_gate1.observe(isCollidable());
+        if (gate2583.probe == 2) gate2583 = gate2583.observe(CastChecks.permitted(this, head));
+        if (gate2583.accept()) return false;
+        int reaction = BloodRules.sea_reaction(false, part == ElementalPart.VINE, part == ElementalPart.ICE_SHOT,
+                part == ElementalPart.WATER_SHOT, rule == Reaction.HEAT_BURNS_PLANTS, rule == Reaction.HEAT_THAWS_ICE,
+                rule == Reaction.COLD_FREEZES_WATER, false);
+        var decision1222 = BloodGate.WaterLash_accepts_decision1.observe(reaction != 0);
+        if (decision1222.probe == 2) decision1222 = decision1222.observe(reaction != 3);
+        if (decision1222.probe == 3) decision1222 = decision1222.observe(bPlayer.canIcebend());
+        if (decision1222.probe == 4) decision1222 = decision1222.observe(TempBlock.occupied(tip, Material.ICE.createBlockData()));
+        return decision1222.accept();
     }
 
     @Override public boolean receive(Reaction rule, CoreAbility source, Location where) {
         if (!accepts(rule, source, where)) return false;
-        if (rule == Reaction.HEAT_BURNS_PLANTS) { remove(); return true; }
-        boolean ice = rule == Reaction.COLD_FREEZES_WATER;
-        if (ice && TempBlock.occupied(tip, Material.ICE.createBlockData())) return false;
-        part = ice ? ElementalPart.ICE_SHOT : ElementalPart.WATER_SHOT;
-        data = ice ? Material.ICE.createBlockData() : this instanceof Whip ? WATER : FALLING;
+        int change = BloodRules.tidepool_change(rule == Reaction.HEAT_BURNS_PLANTS,
+                rule == Reaction.COLD_FREEZES_WATER, this instanceof Whip);
+        if (change < 0) { remove(); return true; }
+        var gate2584 = BloodGate.WaterLash_receive_gate1.observe(change == 1);
+        if (gate2584.probe == 2) gate2584 = gate2584.observe(TempBlock.occupied(tip, Material.ICE.createBlockData()));
+        if (gate2584.accept()) return false;
+        part = change == 1 ? ElementalPart.ICE_SHOT : ElementalPart.WATER_SHOT;
+        data = change == 1 ? Material.ICE.createBlockData() : change == 2 ? WATER : FALLING;
         if (showHead()) return true;
         remove();
         return false;

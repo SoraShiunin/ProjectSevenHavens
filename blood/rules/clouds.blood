@@ -1,0 +1,150 @@
+// Cloudburst command stream. The steering latch must be re-read after
+// the prompt: a synchronous punch can release rain at that same instant.
+// Actions are prompt, steer if held, advance streams, retire, and remove
+// an empty footprint. The fall counter advances only for a surviving drop.
+pub fn clouds_burst(age: i32, steering: bool, falling: i32, mut plan: [i32]) -> i32 {
+    let phase = joint_burst(age,steering,falling,mut plan)
+    if phase < 0 {
+        plan[1] = 4
+        return 2
+    }
+    let n: u64 = 1
+    if phase == 1 {
+        plan[n] = 1
+        n += 1
+    }
+    if phase <= 2 {
+        plan[n] = 2
+        n += 1
+    }
+    plan[n] = 3
+    plan[n+1] = if phase == 4 { 4 } else { 5 }
+    (n+2).to_i32()
+}
+
+// For either an uninterrupted stream or a clipped one, sweep damage only
+// to the last permitted point. Keep the impact splash off the blocked cell.
+pub fn clouds_drop(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut samples: [f64]) -> i32 {
+    let steps = united_flight(true,0,0,x,y,z,dx,dy,dz,mut samples)
+    samples[21] = 0.01
+    samples[22] = 0.26
+    for i in 0..steps.to_u64() {
+        let b = i*4+3
+        if samples[b] != 0.0 { samples[b] = 3.0 }
+    }
+    for i in 0..=steps.to_u64() {
+        let b = 23+2*i
+        let hit = i < steps.to_u64()
+        samples[b] = if hit { 7.0 } else { 3.0 }
+        samples[b+1] = if hit { 0.0 } else { 1.0 }
+    }
+    steps
+}
+
+// Locked bolts run after the new aim, warning or launch. Instructions
+// beginning at 8 advance a single bolt by index. The final completion
+// check waits for every previously launched bolt to close.
+pub fn clouds_strikes(age: i32, count: i32, pi: f64, mut plan: [i32], mut ring: [f64]) -> i32 {
+    let phase = team_storm(age,count,mut plan)
+    let n: u64 = 4
+    if phase == 1 {
+        plan[n] = 1
+        n += 1
+    }
+    if phase == 1 || phase == 2 {
+        plan[n] = 2
+        n += 1
+    }
+    if phase == 3 {
+        plan[n] = 3
+        n += 1
+    }
+    if phase == 3 || phase == 4 {
+        plan[n] = 4
+        n += 1
+        if plan[1] >= 0 {
+            plan[n] = 5
+            n += 1
+            for i in 0..10 { ring[2*i] = i.to_f64()*pi/5.0+plan[1].to_f64()*0.2 }
+        }
+    }
+    if phase == 5 {
+        plan[n] = 6
+        n += 1
+    }
+    let strikes = std.num.clamp(plan[2],0,count)
+    for i in 0..strikes.to_u64() {
+        plan[n] = 8+i.to_i32()
+        n += 1
+    }
+    if plan[3] != 0 {
+        plan[n] = 7
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Probe in single-block decrements, retaining the last safe center. Shrink
+// the warning radius about that center using the host's exact sine samples.
+pub fn clouds_warning(y: f64, tick: i32, mut ring: [f64]) -> i32 {
+    let radius = 1.0-tick.to_f64()/15.0
+    for i in 0..20 { ring[i] *= radius }
+    let next = y
+    for i in 20..ring.len() {
+        next -= 1.0
+        ring[i] = next
+    }
+    ring.len().to_i32()
+}
+
+// The active fissure grows one seam at a time. The first reveal checks
+// the incoming stream. Expired water is released before testing survivors.
+// Prepare the reveal plan before any of the layer release callbacks.
+pub fn clouds_tide(count: i32, visible: i32, mut commands: [i32]) -> i32 {
+    let n: u64 = 0
+    if visible == 0 {
+        commands[n] = 1
+        n += 1
+    }
+    if visible != count {
+        commands[n] = 2
+        n += 1
+    }
+    commands[n] = 3
+    commands[n+1] = 4
+    (n+2).to_i32()
+}
+
+// Read the clock after the release callbacks. Convert the active entries
+// to commands for splash plus seep, seep, base eruption and upper eruption.
+// Ground positions are relative to the integer corner of the support.
+pub fn clouds_rise(tick: i32, count: i32, mut phases: [i32], mut tide: [f64], mut offsets: [f64]) -> i32 {
+    let end = breach_front(tick,count,mut phases,mut tide)
+    let i: u64 = 8
+    while i < end.to_u64() {
+        let phase = tide[i+1].to_i32()
+        offsets[i] = if phase == 1 { 1.0 } else { 0.0 }
+        offsets[i+1] = if phase <= 2 { 1.0 } else { 0.0 }
+        offsets[i+2] = if phase == 3 { 1.0 } else { 0.0 }
+        offsets[i+3] = 0.5
+        i += 4
+    }
+    end
+}
+
+// Reveal geometry and sound are locked to the actual section being
+// displayed. Use the original restored block as the skin of the seam.
+pub fn clouds_seam(index: i32, count: i32, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut shape: [f64]) -> i32 {
+    shape[0] = tx-x
+    shape[1] = ty-y
+    shape[2] = tz-z
+    shape[4] = shape[0]
+    shape[5] = shape[2]
+    let sound = breach_reveal(index,count,mut shape)
+    shape[0] += x
+    shape[1] += y
+    shape[2] += z
+    shape[6] = 0.24
+    shape[7] = 0.055
+    sound
+}

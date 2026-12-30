@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.util.BloodGate;
+
 import java.util.ArrayList;
 
 import org.bukkit.Location;
@@ -22,16 +24,18 @@ public final class ShapeIce extends IceAbility implements MultiAbility {
     public ShapeTerrain shaping() { return shaping; }
 
     @Override public String getName() { return "ShapeIce"; }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 500); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.ShapeIce.getCooldown); }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.ShapeIce.isCollidable; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.ShapeIce.isHarmlessAbility; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.ShapeIce.isSneakAbility; }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
     @Override public ArrayList<MultiAbilityInfoSub> getMultiAbilities() { return ShapeTerrain.modes(getElement()); }
     @Override public void progress() { shaping.progress(); }
 
     @Override public void remove() {
-        if (player == null || isRemoved()) return;
+        var liveBranch749 = BloodGate.ShapeIce_remove_branch1.observe(player == null);
+        if (liveBranch749.probe == 2) liveBranch749 = liveBranch749.observe(isRemoved());
+        if (liveBranch749.accept()) return;
         try {
             shaping.close();
         } finally {

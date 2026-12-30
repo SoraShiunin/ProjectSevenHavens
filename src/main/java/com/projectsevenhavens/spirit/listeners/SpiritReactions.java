@@ -1,5 +1,11 @@
 package com.projectsevenhavens.spirit.listeners;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -32,7 +38,7 @@ public final class SpiritReactions implements Listener {
         double loss(Player player) {
             if (event == null) return amount; // Synchronous ProjectSevenHavens damage already settled.
             if (event.isCancelled()) return 0;
-            return Math.min(amount, Math.min(event.getFinalDamage(), before - player.getHealth()));
+            return BloodRules.soul_reaction_loss(amount, event.getFinalDamage(), before, player.getHealth());
         }
     }
 
@@ -50,8 +56,11 @@ public final class SpiritReactions implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void observe(EntityDamageEvent event) {
-        if (event.getEntity() instanceof Player player && !DamageHandler.isReceivingDamage(player)
-                && !GeneralMethods.isFakeEvent(event)) queue(player, event, event.getFinalDamage());
+        if (event.getEntity() instanceof Player player) {
+            var liveBranch614 = BloodGate.SpiritReactions_observe_branch1.observe(DamageHandler.isReceivingDamage(player));
+            if (liveBranch614.probe == 2) liveBranch614 = liveBranch614.observe(GeneralMethods.isFakeEvent(event));
+            if (liveBranch614.accept()) queue(player, event, event.getFinalDamage());
+        }
     }
 
     public static void committed(Player player, double healthLost) {
@@ -60,18 +69,25 @@ public final class SpiritReactions implements Listener {
 
     private static boolean eligible(BendingPlayer owner, Class<? extends CoreAbility> type) {
         CoreAbility passive = CoreAbility.getAbility(type);
-        return passive != null && owner.canBendPassive(passive) && owner.canUsePassive(passive);
+        var decision990 = BloodGate.SpiritReactions_eligible_decision1.observe(passive != null);
+        if (decision990.probe == 2) decision990 = decision990.observe(owner.canBendPassive(passive));
+        if (decision990.probe == 3) decision990 = decision990.observe(owner.canUsePassive(passive));
+        return decision990.accept();
     }
 
     private static void queue(Player player, EntityDamageEvent event, double damage) {
-        if (!player.isOnline() || player.isDead() || !(damage > 0) || !Double.isFinite(damage)) return;
+        if (!BloodRules.finalselfward_accept(player.isOnline() && !player.isDead(), damage)) return;
         BendingPlayer owner = BendingPlayer.getBendingPlayer(player);
-        if (owner == null || owner.getPlayer() != player) return;
+        var liveBranch615 = BloodGate.SpiritReactions_queue_branch1.observe(owner == null);
+        if (liveBranch615.probe == 2) liveBranch615 = liveBranch615.observe(owner.getPlayer() != player);
+        if (liveBranch615.accept()) return;
         boolean dark = eligible(owner, SinisterAura.class);
         boolean light = eligible(owner, WishfulThinking.class);
-        if (!dark && !light) return;
+        var gate2132 = BloodGate.SpiritReactions_queue_gate1.observe(dark);
+        if (gate2132.probe == 2) gate2132 = gate2132.observe(light);
+        if (gate2132.accept()) return;
         State state = active.computeIfAbsent(player.getUniqueId(), id -> new State(owner));
-        if (state.pending.size() >= 32) return;
+        if (!BloodTuning.Quota_SpiritReactions_pending.admit(state.pending.size())) return;
         state.pending.add(new Hit(event, player.getHealth(), damage, dark, light));
         if (state.pending.size() == 1) {
             Bukkit.getScheduler().runTask(SpiritModule.plugin, () -> settle(player, state));
@@ -80,15 +96,20 @@ public final class SpiritReactions implements Listener {
 
     private static boolean due(String path, double amount) {
         var config = SpiritModule.getConfig();
-        return amount > 0 && amount >= config.getDouble(path + "MinimumHit", 1)
-                && ThreadLocalRandom.current().nextDouble(100) < Math.clamp(config.getDouble(path + "Chance", 33), 0, 100);
+        var decision991 = BloodGate.SpiritReactions_due_decision1.observe(amount > 0);
+        if (decision991.probe == 2) decision991 = decision991.observe(amount >= config.getDouble(path + "MinimumHit", BloodTuning.Read_SpiritReactions_MinimumHit));
+        if (decision991.probe == 3) decision991 = decision991.observe(BloodRules.soul_chance(ThreadLocalRandom.current().nextDouble(100), config.getDouble(path + "Chance", BloodTuning.Read_SpiritReactions_Chance)));
+        return decision991.accept();
     }
 
     private static void settle(Player player, State state) {
         UUID id = player.getUniqueId();
         if (active.get(id) != state) return;
-        if (!player.isOnline() || player.isDead() || state.world != player.getWorld()
-                || state.owner != BendingPlayer.getBendingPlayer(player)) {
+        var gate2133 = BloodGate.SpiritReactions_settle_gate1.observe(player.isOnline());
+        if (gate2133.probe == 2) gate2133 = gate2133.observe(player.isDead());
+        if (gate2133.probe == 3) gate2133 = gate2133.observe(state.world != player.getWorld());
+        if (gate2133.probe == 4) gate2133 = gate2133.observe(state.owner != BendingPlayer.getBendingPlayer(player));
+        if (gate2133.accept()) {
             active.remove(id, state);
             return;
         }
@@ -96,23 +117,29 @@ public final class SpiritReactions implements Listener {
         boolean dark = false, light = false;
         for (Hit hit : state.pending) {
             double loss = hit.loss(player);
-            if (!Double.isFinite(loss) || !(loss > 0)) continue;
-            if (hit.dark && !dark && tick >= state.darkReady) dark = due(DARK, loss);
-            if (hit.light && !light && tick >= state.lightReady) light = due(LIGHT, loss);
+            int mask = BloodRules.soul_reactions(loss, tick, state.darkReady, state.lightReady,
+                    hit.dark && !dark, hit.light && !light);
+            if ((mask & 1) != 0) dark = due(DARK, loss);
+            if ((mask & 2) != 0) light = due(LIGHT, loss);
         }
         state.pending.clear();
-        if (dark && eligible(state.owner, SinisterAura.class)) {
+        var gate2134 = BloodGate.SpiritReactions_settle_gate2.observe(dark);
+        if (gate2134.probe == 2) gate2134 = gate2134.observe(eligible(state.owner, SinisterAura.class));
+        if (gate2134.accept()) {
             var previous = CoreAbility.getAbility(player, SinisterAura.class);
             if (previous != null) previous.remove();
             var wave = new SinisterAura(player);
-            if (wave.isStarted()) state.darkReady = tick + Math.clamp(Math.ceilDiv(wave.getCooldown(), 50L), 0L, 1200L);
+            if (wave.isStarted()) state.darkReady = BloodRules.soul_reaction_ready(tick, wave.getCooldown(), true);
         }
-        if (light && active.get(id) == state && eligible(state.owner, WishfulThinking.class)
-                && !CoreAbility.hasAbility(player, WishfulThinking.class)) {
+        var gate2135 = BloodGate.SpiritReactions_settle_gate3.observe(light);
+        if (gate2135.probe == 2) gate2135 = gate2135.observe(active.get(id) == state);
+        if (gate2135.probe == 3) gate2135 = gate2135.observe(eligible(state.owner, WishfulThinking.class));
+        if (gate2135.probe == 4) gate2135 = gate2135.observe(CoreAbility.hasAbility(player, WishfulThinking.class));
+        if (gate2135.accept()) {
             var wish = new WishfulThinking(player);
-            if (wish.isStarted()) state.lightReady = tick + Math.clamp(SpiritModule.getConfig().getLong(LIGHT + "ProcIntervalTicks"), 0L, 1200L);
+            if (wish.isStarted()) state.lightReady = BloodRules.soul_reaction_ready(tick, SpiritModule.getConfig().getLong(LIGHT + "ProcIntervalTicks"), false);
         }
-        if (state.pending.isEmpty() && state.darkReady <= tick && state.lightReady <= tick) active.remove(id, state);
+        if (BloodRules.finalselfward_retire(state.pending.size(), tick, state.darkReady, state.lightReady)) active.remove(id, state);
     }
 
     public static void leave(Player player) {

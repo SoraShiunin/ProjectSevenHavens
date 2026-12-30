@@ -43,6 +43,26 @@ public final class DisplayCoverage extends JavaPlugin implements Listener {
         Watch(Counts counts) { this.counts = counts; counts.total++; }
     }
     private final Map<String, Counts> paths = new TreeMap<>();
+    private final Map<String, int[]> events = new TreeMap<>();
+    private void count(com.projectsevenhavens.ability.Ability ability, int stage) {
+        if (ability instanceof com.projectsevenhavens.ability.CoreAbility cast && cast.getPlayer() != null
+                && (stage < 2 || cast.isStarted())) {
+            events.computeIfAbsent(cast.getName(), ignored -> new int[4])[stage]++;
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void start(com.projectsevenhavens.event.AbilityStartEvent event) {
+        count(event.getAbility(), event.isCancelled() ? 0 : 1);
+    }
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void progress(com.projectsevenhavens.event.AbilityProgressEvent event) {
+        count(event.getAbility(), 2);
+    }
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void end(com.projectsevenhavens.event.AbilityEndEvent event) {
+        count(event.getAbility(), 3);
+    }
     private final Map<Display, Watch> active = new IdentityHashMap<>();
     private boolean badPeriod;
 
@@ -70,7 +90,13 @@ public final class DisplayCoverage extends JavaPlugin implements Listener {
             if (!part.isValid()) { w.finish(); return true; }
             w.sample(part);
             int travel = part.getTeleportDuration(), pose = part.getInterpolationDuration();
-            if (!valid(travel) || !valid(pose)) badPeriod = true;
+            if (!badPeriod && (!valid(travel) || !valid(pose))) {
+                badPeriod = true;
+                paths.forEach((path, counts) -> {
+                    if (counts == w.counts) getLogger().info("PSH_DISPLAY_PERIOD " + path
+                            + " travel=" + travel + " pose=" + pose);
+                });
+            }
             if (travel == 3 || pose == 3) {
                 if (!w.moving) { w.moving = true; w.counts.moving++; }
                 if (w.quiet && !w.woke) { w.woke = true; w.counts.woke++; }
@@ -83,6 +109,7 @@ public final class DisplayCoverage extends JavaPlugin implements Listener {
     private boolean valid(int ticks) { return ticks == 0 || ticks == 3 || ticks == 6; }
 
     @Override public void onDisable() {
+        events.forEach((name, n) -> getLogger().info("PSH_SIM_CAST " + name + " " + n[0] + " " + n[1] + " " + n[2] + " " + n[3]));
         active.values().forEach(Watch::finish);
         active.clear();
         paths.forEach((path, c) -> getLogger().info("PSH_DISPLAY " + path + " " + c.total + " "

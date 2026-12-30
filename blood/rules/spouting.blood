@@ -1,0 +1,74 @@
+// Stream and arm leases. Compute each route once, then let the host look up
+// the next route from the live block after each protection or reaction hook.
+priv const spouting_op_touch: i32 = 1
+priv const spouting_op_unclaimed: i32 = 2
+priv const spouting_op_recovery: i32 = 3
+priv const spouting_op_passage: i32 = 4
+priv const spouting_op_lava: i32 = 5
+priv const spouting_op_tile: i32 = 6
+priv const spouting_op_create: i32 = 7
+priv const spouting_op_exposed: i32 = 8
+priv const spouting_op_wet: i32 = 9
+priv const spouting_op_keep: i32 = 10
+
+priv const spouting_op_ring: i32 = 1
+priv const spouting_op_trail: i32 = 2
+priv const spouting_op_mass: i32 = 3
+priv const spouting_op_origin: i32 = 4
+
+// A covered old lease is dropped, never replaced with a fresh layer.
+// Water contact may itself install a temporary block or a recovery record.
+// Publish the ring before the launched trail. Thaw matching siblings first.
+pub fn spouting_stream(mut cell: [i32]) -> i32 {
+    if cell.len() < 7 { return 0 }
+    cell[0] = spouting_op_touch | (spouting_op_unclaimed << 4) | (spouting_op_recovery << 8) | (spouting_op_passage << 12) | (spouting_op_lava << 16) | (spouting_op_tile << 20) | (spouting_op_create << 24)
+    cell[1] = spouting_op_exposed | (spouting_op_wet << 4) | (spouting_op_keep << 8)
+    cell[2] = spouting_op_ring | (spouting_op_trail << 4)
+    for i in 0..4 {
+        let same_owner = (i & 1) != 0
+        let same_cast = (i & 2) != 0
+        cell[3+i] = if same_owner && same_cast { 1 } else { 0 }
+    }
+    spouting_op_mass | (spouting_op_origin << 4)
+}
+
+priv const spouting_op_resolve: i32 = 11
+priv const spouting_op_reuse: i32 = 12
+priv const spouting_op_bendable: i32 = 13
+priv const spouting_op_bubble: i32 = 14
+
+priv const spouting_op_ice: i32 = 1
+priv const spouting_op_loaded: i32 = 8
+priv const spouting_op_protect: i32 = 3
+priv const spouting_op_vacant: i32 = 4
+priv const spouting_op_recheck: i32 = 5
+priv const spouting_op_freeze: i32 = 7
+
+priv const spouting_op_reset: i32 = 1
+priv const spouting_op_portable: i32 = 2
+priv const spouting_op_retire: i32 = 3
+priv const spouting_op_thaw: i32 = 4
+priv const spouting_op_refund: i32 = 5
+priv const spouting_op_source: i32 = 6
+priv const spouting_op_previous: i32 = 8
+priv const spouting_op_current: i32 = 7
+
+// The two arm segments use independently sampled height masks. A joint
+// placement can change the height before the tip is requested. Zero height
+// in the table suppresses that segment without suppressing adjacent arms.
+pub fn spouting_form(mut route: [i32]) -> i32 {
+    if route.len() < 22 { return 0 }
+    route[0] = spouting_op_resolve
+    route[1] = spouting_op_touch | (spouting_op_resolve << 4)
+    route[2] = spouting_op_bendable | (spouting_op_bubble << 4) | (spouting_op_create << 8)
+    route[3] = spouting_op_reuse
+    route[4] = spouting_op_ice | (spouting_op_loaded << 4) | (spouting_op_wet << 8) | (spouting_op_unclaimed << 12) | (spouting_op_tile << 16)
+    route[5] = spouting_op_protect | (spouting_op_vacant << 4) | (spouting_op_recheck << 8) | (spouting_op_wet << 12) | (spouting_op_unclaimed << 16) | (spouting_op_freeze << 20)
+    for i in 0..8 {
+        route[6+i] = if (i & 2) != 0 { 1 } else { 0 }
+        route[14+i] = if (i & 4) != 0 { 2 } else { 0 }
+    }
+    // A refund observes released portable stock, retired ability and an
+    // intact source. Only then may the three remaining sets be released.
+    spouting_op_reset | (spouting_op_portable << 4) | (spouting_op_retire << 8) | (spouting_op_thaw << 12) | (spouting_op_refund << 16) | (spouting_op_source << 20) | (spouting_op_previous << 24) | (spouting_op_current << 28)
+}

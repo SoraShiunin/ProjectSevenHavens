@@ -17,6 +17,7 @@ import com.projectsevenhavens.spirit.ability.dark.DarkBeam;
 import com.projectsevenhavens.spirit.ability.dark.DarkBeamCharge;
 import com.projectsevenhavens.spirit.ability.dark.Intoxicate;
 import com.projectsevenhavens.spirit.ability.dark.Sap;
+import com.projectsevenhavens.spirit.ability.dark.Shadow;
 import com.projectsevenhavens.spirit.ability.dark.Shackle;
 import com.projectsevenhavens.spirit.ability.dark.Strike;
 import com.projectsevenhavens.spirit.ability.light.Alleviate;
@@ -38,6 +39,7 @@ import com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections;
 import com.projectsevenhavens.spirit.ability.water.SpiritConversion;
 import com.projectsevenhavens.spirit.listeners.Abilities;
 import com.projectsevenhavens.spirit.utilities.PrimalConnectionLease;
+import com.projectsevenhavens.spirit.utilities.SpiritConcealment;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.spirit.utilities.SpiritSummons;
 import com.projectsevenhavens.util.ClickType;
@@ -177,7 +179,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             saved.add(new Saved(p, bp, p.getLocation(), p.getInventory().getHeldItemSlot(), p.getHealth(),
                     List.copyOf(bp.getElements()), new HashMap<>(bp.getAbilities()), p.isSneaking(), permissions));
             permissions.setPermission("bending.stamina.bypass", false);
-            for (String name : List.of("Purify","Corrupt","LightBarrier","Strike","DarkAgility","Lumen","SpiritTether","LightTether","DarkTether","PrimalLink","PrimalLink2",
+            for (String name : List.of("Purify","Corrupt","LightBarrier","Strike","Shadow","DarkAgility","Lumen","SpiritTether","LightTether","DarkTether","PrimalLink","PrimalLink2",
                     "Calling","EnergyTransfer","Sap","EnergyScreech","Shelter","Shackle","Intoxicate",
                     "Alleviate","Enlightenment","LightBeam","LightBeamCharge","DarkBeam","DarkBeamCharge"))
                 permissions.setPermission("bending.ability." + name, true);
@@ -485,8 +487,14 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                 check(TetherAbility.sourceOf(name, host) == null, "premature tether");
             });
             after(33, mode + " charge " + name, () -> {
+                // Payment at age 30 starts a new tip at the caster. It travels .45 blocks/tick.
+                check(CoreAbility.hasAbility(caster, CoreAbility.getAbility(name).getClass())
+                        && !TetherAbility.reserves(caster, "AirBlast") && TetherAbility.sourceOf(name, host) == null,
+                        "expected paid tether still in flight " + name);
+            });
+            after(5, mode + " contact " + name, () -> {
                 var ability = TetherAbility.sourceOf(name, host);
-                check(ability != null && ability.getPlayer() == caster, "expected charged " + name);
+                check(ability != null && ability.getPlayer() == caster, "expected connected " + name);
                 up(caster);
                 check(TetherAbility.sourceOf(name, host) == ability, "release ended charged tether");
                 if (name.equals("SpiritTether")) {
@@ -507,7 +515,8 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                 getLogger().info("SPIRIT_CHECK health " + caster.getHealth() + " " + host.getHealth());
             });
         }
-        after(3, mode + " triple", () -> {
+        // DarkTether grants resistance on its fifth connected tick, counted from arrival.
+        after(5, mode + " triple", () -> {
             getLogger().info("SPIRIT_TRIPLE tick=" + clock + " follow=" + CoreAbility.hasAbility(caster, PrimalLink.class)
                     + " controls=" + PrimalConnectionLease.controlsCaster(caster)
                     + " received=" + PrimalConnectionLease.received(host) + " mode=" + caster.getGameMode()
@@ -527,7 +536,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
                 int expectedColor = switch (material) {
                     case OCHRE_FROGLIGHT, PEARLESCENT_FROGLIGHT -> 0xffdf8a;
                     case CRYING_OBSIDIAN, OBSIDIAN, AMETHYST_BLOCK -> 0x7d4bd2;
-                    case WARPED_STEM, PRISMARINE_BRICKS, LIGHT_BLUE_CONCRETE -> 0x4bafff;
+                    case WARPED_STEM, PRISMARINE_BRICKS, DIAMOND_BLOCK -> 0x4bafff;
                     default -> throw new AssertionError("unexpected tether material " + material);
                 };
                 check(cord.getGlowColorOverride()!=null && cord.getGlowColorOverride().asRGB()==expectedColor,
@@ -657,11 +666,17 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             tetherBefore = Stamina.remaining(one);
             check(tetherBefore == Stamina.maximum(), "expected fully regenerated tether fixture");
         });
-        after(5, "initial charge and retarget lock", () -> {
+        after(5, "initial charge and release during travel", () -> {
             up(one);
-            var formed = TetherAbility.sourceOf("SpiritTether", two);
-            check(formed != null && tetherCharges.equals(List.of(30L)), "initial charge tick " + tetherCharges);
+            check(CoreAbility.hasAbility(one, SpiritTether.class) && tetherCharges.equals(List.of(30L)),
+                    "initial charge tick " + tetherCharges);
+            check(TetherAbility.sourceOf("SpiritTether", two) == null && TetherAbility.healthPartners(one).isEmpty(),
+                    "health linked before the first tip arrived");
             check(Math.abs(tetherBefore - tetherAfter - 60) < 1e-6, "first activation did not debit 60");
+        });
+        after(5, "initial contact and retarget lock", () -> {
+            var formed = TetherAbility.sourceOf("SpiritTether", two);
+            check(formed != null && formed.healthPartner(one) == two, "first tip did not connect");
             tetherHeld = Stamina.remaining(one);
             downAt(original);
             up(one);
@@ -688,7 +703,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             check(pending != null && pending.getRunningTicks() == 28
                     && Math.abs(tetherBefore - Stamina.remaining(one) - 28 * 3.0 / 20) < 1e-6, "retarget windup upkeep");
         });
-        after(5, "charged retarget and bind removal", () -> {
+        after(5, "charged retarget in flight", () -> {
             up(one);
             // The manager spends upkeep before progress and advances the tick counter afterward.
             // Inside progress at age 30 the charge has seen ages 0..30. This step is outside
@@ -697,11 +712,16 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
             double afterRelease = tetherBefore - Stamina.remaining(one);
             getLogger().info("SPIRIT_CHECK retarget debit at charge=" + atCharge + " after release=" + afterRelease
                     + " charge ticks=" + tetherCharges);
-            check(tetherCharges.equals(List.of(30L, 30L)) && TetherAbility.healthPartners(one).equals(Set.of(original))
-                    && TetherAbility.healthPartners(original).equals(Set.of(one)), "retarget tick or recipient " + tetherCharges);
+            check(tetherCharges.equals(List.of(30L, 30L)) && CoreAbility.hasAbility(one, SpiritTether.class)
+                    && TetherAbility.healthPartners(one).isEmpty() && TetherAbility.healthPartners(original).isEmpty(),
+                    "retarget tick or premature link " + tetherCharges);
             check(Math.abs(atCharge - 60 - 31 * 3.0 / 20) < 1e-6
                     && Math.abs(afterRelease - 60 - 33 * 3.0 / 20) < 1e-6,
                     "retarget payment and upkeep: " + atCharge + " then " + afterRelease);
+        });
+        after(5, "retarget contact and bind removal", () -> {
+            check(TetherAbility.healthPartners(one).equals(Set.of(original))
+                    && TetherAbility.healthPartners(original).equals(Set.of(one)), "wrong retarget recipient");
             check(BendingPlayer.getBendingPlayer(one).clearBinding(3) && !CoreAbility.hasAbility(one, SpiritTether.class)
                     && TetherAbility.healthPartners(one).isEmpty() && TetherAbility.healthPartners(original).isEmpty(),
                     "removed bind left a health cord");
@@ -725,6 +745,43 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
         if (!interruptChannels) return;
         if (event.getAbility() instanceof Sap sap && sap.getPlayer() == two) two.setFoodLevel(12);
         if (event.getAbility() instanceof EnergyScreech cry && cry.getPlayer() == two) two.getInventory().setHeldItemSlot(2);
+    }
+
+    private void interruptedShadow() {
+        var bp = bind(two, "Shadow", 4);
+        check(one.canSee(two) && !two.hasPotionEffect(PotionEffectType.INVISIBILITY), "Shadow needs a visible caster");
+        boolean[] interrupted = {false};
+        var other = new SpiritConcealment();
+        two.setSneaking(true);
+        var shadow = new Shadow(two);
+        try {
+            shadow.progress();
+            check(shadow.isShadow && !one.canSee(two) && two.hasPotionEffect(PotionEffectType.INVISIBILITY),
+                    "Shadow did not conceal its caster");
+            other.maintain(two);
+            other.release(two);
+            check(!one.canSee(two), "overlapping hide released Shadow's claim");
+            // End the exact cast inside its live check, without vetoing the region.
+            RegionProtection.registerRegionProtection(this, (p, at, ability) -> {
+                if (p == two && ability == shadow && !interrupted[0]) {
+                    interrupted[0] = true;
+                    shadow.remove();
+                }
+                return false;
+            });
+            shadow.progress();
+            check(interrupted[0] && shadow.isRemoved() && !shadow.isShadow && bp.isOnCooldown("Shadow")
+                    && !CoreAbility.hasAbility(two, Shadow.class), "interrupted Shadow resumed or skipped recovery");
+            check(one.canSee(two) && !two.hasPotionEffect(PotionEffectType.INVISIBILITY),
+                    "interrupted Shadow left its caster hidden");
+            other.maintain(two);
+            check(one.canSee(two), "a released concealment hid its caster again");
+        } finally {
+            RegionProtection.unloadPlugin(this);
+            other.release(two);
+            shadow.remove();
+            two.setSneaking(false);
+        }
     }
 
     private void interruptedChannels() {
@@ -831,6 +888,7 @@ public final class SpiritCheck extends JavaPlugin implements Listener {
     private void plan() {
         after(20, "fixture", this::setup);
         after(1, "Lumen-only RadiantCorruption recipe", this::radiantRecipe);
+        after(1, "Shadow interruption and overlapping concealment cleanup", this::interruptedShadow);
         after(1, "Spirit charge displays and cancellation", () -> {
             cancelCharge("LightBeam", LightBeamCharge.class, SpiritPalette.LIGHT);
             cancelCharge("DarkBeam", DarkBeamCharge.class, SpiritPalette.DARK);

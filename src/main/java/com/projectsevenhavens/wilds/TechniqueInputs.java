@@ -1,5 +1,9 @@
 package com.projectsevenhavens.wilds;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.Map;
 import java.util.IdentityHashMap;
 import java.util.function.Function;
@@ -31,19 +35,43 @@ import com.projectsevenhavens.waterbending.plant.VineSwing;
 
 /** Routes accepted Sneak and Punch gestures. No extra input polling or pending-player map. */
 final class TechniqueInputs implements WildsInput {
+    private static final class FallPlan {
+        static final int[] STEPS = new int[14];
+        static final int FIRST = BloodRules.finalimpactfields_landing(STEPS);
+    }
+
     private record Landing(LandingDraft draft, double before) {}
     private final Map<EntityDamageEvent, Landing> landings = new IdentityHashMap<>();
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void land(EntityDamageEvent event) {
-        if (event.getCause() != EntityDamageEvent.DamageCause.FALL || !(event.getEntity() instanceof Player recipient)
-                || !(event.getFinalDamage() > 0) || !(event.getDamage() > 0) || GeneralMethods.isFakeEvent(event)) return;
-        for (LandingDraft draft : CoreAbility.getAbilities(LandingDraft.class)) {
-            double reduction = draft.reserve(recipient, event.getDamage());
-            if (reduction <= 0) continue;
-            landings.put(event, new Landing(draft, event.getFinalDamage()));
-            event.setDamage(event.getDamage() - reduction);
-            return;
+        if (event.getCause() != EntityDamageEvent.DamageCause.FALL || !(event.getEntity() instanceof Player recipient)) return;
+        java.util.Iterator<? extends LandingDraft> drafts = null;
+        LandingDraft draft = null;
+        double reduction = 0;
+        int op = FallPlan.FIRST;
+        while (op != 0) {
+            boolean result = switch (op) {
+                case 1 -> event.getFinalDamage() > 0;
+                case 2 -> event.getDamage() > 0;
+                case 3 -> GeneralMethods.isFakeEvent(event);
+                case 4 -> {
+                    if (drafts == null) drafts = CoreAbility.getAbilities(LandingDraft.class).iterator();
+                    yield drafts.hasNext();
+                }
+                case 5 -> {
+                    draft = drafts.next();
+                    reduction = draft.reserve(recipient, event.getDamage());
+                    yield reduction <= 0;
+                }
+                case 6 -> {
+                    landings.put(event, new Landing(draft, event.getFinalDamage()));
+                    event.setDamage(BloodRules.hostile_landing(event.getDamage(), reduction));
+                    yield true;
+                }
+                default -> throw new IllegalStateException("Unknown landing stage");
+            };
+            op = FallPlan.STEPS[op * 2 + (result ? 1 : 0)];
         }
     }
 
@@ -51,8 +79,11 @@ final class TechniqueInputs implements WildsInput {
     public void settle(EntityDamageEvent event) {
         if (landings.isEmpty()) return;
         Landing landing = landings.remove(event);
-        if (landing != null) landing.draft().settle(!event.isCancelled() && event.getFinalDamage() > 0
-                && event.getFinalDamage() < landing.before());
+        if (landing == null) return;
+        boolean cancelled = event.isCancelled();
+        double damage = cancelled ? 0 : event.getFinalDamage();
+        landing.draft().settle(BloodRules.hostile_settle(cancelled, damage,
+                damage > 0 ? event.getFinalDamage() : 0, landing.before()));
     }
 
     @Override public void clear() { landings.clear(); TeamComboManager.clear(); }
@@ -64,35 +95,39 @@ final class TechniqueInputs implements WildsInput {
         if (step != null) step.externalMotion(event.getVelocity());
     }
 
-    private record Gesture(Class<? extends CoreAbility> type, Action start, Function<Player, HeldTechnique> create) {
+    private record Gesture(Class<? extends CoreAbility> type, int id, Function<Player, HeldTechnique> create) {
         HeldTechnique current(Player player) { return (HeldTechnique) CoreAbility.getAbility(player, type); }
     }
 
     private static final Map<String, Gesture> GESTURES = Map.of(
-            "EchoCast", new Gesture(EchoCast.class, Action.PUNCH, EchoCast::new),
-            "LandingDraft", new Gesture(LandingDraft.class, Action.PUNCH, LandingDraft::new),
-            "SlipstreamStep", new Gesture(SlipstreamStep.class, Action.PUNCH, SlipstreamStep::new),
-            "EmberTrace", new Gesture(EmberTrace.class, Action.SNEAK_DOWN, EmberTrace::new),
-            "TwinCrescents", new Gesture(TwinCrescents.class, Action.PUNCH, TwinCrescents::new),
-            "LightningSpan", new Gesture(LightningSpan.class, Action.PUNCH, LightningSpan::new),
-            "IceShelf", new Gesture(IceShelf.class, Action.SNEAK_DOWN, IceShelf::new),
-            "SweatLash", new Gesture(SweatLash.class, Action.SNEAK_DOWN, SweatLash::new),
-            "UndertowRescue", new Gesture(UndertowRescue.class, Action.SNEAK_DOWN, UndertowRescue::new),
-            "VineSwing", new Gesture(VineSwing.class, Action.SNEAK_DOWN, VineSwing::new));
+            "EchoCast", new Gesture(EchoCast.class, 0, EchoCast::new),
+            "LandingDraft", new Gesture(LandingDraft.class, 1, LandingDraft::new),
+            "SlipstreamStep", new Gesture(SlipstreamStep.class, 2, SlipstreamStep::new),
+            "EmberTrace", new Gesture(EmberTrace.class, 3, EmberTrace::new),
+            "TwinCrescents", new Gesture(TwinCrescents.class, 4, TwinCrescents::new),
+            "LightningSpan", new Gesture(LightningSpan.class, 5, LightningSpan::new),
+            "IceShelf", new Gesture(IceShelf.class, 6, IceShelf::new),
+            "SweatLash", new Gesture(SweatLash.class, 7, SweatLash::new),
+            "UndertowRescue", new Gesture(UndertowRescue.class, 8, UndertowRescue::new),
+            "VineSwing", new Gesture(VineSwing.class, 9, VineSwing::new));
 
     @Override public boolean handle(Player player, String name, Action action, Entity target, Block block) {
         Gesture gesture = GESTURES.get(name);
-        if (gesture == null || action == Action.USE || action == Action.JUMP) return false;
+        if (gesture == null) return false;
+        int probes = BloodRules.hostile_probes(gesture.id(), action.ordinal());
+        if (probes == 0) return false;
         HeldTechnique cast = gesture.current(player);
-        if (action == Action.SNEAK_UP) {
-            if (cast == null || !cast.holding()) return false;
-            cast.release();
-            return true;
+        var decision1482 = BloodGate.TechniqueInputs_handle_decision1.observe(cast != null);
+        if (decision1482.probe == 2) decision1482 = decision1482.observe((probes & 2) != 0);
+        if (decision1482.probe == 3) decision1482 = decision1482.observe(cast.holding());
+        boolean held = decision1482.accept();
+        switch (BloodRules.cosmic_gesture(gesture.id(), action.ordinal(), cast != null, held,
+                (probes & 4) != 0 && player.isSneaking())) {
+            case 1 -> gesture.create().apply(player);
+            case 2 -> cast.punch();
+            case 3 -> cast.release();
+            default -> { return false; }
         }
-        if (action == Action.PUNCH && gesture.type() == LandingDraft.class && !player.isSneaking()) return false;
-        if (cast == null && gesture.start() == action) gesture.create().apply(player);
-        else if (action == Action.PUNCH && cast != null && cast.holding()) cast.punch();
-        else return false;
         return true;
     }
 
@@ -100,16 +135,20 @@ final class TechniqueInputs implements WildsInput {
         if ("Tremorsense".equalsIgnoreCase(name)) Tremorsense.interruptListen(player);
         Gesture gesture = GESTURES.get(name);
         HeldTechnique cast = gesture == null ? null : gesture.current(player);
-        if (cast != null && cast.holding()) cast.remove();
+        var effectGate581 = BloodGate.TechniqueInputs_interrupt_effect1.observe(cast != null);
+        if (effectGate581.probe == 2) effectGate581 = effectGate581.observe(cast.holding());
+        if (effectGate581.accept()) cast.remove();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void changedSlot(PlayerItemHeldEvent event) {
-        if (event.getNewSlot() == event.getPreviousSlot()) return;
+        int selected = event.getNewSlot();
+        int slot = BloodRules.hostile_slot(event.getPreviousSlot(), selected, false);
+        if (slot == 0) return;
         Tremorsense.interruptListen(event.getPlayer());
         var profile = BendingPlayer.getBendingPlayer(event.getPlayer());
         if (profile != null) {
-            String name = profile.getAbilities().get(event.getPreviousSlot() + 1);
+            String name = profile.getAbilities().get(slot);
             if (name != null) interrupt(event.getPlayer(), name);
         }
     }

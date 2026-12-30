@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.darkspirit.passive;
 
+import com.projectsevenhavens.util.BloodTuning;
+
 import org.bukkit.Location;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
@@ -21,12 +23,12 @@ public class DarkAlliance extends DarkAbility implements PassiveAbility {
 	
     @Override
     public boolean isEnabled() {
-        return SpiritModule.getConfig().getBoolean(path + "Enabled", false);
+        return SpiritModule.getConfig().getBoolean(path + "Enabled", BloodTuning.Read_DarkAlliance_Enabled);
     }
     
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.DarkAlliance.getCooldown;
 	}
 
 	@Override
@@ -41,7 +43,7 @@ public class DarkAlliance extends DarkAbility implements PassiveAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.DarkAlliance.isSneakAbility;
 	}
 
 	@Override
@@ -49,12 +51,12 @@ public class DarkAlliance extends DarkAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.DarkAlliance.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.DarkAlliance.isProgressable;
 	}
 
 	@Override

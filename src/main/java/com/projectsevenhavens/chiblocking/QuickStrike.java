@@ -1,5 +1,10 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -33,6 +38,8 @@ public class QuickStrike extends ChiAbility {
 	private World castWorld;
 	private boolean committed;
 	private boolean resolving;
+	private final long[] gates = new long[4];
+	private static final int IDENTITY = 0, CHI = 1, TEAM_SAMPLE = 2;
 	private boolean closing;
 	private double range;
 	private long chiDuration;
@@ -41,82 +48,166 @@ public class QuickStrike extends ChiAbility {
 
 	public QuickStrike(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
-		if (bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, QuickStrike.class) || hasAbility(player, RapidPunch.class)) {
-			return;
+		for (long plan = BloodRules.pummel_open(false, bPlayer != null, gates); plan != 0; plan >>>= 4) {
+			boolean proceed = switch ((int) (plan & 15)) {
+				case BloodRules.PUMMEL_OP_ACCESS -> bPlayer.canBend(this);
+				case BloodRules.PUMMEL_OP_QUICK_FREE -> !hasAbility(player, QuickStrike.class);
+				case BloodRules.PUMMEL_OP_RAPID_FREE -> !hasAbility(player, RapidPunch.class);
+				case BloodRules.PUMMEL_OP_CONFIGURE -> configureContact();
+				case BloodRules.PUMMEL_OP_ELIGIBLE -> canAffectTarget(targetentity);
+				case BloodRules.PUMMEL_OP_REACH -> ChiContact.reachable(player, targetentity, meleeRange(range), false);
+				case BloodRules.PUMMEL_OP_RESERVE -> {
+					target = targetentity;
+					reservedTarget = targetentity;
+					castWorld = player.getWorld();
+					yield true;
+				}
+				case BloodRules.PUMMEL_OP_START -> { start(); yield true; }
+				case BloodRules.PUMMEL_OP_COMMIT -> { committed = isStarted() && !isRemoved(); yield true; }
+				default -> false;
+			};
+			if (!proceed) return;
 		}
+	}
+
+	private boolean configureContact() {
 		this.damage = getConfig().getDouble("Abilities.Chi.QuickStrike.Damage");
 		this.cooldown = getConfig().getLong("Abilities.Chi.QuickStrike.Cooldown");
 		this.blockChance = getConfig().getInt("Abilities.Chi.QuickStrike.ChiBlockChance");
 		this.range = configuredRange();
 		this.chiDuration = getConfig().getLong("Abilities.Chi.QuickStrike.ChiDuration");
-		if (!Double.isFinite(damage) || damage <= 0 || !canAffectTarget(targetentity)
-				|| !ChiContact.reachable(player, targetentity, meleeRange(range), false)) return;
-		this.target = targetentity;
-		this.reservedTarget = targetentity;
-		this.castWorld = player.getWorld();
-		this.start();
-		this.committed = isStarted() && !isRemoved();
+		return BloodRules.ninja_ready(damage);
 	}
 
 	private static double configuredRange() {
-		return Math.clamp(getConfig().getDouble("Abilities.Chi.QuickStrike.Range", 3), 0, 8);
+		return BloodRules.ninja_reach(getConfig().getDouble("Abilities.Chi.QuickStrike.Range", BloodTuning.Read_Chi_QuickStrike_Range));
 	}
 
 	/** Only an in-range hit on the exposed launch patch can replace a normal block punch. */
 	public static boolean strikeRidge(Player actor, Block clicked) {
-		if (actor == null || clicked == null || actor.getWorld() != clicked.getWorld() || !actor.isOnline()
-				|| actor.isDead() || TeamLinks.partner(actor.getUniqueId()) == null
-				|| hasAbility(actor, QuickStrike.class) || hasAbility(actor, RapidPunch.class)) return false;
+		if (actor == null || clicked == null) return false;
+		long entry = BloodRules.pummel_ridge(actor.getWorld() == clicked.getWorld());
+		if (entry == 0) return false;
+		for (; entry != 0; entry >>>= 4) {
+			boolean proceed = switch ((int) (entry & 15)) {
+				case BloodRules.PUMMEL_OP_ALIVE -> actor.isOnline() && !actor.isDead();
+				case BloodRules.PUMMEL_OP_LINK -> TeamLinks.partner(actor.getUniqueId()) != null;
+				case BloodRules.PUMMEL_OP_QUICK_FREE -> !hasAbility(actor, QuickStrike.class);
+				case BloodRules.PUMMEL_OP_RAPID_FREE -> !hasAbility(actor, RapidPunch.class);
+				default -> false;
+			};
+			if (!proceed) return false;
+		}
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(actor);
-		if (profile == null || profile.getPlayer() != actor || !(profile.getBoundAbility() instanceof QuickStrike strike)
-				|| !strike.isEnabled() || !profile.canCurrentlyBendWithWeapons() || BendingListener.useBlocked(actor)
-				|| BendingListener.spiritInputReserved(actor, strike.getName()) || !profile.canBend(strike)) return false;
-		double reach = Math.clamp(AvatarState.referenceValue(profile, "Range", configuredRange()), 0, 8);
-		if (!clicked.equals(BlockSource.aimed(actor, reach))
-				|| RegionProtection.isRegionProtected(actor, clicked.getLocation(), strike)) return false;
-		Location eye = GeneralMethods.getBendingEye(actor);
-		var hit = clicked.rayTrace(eye, eye.getDirection(), reach, FluidCollisionMode.NEVER);
-		if (hit == null || hit.getHitBlockFace() != BlockFace.UP
-				|| !TeamContact.strike(actor, hit.getHitPosition().toLocation(actor.getWorld()))) return false;
-		long base = getConfig().getLong("Abilities.Chi.QuickStrike.Cooldown");
-		profile.addCooldown(strike, Math.round(AvatarState.referenceValue(profile, "Cooldown", base)));
+		if (profile == null || profile.getPlayer() != actor || !(profile.getBoundAbility() instanceof QuickStrike strike)) return false;
+		long plan = BloodRules.ninja_ridge(strike.isEnabled());
+		if (plan == 0) return false;
+		double reach = 0;
+		for (; plan != 0; plan >>>= 4) {
+			boolean allowed = switch ((int) (plan & 15)) {
+				case BloodRules.NINJA_OP_WEAPON -> profile.canCurrentlyBendWithWeapons();
+				case BloodRules.NINJA_OP_INPUT -> !BendingListener.useBlocked(actor);
+				case BloodRules.NINJA_OP_SPIRIT -> !BendingListener.spiritInputReserved(actor, strike.getName());
+				case BloodRules.NINJA_OP_BEND -> profile.canBend(strike);
+				case BloodRules.NINJA_OP_AIM -> {
+					reach = BloodRules.ninja_reach(AvatarState.referenceValue(profile, "Range", configuredRange()));
+					yield clicked.equals(BlockSource.aimed(actor, reach));
+				}
+				case BloodRules.NINJA_OP_REGION -> !RegionProtection.isRegionProtected(actor, clicked.getLocation(), strike);
+				case BloodRules.NINJA_OP_RIDGE -> {
+					Location eye = GeneralMethods.getBendingEye(actor);
+					var hit = clicked.rayTrace(eye, eye.getDirection(), reach, FluidCollisionMode.NEVER);
+					yield hit != null && hit.getHitBlockFace() == BlockFace.UP
+							&& TeamContact.strike(actor, hit.getHitPosition().toLocation(actor.getWorld()));
+				}
+				case BloodRules.NINJA_OP_COOLDOWN -> {
+					long base = getConfig().getLong("Abilities.Chi.QuickStrike.Cooldown");
+					profile.addCooldown(strike, BloodRules.pummel_recovery(AvatarState.referenceValue(profile, "Cooldown", base)));
+					yield true;
+				}
+				default -> false;
+			};
+			if (!allowed) return false;
+		}
 		return true;
 	}
 
 	@Override
 	public void progress() {
-		if (closing || resolving || isRemoved()) return;
+		var gate498 = BloodGate.QuickStrike_progress_gate1.observe(closing);
+		if (gate498.probe == 2) gate498 = gate498.observe(resolving);
+		if (gate498.probe == 3) gate498 = gate498.observe(isRemoved());
+		if (gate498.accept()) return;
 		resolving = true;
 		try {
-			if (!committed || !Double.isFinite(damage) || damage <= 0 || !player.isOnline() || player.getWorld() != castWorld
-					|| target != reservedTarget || !bPlayer.canBendIgnoreBinds(this)
-					|| !canAffectTarget(reservedTarget) || !ChiContact.reachable(player, reservedTarget, meleeRange(range), true)
-					|| isRemoved() || target != reservedTarget || player.getWorld() != castWorld) return;
-			final LivingEntity victim = (LivingEntity) reservedTarget;
-			final Location feet = TeamLinks.partner(player.getUniqueId()) == null ? null : victim.getLocation();
-			if (!DamageHandler.damageEntityConfirmed(victim, damage, this)
-					|| isRemoved() || target != victim || player.getWorld() != castWorld) return;
-			if (victim instanceof Player hitPlayer && canAffectTarget(hitPlayer)
-					&& ChiPassive.willAbilityChiBlock(player, hitPlayer, blockChance, meleeRange(range))
-					&& !isRemoved() && target == victim && player.getWorld() == castWorld && hitPlayer.getWorld() == castWorld) {
-				ChiPassive.blockChi(hitPlayer, chiDuration);
+			if (player == null) return;
+			long plan = BloodRules.fists_quick(committed, damage, player.isOnline(), player.getWorld() == castWorld,
+					target == reservedTarget, reservedTarget instanceof Player);
+			Location feet = null;
+			for (; plan != 0; plan >>>= 4) {
+				switch ((int) (plan & 15)) {
+					case BloodRules.FISTS_OP_BEND -> {
+						if (!bPlayer.canBendIgnoreBinds(this)) return;
+					}
+					case BloodRules.FISTS_OP_ELIGIBLE -> {
+						if (!canAffectTarget(reservedTarget)) return;
+					}
+					case BloodRules.FISTS_OP_DISTANCE -> {
+						if (!ChiContact.reachable(player, reservedTarget, meleeRange(range), true)) return;
+					}
+					case BloodRules.FISTS_OP_IDENTITY -> {
+						if (!checkReservation(gates[IDENTITY], null)) return;
+					}
+					case BloodRules.FISTS_OP_CAPTURE -> {
+						if (TeamLinks.partner(player.getUniqueId()) != null) feet = reservedTarget.getLocation();
+					}
+					case BloodRules.FISTS_OP_DAMAGE -> {
+						if (!DamageHandler.damageEntityConfirmed((LivingEntity) reservedTarget, damage, this)) return;
+					}
+					case BloodRules.FISTS_OP_CHI -> checkReservation(gates[CHI], null);
+					case BloodRules.FISTS_OP_SAMPLE -> {
+						if (checkReservation(gates[TEAM_SAMPLE], feet)) TeamContact.sample(this, feet);
+					}
+					default -> { return; }
+				}
 			}
-			if (feet != null && !isRemoved() && target == victim && player.getWorld() == castWorld)
-				TeamContact.sample(this, feet);
 		} finally {
 			resolving = false;
 			remove();
 		}
 	}
 
+	private boolean checkReservation(long plan, Location feet) {
+		if (plan == 0) return false;
+		for (; plan != 0; plan >>>= 4) {
+			boolean pass = switch ((int) (plan & 15)) {
+				case BloodRules.PUMMEL_OP_FEET -> feet != null;
+				case BloodRules.PUMMEL_OP_PRESENT -> !isRemoved();
+				case BloodRules.PUMMEL_OP_LOCKED -> target == reservedTarget;
+				case BloodRules.PUMMEL_OP_WORLD -> player.getWorld() == castWorld;
+				case BloodRules.PUMMEL_OP_VICTIM -> reservedTarget.getWorld() == castWorld;
+				case BloodRules.PUMMEL_OP_ELIGIBLE -> canAffectTarget(reservedTarget);
+				case BloodRules.PUMMEL_OP_ROLL -> ChiPassive.willAbilityChiBlock(player, (Player) reservedTarget, blockChance, meleeRange(range));
+				case BloodRules.PUMMEL_OP_BLOCK -> { ChiPassive.blockChi((Player) reservedTarget, chiDuration); yield true; }
+				default -> false;
+			};
+			if (!pass) return false;
+		}
+		return true;
+	}
+
 	@Override
 	public void remove() {
-		if (closing || isRemoved()) return;
-		closing = true;
-		final boolean recover = committed;
-		committed = false;
+		long plan = BloodRules.pummel_close(closing, !closing && isRemoved(), committed);
+		if (plan == 0) return;
 		try {
-			if (recover) bPlayer.addCooldown(this);
+			for (; plan != 0; plan >>>= 4) {
+				switch ((int) (plan & 15)) {
+					case BloodRules.PUMMEL_OP_DISARM -> { closing = true; committed = false; }
+					case BloodRules.PUMMEL_OP_RECOVER -> bPlayer.addCooldown(this);
+					default -> { return; }
+				}
+			}
 		} finally {
 			super.remove();
 		}
@@ -139,12 +230,12 @@ public class QuickStrike extends ChiAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.QuickStrike.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.QuickStrike.isHarmlessAbility;
 	}
 
 	public double getDamage() {

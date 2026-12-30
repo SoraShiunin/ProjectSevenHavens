@@ -1,0 +1,312 @@
+// Spirit portal reservations include bodies already promised to charging casts.
+// Bukkit owns the actual registries and may reenter during permission checks.
+pub fn soul_reserve(amount: i32, alive: i32, pending: i32, owned: i64, opening: i32) -> bool {
+    amount > 0 && amount <= 16 && alive + pending + amount <= 64 && owned + (opening + amount).to_i64() <= 16
+}
+
+pub fn soul_skull_room(total: i32, owned: i64) -> bool {
+    total < 512 && owned < 32
+}
+
+// A lease starts on spawn. Primal bonds use a different upper bound.
+pub fn soul_expiry(clock: i64, ticks: i32, bond: bool) -> i64 {
+    let limit: i32 = if bond { 18000 } else { 1210 }
+    clock.wrapping_add(std.num.clamp(ticks, 1, limit).to_i64())
+}
+
+pub fn soul_summon_live(clock: i64, expires: i64, distance_sq: f64, removed: bool, owner_alive: bool, mob_alive: bool) -> bool {
+    !removed && owner_alive && mob_alive && clock < expires && distance_sq <= 2304.0
+}
+
+// Element 0 is the radius, followed by one angle per rim piece. The host
+// applies Math.sin/cos before rounding the two offsets to Minecraft floats.
+pub fn soul_portal(age: i64, charge: i32, mut rim: [f64]) -> bool {
+    if rim.len() < 17 { return false }
+    rim[0] = std.num.min(1.0, age.to_f64() / std.num.max(1, charge).to_f64())
+    for i in 0..16 {
+        rim[i + 1] = i.to_f64() * 3.141592653589793 / 8.0 + age.to_f64() * 0.06
+    }
+    age >= charge.to_i64() && age % 4 == 0
+}
+
+// Only Corruption adds the absorbed part back to Bukkit's final damage.
+pub fn soul_contact(damage: f64, absorption: f64, queued: i32) -> f64 {
+    if queued >= 1024 || std.f64.is_nan(absorption) { return 0.0 }
+    let loss = damage - std.num.min(0.0, absorption)
+    if !loss.is_finite() || loss <= 0.0 { return 0.0 }
+    std.num.min(20.0, loss)
+}
+
+pub fn soul_darkness(lived: i32, entity_id: i32, distance_sq: f64) -> bool {
+    lived.wrapping_add(entity_id) % 120 == 0 && !(distance_sq >= 400.0)
+}
+
+// Only the entity clock wraps. A permanent replacement cannot be one of our timed grants.
+priv fn soul_effect_clock(duration: i32, granted: i32, now: i32, started: i32) -> bool {
+    if duration < 0 { return false }
+    let difference = duration.to_i64() - granted.to_i64() + now.wrapping_sub(started).to_i64()
+    difference >= -1 && difference <= 1
+}
+
+// 0 = relinquish, 1 = leave alone, 2 = apply over a new prior, 3 = refresh.
+// During release, zero leaves an unrelated potion untouched, one removes ours.
+pub fn soul_effect(releasing: bool, present: bool, signature: bool, duration: i32, current: i32, desired: i32, now: i32, started: i32, lifetime: i32) -> i32 {
+    let owned = present && signature && soul_effect_clock(duration, lifetime, now, started)
+    if releasing { return if owned { 1 } else { 0 } }
+    if !owned {
+        if present && current >= desired { return 0 }
+        return 2
+    }
+    if duration > 15 { return 1 }
+    3
+}
+
+pub fn soul_restore_prior(infinite: bool, duration: i32, now: i32, started: i32) -> i32 {
+    if infinite { return -1 }
+    std.num.max(0, duration.wrapping_sub(now.wrapping_sub(started)))
+}
+
+// Wish can only open a fresh finite pool. Vanilla supplies four absorption
+// points per level. Reduce it to the requested amount after observing the event.
+pub fn soul_wish(amount: f64, duration: i64, total: i32, mut grant: [i32]) -> bool {
+    if grant.len() < 2 || total >= 2048 || !amount.is_finite() || amount <= 0.0 || amount > 1000.0 { return false }
+    let levels = amount / 4.0
+    let amplifier = levels.to_i32()
+    if amplifier.to_f64() == levels { amplifier -= 1 }
+    grant[0] = std.num.clamp(duration, 1, 12000).to_i32()
+    grant[1] = std.num.clamp(amplifier, 0, 15)
+    true
+}
+
+pub fn soul_owns_wish(interrupted: bool, pool: f64, remaining: f64, signature: bool, duration: i32, granted: i32, now: i32, started: i32) -> bool {
+    !interrupted && !(pool > remaining + 0.00001) && signature && soul_effect_clock(duration, granted, now, started)
+}
+
+// Zero denotes an inconsistent saved modifier or an ineffective change.
+// Round the positive interior of the allowed interval to the nearest millionth,
+// with ties up. Values outside it clamp identically before or after rounding.
+pub fn soul_mob_size(shrink: bool, step: f64, prior: bool, multiply: bool, offset: f64, recorded: bool, saved: f64) -> f64 {
+    if !step.is_finite() || step <= 0.0 || prior != recorded { return 0.0 }
+    let factor = if prior { 1.0 + offset } else { 1.0 }
+    if !factor.is_finite() || factor < 0.5 || factor > 2.0 { return 0.0 }
+    let error = saved - factor
+    if prior && (!multiply || !saved.is_finite() || error < -0.000001 || error > 0.000001) { return 0.0 }
+    let increment = std.num.min(1.5, step)
+    let next = if shrink { factor - increment } else { factor + increment }
+    let scaled = std.num.clamp(next, 0.5, 2.0) * 1000000.0
+    let rounded = scaled.to_i32().to_f64()
+    if scaled - rounded >= 0.5 { rounded += 1.0 }
+    let value = rounded / 1000000.0
+    let change = value - factor
+    if change >= -0.000001 && change <= 0.000001 { return 0.0 }
+    value
+}
+
+pub fn soul_resize(requested: f64) -> f64 {
+    if !requested.is_finite() { return 0.0 }
+    let change = requested - 1.0
+    if change > -0.000001 && change < 0.000001 { return 1.0 }
+    std.num.clamp(requested, 1.0 / 7.0, 7.0)
+}
+
+// Project both corners relative to the feet, including translated and
+// off-center collision boxes. No world accesses until the projection is ready.
+pub fn soul_body(fx: f64, fy: f64, fz: f64, x: f64, y: f64, z: f64, ratio: f64, mut box: [f64]) -> bool {
+    if box.len() < 6 || !ratio.is_finite() || ratio <= 0.0 { return false }
+    for i in 0..2 {
+        let p = i * 3
+        box[p] = x + (box[p] - fx) * ratio
+        box[p + 1] = y + (box[p + 1] - fy) * ratio
+        box[p + 2] = z + (box[p + 2] - fz) * ratio
+    }
+    true
+}
+
+pub fn soul_link_available(passenger: bool, occupied: bool, count: i32, distance_sq: f64) -> bool {
+    let limit: f64 = if passenger { 16.0 } else { 2304.0 }
+    !occupied && count < 128 && distance_sq <= limit
+}
+
+// A rider must clear terrain along the shorter route. Both kinds of link
+// inspect every fifth of a block, including both endpoints of a zero-length move.
+pub fn soul_link_steps(passenger: bool, length: f64, width: f64, height: f64, depth: f64) -> i32 {
+    let limit: f64 = if passenger { 8.0 } else { 48.0 }
+    if !length.is_finite() || length < 0.0 || length > limit || width > 4.0 || height > 6.0 || depth > 4.0 { return -1 }
+    let exact = length / 0.2
+    let steps = exact.to_i32()
+    if steps.to_f64() < exact { steps += 1 }
+    steps
+}
+
+pub fn soul_loan(passenger: bool, avatar: bool, primal: bool, link: bool, ordinary: bool) -> bool {
+    if avatar { return true }
+    if passenger { return primal && !link }
+    ordinary
+}
+
+// Sanctuary and Awakening have separate pools. Only pulling fields
+// charge the per-owner quota, which counts every existing stationary field.
+pub fn soul_field_room(total: i32, owned: i32, awakening: bool) -> bool {
+    let limit: i32 = if awakening { 128 } else { 256 }
+    total < limit && owned < 32
+}
+
+// Shape 0 is a disk, 1 a sphere and 2 a disk with an independent height test.
+pub fn soul_field_overlap(shape: i32, radius: f64, x: f64, y: f64, z: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> bool {
+    if shape == 2 && (y1 < y - radius || y0 > y + radius) { return false }
+    let dx = x - std.num.clamp(x, x0, x1)
+    let dz = z - std.num.clamp(z, z0, z1)
+    let distance = dx * dx + dz * dz
+    if shape == 1 {
+        let dy = y - std.num.clamp(y, y0, y1)
+        distance += dy * dy
+    }
+    distance <= radius * radius
+}
+
+// Six paired spokes and the transient three-arm spiral. Spoke angles are
+// degrees so Bukkit's Java conversion to radians stays bit-for-bit unchanged.
+pub fn soul_light_ring(age: i64, radiant: bool, mut ring: [f64]) -> bool {
+    if ring.len() < 11 { return false }
+    let start = std.num.max(0, age.wrapping_sub(1)).wrapping_mul(6)
+    let drift: f64 = if radiant { age.to_f64() * 0.05 } else { 0.0 }
+    for i in 0..6 {
+        ring[i] = (start.wrapping_add(i.to_i64() + 1) % 361).to_f64() + drift
+    }
+    let pi: f64 = 3.141592653589793
+    let rise = age.to_f64() * pi / 32.0
+    if rise >= 4.0 * pi { return false }
+    for i in 0..3 {
+        ring[6 + i] = rise - i.to_f64() * pi / 1.2
+    }
+    ring[9] = 0.5 * (4.0 * pi - rise)
+    ring[10] = 0.4 * rise
+    true
+}
+
+// Charge frame carries the radius, rotation, height, alternating lift,
+// segment length and tilt. The host retains exact Math.sin pulse sampling.
+pub fn soul_beam(age: i64, duration: i64, dark: bool, pulse: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 6 { return false }
+    let progress: f64 = if duration <= 0 { 1.0 } else { std.num.clamp(age.to_f64() / duration.to_f64(), 0.0, 1.0) }
+    let direction: f64 = if dark { -1.0 } else { 1.0 }
+    frame[0] = 0.87 - 0.38 * progress + 0.04 * pulse
+    frame[1] = direction * (0.13 * std.num.min(age, duration).to_f64() + 0.04 * age.to_f64())
+    frame[2] = 0.62 + 0.33 * progress
+    frame[3] = 0.27 * (1.0 - progress)
+    frame[4] = 0.14 + 0.11 * progress + 0.04 * pulse
+    frame[5] = (1.0 - progress) * 0.9
+    true
+}
+
+// A single health change may prime both passives. Do not consume a chance
+// roll for an ineligible hit or after the first success of that kind.
+pub fn soul_reactions(loss: f64, tick: i64, dark_ready: i64, light_ready: i64, dark: bool, light: bool) -> i32 {
+    if !loss.is_finite() || loss <= 0.0 { return 0 }
+    let mask: i32 = 0
+    if dark && tick >= dark_ready { mask += 1 }
+    if light && tick >= light_ready { mask += 2 }
+    mask
+}
+
+pub fn soul_reaction_ready(tick: i64, delay: i64, millis: bool) -> i64 {
+    let ticks = std.num.max(0, delay)
+    if millis && ticks > 0 { ticks = 1 + (ticks - 1) / 50 }
+    tick.wrapping_add(std.num.min(1200, ticks))
+}
+
+// Blink checks up to 32 half-block destinations, walking the original
+// lattice from near to far. Each row has an endpoint, a
+// sample count and the distances of up to five intermediate body checks.
+pub fn soul_blink(reach: f64, mut path: [f64]) -> i32 {
+    if !reach.is_finite() || reach < 0.5 || path.len() < 224 { return 0 }
+    let limit = std.num.min(reach, 16.0)
+    let distance = limit - ((limit - 0.5) / 0.5).to_i32().to_f64() * 0.5
+    let previous: f64 = 0.0
+    let rows: i32 = 0
+    for i in 0..32 {
+        if distance > limit + 0.00000001 { break }
+        let base = i * 7
+        let delta = distance - previous
+        let exact = delta / 0.2
+        let count = exact.to_i32()
+        if count.to_f64() < exact { count += 1 }
+        path[base] = distance
+        path[base + 1] = count.to_f64()
+        for step in 1..=count.to_u64() {
+            path[base + 1 + step] = previous + delta * step.to_f64() / count.to_f64()
+        }
+        rows += 1
+        previous = distance
+        distance += 0.5
+    }
+    rows
+}
+
+// EtherealBody, EphemeralBody and SpiritualBody compete on falls. A disabled
+// passive contributes 1, and invalid settings are ignored independently.
+priv fn soul_reduction(factor: f64) -> f64 {
+    if !factor.is_finite() { return 1.0 }
+    std.num.clamp(factor, 0.0, 1.0)
+}
+
+pub fn soul_fall(dark: f64, light: f64, neutral: f64) -> f64 {
+    let aligned = std.num.min(soul_reduction(dark), soul_reduction(light))
+    std.num.min(aligned, soul_reduction(neutral))
+}
+
+// Only native living melee is reduced by EtherealBody. EphemeralBody handles
+// magic regardless of attacker. 0 leaves the event unchanged, 2 cancels it.
+pub fn soul_body_hit(magic: bool, melee: bool, dark: f64, light: f64, mut damage: [f64]) -> i32 {
+    if damage.len() < 1 || (!magic && !melee) { return 0 }
+    let factor = if magic { light } else { dark }
+    if !factor.is_finite() { return 0 }
+    damage[0] *= soul_reduction(factor)
+    if damage[0] == 0.0 { return 2 }
+    1
+}
+
+pub fn soul_target_veto(alliance: bool, spider: bool, calling: bool, rift: bool) -> bool {
+    alliance || spider || calling || rift
+}
+
+// EnergyVeil supplies a finite 1..10 multiplier for positive experience.
+// Truncation then agrees with floor, including the saturated upper endpoint.
+pub fn soul_experience(amount: i32, multiplier: f64) -> i32 {
+    let boosted = amount.to_f64() * multiplier
+    if boosted >= 2147483647.0 { return 2147483647 }
+    boosted.to_i32()
+}
+
+// Both contact observers require an actual native melee hit. Predator
+// feeding additionally insists that the final amount be finite.
+pub fn soul_melee(damage: f64, attack: bool, fake: bool, bending: bool, feeding: bool) -> bool {
+    if !attack || fake || bending { return false }
+    if feeding { return damage > 0.0 && damage.is_finite() }
+    !(damage <= 0.0)
+}
+
+// Never amplify a queued change when another listener adjusts its amount.
+// Negative, missing or unordered amounts cannot be mirrored.
+pub fn soul_mirror(observed: f64, settled: f64) -> f64 {
+    if !(observed > 0.0) || !(settled > 0.0) { return 0.0 }
+    let change = std.num.min(observed, settled)
+    if !change.is_finite() { return 0.0 }
+    change
+}
+
+pub fn soul_healing(amount: f64, current: f64, maximum: f64) -> f64 {
+    let room = maximum - current
+    if !(room > 0.0) || !(amount > 0.0) { return 0.0 }
+    std.num.min(amount, room)
+}
+
+pub fn soul_reaction_loss(observed: f64, settled: f64, before: f64, after: f64) -> f64 {
+    let lost = before - after
+    if !(lost > 0.0) || !(settled > 0.0) { return 0.0 }
+    std.num.min(observed, std.num.min(settled, lost))
+}
+
+pub fn soul_chance(roll: f64, percent: f64) -> bool {
+    !std.f64.is_nan(percent) && roll < std.num.clamp(percent, 0.0, 100.0)
+}

@@ -2,19 +2,26 @@
 
 **AI Powered and AI Assisted** · **Independent project** · **In development**
 
-ProjectSevenHavens is an independent Minecraft Java server plugin that adds elemental bending and spirit powers. Players choose a style, bind moves to hotbar slots, and use them to fight, move around, and chain abilities into combos.
+ProjectSevenHavens brings elemental bending, Chi blocking and Spirit powers to Minecraft Java Edition. Bind moves to your hotbar, steer shots in flight and combine attacks with a partner. Players can join with a vanilla client.
 
----
+[**Watch the 15-second gameplay trailer**](https://github.com/user-attachments/assets/ffdaefa0-c4a8-40d9-93eb-3ca3f27837d8) · [Download 2.0.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v2.0.0) · [Installation](#installation) · [Patch notes](PATCH_NOTES.md)
 
-## What you can do
+**Server owners upgrading to 2.0.0** need Java 25 with native access enabled. One JAR includes the Blood libraries for Windows x64 and Linux x64 with glibc. **Linux is untested.** If your host cannot load native libraries, the previous [portable Java release, 1.2.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0), remains available for Spigot 26.3.
 
-- **Bend the elements.** Choose air, water, earth, or fire and build a hotbar around the moves you like to use.
-- **Use Chi mobility.** Carry an arrow, bind RopeArrow and throw it toward a ledge. Hold sneak to pull yourself up.
-- **Play as a spirit.** Explore Light, Dark, or neutral spirit styles with their own active abilities, passives, and combos.
+## Try your first move
 
-[**Watch the 15-second gameplay trailer**](https://github.com/user-attachments/assets/ffdaefa0-c4a8-40d9-93eb-3ca3f27837d8) · [Download version 1.2.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0) · [Installation](#installation)
+Open `/elements` to choose a style. Try `/b help Push` to see an ability’s controls, then use `/b bind Push 2` as an earthbender. Select slot 2, aim at exposed earth within six blocks and left-click. You can also pull pieces out of a settled RaiseEarth wall.
 
-**Version 1.2.0** adds 16 [team combos](docs/ability-guide.md#team-combos). Invite a partner with `/b teamcombo <player>` and cross your bending moves to create a fire dragon, steer a water saw or ride a wall of earth. [Read the patch notes](PATCH_NOTES.md) for the full list and upgrade steps.
+Prefer a different style? Carry an arrow and use RopeArrow to climb a ledge as a Chi blocker, or explore the Light, Dark and neutral Spirit abilities. The [ability guide](docs/ability-guide.md) lists controls, costs and requirements.
+
+## Team combos
+
+Invite a partner with `/b teamcombo <player>`. They have 60 seconds to click **Accept**. Your link lasts across sessions until either of you runs `/b teamcombo leave`. Use `/b help teamcombos` to see which of the **17 team combos** are available to you.
+
+- **16 recipes combine two moves.** For DragonDance, have your partner launch FireBlast. Sweep AirSwipe through the moving fireball, then turn to steer the dragon. For WaterSaw, cross two WaterManipulation streams near water you can both bend. Hold Sneak together while the second player steers.
+- **UndertowRescue** goes directly on the rescuer’s hotbar. Stand on shore, aim at your swimming partner within seven blocks and hold Sneak to bring them back. They can swim sideways or sneak to leave the current.
+
+Operators can try both roles with `/b teamcombo solo`. See the [full recipes and solo controls](docs/ability-guide.md#team-combos).
 
 ## In-game previews
 
@@ -36,23 +43,25 @@ Hover over WhistleCall in the Air menu to see how it works. Hold Sneak to call y
 
 ## Installation
 
-Use **Spigot 26.3** with **Java 25**. Players can use a vanilla client. The plugin works without a resource pack or extra plugins.
+Version **2.0.0** targets **Spigot 26.4.1 and 26.3** on **Java 25**. Use a Windows x64 server or a Linux x64 server with glibc. The Linux build has not been tested. Players need no client mod or resource pack.
 
-1. Stop your server. If you’re upgrading, save your plugin data and database first.
-2. Download `ProjectSevenHavens-1.2.0.jar` from [Releases](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0). Replace any older ProjectSevenHavens JAR in `plugins/` so only one copy remains.
-3. Start the server and run `/b version` to confirm 1.2.0. Open `/elements` to choose a style and `/b help` to explore its moves.
+1. Stop the server. If you’re upgrading, back up your world, plugin data and database. Keep the existing ProjectSevenHavens data folder in place.
+2. Download [`ProjectSevenHavens-2.0.0.jar`](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v2.0.0) and put it in `plugins/`. Remove the previous ProjectSevenHavens JAR so only one copy remains.
+3. Add `--enable-native-access=ALL-UNNAMED` to the server’s Java options **before** `-jar`. Keep your existing server JAR name and memory settings. A minimal launch command is `java --enable-native-access=ALL-UNNAMED -jar spigot.jar nogui`.
+4. Start the server. Run `/b version` to confirm 2.0.0. Operators can run `/hb` to check that Blood is active.
+
+The plugin extracts the matching native library into its data folder. The server must be able to write there and load the library. If loading fails, ProjectSevenHavens stays disabled. There is no Java fallback.
 
 Start in a test world. A few moves make permanent terrain edits, and pending plant or dried-block regrowth can be lost when the server shuts down.
 
-## Start here
+## Resources
 
 | I want to… | Go here |
 | --- | --- |
-| **Try a build** | [GitHub Releases](https://github.com/SoraShiunin/ProjectSevenHavens/releases). Use the installation steps and tested versions listed for that release. |
-| **Learn a move** | [Ability guide](docs/ability-guide.md). Find the controls, combo steps, costs and requirements for each move, including the Sound, Daggers and Energy branches. |
+| **Learn a move** | [Ability guide](docs/ability-guide.md) · [Elemental interactions](docs/elemental-interactions.md) |
 | **Follow development** | [Discord announcements](https://discord.com/channels/1580510587480309822/1580511017731887135) or [GitHub pull requests](https://github.com/SoraShiunin/ProjectSevenHavens/pulls). Discord channel links are for server members. |
 | **Contribute or build from source** | [Contributor guide](CONTRIBUTING.md). See the [maintainer guide](docs/maintainer-guide.md) for tests and configuration. |
-| **Report a bug** | [GitHub Issues](https://github.com/SoraShiunin/ProjectSevenHavens/issues/new) or [Discord #issues](https://discord.com/channels/1580510587480309822/1580511661293572217). Include your Minecraft, server, Java, and plugin versions, plus steps to reproduce and what you expected to happen. Remove secrets from logs before posting. |
+| **Report a bug** | [GitHub Issues](https://github.com/SoraShiunin/ProjectSevenHavens/issues/new) or [Discord #issues](https://discord.com/channels/1580510587480309822/1580511661293572217). Include your server OS, architecture, Spigot, Java and plugin versions, plus steps to reproduce the issue. Remove secrets and player data from logs. |
 
 ## Find a command
 
@@ -62,29 +71,11 @@ For a ready-made hotbar, open `/b preset` and hover over a starter to see all ni
 
 Use `/b paintcolor #8FC8F5` to choose a color for new Paint strokes. For example, try `/b paintcolor E85D45` for red. A six-digit color works with or without the # sign.
 
-## Try Push with Earthbending
+## Steer and combine moves
 
-Use `/b bind Push 2` to put Push in slot 2. Aim at earth within six blocks and left-click to throw up to three adjacent blocks along your line of sight. Try raising a wall with RaiseEarth, then switch to Push and punch a section of the wall once it settles. On flat ground, tap sneak while looking at a block to mark a row. Look ahead into open space and punch to throw it. Thrown pieces leave gaps for about two minutes, even after they hit. When a raised pillar expires, the original ground returns without rebuilding the missing pieces. The usual bending requirements for sand, metal and lava still apply.
+With EarthBlast or WaterManipulation selected, tap Sneak to mark a source. Aim and left-click to launch. Punch during cooldown to steer. If your server enables [repeat draws](docs/elemental-interactions.md#repeat-draws), keep the slot selected and punch after cooldown to draw again from a nearby source.
 
-By default a volley travels at 0.9 blocks per tick for up to 18 blocks, costs 30 stamina and has a 3.5-second cooldown. Each target takes at most one hit per volley. Solid cover and AirShield stop the incoming blocks.
-
-## Repeat a cast
-
-Choose your first terrain source yourself. Once a draw succeeds, stay on the same ability and slot to draw again nearby. The move still needs a usable source, the required amount of material, enough stamina and a finished cooldown. Switch slots to clear the selection. [See which moves support repeat draws](docs/elemental-interactions.md#repeat-draws).
-
-Tap sneak to mark a block with EarthBlast or select a source with WaterManipulation. Aim and left-click to launch. EarthBlast lifts a full block and moves it one cell every four ticks, about five blocks per second. WaterManipulation moves up to four cells every five ticks, about 16 blocks per second in straight flight. Both clear their path behind them. Punch during cooldown to steer.
-
-With dynamic sourcing on, keep aiming and punch after cooldown to draw again. You can also tap Shift in open air and click a little early. WaterManipulation can start at a river and then use nearby plants, ice, snow or other valid sources. Your subelements and the move’s usual source rules still apply.
-
-## Combine abilities
-
-Open `/b help interactions` to browse the 13 reactions and see which ones the server has enabled. Use the page arrows or type `/b help interactions 2`.
-
-Try `/b bind Pull 1` with Push in slot 2. Punch exposed earth, wait for the blocks to hover, then turn and launch them with Push. Or form a WaterRing, switch to PhaseChange to freeze the orbit, then switch back to throw ice shards.
-
-Sprint on bendable ground and left-click once to ride EarthSurf. Once you’re moving, release sprint and steer with your view. Tap sneak to dismount. For a small correction to either FireBlast shot, keep it selected and turn your view.
-
-[Elemental interactions and controls](docs/elemental-interactions.md) explains how to climb or descend with IceBridge, which objects Crosswind moves and how terrain returns after a cast. The [ability guide](docs/ability-guide.md) shows how to freeze a moving stream, roll up a wall in EarthSphere or launch a combo with a double tap of Sneak.
+Try **PhaseChange** on natural ice. Hold Sneak to melt it, release, then aim at the exposed water and left-click to freeze it again. You can also freeze a moving WaterRing shot while the other portions stay liquid. Open `/b help interactions` to see which reactions your server enables.
 
 ## If your Spirit changes
 
@@ -123,20 +114,9 @@ The Passives tab shows which abilities are on. In this example, GracefulDescent 
 
 *AI-generated artwork of FireJet, Torrent, and a clash between LightBeam and DarkBeam. In-game effects may look different.*
 
-## Roadmap
+## How Blood fits in
 
-### In progress
-- Get ProjectSevenHavens running on newer Spigot versions and refine its bending and spirit abilities.
-- Check ability behavior in-game and distinguish what’s working from what still needs testing.
-
-### Next
-- Build on a clean setup and document the exact Minecraft, Spigot, and Java versions that pass.
-- Keep installation steps, known issues and tested abilities up to date for each release.
-- Use tester feedback to prioritize broken behavior and missing compatibility.
-
-### Later
-- Expand the roster of bending and spirit abilities.
-- Explore compatibility with other addons where it makes sense.
+The source includes the Blood rules and the Java code that connects them to Spigot. Blood handles cast timing, stamina, targeting and parts of each ability family. Java reads the world, tracks active casts and applies effects. Some gameplay decisions still live in Java. The port is partial, and **0.5.1** identifies the internal Blood integration. The plugin version is **2.0.0**.
 
 ## Support development
 
@@ -144,7 +124,7 @@ The Passives tab shows which abilities are on. In this example, GracefulDescent 
 
 ## Development credits
 
-Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra), [Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-), and other bending addons. ProjectSevenHavens is a separate project, not an official release of either. [Upstream license notices](src/main/resources/META-INF/NOTICE.txt) are included with the source and JAR.
+Inspired by [ProjectKorra](https://github.com/ProjectKorra/ProjectKorra), [Spirits](https://github.com/SoraShiunin/Spirits-Random-Stuff-), and other bending addons. ProjectSevenHavens is independently developed. [Upstream license notices](src/main/resources/META-INF/NOTICE.txt) are included with the source and JAR.
 
 OpenAI models and [OpenAI Codex](https://openai.com/codex/) are used in active development, including working through compatibility changes, reviewing code, and writing documentation. Thanks to the OpenAI and Codex teams for building tools that help make this project possible.
 

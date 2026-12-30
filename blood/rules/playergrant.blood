@@ -1,0 +1,75 @@
+// Player grant reconciliation and control restrictions. Snapshot only immutable
+// identities and clocks. Query live permissions and dispatch events in order.
+
+// Neither spelling may override an explicit denial on the other.
+pub fn playergrant_bluefire(declared: bool, legacy: bool, denied: bool, legacy_denied: bool) -> bool {
+    !denied && !legacy_denied && (declared || legacy)
+}
+
+// Return the selected snapshot index and retirement program together. The
+// program still verifies its clock before notifying any listener.
+pub fn playergrant_expirations(now: i64, child: bool, avatar_index: i32, mut clocks: [i64]) -> i32 {
+    let count = grants_due(now, child, mut clocks)
+    for i in 0..count.to_u64() {
+        let index = clocks[i]
+        let steps = roster_expiration(child, index == avatar_index.to_i64())
+        clocks[i] = index * 4294967296 + steps.to_i64()
+    }
+    count
+}
+
+// A group with siblings normally skips enumeration altogether. During an
+// upgrade the new branches can still be offered alongside existing siblings.
+pub fn playergrant_offers(timed: bool, siblings: bool, upgrade: bool, mut offers: [i64]) -> bool {
+    if offers.len() < 3 { return false }
+    offers[0] = grants_restore_offer(timed, siblings, upgrade, false, false)
+    offers[1] = grants_restore_offer(timed, siblings, upgrade, true, false)
+    offers[2] = grants_restore_offer(timed, siblings, upgrade, false, true)
+    offers[0] != 0 || offers[1] != 0 || offers[2] != 0
+}
+
+priv const playergrant_op_session: i32 = 1
+priv const playergrant_op_clean: i32 = 2
+priv const playergrant_op_repair: i32 = 3
+priv const playergrant_op_expire: i32 = 4
+
+// Loss of permanent access suppresses new offers but must never suppress
+// expiry of old timed grants. Each pass has its own reentrancy guard.
+pub fn playergrant_work(repair: bool) -> i32 {
+    let tail = if repair { fatigue_then(playergrant_op_clean, playergrant_op_repair) } else { playergrant_op_expire }
+    fatigue_then(playergrant_op_session, tail)
+}
+
+priv const playergrant_op_name: i32 = 1
+priv const playergrant_op_metal: i32 = 2
+priv const playergrant_op_allow: i32 = 3
+
+// Only active casts can attempt the Avatar exception. Metal control remains
+// a separate restriction even for a successful exception.
+pub fn playergrant_motion(chi: bool, paralyzed: bool, blood: bool, casting: bool) -> i32 {
+    let steps = playergrant_op_allow
+    if casting { steps = fatigue_then(playergrant_op_metal, steps) }
+    if players_control(chi, paralyzed, blood, false) { return steps }
+    if !casting || !players_control(chi, paralyzed, blood, true) { return 0 }
+    fatigue_then(playergrant_op_name, steps)
+}
+
+priv const playergrant_op_bind: i32 = 1
+priv const playergrant_op_debug: i32 = 2
+priv const playergrant_op_hand: i32 = 3
+priv const playergrant_op_overlay: i32 = 4
+priv const playergrant_op_inspect: i32 = 5
+
+// Put ordinary binding hooks before optional combo-debug access. The weapon
+// query resolves the actual owner of a mode bar before asking for its element.
+pub fn playergrant_slot(cooperative: bool, combo: bool) -> i32 {
+    let route = people_direct_bind(cooperative, combo, true)
+    if route == 0 { return 0 }
+    if route == 2 { return fatigue_then(playergrant_op_bind, playergrant_op_debug) }
+    playergrant_op_bind
+}
+
+pub fn playergrant_weapon(overlay: bool) -> i32 {
+    let source = if overlay { playergrant_op_overlay } else { playergrant_op_hand }
+    fatigue_then(source, playergrant_op_inspect)
+}

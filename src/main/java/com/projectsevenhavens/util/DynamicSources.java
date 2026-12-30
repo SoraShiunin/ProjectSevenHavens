@@ -1,7 +1,5 @@
 package com.projectsevenhavens.util;
 
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,23 +30,27 @@ import com.projectsevenhavens.configuration.ConfigManager;
 public final class DynamicSources {
     private DynamicSources() {}
 
-    private enum Area { PLAYER, PATCH, ORIGINAL }
-    private static final List<Area> SEARCH = List.of(Area.PLAYER, Area.PATCH, Area.ORIGINAL);
     private record Draw(UUID world, int slot, String ability, String binding, List<String> recipe,
                         int x, int y, int z, boolean earth) {}
-    private record Offset(int x, int y, int z, int distance) {}
     private static final Map<UUID, Draw> DRAWS = new HashMap<>();
-    private static final List<Offset> NEARBY = offsets();
-
-    private static List<Offset> offsets() {
-        var result = new ArrayList<Offset>();
-        for (int x = -6; x <= 6; x++) for (int z = -6; z <= 6; z++) for (int y = -3; y <= 3; y++) {
-            int distance = x*x + y*y + z*z;
-            if (distance <= 36) result.add(new Offset(x, y, z, distance));
+    // Clearing marks during shutdown must not initialize a new native search.
+    private static final class Table {
+        static final int[] PLAYER_OFFSETS, PATCH_OFFSETS, WALL_OFFSETS;
+        static {
+            int[] table = new int[13 * 13 * 7 * 4];
+            int end = BloodRules.moving_offsets(table);
+            PLAYER_OFFSETS = pack(table, end, 0);
+            PATCH_OFFSETS = pack(table, end, 1);
+            WALL_OFFSETS = pack(table, end, 2);
         }
-        result.sort(Comparator.comparingInt(Offset::distance));
-        return List.copyOf(result);
+
+        private static int[] pack(int[] table, int end, int region) {
+            int[] xyz = new int[end / 4 * 3];
+            int used = BloodRules.source_offsets(table, end, region, xyz);
+            return java.util.Arrays.copyOf(xyz, used);
+        }
     }
+    private static final int[] ORIGIN = {0, 0, 0};
 
     private static boolean enabled(boolean earth) {
         return ConfigManager.getConfig().getBoolean(earth ? "Properties.Earth.DynamicSourcing" : "Properties.Water.DynamicSourcing", true);
@@ -63,8 +65,8 @@ public final class DynamicSources {
         // A combo must traverse its own recipe again. No individual step inherits the draw.
         var profile = BendingPlayer.getBendingPlayer(player);
         String next = profile == null ? null : profile.getAbilities().get(newSlot + 1);
-        if (next == null || !draw.recipe.contains(next)
-                || next.equals(draw.binding) && newSlot != draw.slot) forget(player);
+        if (!BloodRules.source_retain(true, draw.slot, newSlot, next != null && next.equals(draw.binding),
+                next != null && draw.recipe.contains(next), true, true)) forget(player);
     }
 
     public static void remember(CoreAbility cast, Block block, Material original) {
@@ -73,36 +75,60 @@ public final class DynamicSources {
 
     /** WaterArms restores its original slot only when the temporary hotbar closes. */
     public static void restoredDraw(WaterAbility cast, int slot, Block block, Material original) {
-        var player = cast.getPlayer();
-        if (player.isOnline() && !player.isDead() && slot == player.getInventory().getHeldItemSlot()
-                && cast.getName().equalsIgnoreCase(cast.getBendingPlayer().getBoundAbilityName()))
-            recordDraw(cast, block, original);
+        if (drawGate(cast, slot, true)) recordDraw(cast, block, original);
+    }
+
+    private static boolean drawGate(CoreAbility cast, int slot, boolean restoring) {
+        Player player = cast.getPlayer();
+        for (long plan = BloodRules.found_draw_gate(restoring); plan != 0; plan >>>= 4) {
+            boolean allowed = switch ((int) (plan & 15)) {
+                case BloodRules.FOUND_OP_ONLINE -> player.isOnline();
+                case BloodRules.FOUND_OP_LIVING -> !player.isDead();
+                case BloodRules.FOUND_OP_SAME_SLOT -> slot == player.getInventory().getHeldItemSlot();
+                case BloodRules.FOUND_OP_SAME_BIND -> cast.getName().equalsIgnoreCase(cast.getBendingPlayer().getBoundAbilityName());
+                case BloodRules.FOUND_OP_PROFILE -> cast.getBendingPlayer() == BendingPlayer.getBendingPlayer(player);
+                case BloodRules.FOUND_OP_ARMED_AGAIN -> armed(player, cast.getName());
+                case BloodRules.FOUND_OP_WEAPONS -> cast.getBendingPlayer().canCurrentlyBendWithWeapons();
+                default -> throw new IllegalStateException("Unknown Blood draw gate");
+            };
+            if (!allowed) return false;
+        }
+        return true;
     }
 
     private static void recordDraw(CoreAbility cast, Block block, Material original) {
         Player player = cast.getPlayer();
         boolean earth = cast instanceof EarthAbility;
-        if (player.getWorld() != block.getWorld() || !enabled(earth) || cast.getBendingPlayer() == null
-                || cast.getBendingPlayer() != BendingPlayer.getBendingPlayer(player)) return;
-        String binding = cast.getBendingPlayer().getBoundAbilityName();
-        List<String> recipe = List.of();
-        if (!cast.getName().equalsIgnoreCase(binding)) {
-            if (!(cast instanceof ComboAbility combo)) return;
-            var steps = combo.getCombination();
-            if (steps == null || steps.isEmpty() || !steps.getLast().getAbilityName().equals(binding)) return;
-            recipe = steps.stream().map(step -> step.getAbilityName()).distinct().toList();
-        }
+        boolean sameWorld = player.getWorld() == block.getWorld();
+        var decision1103 = BloodGate.DynamicSources_recordDraw_decision1.observe(sameWorld);
+        if (decision1103.probe == 2) decision1103 = decision1103.observe(enabled(earth));
+        boolean enabled = decision1103.accept();
+        var profile = enabled ? cast.getBendingPlayer() : null;
+        var decision1104 = BloodGate.DynamicSources_recordDraw_decision2.observe(profile != null);
+        if (decision1104.probe == 2) decision1104 = decision1104.observe(profile == BendingPlayer.getBendingPlayer(player));
+        boolean owner = decision1104.accept();
+        String binding = owner ? profile.getBoundAbilityName() : null;
+        var decision1105 = BloodGate.DynamicSources_recordDraw_decision3.observe(owner);
+        if (decision1105.probe == 2) decision1105 = decision1105.observe(cast.getName().equalsIgnoreCase(binding));
+        boolean matches = decision1105.accept();
+        var steps = owner && !matches && cast instanceof ComboAbility combo ? combo.getCombination() : null;
+        int action = BloodRules.select_record(sameWorld, enabled, owner, matches, cast instanceof ComboAbility,
+                steps != null && !steps.isEmpty() && steps.getLast().getAbilityName().equals(binding));
+        if (action == 0) return;
+        List<String> recipe = action == 2 ? steps.stream().map(step -> step.getAbilityName()).distinct().toList() : List.of();
         DRAWS.put(player.getUniqueId(), new Draw(block.getWorld().getUID(), player.getInventory().getHeldItemSlot(),
                 cast.getName(), binding, recipe, block.getX(), block.getY(), block.getZ(), earth));
     }
 
     public static boolean armed(Player player, String name) {
         Draw draw = DRAWS.get(player.getUniqueId());
-        if (draw == null || !draw.ability.equals(name)) return false;
+        var gate2323 = BloodGate.DynamicSources_armed_gate1.observe(draw == null);
+        if (gate2323.probe == 2) gate2323 = gate2323.observe(draw.ability.equals(name));
+        if (gate2323.accept()) return false;
         BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
-        if (profile == null || !draw.binding.equalsIgnoreCase(profile.getBoundAbilityName())
-                || draw.slot != player.getInventory().getHeldItemSlot() || !player.getWorld().getUID().equals(draw.world)
-                || !enabled(draw.earth)) {
+        if (!BloodRules.source_retain(false, draw.slot, player.getInventory().getHeldItemSlot(),
+                profile != null && draw.binding.equalsIgnoreCase(profile.getBoundAbilityName()), false,
+                player.getWorld().getUID().equals(draw.world), enabled(draw.earth))) {
             forget(player);
             return false;
         }
@@ -115,56 +141,57 @@ public final class DynamicSources {
      * drops it. Wait for the cooldown entry to retire before testing canBend again.
      */
     public static final class FollowUp {
-        private long deadline = -1;
+        private final long[] deadline = {-1};
 
         public boolean press(CoreAbility cast) {
-            if (!cast.getBendingPlayer().getCooldowns().containsKey(cast.getName())) return true;
-            deadline = CoreAbility.getCurrentTick() + 12;
-            return false;
+            boolean cooling = cast.getBendingPlayer().getCooldowns().containsKey(cast.getName());
+            return BloodRules.moving_followup(true, CoreAbility.getCurrentTick(), cooling, deadline);
         }
 
         public boolean due(CoreAbility cast) {
-            return deadline >= CoreAbility.getCurrentTick()
-                    && !cast.getBendingPlayer().getCooldowns().containsKey(cast.getName());
+            long tick = CoreAbility.getCurrentTick();
+            var decision1106 = BloodGate.DynamicSources_due_decision1.observe(deadline[0] >= tick);
+            if (decision1106.probe == 2) decision1106 = decision1106.observe(cast.getBendingPlayer().getCooldowns().containsKey(cast.getName()));
+            boolean cooling = decision1106.accept();
+            return BloodRules.moving_followup(false, tick, cooling, deadline);
         }
 
         public boolean valid(CoreAbility cast) {
-            Player player = cast.getPlayer();
-            return player.isOnline() && cast.getBendingPlayer() == BendingPlayer.getBendingPlayer(player)
-                    && armed(player, cast.getName()) && cast.getBendingPlayer().canCurrentlyBendWithWeapons();
+            return drawGate(cast, 0, false);
         }
     }
 
     public static boolean lastSource(Player player, Block block) {
         Draw draw = DRAWS.get(player.getUniqueId());
-        return draw != null && draw.x == block.getX() && draw.y == block.getY() && draw.z == block.getZ()
-                && draw.world.equals(block.getWorld().getUID());
+        var decision1107 = BloodGate.DynamicSources_lastSource_decision1.observe(draw != null);
+        if (decision1107.probe == 2) decision1107 = decision1107.observe(draw.x == block.getX());
+        if (decision1107.probe == 3) decision1107 = decision1107.observe(draw.y == block.getY());
+        if (decision1107.probe == 4) decision1107 = decision1107.observe(draw.z == block.getZ());
+        if (decision1107.probe == 5) decision1107 = decision1107.observe(draw.world.equals(block.getWorld().getUID()));
+        return decision1107.accept();
     }
 
     public static Block next(CoreAbility cast, double range, Predicate<Block> eligible) {
         return next(cast, range, 96, eligible);
     }
 
-    private enum Family { WATER, ICE, SNOW, PLANT, MUD, OTHER, EARTH, SAND, METAL, LAVA }
-
-    private static Family family(Material type, boolean earth) {
-        if (earth) {
-            if (ElementalAbility.isLava(type)) return Family.LAVA;
-            if (ElementalAbility.isMetal(type)) return Family.METAL;
-            if (ElementalAbility.isSand(type)) return Family.SAND;
-            return ElementalAbility.isMud(type) ? Family.MUD : Family.EARTH;
-        }
-        if (ElementalAbility.isIce(type)) return Family.ICE;
-        if (ElementalAbility.isSnow(type) || type == Material.POWDER_SNOW_CAULDRON) return Family.SNOW;
-        if (ElementalAbility.isPlantSource(type)) return Family.PLANT;
-        if (ElementalAbility.isMud(type)) return Family.MUD;
-        return type == Material.WATER || type == Material.BUBBLE_COLUMN ? Family.WATER : Family.OTHER;
+    private static long probe(Material type, boolean earth, int previous, int[] attempts) {
+        return BloodRules.found_probe(earth, earth && ElementalAbility.isEarth(type),
+                earth && ElementalAbility.isLava(type), earth && ElementalAbility.isMetal(type),
+                earth && ElementalAbility.isSand(type), ElementalAbility.isMud(type),
+                !earth && ElementalAbility.isIce(type),
+                !earth && (ElementalAbility.isSnow(type) || type == Material.POWDER_SNOW_CAULDRON),
+                !earth && ElementalAbility.isPlantSource(type), type == Material.WATER || type == Material.BUBBLE_COLUMN,
+                previous, attempts);
     }
 
     /** Keep nearest-first order. A crowded patch cannot use up every other family's attempts. */
     public static Block next(CoreAbility cast, double range, int budget, Predicate<Block> eligible) {
         Player player = cast.getPlayer();
-        if (!Double.isFinite(range) || range <= 0 || budget <= 0 || !armed(player, cast.getName())) return null;
+        long search = BloodRules.found_search(range, budget);
+        var gate2324 = BloodGate.DynamicSources_next_gate1.observe(search == 0);
+        if (gate2324.probe == 2) gate2324 = gate2324.observe(armed(player, cast.getName()));
+        if (gate2324.accept()) return null;
         Draw draw = DRAWS.get(player.getUniqueId());
         // Related modes such as Surge's wave and wall share a bind, each with its own intake checks.
         if (draw.earth != (cast instanceof EarthAbility)) return null;
@@ -174,40 +201,70 @@ public final class DynamicSources {
         if (!BlockSource.loaded(eye)) return null;
         var feet = player.getLocation();
         var forward = eye.getDirection().setY(0);
-        int[] attempts = new int[Family.values().length];
+        int[] attempts = new int[11];
+        attempts[10] = budget;
+        int previous = -1;
         // Aim is independent of the intake. Try another nearby cell before
         // reusing the last one, even if the original river is still available.
-        for (Area area : SEARCH) {
-            boolean original = area == Area.ORIGINAL;
-            boolean local = area == Area.PLAYER;
+        for (; search != 0; search >>>= 4) {
+            int area = (int) (search & 15);
+            boolean original = area == BloodRules.FOUND_OP_ORIGINAL;
+            boolean local = area == BloodRules.FOUND_OP_FEET;
             int x = local ? feet.getBlockX() : draw.x, y = local ? feet.getBlockY() : draw.y, z = local ? feet.getBlockZ() : draw.z;
-            int radius2 = original ? 0 : local ? 36 : 9;
-            for (Offset d : NEARBY) {
-                if (d.distance > radius2) break;
-                if (cast.isRemoved() || player.getWorld() != world || DRAWS.get(player.getUniqueId()) != draw) return null;
-                int bx = x + d.x, by = y + d.y, bz = z + d.z;
-                if (!original && bx == draw.x && by == draw.y && bz == draw.z
-                        || by < world.getMinHeight() || by >= world.getMaxHeight() || !world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
-                if (area == Area.PATCH && nearPlayer(feet, bx, by, bz)) continue; // already checked
-                if (earth && (bx == feet.getBlockX() && bz == feet.getBlockZ()
-                        || (bx + .5 - feet.getX()) * forward.getX() + (bz + .5 - feet.getZ()) * forward.getZ() < -.01)) continue;
+            int[] offsets = original ? ORIGIN : local ? Table.PLAYER_OFFSETS : Table.PATCH_OFFSETS;
+            for (int i : BloodGeometry.sources(offsets, x, y, z, feet, eye, forward, range, earth, area == BloodRules.FOUND_OP_PATCH)) {
+                int p = i * 3;
+                var gate2325 = BloodGate.DynamicSources_next_gate2.observe(cast.isRemoved());
+                if (gate2325.probe == 2) gate2325 = gate2325.observe(player.getWorld() != world);
+                if (gate2325.probe == 3) gate2325 = gate2325.observe(DRAWS.get(player.getUniqueId()) != draw);
+                if (gate2325.accept()) return null;
+                int bx = x + offsets[p], by = y + offsets[p+1], bz = z + offsets[p+2];
+                var gate2326 = BloodGate.DynamicSources_next_gate3.observe(original);
+                if (gate2326.probe == 2) gate2326 = gate2326.observe(bx == draw.x);
+                if (gate2326.probe == 3) gate2326 = gate2326.observe(by == draw.y);
+                if (gate2326.probe == 4) gate2326 = gate2326.observe(bz == draw.z);
+                if (gate2326.probe == 5) gate2326 = gate2326.observe(by < world.getMinHeight());
+                if (gate2326.probe == 6) gate2326 = gate2326.observe(by >= world.getMaxHeight());
+                if (gate2326.probe == 7) gate2326 = gate2326.observe(!world.isChunkLoaded(bx >> 4, bz >> 4));
+                if (gate2326.accept()) continue;
                 Block candidate = world.getBlockAt(bx, by, bz);
                 Material type = candidate.getType();
                 if (type.isAir()) continue;
                 // The new cell must pass this move's rules, regardless of what the previous shot used.
-                if (earth && !EarthAbility.isEarthbendable(type, true, true, true)) continue;
-                int family = family(type, earth).ordinal();
-                if (budget <= 0 && attempts[family] >= 3) continue;
-                if (!earth && !WaterAbility.isSource(player, candidate)) continue;
-                if (earth ? !availableEarth(eye, candidate, range) : !visible(eye, candidate, range)) continue;
-                if (!BlockSource.permitted(player, candidate)) continue;
-                attempts[family]++;
-                budget--;
-                if (eligible.test(candidate) && !cast.isRemoved()
-                        && DRAWS.get(player.getUniqueId()) == draw && armed(player, cast.getName())) return candidate;
+                long plan = probe(type, earth, previous, attempts);
+                previous = -1;
+                if (plan == 0) continue;
+                int result = inspect(plan >>> 4, player, eye, candidate, range, eligible, cast, draw);
+                if (result == 2) return candidate;
+                if (result == 1) previous = (int) (plan & 15) - 1;
             }
         }
         return null;
+    }
+
+    // 0 skipped before eligibility, 1 charged and rejected, 2 accepted.
+    private static int inspect(long plan, Player player, Location eye, Block cell, double range,
+                               Predicate<Block> eligible, CoreAbility cast, Draw draw) {
+        int cost = 0;
+        for (; plan != 0; plan >>>= 4) {
+            boolean allowed = switch ((int) (plan & 15)) {
+                case BloodRules.FOUND_OP_EARTH_TYPE -> EarthAbility.isEarthbendable(cell.getType(), true, true, false);
+                case BloodRules.FOUND_OP_WATER_SOURCE -> WaterAbility.isSource(player, cell);
+                case BloodRules.FOUND_OP_VISIBLE_FACE -> visible(eye, cell, range);
+                case BloodRules.FOUND_OP_EXPOSED_GROUND -> availableEarth(eye, cell, range);
+                case BloodRules.FOUND_OP_PROTECTION -> BlockSource.permitted(player, cell);
+                case BloodRules.FOUND_OP_ELIGIBILITY -> {
+                    cost = 1;
+                    yield eligible.test(cell);
+                }
+                case BloodRules.FOUND_OP_ALIVE -> !cast.isRemoved();
+                case BloodRules.FOUND_OP_DRAW -> DRAWS.get(player.getUniqueId()) == draw;
+                case BloodRules.FOUND_OP_ARMED -> armed(player, cast.getName());
+                default -> throw new IllegalStateException("Unknown Blood source probe");
+            };
+            if (!allowed) return cost;
+        }
+        return 2;
     }
 
     private static boolean availableEarth(Location eye, Block cell, double range) {
@@ -221,41 +278,50 @@ public final class DynamicSources {
         var world = player.getWorld();
         Location eye = GeneralMethods.getBendingEye(player);
         if (world != prior.getWorld() || !BlockSource.loaded(eye)) return null;
-        for (Offset d : NEARBY) {
-            if (d.distance > 9) break;
-            if (d.distance == 0 || Math.abs(d.y) > 1) continue;
-            int x = prior.getX() + d.x, y = prior.getY() + d.y, z = prior.getZ() + d.z;
-            if (y < world.getMinHeight() || y >= world.getMaxHeight() || !world.isChunkLoaded(x >> 4, z >> 4)) continue;
+        int[] offsets = Table.WALL_OFFSETS;
+        long plan = BloodRules.found_wall();
+        for (int p = 0; p < offsets.length; p += 3) {
+            int x = prior.getX() + offsets[p], y = prior.getY() + offsets[p+1], z = prior.getZ() + offsets[p+2];
+            var gate2327 = BloodGate.DynamicSources_nearEarth_gate1.observe(y < world.getMinHeight());
+            if (gate2327.probe == 2) gate2327 = gate2327.observe(y >= world.getMaxHeight());
+            if (gate2327.probe == 3) gate2327 = gate2327.observe(!world.isChunkLoaded(x >> 4, z >> 4));
+            if (gate2327.accept()) continue;
             Block cell = world.getBlockAt(x, y, z);
-            if (EarthAbility.isEarthbendable(cell.getType(), true, true, false)
-                    && availableEarth(eye, cell, range) && eligible.test(cell)) return cell;
+            if (inspect(plan, player, eye, cell, range, eligible, null, null) == 2) return cell;
         }
         return null;
-    }
-
-    private static boolean nearPlayer(Location feet, int bx, int by, int bz) {
-        double x = bx - feet.getBlockX(), y = by - feet.getBlockY(), z = bz - feet.getBlockZ();
-        return Math.abs(y) <= 3 && x*x + y*y + z*z <= 36;
     }
 
     /** The top of an allowed snow layer can be the visible face of the selected ground. */
     public static boolean visibleEarth(Location eye, Block ground, double range) {
         if (visible(eye, ground, range)) return true;
-        if (ground.getY() + 1 >= ground.getWorld().getMaxHeight() || !BlockSource.loaded(ground.getLocation())
-                || eye.getWorld() != ground.getWorld() || eye.distanceSquared(ground.getLocation().add(.5,.5,.5)) > range * range) return false;
+        if (eye == null || !eye.isWorldLoaded()) return false;
+        var gate2328 = BloodGate.DynamicSources_visibleEarth_gate1.observe(ground.getY() + 1 >= ground.getWorld().getMaxHeight());
+        if (gate2328.probe == 2) gate2328 = gate2328.observe(BlockSource.loaded(ground.getLocation()));
+        if (gate2328.probe == 3) gate2328 = gate2328.observe(eye.getWorld() != ground.getWorld());
+        if (gate2328.probe == 4) gate2328 = gate2328.observe(eye.distanceSquared(ground.getLocation().add(.5,.5,.5)) > range * range);
+        if (gate2328.accept()) return false;
         Block above = ground.getRelative(org.bukkit.block.BlockFace.UP);
-        return above.getType() == Material.SNOW && visible(eye, above, range);
+        var decision1108 = BloodGate.DynamicSources_visibleEarth_decision1.observe(above.getType() == Material.SNOW);
+        if (decision1108.probe == 2) decision1108 = decision1108.observe(visible(eye, above, range));
+        return decision1108.accept();
     }
 
     /** Test the near face of an exposed block, including ground seen at a shallow angle. */
     public static boolean visible(Location eye, Block block, double range) {
+        if (eye == null || !eye.isWorldLoaded()) return false;
         Location center = block.getLocation().add(.5, .5, .5);
-        if (eye.getWorld() != block.getWorld() || !BlockSource.loaded(center) || eye.distanceSquared(center) > range * range) return false;
+        if (eye.getWorld() != block.getWorld() || !BlockSource.loaded(center)) return false;
         var start = eye.toVector();
-        if (BoundingBox.of(block).contains(start)) return true;
-        if (center.getY() + .5 < eye.getY()) center.add(0, .499, 0);
-        var direction = center.toVector().subtract(start).normalize();
-        var hit = BoundingBox.of(block).rayTrace(start, direction, range);
-        return hit != null && BlockSource.clearAim(eye, direction, Math.max(0, hit.getHitPosition().distance(start) - .001), null);
+        var box = BoundingBox.of(block);
+        double[] unit = new double[3];
+        int face = BloodRules.select_face(eye.getX(), eye.getY(), eye.getZ(),
+                center.getX(), center.getY(), center.getZ(), range, box.contains(start), unit);
+        if (face != 2) return face == 1;
+        var direction = new org.bukkit.util.Vector(unit[0], unit[1], unit[2]);
+        var hit = box.rayTrace(start, direction, range);
+        var decision1109 = BloodGate.DynamicSources_visible_decision1.observe(hit != null);
+        if (decision1109.probe == 2) decision1109 = decision1109.observe(BlockSource.clearAim(eye, direction, BloodRules.found_clearance(hit.getHitPosition().distance(start)), null));
+        return decision1109.accept();
     }
 }

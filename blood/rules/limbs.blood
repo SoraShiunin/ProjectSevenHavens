@@ -1,0 +1,163 @@
+// WaterArms draw, shoulder pose, whip sweep, grab control and surface movement.
+priv fn limbs_square(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+// One yaw and pitch snapshot describes shoulder, elbow and unoccupied tip.
+pub fn limbs_pose(x: f64, y: f64, z: f64, cosine: f64, sine: f64, dx: f64, dy: f64, dz: f64, left: bool, initial: i32, mut pose: [f64]) -> bool {
+    if pose.len() < 9 { return false }
+    let side = std.f64.sqrt(cosine*cosine + sine*sine)
+    let sign: f64 = if left { 1.0 } else { -1.0 }
+    let sx = cosine / side * sign
+    let sz = sine / side * sign
+    pose[0] = x + sx
+    pose[1] = y + 1.5
+    pose[2] = z + sz
+    pose[3] = x + sx * 2.0
+    pose[4] = y + 1.5
+    pose[5] = z + sz * 2.0
+    let length = std.f64.sqrt(limbs_square(dx, dy, dz))
+    let reach = std.num.clamp(initial, 1, 16).to_f64()
+    pose[6] = pose[3] + dx / length * reach
+    pose[7] = pose[4] + dy / length * reach
+    pose[8] = pose[5] + dz / length * reach
+    true
+}
+
+// Commit only after the start event has resolved the draw's attributes.
+// Keep a fixed Grab reach even if another attribute event resizes the whip.
+pub fn limbs_commit(length: i32, initial: i32, speed: i32, grab: bool, uses: i32, now: i64, duration: i64, mut frame: [i32]) -> i64 {
+    let reach = std.num.clamp(length, 1, 64)
+    frame[0] = reach
+    frame[1] = std.num.clamp(initial, 1, std.num.min(16, reach))
+    frame[2] = std.num.clamp(speed, 1, 8)
+    frame[3] = if grab { reach } else { 0 }
+    frame[4] = uses.wrapping_sub(1)
+    now.wrapping_add(duration)
+}
+
+// The grab is valid through the last rounded tick. Bound before rounding to
+// avoid overflow for arbitrarily large durations supplied by integrations.
+pub fn limbs_hold(health: f64, at_grab: f64, tick: i64, began: i64, duration: i64) -> bool {
+    let ticks = (std.num.clamp(duration, 0, 60000) + 25) / 50
+    !(health < at_grab) && tick.wrapping_sub(began) <= ticks
+}
+
+// Return the number of segments, including both endpoints in the output.
+// Long tethers can be traced in batches without limiting their reach.
+pub fn limbs_track(x: f64, y: f64, z: f64, body: bool, first: i32, mut path: [f64]) -> i32 {
+    let square = limbs_square(x, y, z)
+    if body && !(square <= 49.0) { return -1 }
+    let density: f64 = if body { 4.0 } else { 5.0 }
+    let length = std.f64.sqrt(square) * density
+    let count = if length > 1.0 { std.num.min(-std.f64.floor(-length), 2147483647.0).to_i32() } else { 1 }
+    for i in 0..(path.len() / 3) {
+        let index = first.to_u64() + i
+        if index > count.to_u64() { break }
+        let fraction = index.to_f64() / count.to_f64()
+        path[i*3] = x * fraction
+        path[i*3+1] = y * fraction
+        path[i*3+2] = z * fraction
+    }
+    count
+}
+
+// A grapple advances in fifths of a block and can terminate on the exact
+// hit point. Other modes take full steps. Store reach before the offsets.
+pub fn limbs_sweep(x: f64, y: f64, z: f64, length: i32, anchored: bool, grapple: bool, first: i32, mut path: [f64]) -> i32 {
+    let square = limbs_square(x, y, z)
+    if square < 0.00000001 { return -1 }
+    let norm = std.f64.sqrt(square)
+    let reach = if anchored { std.num.min(length.to_f64(), norm) } else { length.to_f64() }
+    let count = if grapple { std.num.clamp(-std.f64.floor(-(reach * 5.0)), 0.0, 2147483647.0).to_i32() } else { std.num.max(0, length) }
+    path[0] = reach
+    let dx = x / norm
+    let dy = y / norm
+    let dz = z / norm
+    for i in 0..((path.len() - 1) / 3) {
+        let index = first.to_u64() + i
+        if index > count.to_u64() { break }
+        let stride = if grapple { index.to_f64() * 0.2 } else { index.to_f64() }
+        let distance = std.num.min(reach, stride)
+        path[i*3+1] = dx * distance
+        path[i*3+2] = dy * distance
+        path[i*3+3] = dz * distance
+    }
+    count
+}
+
+// Both the final crosshair sample and the held target obey the same
+// shoulder-relative reach. Only the latter produces a drag velocity.
+pub fn limbs_grab(rx: f64, ry: f64, rz: f64, reach: f64, drag: bool, cx: f64, cy: f64, cz: f64, speed: f64, mut goal: [f64]) -> bool {
+    let x = goal[0] - rx
+    let y = goal[1] - ry
+    let z = goal[2] - rz
+    let square = limbs_square(x, y, z)
+    let limited = !(square <= reach * reach)
+    if limited {
+        let norm = std.f64.sqrt(square)
+        goal[0] = rx + x / norm * reach
+        goal[1] = ry + y / norm * reach
+        goal[2] = rz + z / norm * reach
+    }
+    if !drag { return limited }
+    let dx = goal[0] - cx
+    let dy = goal[1] - cy
+    let dz = goal[2] - cz
+    let gap = limbs_square(dx, dy, dz)
+    if gap > 0.25 {
+        let norm = std.f64.sqrt(gap)
+        goal[0] = dx / norm * speed
+        goal[1] = dy / norm * speed
+        goal[2] = dz / norm * speed
+    } else {
+        goal[0] = 0.0
+        goal[1] = 0.0
+        goal[2] = 0.0
+    }
+    limited
+}
+
+// Empty crosshair fallback searches the farthest column first, top to bottom.
+pub fn limbs_footholds(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut cells: [f64]) -> i32 {
+    if cells.len() < 48 { return 0 }
+    for column in 0..4 {
+        let distance = 5.0 - column.to_f64()
+        for depth in 0..4 {
+            let at = (column * 4 + depth) * 3
+            cells[at] = x + dx * distance
+            cells[at+1] = y + dy * distance - depth.to_f64()
+            cells[at+2] = z + dz * distance
+        }
+    }
+    16
+}
+
+// Normalize diagonals before jump. A rejected slide leaves the previous
+// hold intact and the player still follows that earlier position.
+pub fn limbs_cling(forward: i32, lateral: i32, jump: bool, nx: f64, ny: f64, nz: f64, speed: f64, follow: f64, anchor: [f64], mut slide: [f64]) -> bool {
+    let x = slide[3] * forward.to_f64() - slide[5] * lateral.to_f64()
+    let y = slide[4] * forward.to_f64()
+    let z = slide[5] * forward.to_f64() + slide[3] * lateral.to_f64()
+    let square = limbs_square(x, y, z)
+    let norm = if square > 1.0 { std.f64.sqrt(square) } else { 1.0 }
+    slide[3] = x / norm
+    slide[4] = if jump { 1.0 } else { y / norm }
+    slide[5] = z / norm
+    let moved = frost_cling(nx, ny, nz, speed, anchor, mut slide)
+    let dx = slide[0] - anchor[4]
+    let dy = slide[1] - anchor[5]
+    let dz = slide[2] - anchor[6]
+    let gap = limbs_square(dx, dy, dz)
+    if gap > follow * follow {
+        let length = std.f64.sqrt(gap)
+        slide[3] = dx / length * follow
+        slide[4] = dy / length * follow
+        slide[5] = dz / length * follow
+    } else {
+        slide[3] = dx
+        slide[4] = dy
+        slide[5] = dz
+    }
+    moved
+}

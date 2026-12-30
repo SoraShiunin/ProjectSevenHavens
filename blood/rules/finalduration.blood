@@ -1,0 +1,93 @@
+// Air casts take their launch limits after attribute callbacks. Contacts still
+// query the live position and velocity again after any plugin veto.
+pub fn finalduration_stable(requested: f64, moved: f64, x: f64, y: f64, z: f64) -> bool {
+    breeze_stable(0.0, moved, wind_size(x, y, z), requested <= 0.000001)
+}
+
+// The blade checks clearance at launch and along both legs of every sweep.
+pub fn finalduration_blade(dx: f64, dy: f64, dz: f64, sx: f64, sy: f64, sz: f64, mut params: [f64], mut cadence: [i32]) -> bool {
+    cadence[0] = 65
+    cadence[1] = 2
+    params[7] = 0.05
+    draft_blade_open(dx, dy, dz, sx, sy, sz, mut params)
+}
+
+pub fn finalduration_spin(ticks: i32, reach: f64, mut cone: [f64]) -> i32 {
+    cone[0] = 1.0
+    cone[1] = 0.08
+    cone[2] = 0.1
+    cone[3] = 0.000001
+    if reach <= 0.0 { return 0 }
+    std.num.max(1, std.num.min(600, ticks))
+}
+
+// Each gust may chase up to twice the adjusted acquisition radius.
+pub fn finalduration_chase(reach: f64, launching: bool, mut cone: [f64]) -> f64 {
+    let radius = if launching { gust_limit(reach, 0.0, 32.0) } else { reach }
+    cone[4] = 4.0 * radius * radius
+    cone[5] = radius
+    radius
+}
+
+pub fn finalduration_lift(power: f64, reach: f64, tolerance: f64, mut limits: [f64]) -> bool {
+    limits[0] = gust_limit(tolerance, 0.0, 0.25)
+    limits[1] = 0.15
+    limits[2] = 1.15
+    limits[3] = 0.02
+    limits[4] = 0.000001
+    limits[5] = 128.0 * 128.0
+    limits[6] = 8.0 * 8.0
+    limits[7] = 40.0
+    !(power <= 0.0 || reach <= 0.0)
+}
+
+pub fn finalduration_slam_ray(reach: f64, mut direction: [f64]) -> f64 {
+    let radius = gust_limit(reach, 0.0, 32.0)
+    for i in 0..3 {
+        direction[i] *= radius
+    }
+    radius
+}
+
+// Resolve the bystander's push and damage together. A purely physical
+// impact requires a successful push before it can consume the slam.
+pub fn finalduration_impact(damage: f64, x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, mut motion: [f64]) -> i32 {
+    let dealt = sky_collision(damage, x-ox, y-oy, z-oz, mut motion)
+    motion[6] = dealt
+    if dealt > 0.0 { return 1 }
+    if dealt == 0.0 { return 0 }
+    return -1
+}
+
+// Recoil damage is sampled only after the bystander accepts the impact.
+// Zero damage still allows the bounce without invoking a damage event.
+pub fn finalduration_recoil(damage: f64, mut motion: [f64]) -> bool {
+    motion[6] = gust_limit(damage, 0.0, 1000.0)
+    motion[6] != 0.0
+}
+
+// AirSuction can be retargeted while held. The origin selector has its own
+// cap, independent of the possibly event-adjusted release radius.
+pub fn finalduration_aim(reach: f64, select_reach: f64, mut envelope: [f64]) -> f64 {
+    envelope[0] = reach
+    envelope[1] = reach * reach
+    envelope[2] = 0.01
+    envelope[3] = 1.0
+    envelope[4] = 0.000001
+    gust_min(64.0, select_reach)
+}
+
+pub fn finalduration_pull_open(mut profile: [f64], mut envelope: [f64]) -> i32 {
+    let spacing = gale_profile(false, 1, mut profile)
+    finalduration_aim(profile[0], 0.0, mut envelope)
+    spacing
+}
+
+// Only a confirmed living contact can claim a damage slot. Recheck the
+// budget after protection callbacks, and keep wall tracking independent.
+pub fn finalduration_pull_hit(plan: i32, damage: f64, claimed: i32, budget: i32) -> i32 {
+    if (plan & gale_op_track) != 0 && damage > 0.0 && claimed < budget {
+        return plan | gale_op_damage
+    }
+    plan
+}

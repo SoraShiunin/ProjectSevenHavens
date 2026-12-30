@@ -1,0 +1,149 @@
+// OctopusForm. Seed the animation and footing in the same x-major order in
+// which the exposed cells must be acquired. Keep the footing through removal.
+pub fn cephalopod_setup(mut shape: [i32]) -> i32 {
+    if shape.len() < 26 { return 0 }
+    shape[0] = 1
+    shape[1] = 0
+    shape[2] = 3
+    shape[3] = 4
+    shape[4] = 7
+    shape[5] = 512
+    shape[6] = 1200
+    shape[7] = 10
+    for i in 0..9 {
+        shape[8+2*i] = (i/3).to_i32() - 1
+        shape[9+2*i] = (i%3).to_i32() - 1
+    }
+    9
+}
+
+// Use the same radial convention on terrain delivery, the rendered rim,
+// and the last bottle return. Keep direction pairs for live radius changes.
+pub fn cephalopod_rim(radius: f64, count: i32, mut offsets: [f64]) -> i32 {
+    if count < 0 || count.to_u64()*4 > offsets.len() { return 0 }
+    for i in 0..count.to_u64() {
+        let p = 4*i
+        offsets[p+2] = radius * offsets[p]
+        offsets[p+3] = radius * offsets[p+1]
+    }
+    count
+}
+
+// A partial form has no active sectors. A complete one loses the entire
+// frame when the last layer disappears, even when no arms were created.
+pub fn cephalopod_frame(height: f64, empty: bool, removed: bool, spacing: f64, mut sector: [f64]) -> i32 {
+    if !(height >= 2.0) { return 0 }
+    if empty { return -1 }
+    if removed || sector.len() == 0 { return 0 }
+    sector[0] = if spacing > 360.0 { 180.0 } else { spacing / 2.0 }
+    1
+}
+
+// Evaluate the cap again after hit callbacks. Their attribute changes take
+// effect on this strike, even if they shorten it after the last contact.
+pub fn cephalopod_strike(complete: bool, reach: f64, range: f64, elapsed: i64, duration: i64) -> bool {
+    if complete {
+        let cap = if range > 16.0 { 16.0 } else { range }
+        return !(reach >= cap)
+    }
+    duration <= 0 || elapsed.wrapping_mul(50) <= duration
+}
+
+pub fn cephalopod_select(distance2: f64, range: f64, portable: bool) -> i32 {
+    if !(distance2 <= range*range) { return 0 }
+    if portable { 1 } else { 2 }
+}
+
+// IceBullet limits cover concurrent fields, pre-paid shell cells and live
+// circle cells respectively. The compatibility animation shares the intake.
+pub fn cephalopod_capacity(mut limits: [i32]) -> i32 {
+    if limits.len() < 2 { return 0 }
+    limits[0] = 256
+    limits[1] = 384
+    64
+}
+
+pub fn cephalopod_speed(speed: f64) -> f64 {
+    if speed < 0.05 { return 0.05 }
+    if speed > 4.0 { return 4.0 }
+    speed
+}
+
+pub fn cephalopod_unbind(binding: bool, cast_slot: i32, slot: i32, same: bool) -> bool {
+    if binding { return cast_slot.wrapping_add(1) == slot && !same }
+    cast_slot != slot
+}
+
+// The cavern check can invoke a hook. Read the origin again after that
+// check before deciding to start an intake or keep the current supply.
+pub fn cephalopod_field(intact: bool, acquired: bool) -> i32 {
+    if !intact { return tsunami_op_close }
+    if !acquired { return tsunami_op_focus }
+    0
+}
+
+pub fn cephalopod_gather(start: bool, portable: bool, x: f64, y: f64, z: f64, mut target: [f64]) -> bool {
+    if target.len() < 4 { return false }
+    if start {
+        target[0] = 0.5
+        target[1] = 0.92
+        target[2] = 0.5
+        target[3] = 0.5
+        return portable
+    }
+    target[0] = x*0.8
+    target[1] = y*0.8
+    target[2] = z*0.8
+    true
+}
+
+// Commit only after the stamina hook. The side controls the subsequent
+// cooldown and the next shot's same-button cadence.
+pub fn cephalopod_charge(paid: bool, owned: bool, shots: f64, right: bool, mut receipt: [f64]) -> i32 {
+    if !paid { return tsunami_op_close }
+    if !owned || receipt.len() < 1 { return 0 }
+    receipt[0] = shots + 1.0
+    if right { tsunami_op_right } else { tsunami_op_left }
+}
+
+// Re-read the counter after cooldown hooks and queued input, either of
+// which can change the shot limit via the public API.
+pub fn cephalopod_empty(shots: f64, maximum: f64) -> bool {
+    shots >= maximum
+}
+
+// Repeat addition in world space. A scaled step index would round differently
+// at block edges. The host commits each sample only after live contact checks.
+pub fn cephalopod_path(x: f64, y: f64, z: f64, step: [f64], mut path: [f64]) -> i32 {
+    if step.len() < 8 { return 0 }
+    let count = path.len()/3
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count {
+        px += step[5]
+        py += step[6]
+        pz += step[7]
+        path[3*i] = px
+        path[3*i+1] = py
+        path[3*i+2] = pz
+    }
+    count.to_i32()
+}
+
+// Keep consecutive unrotated angles for cursor resumption and pair each
+// with its centered bearing. A redirect can restart from any sample.
+pub fn cephalopod_circle(from_angle: f64, span: f64, spacing: f64, mut turns: [f64]) -> i32 {
+    if turns.len() < 3 || spacing <= 0.0 { return 0 }
+    let angle = from_angle
+    let p: u64 = 0
+    while angle < span && p + 2 < turns.len() {
+        turns[p] = angle
+        turns[p+1] = angle - span/2.0
+        p += 2
+        let next = angle + spacing
+        if next == angle { angle = span } else { angle = next }
+    }
+    turns[p] = angle
+    p.to_i32()
+}

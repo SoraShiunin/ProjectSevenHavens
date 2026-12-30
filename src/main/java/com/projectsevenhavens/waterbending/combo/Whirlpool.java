@@ -1,6 +1,10 @@
 package com.projectsevenhavens.waterbending.combo;
 
-import com.projectsevenhavens.interaction.EffectTravel;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -32,45 +36,68 @@ import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.waterbending.Torrent;
-import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.wilds.Wilds;
 
 /** A stationary current in connected water. Swimmers, including the caster, keep their native air supply. */
 public final class Whirlpool extends WaterAbility implements ComboAbility {
     private static final Set<UUID> OPENING = new HashSet<>();
-    private static final int CRESTS = 8;
+    private static final int CRESTS = BloodTuning.Constant_Whirlpool_CRESTS;
     private static final Display.Brightness LIGHT = new Display.Brightness(12, 12);
     private final SpiritDisplayParts foam = new SpiritDisplayParts(CRESTS);
     private Block source;
     private Location center;
     private double radius, range;
     private int depth, duration;
+    private final double[] pool = new double[2];
+    private final double[] columnY = new double[12];
+    private final double[] rows = new double[12 * (2 + CRESTS) + 3];
 
     public Whirlpool(Player player) {
         super(player);
-        if (bPlayer == null || player.hasMetadata("NPC") || hasAbility(player, Whirlpool.class)
-                || getAbilities(Whirlpool.class).size() >= 32 || !OPENING.add(player.getUniqueId())) return;
+        var decision1310 = BloodGate.Whirlpool_Whirlpool_decision1.observe(bPlayer == null);
+        if (decision1310.probe == 2) decision1310 = decision1310.observe(player.hasMetadata("NPC"));
+        if (decision1310.probe == 3) decision1310 = decision1310.observe(hasAbility(player, Whirlpool.class));
+        if (decision1310.probe == 4) decision1310 = decision1310.observe(BloodTuning.Quota_WhirlpoolCasts.admit(getAbilities(Whirlpool.class).size()));
+        if (decision1310.probe == 5) decision1310 = decision1310.observe(OPENING.add(player.getUniqueId()));
+        if (decision1310.accept()) return;
         try {
             if (!bPlayer.canBendIgnoreBinds(this)) return;
-            radius = Math.clamp(Wilds.number(this, "radius", 4), 1, 8);
-            range = Math.clamp(Wilds.number(this, "range", 16), 1, 24);
-            duration = Math.clamp(Wilds.ticks(this, "duration", 200), 1, 2400);
+            double[] stats = {Wilds.number(this, "radius", BloodTuning.Wilds_Whirlpool_Radius),
+                    Wilds.number(this, "range", BloodTuning.Wilds_Whirlpool_Range)};
+            duration = BloodRules.armswing_pool(stats, Wilds.ticks(this, "duration", BloodTuning.Wilds_Whirlpool_Duration));
+            radius = stats[0];
+            range = stats[1];
             source = BlockSource.aimed(player, range);
             if (source == null) return;
             center = source.getLocation().add(.5, .5, .5);
-            depth = column(Math.clamp(Wilds.ticks(this, "max-depth", 8), 1, 12));
-            if (depth < 2) return;
-            start(false);
-            if (!CastChecks.active(this)) return;
-            if (!bPlayer.canBendIgnoreBinds(this) || !source.equals(BlockSource.aimed(player, range))
-                    || column(depth) != depth || !CastChecks.active(this) || !Stamina.spend(this, false)) {
-                remove();
-                return;
+            depth = column(Wilds.ticks(this, "max-depth", BloodTuning.Wilds_Whirlpool_MaxDepth));
+            int action = BloodRules.ritual_open(0, depth, true);
+            while (action != 4) {
+                switch (action) {
+                    case 0 -> { return; }
+                    case -1 -> { remove(); return; }
+                    case 1 -> {
+                        start(false);
+                        action = BloodRules.ritual_open(action, depth, CastChecks.active(this));
+                    }
+                    case 2 -> {
+                        var decision1311 = BloodGate.Whirlpool_Whirlpool_decision2.observe(bPlayer.canBendIgnoreBinds(this));
+                        if (decision1311.probe == 2) decision1311 = decision1311.observe(source.equals(BlockSource.aimed(player, range)));
+                        if (decision1311.probe == 3) decision1311 = decision1311.observe(column(depth) == depth);
+                        if (decision1311.probe == 4) decision1311 = decision1311.observe(CastChecks.active(this));
+                        boolean valid = decision1311.accept();
+                        action = BloodRules.ritual_open(action, depth, valid);
+                    }
+                    case 3 -> action = BloodRules.ritual_open(action, depth, Stamina.spend(this, false));
+                    default -> throw new IllegalStateException("Unknown whirlpool action " + action);
+                }
             }
             // The first Torrent gesture may already have selected this water, but has not fired it.
             for (Torrent precursor : getAbilities(player, Torrent.class)) {
-                if ((precursor.isSourceSelected() || precursor.isSettingUp())
-                        && source.equals(precursor.getSourceBlock())) precursor.remove();
+                var liveBranch708 = BloodGate.Whirlpool_open_branch1.observe(precursor.isSourceSelected());
+                if (liveBranch708.probe == 2) liveBranch708 = liveBranch708.observe(precursor.isSettingUp());
+                if (liveBranch708.probe == 3) liveBranch708 = liveBranch708.observe(source.equals(precursor.getSourceBlock()));
+                if (liveBranch708.accept()) precursor.remove();
             }
             if (isRemoved()) return;
             ChatUtil.castStarted(this);
@@ -83,26 +110,41 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
     private boolean water(Location at) {
         if (!CastChecks.permitted(this, at)) return false;
         Block block = at.getBlock();
-        return block.isPassable() && isWater(block) && !TempBlock.owns(block) && !TempBlock.hasRecoveryRecord(block);
+        var decision1312 = BloodGate.Whirlpool_water_decision1.observe(block.isPassable());
+        if (decision1312.probe == 2) decision1312 = decision1312.observe(isWater(block));
+        if (decision1312.probe == 3) decision1312 = decision1312.observe(TempBlock.owns(block));
+        if (decision1312.probe == 4) decision1312 = decision1312.observe(TempBlock.hasRecoveryRecord(block));
+        return decision1312.accept();
     }
 
     private int column(int limit) {
-        int n = 0;
-        while (n < limit && water(center.clone().subtract(0, n, 0))) n++;
-        return n;
+        return column(limit, 0);
+    }
+
+    private int column(int limit, double distanceSquared) {
+        int count = BloodRules.armswing_column(limit, center.getY(), distanceSquared, range, columnY);
+        if (count < 0) return -1;
+        for (int i = 0; i < count; i++) {
+            Location at = center.clone();
+            at.setY(columnY[i]);
+            if (!water(at)) return i;
+        }
+        return count;
     }
 
     @Override public void progress() {
-        if (getRunningTicks() >= duration || !CastChecks.maintain(this, false)
-                || player.getWorld() != center.getWorld() || player.getLocation().distanceSquared(center) > 4 * range * range
-                || (depth = column(depth)) < 2) {
-            remove();
-            return;
-        }
+        var decision1313 = BloodGate.Whirlpool_progress_decision1.observe(BloodRules.ritual_active(getRunningTicks(), duration, pool));
+        if (decision1313.probe == 2) decision1313 = decision1313.observe(CastChecks.maintain(this, false));
+        if (decision1313.probe == 3) decision1313 = decision1313.observe(player.getWorld() != center.getWorld());
+        if (decision1313.accept()) { remove(); return; }
+        int remaining = column(depth, player.getLocation().distanceSquared(center));
+        if (remaining < 0) { remove(); return; }
+        depth = remaining;
         render();
         if (isRemoved()) return;
-        var origin = center.clone().subtract(0, (depth - 1) / 2d, 0);
-        for (var body : center.getWorld().getNearbyEntities(origin, radius, depth / 2d + 1, radius,
+        Location origin = center.clone();
+        origin.setY(rows[120]);
+        for (var body : center.getWorld().getNearbyEntities(origin, radius, rows[121], radius,
                 entity -> entity instanceof LivingEntity && entity != player)) {
             carry((LivingEntity) body);
             if (isRemoved()) return;
@@ -111,64 +153,93 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
     }
 
     private boolean swimmer(LivingEntity target) {
-        if (!target.isValid() || target.isDead() || target.getWorld() != center.getWorld()
-                || target.hasMetadata("BendingImmunity") || target.hasMetadata("BendingMovementImmunity")
-                || target.isInsideVehicle() || !water(target.getLocation())) return false;
-        if (target == player) return player.getGameMode() != GameMode.SPECTATOR && player.getGameMode() != GameMode.CREATIVE;
-        return Wilds.hostile(this, target);
+        var gate2735 = BloodGate.Whirlpool_swimmer_gate1.observe(target.isValid());
+        if (gate2735.probe == 2) gate2735 = gate2735.observe(target.isDead());
+        if (gate2735.probe == 3) gate2735 = gate2735.observe(target.getWorld() != center.getWorld());
+        if (gate2735.probe == 4) gate2735 = gate2735.observe(target.hasMetadata("BendingImmunity"));
+        if (gate2735.probe == 5) gate2735 = gate2735.observe(target.hasMetadata("BendingMovementImmunity"));
+        if (gate2735.accept()) return false;
+        boolean vehicle = target.isInsideVehicle();
+        var decision1314 = BloodGate.Whirlpool_swimmer_decision1.observe(vehicle);
+        if (decision1314.probe == 2) decision1314 = decision1314.observe(water(target.getLocation()));
+        boolean wet = decision1314.accept();
+        boolean caster = target == player;
+        var decision1315 = BloodGate.Whirlpool_swimmer_decision2.observe(wet);
+        if (decision1315.probe == 2) decision1315 = decision1315.observe(caster);
+        if (decision1315.probe == 3) decision1315 = decision1315.observe(player.getGameMode() == GameMode.SPECTATOR);
+        boolean spectator = decision1315.accept();
+        var decision1316 = BloodGate.Whirlpool_swimmer_decision3.observe(wet);
+        if (decision1316.probe == 2) decision1316 = decision1316.observe(caster);
+        if (decision1316.probe == 3) decision1316 = decision1316.observe(spectator);
+        if (decision1316.probe == 4) decision1316 = decision1316.observe(player.getGameMode() == GameMode.CREATIVE);
+        boolean creative = decision1316.accept();
+        var decision1317 = BloodGate.Whirlpool_swimmer_decision4.observe(wet);
+        if (decision1317.probe == 2) decision1317 = decision1317.observe(caster);
+        if (decision1317.probe == 3) decision1317 = decision1317.observe(Wilds.hostile(this, target));
+        boolean hostile = decision1317.accept();
+        return BloodRules.finalsailing_target(caster, spectator, creative, hostile, vehicle, wet);
     }
 
     private double spread() {
-        return EffectTravel.reach(getRunningTicks(), WaterPace.ATTACK.scale(1), radius + depth + 1);
+        return rows[122];
     }
 
     private void carry(LivingEntity target) {
         Location feet = target.getLocation();
-        double bottom = source.getY() - depth + 1;
-        if (feet.getY() < bottom || feet.getY() >= source.getY() + 1 || !swimmer(target)) return;
-        Vector inward = center.toVector().subtract(feet.toVector()).setY(0);
-        double distance = inward.length();
-        double vertical = Math.max(0, center.getY() - feet.getY());
-        if (distance > radius || Math.hypot(distance, vertical) > spread()) return;
-        // A swimmer in a separate pool behind a wall or dry bank cannot be drawn through it.
-        int steps = Math.max(1, (int) Math.ceil(distance * 4));
-        for (int step = 1; step <= steps; step++) {
-            if (!water(feet.clone().add(inward.clone().multiply(step / (double) steps)))) return;
+        double[] entry = new double[3];
+        var decision1318 = BloodGate.Whirlpool_carry_decision1.observe(BloodRules.ritual_swimmer(source.getY(), depth, feet.getY(), entry));
+        if (decision1318.probe == 2) decision1318 = decision1318.observe(swimmer(target));
+        if (decision1318.accept()) return;
+        double[] ray = new double[4];
+        BloodRules.ritual_inward(center.getX(), center.getY(), center.getZ(), feet.getX(), feet.getY(), feet.getZ(), ray);
+        Vector inward = new Vector(ray[0], 0, ray[1]);
+        double[] drift = new double[4 + 8 * 8];
+        int steps = BloodRules.flood_drift(spread(), radius, ray[0], ray[1],
+                ray[2], Math.hypot(ray[2], ray[3]), feet.getY(), entry[0], drift);
+        if (steps == 0) return;
+        for (int step = 0; step < steps; step++) {
+            if (!water(feet.clone().add(drift[4 + 2 * step], 0, drift[5 + 2 * step]))) return;
         }
-        if (!AirMovementRoute.clear(this, feet.clone().add(0, .1, 0), inward, .04)) return;
-        Vector tangent = new Vector(-inward.getZ(), 0, inward.getX());
-        if (distance > 0) tangent.multiply(Math.min(.12 / distance, .1));
-        if (distance > .22) inward.multiply(.22 / distance);
-        Vector motion = inward.add(tangent).setY(feet.getY() > bottom + .3 ? -.24 : 0)
-                .multiply(WaterPace.ATTACK.scale(1));
-        if (motion.lengthSquared() < 1E-8 || !CastChecks.canMove(this, target, motion)) return;
+        var gate2736 = BloodGate.Whirlpool_carry_gate1.observe(AirMovementRoute.clear(this, feet.clone().add(0, entry[1], 0), inward, entry[2]));
+        if (gate2736.probe == 2) gate2736 = gate2736.observe(drift[3] == 0);
+        if (gate2736.accept()) return;
+        Vector motion = new Vector(drift[0], drift[1], drift[2]);
+        if (!CastChecks.canMove(this, target, motion)) return;
         GeneralMethods.trySetVelocity(this, target, motion, (body, actual) ->
                 body == target && CastChecks.active(this) && swimmer(target)
-                        && feet.distanceSquared(target.getLocation()) < 1E-6 && CastChecks.canMove(this, target, actual));
+                && target.getWorld() == feet.getWorld() && feet.distanceSquared(target.getLocation()) < pool[0]
+                && CastChecks.canMove(this, target, actual));
     }
 
     private void render() {
-        long age = getRunningTicks();
-        double turn = WaterPace.ATTACK.scale(age * .18);
-        for (int row = 0; row < depth && !isRemoved(); row++) {
-            double front = spread();
-            if (row >= front) break;
-            double width = Math.min(Math.sqrt(front * front - row * row), radius * (1 - row / (depth + 1d)));
-            Location axis = center.clone().add(0, .35 - row, 0);
-            if ((age + row) % 4 == 0) axis.getWorld().spawnParticle(Particle.BUBBLE, axis, 2, .2, .06, .2, 0);
-            if (row > 0 && (age + row) % 3 != 0) continue;
-            for (int i = 0; i < CRESTS && !isRemoved(); i++) {
-                double theta = turn + row * .4 + i * Math.PI * 2 / CRESTS;
-                Location at = axis.clone().add(Math.cos(theta) * width, 0, Math.sin(theta) * width);
+        int visible = BloodRules.armswing_funnel(getRunningTicks(), radius, depth, Math.PI, center.getY(), rows);
+        if (visible < 0) { remove(); return; }
+        double[] frame = new double[1 + 3 * CRESTS];
+        for (int row = 0; row < visible && !isRemoved(); row++) {
+            int offset = row * (2 + CRESTS);
+            double width = rows[offset];
+            int cues = (int) rows[offset + 1];
+            for (int i = 0; i < CRESTS; i++) {
+                double theta = rows[offset + 2 + i];
+                frame[1 + 3 * i] = Math.cos(theta);
+                frame[2 + 3 * i] = Math.sin(theta);
+            }
+            int crests = BloodRules.ritual_foam(row, cues, width, frame);
+            Location axis = center.clone().add(0, frame[0], 0);
+            if ((cues & 1) != 0) axis.getWorld().spawnParticle(Particle.BUBBLE, axis, 2, .2, .06, .2, 0);
+            for (int i = 0; i < crests && !isRemoved(); i++) {
+                int style = (int) frame[3 + 3 * i];
+                double theta = rows[offset + 2 + i];
+                Location at = axis.clone().add(frame[1 + 3 * i], 0, frame[2 + 3 * i]);
                 if (!water(at)) {
-                    if (row == 0) foam.hide(i);
+                    if (style != 0) foam.hide(i);
                     continue;
                 }
-                if (row != 0 || age % 3 == 0) at.getWorld().spawnParticle(Particle.BUBBLE, at, 1, .05, .035, .05, 0);
-                if (row != 0) continue;
+                if ((cues & 2) != 0) at.getWorld().spawnParticle(Particle.BUBBLE, at, 1, .05, .035, .05, 0);
+                if (style == 0) continue;
                 if (!foam.due(i)) continue;
-                var material = i % 2 == 0 ? Material.ICE : Material.FROSTED_ICE;
-                var rotation = new Quaternionf().rotateY((float) -theta).rotateX(.18f);
+                var material = style == 1 ? Material.ICE : Material.FROSTED_ICE;
+                var rotation = new Quaternionf().rotateY((float) -theta).rotateX((float) pool[1]);
                 if (!foam.pose(i, at, material, .3f, .22f, .45f, rotation)) continue;
                 var display = foam.place(i, at, material);
                 if (display == null) continue;
@@ -184,7 +255,9 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
     }
 
     @Override public void remove() {
-        if (player == null || isRemoved()) return;
+        var liveBranch709 = BloodGate.Whirlpool_remove_branch1.observe(player == null);
+        if (liveBranch709.probe == 2) liveBranch709 = liveBranch709.observe(isRemoved());
+        if (liveBranch709.accept()) return;
         foam.close();
         super.remove();
     }
@@ -192,10 +265,10 @@ public final class Whirlpool extends WaterAbility implements ComboAbility {
     @Override public Object createNewComboInstance(Player player) { return new Whirlpool(player); }
     @Override public ArrayList<AbilityInformation> getCombination() { return Wilds.recipe(this); }
     @Override public String getName() { return "Whirlpool"; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 5000); }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Whirlpool.isHarmlessAbility; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Whirlpool.isSneakAbility; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.Whirlpool.isCollidable; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.Whirlpool.getCooldown); }
     @Override public Block getSourceBlock() { return source; }
     @Override public Location getLocation() { return center == null ? null : center.clone(); }
     @Override public ElementalPart elementAt(Location point) { return ElementalPart.WATER; }

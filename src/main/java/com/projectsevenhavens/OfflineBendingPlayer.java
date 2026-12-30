@@ -1,5 +1,6 @@
 package com.projectsevenhavens;
 
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.ability.Ability;
@@ -91,6 +92,7 @@ public class OfflineBendingPlayer {
 
 
 
+    private static final long[] NO_PARENTS = new long[0];
     private int currentSlot;
     private long lastAccessed;
     private long uncacheTime = 30_000; //This is the default time to unload after when the data is accessed by code, NOT when logging out
@@ -181,6 +183,9 @@ public class OfflineBendingPlayer {
             Player current = Bukkit.getPlayer(uuid);
             if (current != null && (!(cached instanceof BendingPlayer bp) || bp.getPlayer() != current)) {
                 cached = convertToOnline(cached);
+                if (cached != null && !cached.ownsProfile()) {
+                    return CompletableFuture.failedFuture(new java.util.concurrent.CancellationException("Player session changed during login"));
+                }
             }
             if (cached != null) {
                 cached.lastAccessed = System.currentTimeMillis();
@@ -217,35 +222,66 @@ public class OfflineBendingPlayer {
 
     private static void finishLoad(UUID uuid, Load request, int retries) {
         if (LOADING.get(uuid) != request || DBConnection.sql != request.db()) return;
+        OfflineBendingPlayer result = null;
         try {
             PlayerProfile data = request.data().join();
             // At initial enable, dependent plugins may register elements and moves a few ticks later.
-            if (retries > 0 && (hasUnknownAddon(data.elements()) || hasUnknownAddon(data.subelements())
-                    || data.slots().values().stream().anyMatch(name -> CoreAbility.getAbility(name) == null))) {
-                Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> finishLoad(uuid, request, retries - 1), 5L);
+            boolean missing = retries > 0 && (hasUnknownAddon(data.elements()) || hasUnknownAddon(data.subelements())
+                    || data.slots().values().stream().anyMatch(name -> CoreAbility.getAbility(name) == null));
+            Player online = missing ? null : Bukkit.getPlayer(uuid);
+            long plan = BloodRules.identity_session(retries, missing, online != null, false);
+            if (plan < 0) {
+                int next = (int) -plan - 1;
+                Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> finishLoad(uuid, request, next), 5L);
                 return;
             }
-            Player online = Bukkit.getPlayer(uuid);
-            OfflineBendingPlayer result = online == null ? new OfflineBendingPlayer(uuid) : new BendingPlayer(online);
-            result.restore(data);
-            result.loading = false;
-            PLAYERS.put(uuid, result);
-            if (result instanceof BendingPlayer active) {
-                ONLINE_PLAYERS.put(uuid, active);
-                active.postLoad();
-            } else {
-                result.uncacheAfter(30_000);
-            }
-            if (LOADING.remove(uuid, request)) {
-                Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(result));
-                request.ready().complete(result);
-            }
+            result = online == null ? new OfflineBendingPlayer(uuid) : new BendingPlayer(online);
+            result.publishSession(plan, request, data, null);
         } catch (RuntimeException failure) {
-            if (LOADING.remove(uuid, request)) {
-                OfflineBendingPlayer partial = PLAYERS.remove(uuid);
-                if (partial instanceof BendingPlayer online) ONLINE_PLAYERS.remove(uuid, online);
-                request.ready().completeExceptionally(failure);
+            if (LOADING.remove(uuid, request) && result != null) {
+                PLAYERS.remove(uuid, result);
+                if (result instanceof BendingPlayer online) ONLINE_PLAYERS.remove(uuid, online);
+            }
+            // The request may already have been claimed before dispatching the load event.
+            if (request.ready().completeExceptionally(failure)) {
                 ProjectSevenHavens.log.log(java.util.logging.Level.SEVERE, "Could not load bending data for " + uuid, failure);
+            }
+        }
+    }
+
+    private void publishSession(long plan, Load request, PlayerProfile data, OfflineBendingPlayer prior) {
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_RESTORE -> {
+                    restore(data);
+                    loading = false;
+                }
+                case BloodRules.IDENTITY_OP_UNLOAD_CANCEL -> {
+                    if (prior.uncache != null) prior.uncache.cancel();
+                }
+                case BloodRules.IDENTITY_OP_PUBLISH -> PLAYERS.put(uuid, this);
+                case BloodRules.IDENTITY_OP_ONLINE -> {
+                    BendingPlayer active = (BendingPlayer) this;
+                    ONLINE_PLAYERS.put(uuid, active);
+                    active.postLoad();
+                }
+                case BloodRules.IDENTITY_OP_IDLE -> uncacheAfter(30_000);
+                case BloodRules.IDENTITY_OP_CLAIM -> {
+                    if (!LOADING.remove(uuid, request)) return;
+                }
+                case BloodRules.IDENTITY_OP_NOTIFY -> {
+                    if (!ownsProfile()) {
+                        if (request != null) request.ready().cancel(false);
+                        return;
+                    }
+                    Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(this));
+                }
+                case BloodRules.IDENTITY_OP_COMPLETE -> {
+                    // A load listener can synchronously retire this database or replace the session.
+                    if (DBConnection.sql != request.db() || !ownsProfile()) request.ready().cancel(false);
+                    else request.ready().complete(this);
+                }
+                default -> throw new IllegalStateException("Unknown Blood session operation");
             }
         }
     }
@@ -262,62 +298,95 @@ public class OfflineBendingPlayer {
         return stored == null || "null".equalsIgnoreCase(stored) ? "" : stored.split(";", 2)[0];
     }
 
-    private void restore(PlayerProfile data) {
-        String primary = codes(data.elements());
-        if (primary.contains("a")) elements.add(Element.AIR);
-        if (primary.contains("w")) elements.add(Element.WATER);
-        if (primary.contains("e")) elements.add(Element.EARTH);
-        if (primary.contains("f")) elements.add(Element.FIRE);
-        if (primary.contains("c")) elements.add(Element.CHI);
-        restoreExtras(data.elements(), false);
+    // Resolve the built-in objects only after element registration.
+    private static final class GrantTable {
+        private static final Element[] PRIMARY = {
+                Element.AIR, Element.WATER, Element.EARTH, Element.FIRE, Element.CHI
+        };
+        private static final SubElement[] SECONDARY = {
+                Element.METAL, Element.LAVA, Element.SAND, Element.COMBUSTION, Element.LIGHTNING,
+                Element.SPIRITUAL, Element.FLIGHT, Element.ICE, Element.HEALING, Element.BLOOD,
+                Element.PLANT, Element.BLUE_FIRE, Element.SOUND, Element.DAGGERS, Element.ENERGY
+        };
+    }
 
-        String secondary = codes(data.subelements());
-        if (secondary.contains("m")) subelements.add(Element.METAL);
-        if (secondary.contains("v")) subelements.add(Element.LAVA);
-        if (secondary.contains("s")) subelements.add(Element.SAND);
-        if (secondary.contains("c")) subelements.add(Element.COMBUSTION);
-        if (secondary.contains("l")) subelements.add(Element.LIGHTNING);
-        if (secondary.contains("t")) subelements.add(Element.SPIRITUAL);
-        if (secondary.contains("f")) subelements.add(Element.FLIGHT);
-        if (secondary.contains("i")) subelements.add(Element.ICE);
-        if (secondary.contains("h")) subelements.add(Element.HEALING);
-        if (secondary.contains("b")) subelements.add(Element.BLOOD);
-        if (secondary.contains("p")) subelements.add(Element.PLANT);
-        if (secondary.contains("r")) subelements.add(Element.BLUE_FIRE);
-        if (secondary.contains("n")) subelements.add(Element.SOUND);
-        if (secondary.contains("d")) subelements.add(Element.DAGGERS);
-        if (secondary.contains("g")) subelements.add(Element.ENERGY);
-        restoreExtras(data.subelements(), true);
-        permaRemoved = data.removed();
-        savedBendingEnabled = data.bendingEnabled();
-        if (savedBendingEnabled != null) toggled = savedBendingEnabled;
-        data.slots().forEach((slot, name) -> {
-            CoreAbility ability = CoreAbility.getAbility(name);
-            if (ability != null && ability.isEnabled()) abilities.put(slot, ability.getName());
-        });
-        data.cooldowns().forEach((name, until) -> {
-            if (name != null && until > System.currentTimeMillis()) cooldowns.put(name, new Cooldown(until, true));
-        });
-        data.temporary().forEach((name, until) -> {
-            if (name == null || name.isBlank()) return;
-            Element element = Element.getElement(name);
-            if (element instanceof SubElement sub) tempSubElements.put(sub, until);
-            else if (element != null) tempElements.put(element, until);
-            else missingTemporary.put(name, until);
-        });
+    private static <T extends Element> void restoreBuiltins(String stored, boolean sub, T[] table, List<T> grants) {
+        String primary = codes(stored);
+        if (primary.isEmpty()) return;
+        int mask = BloodRules.people_decode_grants(sub, primary.chars().toArray());
+        for (int i = 0; i < table.length; i++) if ((mask & (1 << i)) != 0) grants.add(table[i]);
+    }
+
+    private static StringBuilder storedBuiltins(boolean sub, Element[] table, List<? extends Element> grants) {
+        int mask = 0;
+        for (int i = 0; i < table.length; i++) if (grants.contains(table[i])) mask |= 1 << i;
+        int[] units = new int[table.length];
+        int length = BloodRules.people_encode_grants(sub, mask, units);
+        return new StringBuilder(new String(units, 0, length));
+    }
+
+    private void restore(PlayerProfile data) {
+        long plan = BloodRules.identity_restore(data.bendingEnabled() != null, Boolean.TRUE.equals(data.bendingEnabled()));
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_ROOTS -> {
+                    restoreBuiltins(data.elements(), false, GrantTable.PRIMARY, elements);
+                    restoreExtras(data.elements(), false);
+                }
+                case BloodRules.IDENTITY_OP_BRANCHES -> {
+                    restoreBuiltins(data.subelements(), true, GrantTable.SECONDARY, subelements);
+                    restoreExtras(data.subelements(), true);
+                }
+                case BloodRules.IDENTITY_OP_FLAGS -> {
+                    permaRemoved = data.removed();
+                    savedBendingEnabled = data.bendingEnabled();
+                }
+                case BloodRules.IDENTITY_OP_ENABLE -> toggled = true;
+                case BloodRules.IDENTITY_OP_DISABLE -> toggled = false;
+                case BloodRules.IDENTITY_OP_SLOTS -> data.slots().forEach((slot, name) -> {
+                    CoreAbility ability = CoreAbility.getAbility(name);
+                    if (ability != null && ability.isEnabled()) abilities.put(slot, ability.getName());
+                });
+                case BloodRules.IDENTITY_OP_CLOCKS -> data.cooldowns().forEach((name, until) -> {
+                    if (name != null && BloodRules.players_cooling(until, System.currentTimeMillis()))
+                        cooldowns.put(name, new Cooldown(until, true));
+                });
+                case BloodRules.IDENTITY_OP_TEMPORARY -> data.temporary().forEach((name, until) -> {
+                    if (name == null || name.isBlank()) return;
+                    Element element = Element.getElement(name);
+                    if (element instanceof SubElement sub) tempSubElements.put(sub, until);
+                    else if (element != null) tempElements.put(element, until);
+                    else missingTemporary.put(name, until);
+                });
+                default -> throw new IllegalStateException("Unknown Blood profile operation");
+            }
+        }
     }
 
     private void restoreExtras(String stored, boolean sub) {
         if (stored == null || !stored.contains(";")) return;
-        for (String name : stored.substring(stored.indexOf(';') + 1).split(",")) {
-            if (name.isBlank()) continue;
-            Element extra = Element.getElement(name);
-            if (sub && extra instanceof SubElement child) {
-                if (!subelements.contains(child)) subelements.add(child);
-            } else if (!sub && extra != null && !(extra instanceof SubElement)) {
-                if (!elements.contains(extra)) elements.add(extra);
-            } else {
-                (sub ? missingSubs : missingElements).add(name);
+        String[] names = stored.substring(stored.indexOf(';') + 1).split(",");
+        Element[] resolved = new Element[names.length];
+        int[] kinds = new int[names.length];
+        for (int i = 0; i < names.length; i++) {
+            if (names[i].isBlank()) continue;
+            Element extra = resolved[i] = Element.getElement(names[i]);
+            kinds[i] = extra == null ? BloodRules.IDENTITY_OP_ABSENT
+                    : extra instanceof SubElement ? BloodRules.IDENTITY_OP_BRANCH : BloodRules.IDENTITY_OP_ROOT;
+        }
+        BloodRules.identity_addons(sub, kinds);
+        for (int i = 0; i < names.length; i++) {
+            if (kinds[i] == 0) continue;
+            switch (kinds[i]) {
+                case BloodRules.IDENTITY_OP_BRANCH -> {
+                    SubElement child = (SubElement) resolved[i];
+                    if (!subelements.contains(child)) subelements.add(child);
+                }
+                case BloodRules.IDENTITY_OP_ROOT -> {
+                    if (!elements.contains(resolved[i])) elements.add(resolved[i]);
+                }
+                case BloodRules.IDENTITY_OP_ABSENT -> (sub ? missingSubs : missingElements).add(names[i]);
+                default -> throw new IllegalStateException("Unknown Blood add-on operation");
             }
         }
     }
@@ -330,7 +399,11 @@ public class OfflineBendingPlayer {
             if (LOADING.remove(entry.getKey(), entry.getValue())) entry.getValue().ready().cancel(false);
         }
         if (DBConnection.isOpen() && ProjectSevenHavens.isDatabaseCooldownsEnabled()) {
-            for (BendingPlayer player : ONLINE_PLAYERS.values()) player.saveCooldowns(true);
+            // A failed cooldown snapshot must not prevent other profiles from being saved.
+            for (BendingPlayer player : ONLINE_PLAYERS.values()) {
+                ProjectSevenHavens.cleanup("profile cooldowns", () -> player.saveCooldowns(true));
+            }
+            DBConnection.sql.flush();
         }
     }
 
@@ -345,12 +418,7 @@ public class OfflineBendingPlayer {
 	}
 
 	private String storedElements() {
-        StringBuilder saved = new StringBuilder();
-        if (elements.contains(Element.AIR)) saved.append('a');
-        if (elements.contains(Element.WATER)) saved.append('w');
-        if (elements.contains(Element.EARTH)) saved.append('e');
-        if (elements.contains(Element.FIRE)) saved.append('f');
-        if (elements.contains(Element.CHI)) saved.append('c');
+        StringBuilder saved = storedBuiltins(false, GrantTable.PRIMARY, elements);
         appendExtras(saved, elements, Arrays.asList(Element.getAddonElements()), missingElements);
         return saved.toString();
     }
@@ -366,22 +434,7 @@ public class OfflineBendingPlayer {
 	}
 
 	private String storedSubElements() {
-        StringBuilder saved = new StringBuilder();
-        if (subelements.contains(Element.METAL)) saved.append('m');
-        if (subelements.contains(Element.LAVA)) saved.append('v');
-        if (subelements.contains(Element.SAND)) saved.append('s');
-        if (subelements.contains(Element.COMBUSTION)) saved.append('c');
-        if (subelements.contains(Element.LIGHTNING)) saved.append('l');
-        if (subelements.contains(Element.SPIRITUAL)) saved.append('t');
-        if (subelements.contains(Element.FLIGHT)) saved.append('f');
-        if (subelements.contains(Element.ICE)) saved.append('i');
-        if (subelements.contains(Element.HEALING)) saved.append('h');
-        if (subelements.contains(Element.BLOOD)) saved.append('b');
-        if (subelements.contains(Element.PLANT)) saved.append('p');
-        if (subelements.contains(Element.BLUE_FIRE)) saved.append('r');
-        if (subelements.contains(Element.SOUND)) saved.append('n');
-        if (subelements.contains(Element.DAGGERS)) saved.append('d');
-        if (subelements.contains(Element.ENERGY)) saved.append('g');
+        StringBuilder saved = storedBuiltins(true, GrantTable.SECONDARY, subelements);
         appendExtras(saved, subelements, Arrays.asList(Element.getAddonSubElements()), missingSubs);
         return saved.toString();
     }
@@ -421,22 +474,30 @@ public class OfflineBendingPlayer {
      * @see #bindAbility(String)
      */
     public void bindAbility(final String ability, final int slot) {
-        if (slot < 1 || slot > 9) return;
-        if (this instanceof BendingPlayer active && MultiAbilityManager.hasMultiAbilityBound(active.getPlayer())) {
-            ChatUtil.sendBrandingMessage(active.getPlayer(), UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
-            return;
-        }
-        var move = CoreAbility.getAbility(ability);
-        if (move == null || !editSlot(slot, move)) return;
-        if (this instanceof BendingPlayer active) {
-            ChatUtil.sendBrandingMessage(active.getPlayer(), UiColors.POSITIVE + ConfigManager.languageConfig.get()
-                    .getString("Commands.Bind.SuccessfullyBound").replace("{ability}", move.getElement().getColor() + move.getName() + UiColors.POSITIVE)
-                    .replace("{slot}", UiColors.TITLE + String.valueOf(slot) + UiColors.POSITIVE));
+        if (!BloodRules.grants_slot(slot)) return;
+        BendingPlayer active = this instanceof BendingPlayer bp ? bp : null;
+        long plan = BloodRules.identity_bind(active != null,
+                active != null && MultiAbilityManager.hasMultiAbilityBound(active.getPlayer()));
+        CoreAbility move = null;
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_BLOCKED -> ChatUtil.sendBrandingMessage(active.getPlayer(), UiColors.NEGATIVE
+                        + ConfigManager.languageConfig.get().getString("Commands.Bind.CantEditBinds"));
+                case BloodRules.IDENTITY_OP_OFFER -> {
+                    move = CoreAbility.getAbility(ability);
+                    if (move == null || !editSlot(slot, move)) return;
+                }
+                case BloodRules.IDENTITY_OP_SUCCESS -> ChatUtil.sendBrandingMessage(active.getPlayer(), UiColors.POSITIVE
+                        + ConfigManager.languageConfig.get().getString("Commands.Bind.SuccessfullyBound")
+                        .replace("{ability}", move.getElement().getColor() + move.getName() + UiColors.POSITIVE)
+                        .replace("{slot}", UiColors.TITLE + String.valueOf(slot) + UiColors.POSITIVE));
+                default -> throw new IllegalStateException("Unknown Blood bind request");
+            }
         }
     }
 
     public boolean clearBinding(int slot) {
-        return slot >= 1 && slot <= 9 && editSlot(slot, null);
+        return BloodRules.grants_slot(slot) && editSlot(slot, null);
     }
 
     /** Preflight every occupied slot before committing one complete hotbar change. */
@@ -445,12 +506,16 @@ public class OfflineBendingPlayer {
         var original = abilities;
         var before = new HashMap<>(original);
         if (before.isEmpty()) return true;
+        int occupied = 0;
+        for (int slot = 1; slot <= 9; slot++) {
+            if (before.get(slot) != null) occupied |= 1 << (slot - 1);
+        }
+        long plan = BloodRules.grants_clear(occupied, this instanceof BendingPlayer);
         for (int slot = 1; slot <= 9; slot++) editingSlots.add(slot);
         try {
-            for (int slot = 1; slot <= 9; slot++) {
-                String previous = before.get(slot);
-                if (previous == null) continue;
-                var event = new PlayerBindChangeEvent(getPlayer(), previous, slot, false, false);
+            for (; plan != 0 && (plan & 15) <= 9; plan >>>= 4) {
+                int slot = (int) (plan & 15);
+                var event = new PlayerBindChangeEvent(getPlayer(), before.get(slot), slot, false, false);
                 Bukkit.getPluginManager().callEvent(event);
                 if (event.isCancelled() || !ownsProfile() || !currentForEdit()
                         || original != abilities || !before.equals(abilities)) return false;
@@ -458,13 +523,20 @@ public class OfflineBendingPlayer {
         } finally {
             editingSlots.clear();
         }
-        // Release the preflight lock before dispatching end handlers. Their subsequent edits win.
-        setAbilities(new HashMap<>());
-        if (!ownsProfile()) return false;
-        if (this instanceof BendingPlayer active) {
-            com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(active.getPlayer());
+        // End handlers can make subsequent edits after the preflight lock is released.
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.GRANTS_OP_CLEAR_BAR -> {
+                    setAbilities(new HashMap<>());
+                    if (!ownsProfile()) return false;
+                }
+                case BloodRules.GRANTS_OP_REDRAW ->
+                        com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(((BendingPlayer) this).getPlayer());
+                case BloodRules.GRANTS_OP_CHECK_CLEAR -> { return savedBinds().isEmpty(); }
+                default -> throw new IllegalStateException("Unknown Blood clear operation");
+            }
         }
-        return savedBinds().isEmpty();
+        return false;
     }
 
     boolean editingSlot(int slot) {
@@ -486,21 +558,33 @@ public class OfflineBendingPlayer {
             var original = abilities;
             String previous = original.get(slot);
             String replacement = move == null ? null : move.getName();
-            if (previous == null && move == null) return true;
-            var event = new PlayerBindChangeEvent(getPlayer(), move == null ? previous : replacement, slot, move != null, false);
-            Bukkit.getPluginManager().callEvent(event);
-            if (event.isCancelled() || !currentForEdit()) return false;
-            if (move != null && (isPermaRemoved() || CoreAbility.getAbility(replacement) != move
-                    || move instanceof ComboAbility && !(this instanceof BendingPlayer)
-                    || this instanceof BendingPlayer active && !active.canBindSlot(move))) return false;
-            // Include permission callbacks in the comparison. A preset or a new overlay wins the race.
-            if (!currentForEdit() || original != abilities || !java.util.Objects.equals(previous, original.get(slot))) return false;
-            if (move == null) original.remove(slot);
-            else original.put(slot, replacement);
-            saveAbility(replacement, slot);
-            if (this instanceof BendingPlayer active) {
-                BendingListener.bindingChanged(active.getPlayer(), slot, previous, replacement);
-                if (currentForEdit()) com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(active.getPlayer());
+            BendingPlayer active = this instanceof BendingPlayer online ? online : null;
+            long plan = BloodRules.people_edit_slot(previous != null, move != null, active != null,
+                    move instanceof ComboAbility, move instanceof com.projectsevenhavens.team.CooperativeMove);
+            for (; plan != 0; plan >>>= 4) {
+                switch ((int) (plan & 15)) {
+                    case BloodRules.PEOPLE_OP_EDIT_EVENT -> {
+                        var event = new PlayerBindChangeEvent(getPlayer(), move == null ? previous : replacement, slot, move != null, false);
+                        Bukkit.getPluginManager().callEvent(event);
+                        if (event.isCancelled() || !currentForEdit()) return false;
+                    }
+                    case BloodRules.PEOPLE_OP_REGISTERED -> {
+                        if (isPermaRemoved() || CoreAbility.getAbility(replacement) != move) return false;
+                    }
+                    case BloodRules.PEOPLE_OP_REJECT_COMBO -> { return false; }
+                    case BloodRules.PEOPLE_OP_SLOT_ACCESS -> { if (!active.canBindSlot(move)) return false; }
+                    case BloodRules.PEOPLE_OP_UNCHANGED -> {
+                        if (!currentForEdit() || original != abilities || !java.util.Objects.equals(previous, original.get(slot))) return false;
+                    }
+                    case BloodRules.PEOPLE_OP_ERASE -> original.remove(slot);
+                    case BloodRules.PEOPLE_OP_REPLACE -> original.put(slot, replacement);
+                    case BloodRules.PEOPLE_OP_SAVE_SLOT -> saveAbility(replacement, slot);
+                    case BloodRules.PEOPLE_OP_BINDING_CHANGED -> BendingListener.bindingChanged(active.getPlayer(), slot, previous, replacement);
+                    case BloodRules.PEOPLE_OP_BOARD -> {
+                        if (currentForEdit()) com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(active.getPlayer());
+                    }
+                    default -> throw new IllegalStateException("Unknown Blood slot operation");
+                }
             }
             return true;
         } finally {
@@ -515,7 +599,7 @@ public class OfflineBendingPlayer {
      */
     public void saveAbility(final String ability, final int slot) {
         if (this instanceof BendingPlayer active && active.spiritSwitch().active()) return;
-        if (slot < 1 || slot > 9) return;
+        if (!BloodRules.grants_slot(slot)) return;
         // Temp code to block modifications of binds, Should be replaced when bind event is added.
         if (this instanceof BendingPlayer && MultiAbilityManager.playerAbilities.containsKey((Player)this.getPlayer())) {
             return;
@@ -652,8 +736,7 @@ public class OfflineBendingPlayer {
      * @return true If the player has permission to bend that subelement.
      */
     public boolean canUseSubElement(final SubElement sub) {
-        if (sub == Element.SOUND || sub == Element.DAGGERS || sub == Element.ENERGY) return hasElement(sub);
-        return this.subelements.contains(sub);
+        return branchAccess(sub, true);
     }
 
     public CoreAbility getBoundAbility() {
@@ -698,7 +781,10 @@ public class OfflineBendingPlayer {
      * Remove all cooldowns that have expired
      */
     protected void removeOldCooldowns() {
-        this.cooldowns.entrySet().removeIf(entry -> System.currentTimeMillis() >= entry.getValue().getCooldown());
+        this.cooldowns.entrySet().removeIf(entry -> {
+            long now = System.currentTimeMillis();
+            return !BloodRules.players_cooling(entry.getValue().getCooldown(), now);
+        });
     }
 
     /**
@@ -722,7 +808,7 @@ public class OfflineBendingPlayer {
      */
     public boolean isOnCooldown(final String ability) {
         Cooldown value = this.cooldowns.get(ability);
-		return value != null && value.getCooldown() > System.currentTimeMillis();
+		return value != null && BloodRules.players_cooling(value.getCooldown(), System.currentTimeMillis());
     }
 
     public void addCooldown(final Ability ability, final long cooldown, final boolean database) {
@@ -752,14 +838,15 @@ public class OfflineBendingPlayer {
      * @param database Whether to save the cooldown to the database
      */
     public void addCooldown(final String ability, final long cooldown, final boolean database) {
-        if (cooldown <= 0) {
-            return;
+        long plan = BloodRules.grants_cooldown(false, true, cooldown);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.GRANTS_OP_START_CLOCK ->
+                        cooldowns.put(ability, new Cooldown(BloodRules.players_deadline(System.currentTimeMillis(), cooldown), database));
+                case BloodRules.GRANTS_OP_REGISTER -> CooldownCommand.addCooldownType(ability);
+                default -> throw new IllegalStateException("Unknown Blood offline cooldown operation");
+            }
         }
-
-        long now = System.currentTimeMillis();
-		this.cooldowns.put(ability, new Cooldown(now + Math.min(cooldown, Long.MAX_VALUE - now), database));
-
-        CooldownCommand.addCooldownType(ability);
     }
 
     /**
@@ -768,9 +855,22 @@ public class OfflineBendingPlayer {
     public void saveCooldowns(boolean async) {
         Map<String, Long> times = new HashMap<>();
         long now = System.currentTimeMillis();
-        cooldowns.forEach((name, cooldown) -> {
-            if (cooldown.isDatabase() && cooldown.getCooldown() > now) times.put(name, cooldown.getCooldown());
-        });
+        if (!cooldowns.isEmpty()) {
+            var entries = new ArrayList<>(cooldowns.entrySet());
+            long[] rows = new long[entries.size() * 2];
+            int i = 0;
+            for (var entry : entries) {
+                Cooldown cooldown = entry.getValue();
+                boolean persistent = cooldown.isDatabase();
+                rows[i++] = persistent ? 1 : 0;
+                rows[i++] = persistent ? cooldown.getCooldown() : 0;
+            }
+            int count = BloodRules.grants_persistent(now, rows);
+            for (int row = 0; row < count; row++) {
+                var entry = entries.get((int) rows[row]);
+                times.put(entry.getKey(), entry.getValue().getCooldown());
+            }
+        }
         PlayerProfile.saveTimes(DBConnection.sql, uuid, times, true, async);
     }
 
@@ -793,21 +893,20 @@ public class OfflineBendingPlayer {
      * @return true If the player knows the element
      */
     public boolean hasElement(@NotNull final Element element) {
-        if (element == Element.GLOBAL) return true;
-        if (element == Element.AVATAR) {
-            return getPlayer() instanceof Player online && online.hasPermission("bending.avatar");
-        } else if (element == Element.ENERGY) {
-            return hasSubElement(Element.ENERGY);
-        } else if (element == Element.SOUND || element == Element.DAGGERS) {
-            SubElement branch = (SubElement) element;
-            return hasElement(branch.getParentElement()) && hasSubElement(branch);
-        } else if (hasTempElement(element)) {
-            return true;
-        } else if (!(element instanceof SubElement)) {
-            return getElements().contains(element);
-        } else {
-            return this.hasSubElement((SubElement) element);
-        }
+        int route = BloodRules.players_membership(element == Element.GLOBAL, element == Element.AVATAR,
+                element == Element.ENERGY, element == Element.SOUND, element == Element.DAGGERS, element instanceof SubElement);
+        return switch (route) {
+            case 1 -> true;
+            case 2 -> getPlayer() instanceof Player online && online.hasPermission("bending.avatar");
+            case 3 -> hasSubElement(Element.ENERGY);
+            case 4 -> {
+                SubElement branch = (SubElement) element;
+                yield hasElement(branch.getParentElement()) && hasSubElement(branch);
+            }
+            case 5 -> hasTempElement(element) || hasSubElement((SubElement) element);
+            case 6 -> hasTempElement(element) || getElements().contains(element);
+            default -> throw new IllegalStateException("Unknown element membership rule");
+        };
     }
 
     /**
@@ -817,12 +916,23 @@ public class OfflineBendingPlayer {
      * @return true If the player knows the element
      */
     public boolean hasSubElement(@NotNull final SubElement sub) {
-        // Avatar is a live permission, never one of the four permanent or temporary elemental grants.
-        if (sub == Element.ENERGY) {
-            if (!hasElement(Element.AVATAR)) return false;
-            if (this instanceof BendingPlayer active && active.hasSubElementPermission(sub)) return true;
+        return branchAccess(sub, false);
+    }
+
+    private boolean branchAccess(SubElement sub, boolean legacy) {
+        long plan = BloodRules.grants_branch(legacy, this instanceof BendingPlayer, sub == Element.SOUND,
+                sub == Element.DAGGERS, sub == Element.ENERGY);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.GRANTS_OP_AVATAR -> { if (!hasElement(Element.AVATAR)) return false; }
+                case BloodRules.GRANTS_OP_PERMISSION -> { if (((BendingPlayer) this).hasSubElementPermission(sub)) return true; }
+                case BloodRules.GRANTS_OP_OWNED -> { if (subelements.contains(sub)) return true; }
+                case BloodRules.GRANTS_OP_TIMED -> { return hasTempSubElement(sub); }
+                case BloodRules.GRANTS_OP_ELEMENT -> { return hasElement(sub); }
+                default -> throw new IllegalStateException("Unknown Blood subelement operation");
+            }
         }
-        return this.subelements.contains(sub) || hasTempSubElement(sub);
+        return false;
     }
 
     /**
@@ -831,10 +941,19 @@ public class OfflineBendingPlayer {
      * @return true If the player has the element
      */
     public boolean hasTempElement(@NotNull final Element element) {
-        if (element.isAvatarElement() && hasTempElement(Element.AVATAR)) return true;
-
-        if (element instanceof SubElement) return this.hasTempSubElement((SubElement) element);
-        return this.tempElements.containsKey(element) && this.tempElements.get(element) > System.currentTimeMillis();
+        long plan = BloodRules.identity_probe(element.isAvatarElement(), element instanceof SubElement);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_TRY_AVATAR -> { if (hasTempElement(Element.AVATAR)) return true; }
+                case BloodRules.IDENTITY_OP_BRANCH_CLOCK -> { return hasTempSubElement((SubElement) element); }
+                case BloodRules.IDENTITY_OP_ROOT_CLOCK -> {
+                    return tempElements.containsKey(element)
+                            && BloodRules.people_temporary(tempElements.get(element), System.currentTimeMillis(), false, false) == 1;
+                }
+                default -> throw new IllegalStateException("Unknown Blood temporary access rule");
+            }
+        }
+        return false;
     }
 
     /**
@@ -844,15 +963,30 @@ public class OfflineBendingPlayer {
      */
     public boolean hasTempSubElement(@NotNull final SubElement sub) {
         long expiry = tempSubElements.getOrDefault(sub, 0L);
-        return expiry == -1L ? hasTemporaryParent(sub) : expiry > System.currentTimeMillis();
+        int route = BloodRules.people_temporary(expiry, expiry == -1L ? 0L : System.currentTimeMillis(), true, true);
+        return route == 2 ? hasTemporaryParent(sub) : route == 1;
     }
 
     protected boolean hasTemporaryParent(SubElement sub) {
-        if (sub instanceof Element.MultiSubElement multi) {
-            for (Element parent : multi.getParentElements()) if (hasTempElement(parent)) return true;
-            return false;
-        }
-        return hasTempElement(sub.getParentElement());
+        return checkParents(sub, false, false, this::hasTempElement);
+    }
+
+    static boolean checkParents(Element element, boolean blocked, boolean strict, java.util.function.Predicate<Element> check) {
+        int route = BloodRules.grants_ancestry(blocked, element instanceof SubElement,
+                element instanceof Element.MultiSubElement, strict);
+        return switch (route) {
+            case BloodRules.GRANTS_OP_DENY -> false;
+            case BloodRules.GRANTS_OP_ALLOW -> true;
+            case BloodRules.GRANTS_OP_SINGLE -> check.test(((SubElement) element).getParentElement());
+            case BloodRules.GRANTS_OP_EVERY, BloodRules.GRANTS_OP_ANY -> {
+                boolean decisive = route == BloodRules.GRANTS_OP_ANY;
+                for (Element parent : ((Element.MultiSubElement) element).getParentElements()) {
+                    if (check.test(parent) == decisive) yield decisive;
+                }
+                yield !decisive;
+            }
+            default -> throw new IllegalStateException("Unknown Blood parent rule");
+        };
     }
 
     /**
@@ -861,7 +995,8 @@ public class OfflineBendingPlayer {
      * @return true If the player has the subelement
      */
     public boolean hasTempSubElementExcludeParents(@NotNull final SubElement sub) {
-        return this.tempSubElements.containsKey(sub) && this.tempSubElements.get(sub) > System.currentTimeMillis();
+        return this.tempSubElements.containsKey(sub)
+                && BloodRules.people_temporary(this.tempSubElements.get(sub), System.currentTimeMillis(), true, false) == 1;
     }
 
     /**
@@ -871,7 +1006,8 @@ public class OfflineBendingPlayer {
     public boolean hasTempElements() {
         Map<Element, Long> tempMap = new HashMap<>(this.tempElements);
         tempMap.putAll(this.tempSubElements);
-        return tempMap.entrySet().stream().anyMatch(entry -> entry.getValue() > System.currentTimeMillis());
+        return tempMap.values().stream().anyMatch(until ->
+                BloodRules.people_temporary(until, System.currentTimeMillis(), false, false) == 1);
     }
 
     /**
@@ -902,7 +1038,7 @@ public class OfflineBendingPlayer {
      */
     public long getTempElementRelativeTime(@NotNull final Element element) {
         if (element instanceof SubElement sub) return getTempSubElementRelativeTime(sub);
-        return Math.max(0, tempElements.getOrDefault(element, 0L) - System.currentTimeMillis());
+        return BloodRules.players_remaining(tempElements.getOrDefault(element, 0L), System.currentTimeMillis(), NO_PARENTS);
     }
 
     /**
@@ -912,16 +1048,18 @@ public class OfflineBendingPlayer {
      */
     public long getTempSubElementRelativeTime(@NotNull final SubElement sub) {
         long expiry = tempSubElements.getOrDefault(sub, 0L);
+        long[] parents = NO_PARENTS;
         if (expiry == -1L) {
-            expiry = 0;
+            parents = new long[tempElements.size()];
+            int count = 0;
             for (var entry : tempElements.entrySet()) {
                 Element parent = entry.getKey();
-                if (sub.childOf(parent) || (parent == Element.AVATAR && sub.getParentElement().isAvatarElement())) {
-                    expiry = Math.max(expiry, entry.getValue());
+                if (sub.childOf(parent) || (parent == Element.AVATAR && checkParents(sub, false, false, Element::isAvatarElement))) {
+                    parents[count++] = entry.getValue();
                 }
             }
         }
-        return Math.max(0, expiry - System.currentTimeMillis());
+        return BloodRules.players_remaining(expiry, System.currentTimeMillis(), parents);
     }
 
     /**
@@ -963,15 +1101,7 @@ public class OfflineBendingPlayer {
 
     // Parent switches mask a child's own setting without changing it.
     private static boolean enabledByParents(Element element, Set<Element> disabled) {
-        if (disabled.contains(element)) return false;
-        if (element instanceof Element.MultiSubElement multi) {
-            for (Element parent : multi.getParentElements()) {
-                if (!enabledByParents(parent, disabled)) return false;
-            }
-        } else if (element instanceof SubElement child) {
-            return enabledByParents(child.getParentElement(), disabled);
-        }
-        return true;
+        return checkParents(element, disabled.contains(element), true, parent -> enabledByParents(parent, disabled));
     }
 
     /**
@@ -1028,24 +1158,25 @@ public class OfflineBendingPlayer {
     private void applySavedBinds(Map<Integer, String> bindings, boolean offhand) {
         var before = savedBinds();
         var replacement = new HashMap<>(bindings);
-        if (this instanceof BendingPlayer online) {
-            Player active = online.getPlayer();
-            if (MultiAbilityManager.playerAbilities.containsKey(active)) {
-                MultiAbilityManager.playerAbilities.put(active, replacement);
-            } else {
-                abilities = replacement;
-            }
-            if (offhand) BendingListener.interruptLoadout(active);
-            for (int slot = 1; slot <= 9; slot++) {
-                if (online != BendingPlayer.getBendingPlayer(active)) return;
-                // A prior ability's end handler can replace the whole bar or edit another slot.
-                var live = MultiAbilityManager.playerAbilities.getOrDefault(active, abilities);
-                if (java.util.Objects.equals(live.get(slot), bindings.get(slot))) {
-                    BendingListener.bindingChanged(active, slot, before.get(slot), bindings.get(slot));
+        BendingPlayer online = this instanceof BendingPlayer bp ? bp : null;
+        Player active = online == null ? null : online.getPlayer();
+        long plan = BloodRules.grants_install(online != null, online != null && MultiAbilityManager.playerAbilities.containsKey(active), offhand);
+        for (; plan != 0; plan >>>= 4) {
+            int step = (int) (plan & 15);
+            switch (step) {
+                case BloodRules.GRANTS_OP_REPLACE_BAR -> abilities = replacement;
+                case BloodRules.GRANTS_OP_UNDERLAY -> MultiAbilityManager.playerAbilities.put(active, replacement);
+                case BloodRules.GRANTS_OP_INTERRUPT -> BendingListener.interruptLoadout(active);
+                case 1, 2, 3, 4, 5, 6, 7, 8, 9 -> {
+                    if (online != BendingPlayer.getBendingPlayer(active)) return;
+                    // Re-read after each end handler, which can edit or replace the hotbar.
+                    var live = MultiAbilityManager.playerAbilities.getOrDefault(active, abilities);
+                    if (java.util.Objects.equals(live.get(step), bindings.get(step))) {
+                        BendingListener.bindingChanged(active, step, before.get(step), bindings.get(step));
+                    }
                 }
+                default -> throw new IllegalStateException("Unknown Blood hotbar operation");
             }
-        } else {
-            abilities = replacement;
         }
     }
 
@@ -1056,10 +1187,17 @@ public class OfflineBendingPlayer {
      * @param abilities The abilities to set/save
      */
     public void setAbilities(@NotNull final HashMap<Integer, String> abilities) {
-        if (!ownsProfile() || savedBinds().equals(abilities)) return;
-        // Queue the complete edit first. Slot changes made by end handlers must be saved after it.
-        if (!(this instanceof BendingPlayer online && online.spiritSwitch().active())) persistSlots(abilities, false);
-        applySavedBinds(abilities);
+        if (!ownsProfile()) return;
+        boolean unchanged = savedBinds().equals(abilities);
+        long plan = BloodRules.identity_bar(unchanged,
+                !unchanged && this instanceof BendingPlayer online && online.spiritSwitch().active());
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_WRITE_SLOTS -> persistSlots(abilities, false);
+                case BloodRules.IDENTITY_OP_APPLY_SLOTS -> applySavedBinds(abilities);
+                default -> throw new IllegalStateException("Unknown Blood bar edit");
+            }
+        }
     }
 
     final void persistSlots(Map<Integer, String> slots, boolean includeElements) {
@@ -1082,17 +1220,26 @@ public class OfflineBendingPlayer {
      * @param element The element to set
      */
     public void setElement(@NotNull final Element element) {
-        this.elements.clear();
-        this.elements.add(element);
+        changeAccess(element, false);
     }
 
     /** Revoke permanent grants together. Temporary grants keep expiring while access is suspended. */
-	public void revokePermanentBending() {
-		this.permaRemoved = true;
-		elements.clear();
-		subelements.clear();
-		saveElementAccess();
-	}
+    public void revokePermanentBending() {
+        changeAccess(null, true);
+    }
+
+    private void changeAccess(Element element, boolean revoke) {
+        for (long plan = BloodRules.identity_access(revoke); plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_REMOVE_ACCESS -> permaRemoved = true;
+                case BloodRules.IDENTITY_OP_CLEAR_ROOTS -> elements.clear();
+                case BloodRules.IDENTITY_OP_CLEAR_BRANCHES -> subelements.clear();
+                case BloodRules.IDENTITY_OP_REPLACE_ROOT -> elements.add(element);
+                case BloodRules.IDENTITY_OP_COMMIT_ACCESS -> saveElementAccess();
+                default -> throw new IllegalStateException("Unknown Blood permanent grant operation");
+            }
+        }
+    }
 
 	/** Change the access flag without granting elements. */
 	public void setPermaRemoved(final boolean permaRemoved) {
@@ -1110,17 +1257,26 @@ public class OfflineBendingPlayer {
     protected final void restoreTogglePreferences() {
         if (!(this instanceof BendingPlayer active) || !ownsProfile()) return;
         var data = active.getPlayer().getPersistentDataContainer();
-        toggled = !data.has(toggleKey("bending", null), PersistentDataType.BYTE);
-        rememberBendingToggle();
-        allPassivesToggled = !data.has(toggleKey("passives", null), PersistentDataType.BYTE);
-        toggledElements.clear();
-        toggledPassives.clear();
-        List<Element> registered = new ArrayList<>(Arrays.asList(Element.getAllElements()));
-        registered.addAll(Arrays.asList(Element.getAllSubElements()));
-        registered.add(Element.GLOBAL);
-        for (Element element : registered) {
-            if (data.has(toggleKey("element", element), PersistentDataType.BYTE)) toggledElements.add(element);
-            if (data.has(toggleKey("passives", element), PersistentDataType.BYTE)) toggledPassives.add(element);
+        for (long plan = BloodRules.identity_preferences(); plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_BENDING -> toggled = !data.has(toggleKey("bending", null), PersistentDataType.BYTE);
+                case BloodRules.IDENTITY_OP_MIRROR -> rememberBendingToggle();
+                case BloodRules.IDENTITY_OP_PASSIVES -> allPassivesToggled = !data.has(toggleKey("passives", null), PersistentDataType.BYTE);
+                case BloodRules.IDENTITY_OP_SWITCHES -> {
+                    toggledElements.clear();
+                    toggledPassives.clear();
+                }
+                case BloodRules.IDENTITY_OP_READ_REGISTERED -> {
+                    List<Element> registered = new ArrayList<>(Arrays.asList(Element.getAllElements()));
+                    registered.addAll(Arrays.asList(Element.getAllSubElements()));
+                    registered.add(Element.GLOBAL);
+                    for (Element element : registered) {
+                        if (data.has(toggleKey("element", element), PersistentDataType.BYTE)) toggledElements.add(element);
+                        if (data.has(toggleKey("passives", element), PersistentDataType.BYTE)) toggledPassives.add(element);
+                    }
+                }
+                default -> throw new IllegalStateException("Unknown Blood switch restore operation");
+            }
         }
     }
 
@@ -1133,9 +1289,7 @@ public class OfflineBendingPlayer {
     }
 
     public void toggleBending() {
-        this.toggled = !this.toggled;
-        saveToggle("bending", null, !toggled);
-        if (this instanceof BendingPlayer && ownsProfile()) rememberBendingToggle();
+        flipPreference(BloodRules.IDENTITY_OP_BENDING, "bending", null, null, !toggled);
     }
 
     /** Only mirror a current login's PDC preference, in the same FIFO queue as offline profile reads. */
@@ -1149,26 +1303,39 @@ public class OfflineBendingPlayer {
     }
 
     public void toggleAllPassives() {
-        this.allPassivesToggled = !this.allPassivesToggled;
-        saveToggle("passives", null, !allPassivesToggled);
+        flipPreference(BloodRules.IDENTITY_OP_PASSIVES, "passives", null, null, !allPassivesToggled);
     }
 
     public void toggleElement(@NotNull final Element element) {
-        if (this.toggledElements.contains(element)) {
-            this.toggledElements.remove(element);
-        } else {
-            this.toggledElements.add(element);
-        }
-        saveToggle("element", element, toggledElements.contains(element));
+        flipPreference(BloodRules.IDENTITY_OP_ELEMENTS, "element", element, toggledElements, toggledElements.contains(element));
     }
 
     public void togglePassive(@NotNull final Element element) {
-        if (this.toggledPassives.contains(element)) {
-            this.toggledPassives.remove(element);
-        } else {
-            this.toggledPassives.add(element);
+        flipPreference(BloodRules.IDENTITY_OP_ELEMENT_PASSIVES, "passives", element, toggledPassives, toggledPassives.contains(element));
+    }
+
+    private void flipPreference(int group, String key, Element element, Set<Element> disabled, boolean wasDisabled) {
+        long plan = BloodRules.identity_toggle(group, wasDisabled, this instanceof BendingPlayer);
+        for (; plan != 0; plan >>>= 4) {
+            int step = (int) (plan & 15);
+            switch (step) {
+                case BloodRules.IDENTITY_OP_TURN_ON, BloodRules.IDENTITY_OP_TURN_OFF -> {
+                    boolean enabled = step == BloodRules.IDENTITY_OP_TURN_ON;
+                    if (group == BloodRules.IDENTITY_OP_BENDING) toggled = enabled;
+                    else if (group == BloodRules.IDENTITY_OP_PASSIVES) allPassivesToggled = enabled;
+                    else if (enabled) disabled.remove(element);
+                    else disabled.add(element);
+                }
+                case BloodRules.IDENTITY_OP_WRITE_FLAG -> saveToggle(key, element,
+                        disabled == null ? stepDisabled(group) : disabled.contains(element));
+                case BloodRules.IDENTITY_OP_MIRROR -> { if (ownsProfile()) rememberBendingToggle(); }
+                default -> throw new IllegalStateException("Unknown Blood preference operation");
+            }
         }
-        saveToggle("passives", element, toggledPassives.contains(element));
+    }
+
+    private boolean stepDisabled(int group) {
+        return group == BloodRules.IDENTITY_OP_BENDING ? !toggled : !allPassivesToggled;
     }
 
     /**
@@ -1177,7 +1344,7 @@ public class OfflineBendingPlayer {
      * @return true If player has permission node "bending.earth.bloodbending"
      */
     public boolean canBloodbend() {
-        return this.subelements.contains(Element.BLOOD) || this.hasTempSubElement(Element.BLOOD); //If they have bloodbending OR temporary bloodbending that hasn't expired
+        return branchAccess(Element.BLOOD, false);
     }
 
     public boolean canBloodbendAtAnytime() {
@@ -1185,11 +1352,11 @@ public class OfflineBendingPlayer {
     }
 
     public boolean canCombustionbend() {
-        return this.subelements.contains(Element.COMBUSTION) || this.hasTempSubElement(Element.COMBUSTION); //If they have combustionbending OR temporary combustionbending that hasn't expired
+        return branchAccess(Element.COMBUSTION, false);
     }
 
     public boolean canIcebend() {
-        return this.subelements.contains(Element.ICE) || this.hasTempSubElement(Element.ICE); //If they have icebending OR temporary icebending that hasn't expired
+        return branchAccess(Element.ICE, false);
     }
 
     /**
@@ -1198,11 +1365,11 @@ public class OfflineBendingPlayer {
      * @return true If player has permission node "bending.earth.lavabending"
      */
     public boolean canLavabend() {
-        return this.subelements.contains(Element.LAVA) || this.hasTempSubElement(Element.LAVA); //If they have lavabending OR temporary lavabending that hasn't expired
+        return branchAccess(Element.LAVA, false);
     }
 
     public boolean canLightningbend() {
-        return this.subelements.contains(Element.LIGHTNING) || this.hasTempSubElement(Element.LIGHTNING); //If they have lightningbending OR temporary lightningbending that hasn't expired
+        return branchAccess(Element.LIGHTNING, false);
     }
 
     /**
@@ -1211,7 +1378,7 @@ public class OfflineBendingPlayer {
      * @return true If player has permission node "bending.earth.metalbending"
      */
     public boolean canMetalbend() {
-        return this.subelements.contains(Element.METAL) || this.hasTempSubElement(Element.METAL); //If they have metalbending OR temporary metalbending that hasn't expired
+        return branchAccess(Element.METAL, false);
     }
 
     /**
@@ -1220,7 +1387,7 @@ public class OfflineBendingPlayer {
      * @return true If player has permission node "bending.ability.plantbending"
      */
     public boolean canPlantbend() {
-        return this.subelements.contains(Element.PLANT) || this.hasTempSubElement(Element.PLANT); //If they have plantbending OR temporary plantbending that hasn't expired
+        return branchAccess(Element.PLANT, false);
     }
 
     /**
@@ -1229,7 +1396,7 @@ public class OfflineBendingPlayer {
      * @return true If player has permission node "bending.earth.sandbending"
      */
     public boolean canSandbend() {
-        return this.subelements.contains(Element.SAND) || this.hasTempSubElement(Element.SAND); //If they have sandbending OR temporary sandbending that hasn't expired
+        return branchAccess(Element.SAND, false);
     }
 
     /**
@@ -1238,7 +1405,7 @@ public class OfflineBendingPlayer {
      * @return true If player has permission node "bending.air.flight"
      */
     public boolean canUseFlight() {
-        return this.subelements.contains(Element.FLIGHT) || this.hasTempSubElement(Element.FLIGHT); //If they have flight OR temporary flight that hasn't expired
+        return branchAccess(Element.FLIGHT, false);
     }
 
     /**
@@ -1248,7 +1415,7 @@ public class OfflineBendingPlayer {
      *         "bending.air.spiritualprojection"
      */
     public boolean canUseSpiritualProjection() {
-        return this.subelements.contains(Element.SPIRITUAL) || this.hasTempSubElement(Element.SPIRITUAL); //If they have spiritual projection OR temporary spiritual projection that hasn't expired
+        return branchAccess(Element.SPIRITUAL, false);
     }
 
     /**
@@ -1257,7 +1424,7 @@ public class OfflineBendingPlayer {
      * @return true If player has permission node "bending.water.healing"
      */
     public boolean canWaterHeal() {
-        return this.subelements.contains(Element.HEALING) || this.hasTempSubElement(Element.HEALING); //If they have water healing OR temporary water healing that hasn't expired
+        return branchAccess(Element.HEALING, false);
     }
 
     public OfflinePlayer getPlayer() {
@@ -1276,30 +1443,33 @@ public class OfflineBendingPlayer {
         }
 
         BendingPlayer bendingPlayer = new BendingPlayer(offlineBendingPlayer);
-        if (offlineBendingPlayer.uncache != null) {
-            offlineBendingPlayer.uncache.cancel();
-        }
-
-        PLAYERS.put(player.getUniqueId(), bendingPlayer);
-        ONLINE_PLAYERS.put(player.getUniqueId(), bendingPlayer);
-
-        bendingPlayer.postLoad();
-        Bukkit.getPluginManager().callEvent(new BendingPlayerLoadEvent(bendingPlayer));
+        long plan = BloodRules.identity_session(0, false, true, true);
+        ((OfflineBendingPlayer) bendingPlayer).publishSession(plan, null, null, offlineBendingPlayer);
         return bendingPlayer;
     }
 
     protected static OfflineBendingPlayer convertToOffline(@NotNull BendingPlayer bendingPlayer) {
-        if (ONLINE_PLAYERS.get(bendingPlayer.uuid) != bendingPlayer || (bendingPlayer.getPlayer() != null && bendingPlayer.getPlayer().isOnline())) return bendingPlayer;
-
-        OfflineBendingPlayer offlineBendingPlayer = new OfflineBendingPlayer(bendingPlayer);
-        offlineBendingPlayer.lastAccessed = System.currentTimeMillis();
-
-        if (bendingPlayer.getPlayer() == null || !bendingPlayer.getPlayer().isOnline()) ONLINE_PLAYERS.remove(bendingPlayer.getUUID());
-        PLAYERS.put(bendingPlayer.getUUID(), offlineBendingPlayer);
-
-        TEMP_ELEMENTS.removeIf(pair -> pair.getLeft().getUniqueId().equals(bendingPlayer.getUUID()));
-
-        return offlineBendingPlayer;
+        boolean current = ONLINE_PLAYERS.get(bendingPlayer.uuid) == bendingPlayer;
+        long plan = BloodRules.identity_depart(current,
+                current && bendingPlayer.getPlayer() != null && bendingPlayer.getPlayer().isOnline());
+        OfflineBendingPlayer result = bendingPlayer;
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_COPY -> {
+                    result = new OfflineBendingPlayer(bendingPlayer);
+                    result.lastAccessed = System.currentTimeMillis();
+                }
+                case BloodRules.IDENTITY_OP_UNLIST -> {
+                    if (bendingPlayer.getPlayer() == null || !bendingPlayer.getPlayer().isOnline())
+                        ONLINE_PLAYERS.remove(bendingPlayer.getUUID());
+                }
+                case BloodRules.IDENTITY_OP_PUBLISH -> PLAYERS.put(bendingPlayer.getUUID(), result);
+                case BloodRules.IDENTITY_OP_UNQUEUE ->
+                        TEMP_ELEMENTS.removeIf(pair -> pair.getLeft().getUniqueId().equals(bendingPlayer.getUUID()));
+                default -> throw new IllegalStateException("Unknown Blood session departure operation");
+            }
+        }
+        return result;
     }
 
     /**
@@ -1308,11 +1478,10 @@ public class OfflineBendingPlayer {
     public void uncache() {
         if (this.player.isOnline() || this instanceof BendingPlayer) return;
 
-        long remaining = (this.lastAccessed + this.uncacheTime) - System.currentTimeMillis();
-
-        if (remaining >= 500) { //If there is at least half a second to go, delay the uncache
+        long ticks = BloodRules.players_cache_delay(this.lastAccessed, this.uncacheTime, System.currentTimeMillis());
+        if (ticks > 0) { //If there is at least half a second to go, delay the uncache
             if (this.uncache != null) this.uncache.cancel(); //Cancel existing task
-            this.uncache = Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, this::uncache, remaining / 50);
+            this.uncache = Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, this::uncache, ticks);
             return;
         }
 
@@ -1345,10 +1514,24 @@ public class OfflineBendingPlayer {
                 ? parent.getResult() : ((PlayerChangeSubElementEvent) event).getResult());
         if (!dispatchingGrants.add(key)) return false;
         try {
-            Map<?, Long> grants = element instanceof SubElement ? tempSubElements : tempElements;
-            Long previous = grants.get(element);
-            Bukkit.getPluginManager().callEvent((Event) event);
-            return !event.isCancelled() && ownsProfile() && java.util.Objects.equals(previous, grants.get(element));
+            long plan = BloodRules.identity_grant_event(element instanceof SubElement);
+            Map<?, Long> grants = null;
+            Long previous = null;
+            for (; plan != 0; plan >>>= 4) {
+                int step = (int) (plan & 15);
+                switch (step) {
+                    case BloodRules.IDENTITY_OP_ROOT_CLOCK, BloodRules.IDENTITY_OP_BRANCH_CLOCK -> {
+                        grants = step == BloodRules.IDENTITY_OP_BRANCH_CLOCK ? tempSubElements : tempElements;
+                        previous = grants.get(element);
+                    }
+                    case BloodRules.IDENTITY_OP_DISPATCH -> Bukkit.getPluginManager().callEvent((Event) event);
+                    case BloodRules.IDENTITY_OP_VETO -> { if (event.isCancelled()) return false; }
+                    case BloodRules.IDENTITY_OP_OWNERSHIP -> { if (!ownsProfile()) return false; }
+                    case BloodRules.IDENTITY_OP_UNCHANGED -> { return java.util.Objects.equals(previous, grants.get(element)); }
+                    default -> throw new IllegalStateException("Unknown Blood grant event operation");
+                }
+            }
+            return false;
         } finally {
             dispatchingGrants.remove(key);
         }
@@ -1362,61 +1545,119 @@ public class OfflineBendingPlayer {
      * @return true If the element was added successfully
      */
     public boolean addTempElement(@Nullable Element element, @Nullable CommandSender sender, long time) {
-		if (!ownsProfile() || isPermaRemoved() || element == Element.GLOBAL) return false;
-        if (element == null) { // All elements
-            boolean added = false;
-            for (Element other : Element.getAllElements()) {
-                if (other != Element.AVATAR) {
-                    added = addTempElement(other, sender, time) || added;
-                }
-            }
-            return added;
-        }
+        return requestGrant(element, sender, time, true);
+    }
 
-        SubElement subElement = element instanceof SubElement sub ? sub : null;
-        if (time <= 0L) return false;
-        long now = System.currentTimeMillis();
-        long expiry = now + Math.min(time, Long.MAX_VALUE - now);
-
-        //Check the event isn't cancelled
-        Cancellable event = subElement != null ? new PlayerChangeSubElementEvent(sender, this.player, subElement, PlayerChangeSubElementEvent.Result.TEMP_ADD) :
-                new PlayerChangeElementEvent(sender, this.player, element, PlayerChangeElementEvent.Result.TEMP_ADD);
-        if (!grantEvent(element, event) || isPermaRemoved()) return false;
-
-        if (subElement != null) {
-            this.getTempSubElements().put(subElement, expiry);
-        } else {
-            this.getTempElements().put(element, expiry);
-
-            if (this instanceof BendingPlayer bPlayer) {
-                if (element == Element.AVATAR) { //Give all subs for all parent elements marked as avatar elements
-                    for (final Element avatarElement : Element.getAllElements()) {
-                        if (avatarElement.equals(Element.AVATAR) || !avatarElement.isAvatarElement) continue;
-                        addTempElementsSubs(avatarElement, sender, bPlayer);
-                    }
-                } else { //Not the avatar element
-                    addTempElementsSubs(element, sender, bPlayer);
-                }
-            }
-        }
-
+    private boolean requestGrant(Element element, CommandSender sender, long time, boolean adding) {
         if (!ownsProfile()) return false;
-        if (this instanceof BendingPlayer bPlayer) bPlayer.recalculateTempElements(false);
-        else saveTempElements();
-        return ownsProfile() && !isPermaRemoved() && getTempElementTime(element) == expiry;
+        boolean removed = (adding || element != Element.GLOBAL && time > 0) && isPermaRemoved();
+        SubElement child = element instanceof SubElement sub ? sub : null;
+        BendingPlayer active = this instanceof BendingPlayer online ? online : null;
+        long plan = BloodRules.people_grant_request(adding, removed, element == Element.GLOBAL, element == null,
+                child != null, element == Element.AVATAR, active != null, time);
+        long expiry = 0;
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.PEOPLE_OP_BULK -> {
+                    return expandGrant(false, adding, sender, time, active);
+                }
+                case BloodRules.PEOPLE_OP_SHORTEN -> {
+                    time = BloodRules.players_shorten(getTempElementRelativeTime(element), time);
+                    if (time == 0) return removeTempElement(element, sender);
+                }
+                case BloodRules.PEOPLE_OP_REMOVE -> { return removeTempElement(element, sender); }
+                case BloodRules.PEOPLE_OP_RETIME -> {
+                    long next = BloodRules.people_retime_grant(System.currentTimeMillis(), getTempElementTime(element), time);
+                    return next == 0 ? addTempElement(element, sender, time) : saveTempExpiry(element, next);
+                }
+                case BloodRules.PEOPLE_OP_OFFER_GRANT -> {
+                    expiry = BloodRules.players_deadline(System.currentTimeMillis(), time);
+                    Cancellable event = child != null
+                            ? new PlayerChangeSubElementEvent(sender, player, child, PlayerChangeSubElementEvent.Result.TEMP_ADD)
+                            : new PlayerChangeElementEvent(sender, player, element, PlayerChangeElementEvent.Result.TEMP_ADD);
+                    if (!grantEvent(element, event) || isPermaRemoved()) return false;
+                }
+                case BloodRules.PEOPLE_OP_STORE_BRANCH -> getTempSubElements().put(child, expiry);
+                case BloodRules.PEOPLE_OP_STORE_PARENT -> getTempElements().put(element, expiry);
+                case BloodRules.PEOPLE_OP_GRANT_CHILDREN -> addTempElementsSubs(element, sender, active);
+                case BloodRules.PEOPLE_OP_AVATAR_CHILDREN -> expandGrant(true, adding, sender, time, active);
+                case BloodRules.PEOPLE_OP_VERIFY_OWNER -> { if (!ownsProfile()) return false; }
+                case BloodRules.PEOPLE_OP_RECALCULATE -> active.recalculateTempElements(false);
+                case BloodRules.PEOPLE_OP_SAVE_TIMES -> saveTempElements();
+                case BloodRules.PEOPLE_OP_VERIFY_GRANT -> {
+                    return ownsProfile() && !isPermaRemoved() && getTempElementTime(element) == expiry;
+                }
+                default -> throw new IllegalStateException("Unknown Blood grant operation");
+            }
+        }
+        return false;
+    }
+
+    private boolean expandGrant(boolean avatar, boolean adding, CommandSender sender, long time, BendingPlayer active) {
+        long steps = BloodRules.identity_expand(avatar, adding);
+        boolean changed = false;
+        candidates: for (Element candidate : Element.getAllElements()) {
+            for (long plan = steps; plan != 0; plan >>>= 4) {
+                switch ((int) (plan & 15)) {
+                    case BloodRules.IDENTITY_OP_SKIP_AVATAR -> {
+                        if (candidate == Element.AVATAR) continue candidates;
+                    }
+                    case BloodRules.IDENTITY_OP_AVATAR_MEMBER -> {
+                        if (candidate.equals(Element.AVATAR) || !candidate.isAvatarElement) continue candidates;
+                    }
+                    case BloodRules.IDENTITY_OP_ADD -> changed |= addTempElement(candidate, sender, time);
+                    case BloodRules.IDENTITY_OP_SET -> changed |= setTempElement(candidate, sender, time);
+                    case BloodRules.IDENTITY_OP_LINK -> addTempElementsSubs(candidate, sender, active);
+                    default -> throw new IllegalStateException("Unknown Blood grant expansion");
+                }
+            }
+        }
+        return changed;
     }
 
     private void addTempElementsSubs(@NotNull Element element, @Nullable CommandSender sender, BendingPlayer bPlayer) {
-        for (final SubElement sub : Element.getSubElements(element)) {
-            if (!ownsProfile() || isPermaRemoved() || !hasTempElement(element)) return;
-            if (bPlayer.hasSubElementPermission(sub) && !this.getSubElements().contains(sub) && !hasTempSubElement(sub)) {
-                PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, this.player, sub, PlayerChangeSubElementEvent.Result.TEMP_PARENT_ADD);
-                if (!grantEvent(sub, subEvent) || !bPlayer.hasSubElementPermission(sub) || !ownsProfile()
-                        || isPermaRemoved() || !hasTempElement(element) || hasSubElement(sub)) continue;
+        long plan = BloodRules.people_child_offer(true, true, false, false, false);
+        for (SubElement sub : Element.getSubElements(element)) {
+            if (offerChild(plan, element, sub, sender, bPlayer, this.player) < 0) return;
+        }
+    }
 
-                this.getTempSubElements().put(sub, -1L); //Set the expiry to -1 to indicate that the time is linked to the parent element
+    // Negative aborts this parent scan, zero skips the candidate. A positive
+    // result tells the caller to persist the new permanent branch.
+    final int offerChild(long plan, Element parent, SubElement sub, CommandSender sender, BendingPlayer active, OfflinePlayer recipient) {
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.PEOPLE_OP_PARENT_LIVE -> {
+                    if (!ownsProfile() || isPermaRemoved() || !hasTempElement(parent)) return -1;
+                }
+                case BloodRules.PEOPLE_OP_MISSING_BRANCH -> { if (subelements.contains(sub)) return 0; }
+                case BloodRules.PEOPLE_OP_CHILD_PERMISSION -> { if (!active.hasSubElementPermission(sub)) return 0; }
+                case BloodRules.PEOPLE_OP_AVAILABLE -> { if (hasSubElement(sub)) return 0; }
+                case BloodRules.PEOPLE_OP_INDEPENDENT -> {
+                    if (getSubElements().contains(sub) || hasTempSubElement(sub)) return 0;
+                }
+                case BloodRules.PEOPLE_OP_PARENT_EVENT, BloodRules.PEOPLE_OP_PERMANENT_EVENT -> {
+                    var action = (plan & 15) == BloodRules.PEOPLE_OP_PARENT_EVENT
+                            ? PlayerChangeSubElementEvent.Result.TEMP_PARENT_ADD : PlayerChangeSubElementEvent.Result.ADD;
+                    if (!grantEvent(sub, new PlayerChangeSubElementEvent(sender, recipient, sub, action))) return 0;
+                }
+                case BloodRules.PEOPLE_OP_ABORT_STALE -> { if (!ownsProfile() || isPermaRemoved()) return -1; }
+                case BloodRules.PEOPLE_OP_SKIP_STALE -> { if (!ownsProfile() || isPermaRemoved()) return 0; }
+                case BloodRules.PEOPLE_OP_ATTACH -> {
+                    if (hasTempElement(parent) && !hasSubElement(sub)) getTempSubElements().put(sub, -1L);
+                }
+                case BloodRules.PEOPLE_OP_RESTORE_BRANCH -> {
+                    if (hasTempElement(parent) && !hasSubElement(sub)) tempSubElements.putIfAbsent(sub, -1L);
+                }
+                case BloodRules.PEOPLE_OP_ADD_BRANCH -> {
+                    if (!elements.contains(parent) || subelements.contains(sub)) return 0;
+                    addSubElement(sub);
+                    return 1;
+                }
+                default -> throw new IllegalStateException("Unknown Blood branch operation");
             }
         }
+        return 0;
     }
 
     /**
@@ -1428,45 +1669,70 @@ public class OfflineBendingPlayer {
      * @return true If the element expiry was successfully set
      */
     public boolean setTempElement(@Nullable Element element, @Nullable CommandSender sender, long time) {
-		if (!ownsProfile() || element == Element.GLOBAL || time > 0 && isPermaRemoved()) return false;
-        if (element == null) { // All elements
-            boolean added = false;
-            for (Element other : Element.getAllElements()) {
-                if (other != Element.AVATAR) {
-                    added = setTempElement(other, sender, time) || added;
-                }
-            }
-            return added;
-        }
-
-        if (time < 0) time = Math.max(0L, getTempElementRelativeTime(element) + time);
-        if (time == 0) return removeTempElement(element, sender);
-        long now = System.currentTimeMillis();
-        if (getTempElementTime(element) <= now) return addTempElement(element, sender, time);
-        return saveTempExpiry(element, now + Math.min(time, Long.MAX_VALUE - now));
+        return requestGrant(element, sender, time, false);
     }
 
     /** Adjust an independent, live grant. Never create access or detach a child from its parent. */
     public boolean adjustTempElement(@NotNull Element element, @Nullable CommandSender sender, long delta) {
-        if (!ownsProfile() || element == Element.GLOBAL || delta == 0 || delta > 0 && isPermaRemoved()) return false;
-        long before = getTempElementTime(element);
-        long now = System.currentTimeMillis();
-        if (before <= now) return false;
-        long expiry = before + Math.min(delta, Long.MAX_VALUE - before);
-        return expiry <= now ? removeTempElement(element, sender) : saveTempExpiry(element, expiry);
+        if (!ownsProfile()) return false;
+        long before = 0, expiry = 0;
+        for (long plan = BloodRules.identity_adjust(element == Element.GLOBAL, delta); plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.IDENTITY_OP_ACCESS_REQUIRED -> { if (isPermaRemoved()) return false; }
+                case BloodRules.IDENTITY_OP_READ_DEADLINE -> before = getTempElementTime(element);
+                case BloodRules.IDENTITY_OP_ADJUST_CLOCK -> {
+                    expiry = BloodRules.players_adjust_grant(before, System.currentTimeMillis(), delta);
+                    if (expiry == -1L) return false;
+                }
+                case BloodRules.IDENTITY_OP_APPLY_EXPIRY -> {
+                    return expiry == 0L ? removeTempElement(element, sender) : saveTempExpiry(element, expiry);
+                }
+                default -> throw new IllegalStateException("Unknown Blood grant adjustment");
+            }
+        }
+        return false;
     }
 
     private boolean saveTempExpiry(Element element, long expiry) {
-        if (element instanceof SubElement sub) tempSubElements.put(sub, expiry);
-        else tempElements.put(element, expiry);
-
-        if (this instanceof BendingPlayer bPlayer) {
-            bPlayer.recalculateTempElements(false);
-        } else {
-            saveTempElements();
+        long plan = BloodRules.grants_retime(element instanceof SubElement, this instanceof BendingPlayer);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.PEOPLE_OP_STORE_BRANCH -> tempSubElements.put((SubElement) element, expiry);
+                case BloodRules.PEOPLE_OP_STORE_PARENT -> tempElements.put(element, expiry);
+                case BloodRules.PEOPLE_OP_RECALCULATE -> ((BendingPlayer) this).recalculateTempElements(false);
+                case BloodRules.PEOPLE_OP_SAVE_TIMES -> saveTempElements();
+                case BloodRules.PEOPLE_OP_VERIFY_GRANT -> { return ownsProfile() && getTempElementTime(element) == expiry; }
+                default -> throw new IllegalStateException("Unknown Blood grant timer operation");
+            }
         }
+        return false;
+    }
 
-        return ownsProfile() && getTempElementTime(element) == expiry;
+    final boolean detachBranches(Iterable<SubElement> snapshot, CommandSender sender, OfflinePlayer recipient, boolean expired) {
+        long steps = BloodRules.grants_detach(expired);
+        branches: for (SubElement sub : snapshot) {
+            boolean accepted = false;
+            for (long plan = steps; plan != 0; plan >>>= 4) {
+                switch ((int) (plan & 15)) {
+                    case BloodRules.GRANTS_OP_LINKED -> {
+                        if (tempSubElements.getOrDefault(sub, 0L) != -1L) continue branches;
+                    }
+                    case BloodRules.GRANTS_OP_NO_PARENT -> { if (hasTemporaryParent(sub)) continue branches; }
+                    case BloodRules.GRANTS_OP_EXPIRED, BloodRules.GRANTS_OP_REMOVED -> {
+                        var action = (plan & 15) == BloodRules.GRANTS_OP_EXPIRED
+                                ? PlayerChangeSubElementEvent.Result.TEMP_PARENT_EXPIRE
+                                : PlayerChangeSubElementEvent.Result.TEMP_PARENT_REMOVE;
+                        accepted = grantEvent(sub, new PlayerChangeSubElementEvent(sender, recipient, sub, action));
+                    }
+                    case BloodRules.GRANTS_OP_UNLINK -> {
+                        if (accepted && !hasTemporaryParent(sub)) tempSubElements.remove(sub, -1L);
+                    }
+                    case BloodRules.GRANTS_OP_OWNER -> { if (!ownsProfile()) return false; }
+                    default -> throw new IllegalStateException("Unknown Blood linked grant operation");
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -1477,63 +1743,56 @@ public class OfflineBendingPlayer {
      */
     public boolean removeTempElement(@Nullable Element element, @Nullable CommandSender sender) {
         if (!ownsProfile()) return false;
-        if (element == null) {
-            boolean removed = false;
-            Map<Element, Long> original = new java.util.LinkedHashMap<>(tempElements);
-            original.putAll(tempSubElements);
-            for (var entry : original.entrySet()) {
-                if (!ownsProfile()) break;
-                if (getTempElementTime(entry.getKey()) == entry.getValue().longValue())
-                    removed |= removeTempElement(entry.getKey(), sender);
+        BendingPlayer active = this instanceof BendingPlayer online ? online : null;
+        SubElement child = element instanceof SubElement sub ? sub : null;
+        long plan = BloodRules.people_revoke_grant(element == null, child != null, active != null);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.PEOPLE_OP_BULK_REMOVE -> {
+                    boolean removed = false;
+                    Map<Element, Long> original = new java.util.LinkedHashMap<>(tempElements);
+                    original.putAll(tempSubElements);
+                    for (var entry : original.entrySet()) {
+                        if (!ownsProfile()) break;
+                        if (getTempElementTime(entry.getKey()) == entry.getValue().longValue())
+                            removed |= removeTempElement(entry.getKey(), sender);
+                    }
+                    return removed;
+                }
+                case BloodRules.PEOPLE_OP_CHILD_ACTIVE -> { if (!hasTempSubElement(child)) return false; }
+                case BloodRules.PEOPLE_OP_PARENT_ACTIVE -> {
+                    // Avatar's implicit access cannot be removed as an independent grant.
+                    if (BloodRules.players_grant_due(tempElements.getOrDefault(element, 0L), System.currentTimeMillis(), false)) return false;
+                }
+                case BloodRules.PEOPLE_OP_OFFER_REMOVE -> {
+                    Cancellable event = child != null
+                            ? new PlayerChangeSubElementEvent(sender, player, child, PlayerChangeSubElementEvent.Result.TEMP_REMOVE)
+                            : new PlayerChangeElementEvent(sender, player, element, PlayerChangeElementEvent.Result.TEMP_REMOVE);
+                    if (!grantEvent(element, event)) return false;
+                }
+                case BloodRules.PEOPLE_OP_DELETE -> {
+                    if (child != null) tempSubElements.remove(child);
+                    else tempElements.remove(element);
+                }
+                case BloodRules.PEOPLE_OP_TOMBSTONE -> {
+                    if (child != null) tempSubElements.put(child, 0L);
+                    else tempElements.put(element, 0L);
+                }
+                case BloodRules.PEOPLE_OP_DETACH_CHILDREN -> {
+                    if (!detachBranches(List.copyOf(tempSubElements.keySet()), sender, player, false)) return false;
+                }
+                case BloodRules.PEOPLE_OP_RECALCULATE -> active.recalculateTempElements(false);
+                case BloodRules.PEOPLE_OP_SAVE_TIMES -> saveTempElements();
+                case BloodRules.PEOPLE_OP_VERIFY_ABSENT -> {
+                    return ownsProfile() && !(child == null ? tempElements : tempSubElements).containsKey(element);
+                }
+                case BloodRules.PEOPLE_OP_VERIFY_TOMBSTONE -> {
+                    return ownsProfile() && Long.valueOf(0L).equals((child == null ? tempElements : tempSubElements).get(element));
+                }
+                default -> throw new IllegalStateException("Unknown Blood revocation operation");
             }
-            return removed;
         }
-        // Avatar's implicit access to a parent is not an independent timed grant.
-        if (element instanceof SubElement child ? !hasTempSubElement(child)
-                : tempElements.getOrDefault(element, 0L) <= System.currentTimeMillis()) return false;
-
-        SubElement subElement = element instanceof SubElement sub ? sub : null;
-        BendingPlayer online = this instanceof BendingPlayer bPlayer ? bPlayer : null;
-
-        // Check the event isn't cancelled
-        Cancellable event = subElement != null
-                ? new PlayerChangeSubElementEvent(sender, player, subElement, PlayerChangeSubElementEvent.Result.TEMP_REMOVE)
-                : new PlayerChangeElementEvent(sender, player, element, PlayerChangeElementEvent.Result.TEMP_REMOVE);
-        if (!grantEvent(element, event)) return false;
-
-        if (subElement != null) {
-            if (online != null) {
-                tempSubElements.remove(element);
-            } else {
-                // Mark it to be removed when the player logs in next. Allowing
-                // them to see that it was removed when they were offline
-                tempSubElements.put(subElement, 0L);
-            }
-        } else { //For parent elements
-            if (online != null) {
-                tempElements.remove(element);
-            } else {
-                // Mark it to be removed when the player logs in next. Allowing
-                // them to see that it was removed when they were offline
-                tempElements.put(element, 0L);
-            }
-
-            for (SubElement child : List.copyOf(tempSubElements.keySet())) {
-                if (tempSubElements.getOrDefault(child, 0L) != -1L || hasTemporaryParent(child)) continue;
-                PlayerChangeSubElementEvent subEvent = new PlayerChangeSubElementEvent(sender, player, child, PlayerChangeSubElementEvent.Result.TEMP_PARENT_REMOVE);
-                if (grantEvent(child, subEvent) && !hasTemporaryParent(child)) tempSubElements.remove(child, -1L);
-                if (!ownsProfile()) return false;
-            }
-        }
-
-        if (online != null) {
-            online.recalculateTempElements(false);
-        } else {
-            saveTempElements();
-        }
-
-        Map<?, Long> grants = subElement == null ? tempElements : tempSubElements;
-        return ownsProfile() && (online == null ? Long.valueOf(0L).equals(grants.get(element)) : !grants.containsKey(element));
+        return false;
     }
 
 }

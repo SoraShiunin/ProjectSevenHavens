@@ -1,0 +1,131 @@
+// Sand screens and launched bodies. Hold world queries and cancellable
+// callbacks until the native plan reaches the corresponding operation.
+pub fn canopy_exposed(dx: f64, dy: f64, dz: f64, mut ray: [f64]) -> bool {
+    let squared = contact_norm(dx, dy, dz)
+    if squared < 0.001 || ray.len() < 4 { return false }
+    let distance = std.f64.sqrt(squared)
+    ray[0] = dx / distance
+    ray[1] = dy / distance
+    ray[2] = dz / distance
+    ray[3] = distance
+    true
+}
+
+// Reject bodies below the floor, fully inside the shell or too far away.
+// Keep the original box center for the force calculation after permission.
+pub fn canopy_body(x: f64, y: f64, z: f64, radius: f64, mx: f64, my: f64, mz: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64) -> bool {
+    if contact_norm(mx, my, mz) < 0.001 || hy < y - 0.5 { return false }
+    if !moving_sphere(x, y, z, radius + 0.2, lx, ly, lz, hx, hy, hz) { return false }
+    soil_touches(mx, mz, hy - y, hx - lx, hz - lz, radius)
+}
+
+priv const canopy_op_form: i32 = 1
+priv const canopy_op_door: i32 = 2
+priv const canopy_op_maintain: i32 = 3
+priv const canopy_op_inside: i32 = 4
+priv const canopy_op_sneaking: i32 = 5
+priv const canopy_op_exposed: i32 = 6
+priv const canopy_op_spend: i32 = 7
+priv const canopy_op_commit: i32 = 8
+
+// A second punch can mark just one exit. A staged shell that vanished
+// or started collapsing may not spend stamina or acquire any layers.
+pub fn canopy_shell(staged: bool, hardened: bool, opened: bool, pending: bool, empty: bool, collapsing: bool) -> i64 {
+    if !staged {
+        if !hardened { return canopy_op_form.to_i64() }
+        if opened || pending { return 0 }
+        return canopy_op_door.to_i64()
+    }
+    if empty || collapsing { return 0 }
+    let plan = players_first(canopy_op_spend, canopy_op_commit.to_i64())
+    plan = players_first(canopy_op_exposed, plan)
+    plan = players_first(canopy_op_sneaking, plan)
+    plan = players_first(canopy_op_inside, plan)
+    players_first(canopy_op_maintain, plan)
+}
+
+// Either of the two bottom blocks can be selected. A sloping or recessed
+// floor invalidates the opening before inspecting either adjacent column.
+pub fn canopy_floor(top: f64, base: i32, dx: i32, dz: i32, mut offsets: [f64]) -> bool {
+    if std.f64.abs(top - base.to_f64()) > 0.001 || offsets.len() < 4 { return false }
+    offsets[0] = 0.5 + dx.to_f64()
+    offsets[1] = 0.5 + dz.to_f64()
+    offsets[2] = 0.5 - dx.to_f64()
+    offsets[3] = 0.5 - dz.to_f64()
+    true
+}
+
+pub fn canopy_mark(base: i32, hit: i32, tick: i64, mut slot: [i64]) -> bool {
+    let offset = base.to_i64() - hit.to_i64()
+    if offset < -1 || offset > 0 || slot.len() < 2 { return false }
+    slot[0] = offset
+    slot[1] = tick.wrapping_add(6)
+    true
+}
+
+// Round to quarter blocks like Math.round, including negative half ties.
+priv fn canopy_quarter(value: f64) -> i64 {
+    if !value.is_finite() { return 0 }
+    let whole = value.to_i64()
+    let fraction = value - whole.to_f64()
+    if fraction >= 0.5 { return whole + 1 }
+    if fraction < -0.5 { return whole - 1 }
+    whole
+}
+
+pub fn canopy_line(x: f64, z: f64, width: i32, mut coords: [f64]) -> i32 {
+    soil_surge(canopy_quarter(-z * 4.0), canopy_quarter(x * 4.0), width, mut coords)
+}
+
+priv const canopy_op_aim: i32 = 1
+priv const canopy_op_redirect: i32 = 2
+priv const canopy_op_launch: i32 = 4
+
+pub fn canopy_launch(launched: i64, empty: bool) -> i64 {
+    if launched >= 0 || empty { return 0 }
+    let plan = players_first(canopy_op_redirect, canopy_op_launch.to_i64())
+    plan = players_first(canopy_op_aim, plan)
+    players_first(canopy_op_maintain, plan)
+}
+
+priv const canopy_op_attempt: i32 = 1
+priv const canopy_op_damage: i32 = 2
+priv const canopy_op_confirm: i32 = 3
+priv const canopy_op_eyes: i32 = 4
+priv const canopy_op_blind: i32 = 5
+
+// Reject a repeated attempt during this tick, but only confirmed damage
+// marks the target for the entire surge. Revalidate after damage listeners.
+pub fn canopy_hit(blindness: i32) -> i64 {
+    let plan: i64 = 0
+    if blindness > 0 { plan = players_first(canopy_op_eyes, canopy_op_blind.to_i64()) }
+    plan = players_first(canopy_op_confirm, plan)
+    plan = players_first(canopy_op_damage, plan)
+    players_first(canopy_op_attempt, plan)
+}
+
+// Exact public names, including both Surge variants. The host supplies
+// the FireBlast type separately because a child may report FireBurst.
+priv const canopy_op_small: i32 = 1
+priv const canopy_op_large: i32 = 2
+
+pub fn canopy_family(name: [i32]) -> i32 {
+    if general_exact(name, "EarthSmash") || general_exact(name, "Lightning") || general_exact(name, "Torrent") || general_exact(name, "Surge") || general_exact(name, "SurgeWave") || general_exact(name, "SurgeWall") {
+        return canopy_op_large
+    }
+    if general_exact(name, "EarthBlast") || general_exact(name, "FireBlast") || general_exact(name, "AirBlast") || general_exact(name, "AirSwipe") || general_exact(name, "WaterManipulation") {
+        return canopy_op_small
+    }
+    0
+}
+
+// Heavy attacks scatter nearby bodies independently, ordinary collisions
+// can remove only the precise body reported by the collision event.
+pub fn canopy_collision(large: bool, removing: bool, radius: f64, mut bounds: [f64]) -> i32 {
+    if large && bounds.len() > 0 {
+        bounds[0] = radius * radius
+        return canopy_op_large
+    }
+    if removing { return canopy_op_small }
+    0
+}

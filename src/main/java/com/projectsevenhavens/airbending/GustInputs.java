@@ -1,5 +1,7 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.List;
 
 import org.bukkit.block.Block;
@@ -16,19 +18,18 @@ public final class GustInputs implements WildsInput {
 
     @Override
     public boolean handle(Player player, String name, Action action, Entity target, Block block) {
-        if (action == Action.PUNCH && "AirBlade".equals(name)) new AirBlade(player);
-        else if (action == Action.PUNCH && "GaleGust".equals(name)) new GaleGust(player);
-        else if (action == Action.SNEAK_DOWN && "AirKick".equals(name)) new AirKick(player);
-        else if (action == Action.SNEAK_DOWN && "SonicBlast".equals(name)) new SonicBlast(player);
-        else if (action == Action.SNEAK_UP) {
-            SonicBlast blast = SonicBlast.charging(player);
-            if (blast == null) return false;
-            if (!"SonicBlast".equals(name)) {
-                blast.remove();
-                return false;
-            }
-            blast.release();
-        } else return false;
+        SonicBlast blast = action == Action.SNEAK_UP ? SonicBlast.charging(player) : null;
+        switch (BloodRules.breeze_gesture(action == Action.PUNCH, action == Action.SNEAK_DOWN,
+                action == Action.SNEAK_UP, "AirBlade".equals(name), "GaleGust".equals(name),
+                "AirKick".equals(name), "SonicBlast".equals(name), blast != null)) {
+            case -1 -> { blast.remove(); return false; }
+            case 1 -> new AirBlade(player);
+            case 2 -> new GaleGust(player);
+            case 3 -> new AirKick(player);
+            case 4 -> new SonicBlast(player);
+            case 5 -> blast.release();
+            default -> { return false; }
+        }
         return true;
     }
 

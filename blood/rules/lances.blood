@@ -1,0 +1,117 @@
+// WaterArms projectile and whip transitions. Arm ordinals are Right, Left.
+// Freeze may retry its original hand, but Spear always tries both hands.
+// Range is sampled before choosing Freeze's origin, after choosing Spear's.
+pub fn lances_hands(previous: i32, freeze: bool, mut order: [i32]) -> i32 {
+    if order.len() < 2 { return 0 }
+    order[0] = if previous == 1 { 0 } else { 1 }
+    order[1] = 1 - order[0]
+    if freeze && previous < 0 { return 1 }
+    2
+}
+
+pub fn lances_radius(freeze: bool, reach: f64) -> f64 {
+    if !reach.is_finite() || reach <= 0.0 { return 0.0 }
+    if freeze { 2.5 } else { 2.0 }
+}
+
+pub fn lances_aim(x: f64, y: f64, z: f64, mut aim: [f64]) -> bool {
+    let square = limbs_square(x,y,z)
+    if !square.is_finite() || square < 0.00000001 || aim.len() < 3 { return false }
+    let norm = std.f64.sqrt(square)
+    aim[0] = x / norm
+    aim[1] = y / norm
+    aim[2] = z / norm
+    true
+}
+
+// Ice hits change the distance and head even on a victim. A Spear that
+// stops immediately at terrain must not sample a zero-length segment.
+priv const lances_op_trace: i32 = 1
+priv const lances_op_move: i32 = 2
+priv const lances_op_wall: i32 = 3
+priv const lances_op_hit: i32 = 4
+priv const lances_op_trail: i32 = 5
+priv const lances_op_end: i32 = 6
+
+pub fn lances_transition(freeze: bool, impact: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 3 { return 0 }
+    if impact < 0 {
+        plan[0] = lances_op_end
+        return 1
+    }
+    if freeze {
+        plan[0] = lances_op_move
+        plan[1] = if impact == 2 { lances_op_hit } else { lances_op_trail }
+        return 2
+    }
+    if impact == 2 {
+        plan[0] = lances_op_hit
+        return 1
+    }
+    if impact == 3 {
+        plan[0] = lances_op_wall
+        return 1
+    }
+    plan[0] = lances_op_trace
+    plan[1] = if impact == 1 { lances_op_wall } else { lances_op_trail }
+    2
+}
+
+// An in-flight Freeze emits snow. The impact plan also specifies the
+// strength of its slowness after the host confirms contact.
+pub fn lances_frost(impact: i32, mut plan: [i32], mut particles: [f64]) -> i32 {
+    if particles.len() < 2 || plan.len() < 5 { return 0 }
+    plan[3] = 2
+    plan[4] = 5
+    particles[0] = 0.15
+    particles[1] = 0.05
+    lances_transition(true,impact,mut plan)
+}
+
+// The hold and its temporary layers have independent tick and real-time
+// clocks. Bound only the timer, leaving the public thaw deadline exact.
+pub fn lances_layer(now: i64, lifetime: i64, mut timer: [i64]) -> i64 {
+    if timer.len() > 0 { timer[0] = std.num.max(1, lifetime) }
+    now.wrapping_add(lifetime)
+}
+
+// Distance rules follow the host's world-checked squared distance query.
+pub fn lances_distance(mode: i32, square: f64) -> f64 {
+    if mode == arms_op_spear { return if square > 2304.0 { 0.0 } else { 1.0 } }
+    if mode == 2 { return if square < 0.000001 { 1.0 } else { 0.0 } }
+    let distance = std.f64.sqrt(square)
+    if distance < 1.0 { 1.0 } else { distance }
+}
+
+// A wall hit may consume the grapple reservation. A failed wall latch
+// retracts the whip and still permits a final latch at its aimed anchor.
+priv const lances_op_attach: i32 = 7
+priv const lances_op_retract: i32 = 8
+priv const lances_op_release: i32 = 9
+priv const lances_op_keep: i32 = 10
+
+pub fn lances_grapple(phase: i32, grappling: bool, success: bool, square: f64) -> i32 {
+    if phase == lances_op_attach {
+        if success { return lances_op_keep }
+        if grappling { return lances_op_retract }
+        return lances_op_release
+    }
+    if phase == lances_op_wall {
+        if grappling { return lances_op_attach }
+        return lances_op_retract
+    }
+    if grappling && lances_distance(2, square) > 0.0 { return lances_op_attach }
+    0
+}
+
+// Whip eligibility and drag focus use the live hotbar position. Once the
+// victim drops out of reach, the arm closes even if a velocity event ran.
+pub fn lances_drag(phase: i32, slot: i32, held: bool, moved: bool) -> i32 {
+    if phase == 0 {
+        if held && slot == 3 { return lances_op_move }
+        return 0
+    }
+    if !held { return lances_op_end }
+    if moved { return lances_op_release }
+    0
+}

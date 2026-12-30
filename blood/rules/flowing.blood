@@ -1,0 +1,108 @@
+// CloudBending keeps its initial column only through the first held tick.
+// Do not probe a closed or distant center after the channel expires.
+// The live admission sequence is resolved by astral_mist.
+pub fn flowing_channel(mut profile: [f64]) -> i32 {
+    if profile.len() < 5 { return 0 }
+    profile[0] = 24.0 * 24.0
+    profile[1] = 0.34
+    profile[2] = 3.5
+    profile[3] = 1.65
+    profile[4] = 0.05
+    120
+}
+
+// Each row holds the X and Z offsets of one alternating cloud/spray
+// sample. Keep the edges relative to the accepted center after the sweep.
+pub fn flowing_bank(points: [f64], mut edges: [f64]) -> i32 {
+    if points.len() < 22 || edges.len() < 18 { return 0 }
+    let radius = points[3]
+    edges[16] = radius * 0.4
+    edges[17] = radius * radius
+    let count = points[4].to_i32()
+    if count < 0 || count > 8 { return 0 }
+    for i in 0..count.to_u64() {
+        edges[2*i] *= radius
+        edges[2*i+1] *= radius
+    }
+    count
+}
+
+// The vertical slice is checked first, before querying the world-space
+// distance. Compare with > so a point on the edge remains covered.
+// Grant owners and allies concealment before considering any hostile effect.
+pub fn flowing_cover(vertical: f64, height: f64) -> i64 {
+    if stone_abs(vertical) > height { return 0 }
+    // Each relation is followed by 1 for concealment or 2 for blindness.
+    let allies = intent_four(1, 1, 2, 1) + 65536 * intent_four(3, 1, 4, 1)
+    let grants = allies + 65536 * (65536 * intent_four(5, 2, 0, 0))
+    intent_four(6, 7, 8, 9) + 65536 * grants
+}
+
+// The saw's center line and its intake share the same reach and pace.
+// Reserve one span for the incoming feed. Both partners must stay within
+// the aim distance of the nozzle even after a blocked approach.
+pub fn flowing_nozzle(spans: i32, pi: f64, mut profile: [f64]) -> i32 {
+    if profile.len() < 12 { return 0 }
+    profile[0] = 24.0
+    profile[1] = profile[0] * profile[0]
+    profile[2] = 0.5
+    profile[3] = 0.025
+    profile[4] = 1.5
+    profile[5] = 0.16
+    profile[6] = 3.0
+    profile[7] = 0.09
+    profile[8] = 0.085
+    profile[9] = 0.075
+    profile[10] = pi / 4.0
+    profile[11] = 0.16
+    spans - 1
+}
+
+// Skip line normalization for coincident endpoints and prime immediately.
+// Supply the three staggered cosine arguments for JVM trigonometry.
+@overflow(wrap)
+pub fn flowing_intake(distance: f64, tick: i32, pi: f64, mut line: [f64]) -> i32 {
+    if line.len() < 18 || distance < 0.001 { return 0 }
+    for i in 0..3 {
+        line[i] = (tick - i.to_i32() * 3).to_f64() * pi / 6.0
+    }
+    3
+}
+
+// A vertical blade keeps its last yaw. Return a tangent pair for each
+// flexible joint and the number of spans to reserve in the display pool.
+pub fn flowing_frame(spans: i32, links: i32, horizontal: f64, tick: i32, pi: f64, mut joints: [f64]) -> i32 {
+    if links < 0 || links.to_u64() > joints.len()/4 { return 0 }
+    let phase = tick.to_f64() * pi / 6.0
+    for i in 0..links.to_u64() {
+        let t = (i+1).to_f64() / links.to_f64()
+        joints[i*4] = pi*t
+        joints[i*4+1] = phase - t*pi
+    }
+    let reserve = std.num.max(0, spans)
+    if horizontal > 0.001 { 256 + reserve } else { reserve }
+}
+
+// A terrain probe may only remove a settled hostile wall. Ice skips the
+// optional earth fracture reaction.
+pub fn flowing_contact(settled: bool, ice: bool, earth: bool) -> i32 {
+    if !settled { return 0 }
+    if ice { return 1 }
+    if earth { 2 } else { 0 }
+}
+
+// Clear the cell above the cut for the full height of occupants. Liquid,
+// loose cover and gravity-affected blocks always veto the dig.
+pub fn flowing_cover_cell(gravity: bool, air: bool, passable: bool, liquid: bool) -> f64 {
+    if gravity || !air && (passable || liquid) { return 0.0 }
+    1.0
+}
+
+// A strike takes just the first unshielded living enemy in the visible
+// blade. Stop even on a damage veto. No contact while reach is zero.
+// Hand back one sequence for all candidates, preserving live rechecks.
+pub fn flowing_strike(reach: f64) -> i64 {
+    // Match breach_blade. A clipped jet below this length has no current blade root.
+    if !(reach >= 0.001) { return 0 }
+    intent_four(1, 2, 3, 4) + 65536 * intent_four(5, 6, 0, 0)
+}

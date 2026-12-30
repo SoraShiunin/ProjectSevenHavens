@@ -1,0 +1,122 @@
+// Eclipse. Consume operations from the low nibble. Poll again after the
+// opening hints because the phase and the clock are live across callbacks.
+priv const teamstorm_op_begin: i32 = 1
+priv const teamstorm_op_partner: i32 = 2
+priv const teamstorm_op_poll: i32 = 3
+priv const teamstorm_op_expired: i32 = 4
+priv const teamstorm_op_lost: i32 = 5
+priv const teamstorm_op_faded: i32 = 6
+priv const teamstorm_op_remove: i32 = 7
+priv const teamstorm_op_interception: i32 = 8
+priv const teamstorm_op_guard: i32 = 9
+priv const teamstorm_op_publish: i32 = 10
+priv const teamstorm_op_pass: i32 = 11
+priv const teamstorm_op_follow: i32 = 12
+priv const teamstorm_op_charge: i32 = 13
+priv const teamstorm_op_prompt: i32 = 14
+priv const teamstorm_op_fly: i32 = 15
+
+pub fn teamstorm_eclipse(stage: i32, now: i64, reach: i32, mut clock: [i64]) -> i32 {
+    let action = solar_eclipse(0,stage,now,reach,false,mut clock)
+    if action == 5 { return teamstorm_op_begin + 16*teamstorm_op_partner + 256*teamstorm_op_poll }
+    if action == -1 { return teamstorm_op_expired + 16*teamstorm_op_remove }
+    if action == -2 { return teamstorm_op_lost + 16*teamstorm_op_remove }
+    if action == -3 { return teamstorm_op_faded + 16*teamstorm_op_remove }
+    if action == -4 { return teamstorm_op_remove }
+    if action == 0 { return teamstorm_op_interception + 16*teamstorm_op_guard + 256*teamstorm_op_publish }
+    if action == 1 { return teamstorm_op_pass }
+    if action == 2 { return teamstorm_op_follow + 16*teamstorm_op_charge + 256*teamstorm_op_prompt }
+    if action == 3 { return teamstorm_op_fly }
+    0
+}
+
+// Scan upward. Only the bottom cell may contain original water. When
+// covered by a lease, check exposed opener water before reading beneath it.
+priv const teamstorm_op_cell: i32 = 1
+priv const teamstorm_op_exposed: i32 = 2
+priv const teamstorm_op_owned: i32 = 3
+priv const teamstorm_op_recovery: i32 = 4
+priv const teamstorm_op_air: i32 = 5
+priv const teamstorm_op_source: i32 = 6
+priv const teamstorm_op_cloud: i32 = 7
+priv const teamstorm_op_shield: i32 = 8
+priv const teamstorm_op_room: i32 = 9
+
+pub fn teamstorm_column(mut path: [i32], mut rise: [f64]) -> i32 {
+    let ceiling: i32 = 8
+    rise[0] = 0.25
+    rise[1] = 0.5
+    path[0] = teamstorm_op_cloud + 16*teamstorm_op_shield
+    let inspect = teamstorm_op_cell + 16*teamstorm_op_exposed + 256*teamstorm_op_owned + 4096*teamstorm_op_recovery
+    for i in 0..(ceiling+1).to_u64() {
+        let allowed = if i == 0 { teamstorm_op_source } else { teamstorm_op_air }
+        path[i+1] = inspect + 65536*allowed + 1048576*i.to_i32()
+    }
+    path[ceiling.to_u64()+2] = teamstorm_op_room
+    ceiling+3
+}
+
+pub fn teamstorm_origin(y: f64, source_y: i32, offset: f64) -> f64 {
+    gust_max(y,source_y.to_f64()+offset)
+}
+
+priv const teamstorm_op_tip: i32 = 1
+priv const teamstorm_op_arrival: i32 = 2
+priv const teamstorm_op_permit: i32 = 3
+priv const teamstorm_op_intercept: i32 = 4
+priv const teamstorm_op_react: i32 = 5
+priv const teamstorm_op_gather: i32 = 6
+priv const teamstorm_op_trail: i32 = 7
+
+pub fn teamstorm_lift(blocked: bool, arrived: bool) -> i32 {
+    if blocked { return 0 }
+    let checks = 16*teamstorm_op_permit + 256*teamstorm_op_intercept + 4096*teamstorm_op_react
+    if arrived { return teamstorm_op_arrival + checks + 65536*teamstorm_op_room + 1048576*teamstorm_op_gather }
+    teamstorm_op_tip + checks + 65536*teamstorm_op_trail
+}
+
+// Slurry. Resolve descent, each lane and its target callbacks as part of
+// the same frame as the trajectory, without extra per-victim native calls.
+priv const teamstorm_op_spawn: i32 = 1
+priv const teamstorm_op_launch: i32 = 2
+priv const teamstorm_op_route: i32 = 3
+priv const teamstorm_op_move: i32 = 4
+priv const teamstorm_op_land: i32 = 5
+priv const teamstorm_op_column: i32 = 1
+priv const teamstorm_op_particles: i32 = 2
+priv const teamstorm_op_probe: i32 = 3
+priv const teamstorm_op_uncaught: i32 = 1
+priv const teamstorm_op_reach: i32 = 2
+priv const teamstorm_op_mark: i32 = 3
+priv const teamstorm_op_slow: i32 = 4
+priv const teamstorm_op_bury: i32 = 5
+
+pub fn teamstorm_slurry(tick: i32, falling: bool, spawned: bool, y: f64, landing: f64, mut frame: [f64]) -> i32 {
+    let commands = siege_slurry(tick,falling,spawned,y,landing,mut frame)
+    if commands == 0 { return 0 }
+    if falling {
+        let drop = teamstorm_op_route + 16*teamstorm_op_move
+        if frame[21] == 0.0 { drop = teamstorm_op_spawn + 16*teamstorm_op_launch }
+        if frame[21] == 2.0 { drop += 256*teamstorm_op_land }
+        frame[28] = drop.to_f64()
+    } else {
+        let lane = teamstorm_op_column + 16*teamstorm_op_react + 256*teamstorm_op_particles + 4096*teamstorm_op_probe
+        frame[29] = lane.to_f64()
+        let hit = teamstorm_op_uncaught + 16*teamstorm_op_reach + 256*teamstorm_op_mark
+        frame[30] = (hit + 4096*teamstorm_op_slow + 65536*teamstorm_op_reach + 1048576*teamstorm_op_bury).to_f64()
+    }
+    commands
+}
+
+// Colossus prepayment. A negative source means reuse the previous middle
+// object. Remaining indices reference the upright xyz triples directly.
+pub fn teamstorm_slab(order: [i32], end: i32, mut checks: [i32]) -> i32 {
+    let count = end/3
+    for i in 0..count.to_u64() {
+        let j = i*3
+        let middle = order[j]*9+3
+        checks[i*2] = if i == 0 || order[j-3] != order[j] { middle } else { -1 }
+        checks[i*2+1] = middle + order[j+1]*3
+    }
+    count*2
+}

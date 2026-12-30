@@ -1,0 +1,213 @@
+// Torrent and OctopusForm resume at Bukkit callback boundaries. Values handed
+// back to the host are actions. A callback can change the next action on this tick.
+
+// A detached freeze still cleans up leases on ticks without growth. A warm
+// tick pays for formation or flight exactly once before any input checks.
+pub fn tentacle_pulse(allowed: bool, detached: bool, tick: i64, frozen: i64, revert: bool, delay: i64, timeout: i64, charge_ticks: i64, layer: i32, limit: i32, raising: bool, portable: bool, throwing: bool, interval: i64, selected: bool, mut clock: [i64]) -> i32 {
+    if !allowed { return -1 }
+    let phase = tide_torrent(tick, frozen, revert, delay, timeout, charge_ticks, layer, limit, raising, portable, throwing, interval, mut clock)
+    if phase < 0 { return -1 }
+    if detached {
+        if phase == 1 { return 2 }
+        return 1
+    }
+    if phase < 2 { return 0 }
+    if selected { return 3 }
+    if raising { return 4 }
+    5
+}
+
+// Stage 3 validates the selected source. Stage 4 rechecks the intake after
+// committing the gesture. Stage 5 starts an arc and 6 resumes after display.
+// A queued launch can move immediately but must observe a release in its hooks.
+pub fn tentacle_ring(stage: i32, valid: bool, sneak: bool, portable: bool, growing: bool, ready: bool, queued: bool, flying: bool) -> i32 {
+    if !valid { return -1 }
+    if stage == 3 {
+        if sneak { return 4 }
+        return 10
+    }
+    if stage == 4 {
+        if !sneak { return -1 }
+        if portable { return 11 }
+        return 12
+    }
+    if stage == 8 {
+        if !flying { return 0 }
+        if sneak { return 9 }
+        return -1
+    }
+    let action = whirl_action(stage == 5, growing, ready, queued, flying, sneak)
+    if action < 0 { return 13 }
+    if action == 4 && !sneak { return -1 }
+    if action == 0 { return 0 }
+    action + 5
+}
+
+// First punch chooses guided or crosshair-only launch. Further punches
+// request freezing with the same aim, including while the launch is queued.
+pub fn tentacle_use(flying: bool, queued: bool, ice: bool, backwards: bool) -> i32 {
+    if flying || queued {
+        if ice { return 1 }
+        return 0
+    }
+    if backwards { 3 } else { 2 }
+}
+
+// A thrown train recedes one cell per impact. Emptying it returns a paid
+// portion only when the cast survived reactions and did not freeze.
+pub fn tentacle_flight(impact: bool, consumed: bool, detached: bool, removed: bool, count: i32, supplied: bool) -> i32 {
+    if consumed { return -1 }
+    if detached { return 1 }
+    if removed { return 0 }
+    if !impact { return 2 }
+    if count > 1 { return 3 }
+    if supplied { 5 } else { 4 }
+}
+
+// A ring may cross the same cell more than once. Its ordered physical path
+// keeps every sample even if the host installs only one visible layer there.
+pub fn tentacle_path(radius: f64, mut pairs: [f64]) -> i32 {
+    for i in 0..(pairs.len()/2) {
+        pairs[2*i] *= radius
+        pairs[2*i+1] *= radius
+    }
+    (pairs.len()/2).to_i32()
+}
+
+// A continuous arc grows from the source-side bearing. Batch bearings in
+// order so unusually long configured arcs can continue in the next batch.
+pub fn tentacle_arc(theta: f64, limit: f64, spacing: f64, mut angles: [f64]) -> i32 {
+    if angles.len() < 2 || !(spacing > 0.0) { return 0 }
+    let at = theta
+    let size: u64 = 0
+    while at < limit && size + 1 < angles.len() {
+        angles[size] = at
+        size += 1
+        let next = at + spacing
+        if next == at { at = limit } else { at = next }
+    }
+    angles[angles.len()-1] = at
+    size.to_i32()
+}
+
+// Physical and portable intakes share the rim but start at different heights.
+// Preserve the original caller's trigonometry and the order of world-space sums.
+pub fn tentacle_intake(x: f64, y: f64, z: f64, eye_x: f64, eye_y: f64, eye_z: f64, radius: f64, cosine: f64, sine: f64, range: f64, carried: bool, mut path: [f64]) -> i32 {
+    if path.len() < 3 { return -1 }
+    let tx = eye_x + radius * cosine
+    let tz = eye_z + radius * sine
+    if carried {
+        return whirl_intake(x, y, z, tx, eye_y, tz, std.f64.floor(y) == std.f64.floor(eye_y), range, mut path)
+    }
+    if wave_norm2(x-tx, y-eye_y, z-tz) > range * range { return -1 }
+    path[0] = tx
+    path[1] = eye_y
+    path[2] = tz
+    3
+}
+
+// A portable portion may return to its bottle, but recovered inventory
+// credit must remain credit. The octopus retains its original source layer.
+pub fn tentacle_refund(recovered: bool, refill: bool, source: bool, octopus: bool) -> i32 {
+    if recovered || !refill { return 1 }
+    if !octopus { return 2 }
+    if source { return 3 }
+    4
+}
+
+// Octopus controls. A second punch replaces a selection but never interrupts
+// a lifting source. The hotbar may move away only after the form has been paid.
+pub fn tentacle_control(gesture: i32, selected: bool, supplied: bool, formed: bool, owner: i32, slot: i32) -> i32 {
+    if gesture == 0 {
+        if formed { return 1 }
+        if selected { return -1 }
+    } else if gesture == 1 {
+        if !supplied && owner != slot { return -1 }
+    } else if gesture == 2 {
+        if owner == slot { return -1 }
+    } else if !selected { return -1 }
+    0
+}
+
+// Reservation and payment both call out to the world before a commit.
+// The portable lease is created only after the payment callback succeeds.
+pub fn tentacle_commit(portable: bool, accepted: bool, removed: bool, selected: bool, raising: bool, growing: bool, formed: bool) -> i32 {
+    if !accepted { return -1 }
+    if removed { return 0 }
+    let flags = tide_step(selected, raising, growing, formed)
+    if portable { 16 + flags } else { 8 + flags }
+}
+
+// A strike can advance even between visible frames. Intake, however, owns
+// the whole tick while travelling through the world.
+pub fn tentacle_octopus(raising: bool, portable: bool, selected: bool, growing: bool, formed: bool, tick: i64, interval: i64, start: f64, angle: f64, height: f64, counter: i32, stride: i32, phase: i32, mut clock: [i64], mut pose: [f64]) -> i32 {
+    let action = tide_form(raising, portable, selected, growing, formed, tick, interval, mut clock)
+    if action != 4 { return action }
+    if torrent_octopus_frame(growing, start, angle, height, counter, stride, phase, mut pose) { return 5 }
+    4
+}
+
+// Every batch contains unit directions from the host's exact bearing math.
+// Group the root, striking joint and curled tip offsets by arm. Retain the
+// unscaled direction for contact checks and for resampling a changed radius.
+pub fn tentacle_limbs(radius: f64, joints: [f64], mut offsets: [f64]) -> i32 {
+    let count = offsets.len() / 8
+    if joints.len() < count*3 { return 0 }
+    for i in 0..count {
+        let j = i*8
+        let x = offsets[j]
+        let z = offsets[j+1]
+        let bend = joints[3*i+1]
+        let curl = joints[3*i+2]
+        offsets[j+2] = x*radius
+        offsets[j+3] = z*radius
+        offsets[j+4] = x*bend
+        offsets[j+5] = z*bend
+        offsets[j+6] = x*curl
+        offsets[j+7] = z*curl
+    }
+    count.to_i32()
+}
+
+pub fn tentacle_attack(tick: i64, last: i64, cooling: bool, range: f64) -> bool {
+    tick != last && !cooling && std.f64.is_finite(range) && range > 0.0
+}
+
+// Advance all arms by the same amount before any hit effects. Connectivity
+// still has to be checked live after each damage or protection callback.
+pub fn tentacle_strike(tick: i64, last: i64, range: f64, mut fronts: [f64]) -> f64 {
+    let reach = tide_strike(tick, last, range)
+    if reach > 0.0 { let count = tentacle_path(reach, mut fronts) }
+    reach
+}
+
+// The cylindrical burst shares one set of bearings across all height layers.
+// The upper limit is inclusive and the bottom layer is always at offset -1.
+pub fn tentacle_wave(radius: f64, maximum: f64, height: f64, speed: f64, spacing: f64, mut rays: [f64]) -> i32 {
+    if rays.len() < 257 { return -1 }
+    let count = torrent_wave_rays(radius, maximum, height, speed, spacing, mut rays)
+    if count < 0 { return count }
+    rays[256] = std.f64.minimum(height, 8.0)
+    count
+}
+
+// An invalid cast discards the water. Completing the last full radius
+// returns it. Positive values are the sound stride of the new frame.
+pub fn tentacle_burst(allowed: bool, tick: i64, interval: i64, radius: f64, maximum: f64, speed: f64, height: f64, mut clock: [i64], mut frame: [f64]) -> i32 {
+    if !allowed || frame.len() < 3 { return -2 }
+    let result = tide_burst(tick, interval, radius, maximum, speed, mut clock, mut frame)
+    if result <= 0 { return result }
+    let next = frame[0]
+    tide_wave_frame(next, height, mut frame)
+}
+
+// A wave uses a single set of scaled ray directions across all rows.
+// Replan after an event changes radius without spending a second growth tick.
+pub fn tentacle_sweep(radius: f64, bearings: [f64], mut offsets: [f64]) -> i32 {
+    if offsets.len() < bearings.len() { return -1 }
+    for i in 0..(bearings.len()/2) {
+        offsets[2*i] = bearings[2*i]*radius
+        offsets[2*i+1] = bearings[2*i+1]*radius
+    }
+    (bearings.len()/2).to_i32()
+}

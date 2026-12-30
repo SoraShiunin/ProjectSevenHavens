@@ -21,7 +21,12 @@ import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.event.EntityBendingDeathEvent;
 import com.projectsevenhavens.event.PlayerCooldownChangeEvent;
 import com.projectsevenhavens.event.PlayerSwingEvent;
+import com.projectsevenhavens.firebending.FireBlast;
 import com.projectsevenhavens.firebending.FireJet;
+import com.projectsevenhavens.firebending.util.FireDamageTimer;
+import com.projectsevenhavens.interaction.ContactFields;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.Reaction;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.FootRestraint;
 import com.projectsevenhavens.util.MovementHandler;
@@ -98,9 +103,14 @@ public final class CombatCheck extends JavaPlugin implements Listener {
     private boolean blockMelee, observedMelee;
     private Cow probe;
     private int probeEvents;
+    private Cow fireTarget;
+    private int fireVetoes, firePushes;
     private boolean grantImmunity, watchProbe, nestedAccepted, replaceWindow;
     private LivingEntity vetoDamage;
     private MetalClips clips;
+    private static final int CONTROL_WINDUP = 6;
+    private record ClipTrial(MetalClips cast, Item missed, ItemStack[] kit) {}
+    private ClipTrial clipTrial;
     private boolean watchingClips, vetoClipStart, vetoThrow;
     private int clipStarts, clipVetoes, throwAttempts;
     private EarthArmor armor;
@@ -156,6 +166,8 @@ public final class CombatCheck extends JavaPlugin implements Listener {
             if (tick == 105 && !check("prepare", this::prepare)) { finish(); return; }
             if (tick == 115) {
                 check("firejet-velocity-veto", this::jet);
+                check("fireblast-veto-and-confirmed-contact", this::fireContact);
+                check("fire-ignition-during-thaw", this::overlappingBurns);
                 check("sidebar-main-personal-and-hostile", this::teams);
                 if (check("metalclips-cast", this::metal)) {
                     check("stacked-terrain", this::terrain);
@@ -199,37 +211,50 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                     }
                 });
                 check("avatar-benefits-and-costs", this::avatarFactors);
-                check("metalclips-veto-marks-control-and-restore", this::metalControl);
+                check("metalclips-veto-marks-and-windup", this::metalControl);
+            }
+            if (tick > 170 && tick < 170 + CONTROL_WINDUP && clipTrial != null
+                    && !check("metalclips-warning-" + (tick - 170), () -> {
+                var cast = clipTrial.cast();
+                require(!cast.isRemoved() && cast.fullyWrapped() && !cast.isControlling()
+                        && !second.profile.isControlledByMetalClips()
+                        && second.profile.canBend(CoreAbility.getAbility(EarthGrab.class)),
+                        "Unexpected control or lost wraps during warning at " + cast.getRunningTicks());
+            })) cleanupMetalControl();
+            // Preserve the spacing between all Chi inputs after the six real warning ticks.
+            int chiTick = tick - CONTROL_WINDUP;
+            if (chiTick == 170) {
+                if (clipTrial != null) check("metalclips-veto-marks-control-and-restore", this::finishMetalControl);
                 if (!check("chi-aim-and-hurt-window", this::chiContact)) { finish(); return; }
             }
-            if (tick == 171 && !check("chi-swing-before-veto", this::swingBeforeVeto)) { finish(); return; }
-            if (tick == 173 && !check("chi-veto-cleared-aim", this::unclaimedSwing)) { finish(); return; }
-            if (tick == 175) {
+            if (chiTick == 171 && !check("chi-swing-before-veto", this::swingBeforeVeto)) { finish(); return; }
+            if (chiTick == 173 && !check("chi-veto-cleared-aim", this::unclaimedSwing)) { finish(); return; }
+            if (chiTick == 175) {
                 check("chi-deferred-aim", () -> {
                     RapidPunch cast = CoreAbility.getAbility(two, RapidPunch.class);
                     require(rapidStarts == 1 && cast != null && cast.getTarget() == sparring,
                             "Unclaimed native swing did not start exactly once on its original target");
                 });
             }
-            if (tick == 176 || tick == 183 || tick == 190) {
-                burst = tick == 176 ? Burst.STILL : tick == 183 ? Burst.MOBILE : Burst.EXIT;
+            if (chiTick == 176 || chiTick == 183 || chiTick == 190) {
+                burst = chiTick == 176 ? Burst.STILL : chiTick == 183 ? Burst.MOBILE : Burst.EXIT;
                 if (!check("chi-rapid-melee-admission-" + burst, this::startScheduledPunch)) { finish(); return; }
             }
-            if (tick == 191) check("chi-rapid-leave-reach", () -> {
+            if (chiTick == 191) check("chi-rapid-leave-reach", () -> {
                 require(rapidNativeHits == 1 && sparring.teleport(at(-2, 0, 6)),
                         "Could not move target out of reach immediately after strike one");
             });
-            if (tick == 182 || tick == 189 || tick == 196)
+            if (chiTick == 182 || chiTick == 189 || chiTick == 196)
                 check("chi-rapid-scheduled-hits-" + burst, this::finishScheduledPunch);
-            if (tick == 197 && !check("chi-rapid-native-veto-setup", () -> {
+            if (chiTick == 197 && !check("chi-rapid-native-veto-setup", () -> {
                 burst = Burst.VETO;
                 startScheduledPunch();
                 // Install a real prior damage threshold between admission and the scheduled strike.
                 sparring.damage(3);
                 require(sparring.getHealth() == 37 && sparring.getLastDamage() == 3, "Missing prior damage");
             })) { finish(); return; }
-            if (tick == 199) check("chi-rapid-native-veto", this::checkVetoedPunch);
-            if (tick == 210) {
+            if (chiTick == 199) check("chi-rapid-native-veto", this::checkVetoedPunch);
+            if (chiTick == 210) {
                 check("chi-rapid-normal-hit-after-recovery", () -> {
                     require(rapidNativeVetoes == 1 && rapidHits == 1 && rapidNativeHits == 0
                             && sparring.getHealth() == 37, "Vetoed strike retried or dealt delayed damage");
@@ -239,7 +264,7 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                 if (!check("chi-immobilize-acquire-before-cost", this::immobilizeBudget)
                         || !check("chi-paralyze-melee", this::admitParalyze)) { finish(); return; }
             }
-            if (tick == 212) {
+            if (chiTick == 212) {
                 check("chi-paralyze-recovery-during-hold", () -> {
                     Paralyze cast = CoreAbility.getAbility(two, Paralyze.class);
                     require(cast != null && !cast.isRemoved() && cast.getTarget() == sparring
@@ -287,7 +312,7 @@ public final class CombatCheck extends JavaPlugin implements Listener {
 
         void place(Location at) {
             grant = player.addAttachment(CombatCheck.this);
-            for (String name : List.of("FireJet", "EarthGrab", "MetalClips", "EarthArmor"))
+            for (String name : List.of("FireJet", "FireBurst", "EarthGrab", "MetalClips", "EarthArmor"))
                 grant.setPermission("bending.ability." + name, true);
             grant.setPermission("bending.command.board", true);
             grant.setPermission("bending.stamina.bypass", false);
@@ -373,6 +398,95 @@ public final class CombatCheck extends JavaPlugin implements Listener {
         require(jetEvents == 1 && jet.isRemoved() && !CoreAbility.hasAbility(one, FireJet.class)
                 && !first.profile.isOnCooldown("FireJet") && Stamina.remaining(one) == before
                 && one.getVelocity().equals(motion), "velocity events=" + jetEvents + ", stamina=" + Stamina.remaining(one));
+    }
+
+    private void fireContact() {
+        first.select("FireBurst");
+        fireTarget = one.getWorld().spawn(at(-3, 0, 2), Cow.class, c -> {
+            c.setAI(false);
+            c.setPersistent(false);
+        });
+        try {
+            double full = fireTarget.getHealth();
+            vetoDamage = fireTarget;
+            fireRay();
+            require(fireVetoes == 1 && fireTarget.getHealth() == full - 1
+                    && firePushes == 0 && fireTarget.getFireTicks() <= 0
+                    && !FireDamageTimer.getInstances().containsKey(fireTarget)
+                    && !DamageHandler.isReceivingDamage(fireTarget),
+                    "Vetoed blast credited unrelated loss: vetoes=" + fireVetoes + ", pushes=" + firePushes
+                            + ", fire=" + fireTarget.getFireTicks() + ", health=" + fireTarget.getHealth());
+            vetoDamage = null;
+            fireRay();
+            require(fireTarget.getHealth() < full - 1 && firePushes == 1 && fireTarget.getFireTicks() > 0
+                    && one.equals(FireDamageTimer.getInstances().get(fireTarget)),
+                    "Accepted blast missed damage, push or ignition credit");
+        } finally {
+            vetoDamage = null;
+            fireTarget.remove();
+            FireDamageTimer.handleFlames();
+            fireTarget = null;
+        }
+    }
+
+    private FireBlast rayAt(Player caster, Cow target) {
+        Location center = target.getBoundingBox().getCenter().toLocation(caster.getWorld());
+        FireBlast ray = track(new FireBlast(center, new Vector(0, 0, 1), caster, 2, new ArrayList<>()));
+        require(ray.isStarted() && !ray.isRemoved(), "FireBurst ray refused");
+        return ray;
+    }
+
+    private void fireRay() {
+        // A single FireBurst ray starts in contact without spending a second activation.
+        FireBlast ray = rayAt(one, fireTarget);
+        try {
+            ray.setPushFactor(.4);
+            ray.setFireTicks(3);
+            ray.progress();
+            require(ray.isRemoved(), "FireBurst ray did not retire on contact");
+        } finally {
+            if (!ray.isRemoved()) ray.remove();
+        }
+    }
+
+    private void overlappingBurns() {
+        Cow target = one.getWorld().spawn(at(-3, 0, 2), Cow.class, c -> {
+            c.setAI(false);
+            c.setPersistent(false);
+        });
+        boolean hadFire = second.profile.getElements().contains(Element.FIRE);
+        FireBlast shortRay = null, longRay = null;
+        try {
+            if (!hadFire) second.profile.addElement(Element.FIRE);
+            shortRay = rayAt(one, target);
+            longRay = rayAt(two, target);
+            // Model a frozen restraint whose thaw callback lands a second caster's burn
+            // between the first ignition's duration check and its write to the target.
+            FireBlast nested = longRay;
+            ContactFields.attach(longRay, new ContactFields.Receiver() {
+                public ElementalPart material(CoreAbility cast, Location point) { return ElementalPart.ICE; }
+                public boolean accepts(Reaction rule, CoreAbility source, Location where) {
+                    return rule == Reaction.HEAT_THAWS_ICE;
+                }
+                public boolean receive(Reaction rule, CoreAbility source, Location where) {
+                    FireDamageTimer.ignite(nested, target, 120);
+                    return true;
+                }
+            }, List.of(longRay.getLocation()), .5);
+            FireDamageTimer.ignite(shortRay, target, 40);
+            require(target.getFireTicks() == 120 && two.equals(FireDamageTimer.getInstances().get(target)),
+                    "Thaw ignition lost its duration or owner, ticks=" + target.getFireTicks());
+            ContactFields.forget(longRay);
+            FireDamageTimer.ignite(shortRay, target, 160);
+            require(target.getFireTicks() == 160 && one.equals(FireDamageTimer.getInstances().get(target)),
+                    "A longer burn did not extend and claim the existing ignition");
+        } finally {
+            if (longRay != null) longRay.remove();
+            if (shortRay != null) shortRay.remove();
+            if (!hadFire) second.profile.getElements().remove(Element.FIRE);
+            target.remove();
+            FireDamageTimer.handleFlames();
+        }
     }
 
     private void teams() {
@@ -679,12 +793,31 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                         "Unexpected mark ownership or premature control at " + count);
                 one.setSneaking(true);
                 cast.selectForControl();
-                require(cast.isControlling() == (count == 4) && second.profile.isControlledByMetalClips() == (count == 4)
-                        && second.profile.canBend(bend) == (count < 4), "Wrong aimed control threshold at " + count);
+                require(!cast.isControlling() && !second.profile.isControlledByMetalClips()
+                        && second.profile.canBend(bend), "Control before the aimed warning ended at " + count);
                 if (count < 4) one.setSneaking(false);
             }
+            require(ConfigManager.getConfig().getInt("Abilities.Earth.MetalClips.ControlWindupTicks") == CONTROL_WINDUP,
+                    "Expected the stock six-tick warning");
+            two.setVelocity(new Vector());
+            clipTrial = new ClipTrial(cast, missed, kit);
+        } finally {
+            if (clipTrial == null) cleanupMetalControl();
+        }
+    }
+
+    private void finishMetalControl() {
+        var cast = clipTrial.cast();
+        var kit = clipTrial.kit();
+        var missed = clipTrial.missed();
+        var bend = CoreAbility.getAbility(EarthGrab.class);
+        try {
+            // CoreAbility increments the clock after progress. Run the due frame once at its deadline.
+            require(cast.getRunningTicks() == CONTROL_WINDUP && !cast.isControlling(), "Wrong warning duration");
             two.setVelocity(new Vector());
             cast.progress();
+            require(cast.isControlling() && second.profile.isControlledByMetalClips() && !second.profile.canBend(bend),
+                    "Four aimed clips did not acquire control at the end of the warning");
             require(two.getVelocity().getZ() > 0 && MetalClips.isActivelyControlled(two),
                     "Full aimed control did not move the defender toward the aim point");
             two.setVelocity(new Vector());
@@ -710,16 +843,21 @@ public final class CombatCheck extends JavaPlugin implements Listener {
                     && ironCount() == 0 && !one.getPersistentDataContainer().getKeys().contains(DUE),
                     "Original kit or exact paid iron return lost after immunity and removal");
         } finally {
-            vetoClipStart = vetoThrow = false;
-            vetoDamage = null;
-            DamageHandler.setImmunity(two, false);
-            one.setSneaking(false);
-            for (MetalClips active : List.copyOf(CoreAbility.getAbilities(one, MetalClips.class))) active.remove();
-            watchingClips = false;
-            for (Item item : clipDrops) if (item.isValid()) item.remove();
-            two.getInventory().setArmorContents(new ItemStack[4]);
-            two.setVelocity(new Vector());
+            cleanupMetalControl();
         }
+    }
+
+    private void cleanupMetalControl() {
+        clipTrial = null;
+        vetoClipStart = vetoThrow = false;
+        vetoDamage = null;
+        DamageHandler.setImmunity(two, false);
+        one.setSneaking(false);
+        for (MetalClips active : List.copyOf(CoreAbility.getAbilities(one, MetalClips.class))) active.remove();
+        watchingClips = false;
+        for (Item item : clipDrops) if (item.isValid()) item.remove();
+        two.getInventory().setArmorContents(new ItemStack[4]);
+        two.setVelocity(new Vector());
     }
 
     /** Move the real paid item across the defender in one sweep. Natural flight timing is a separate check. */
@@ -1014,6 +1152,8 @@ public final class CombatCheck extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void velocity(AbilityVelocityAffectEntityEvent event) {
+        if (fireTarget != null && fireTarget.equals(event.getAffected()) && event.getAbility() instanceof FireBlast)
+            firePushes++;
         if (vetoThrow && event.getAbility() instanceof MetalClips && two.equals(event.getAffected())) {
             throwAttempts++;
             event.setCancelled(true);
@@ -1080,6 +1220,11 @@ public final class CombatCheck extends JavaPlugin implements Listener {
         if (cow != null && cow.equals(event.getEntity())) nativeEvents++;
         if (vetoDamage != null && vetoDamage.equals(event.getEntity())) {
             event.setCancelled(true);
+            if (vetoDamage == fireTarget && DamageHandler.isReceivingDamage(fireTarget)) {
+                // A separate effect changes health before the cancelled Bukkit hit returns.
+                fireVetoes++;
+                fireTarget.setHealth(fireTarget.getHealth() - 1);
+            }
             if (watchingClips && vetoDamage == two) clipVetoes++;
             else if (vetoDamage == two && armor != null) wardDuring = armor.getGoldHearts();
         }
@@ -1106,6 +1251,7 @@ public final class CombatCheck extends JavaPlugin implements Listener {
         if (task == null) return;
         task.cancel();
         task = null;
+        if (clipTrial != null) check("cleanup-metal-control", this::cleanupMetalControl);
         HandlerList.unregisterAll((Listener) this);
         check("cleanup-casts", () -> {
             if (second != null) {

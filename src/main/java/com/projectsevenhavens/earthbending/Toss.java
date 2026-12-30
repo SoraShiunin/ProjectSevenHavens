@@ -1,5 +1,10 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -26,7 +31,6 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** A single ordinary impulse per grounded foe. Native falls and collisions remain in control. */
 public final class Toss extends StoneCast implements ComboAbility {
-    private static final int WINDUP = 8;
     private record Mark(UUID id, Block floor, EarthLayers.Source material) {}
     private final List<Mark> marks = new ArrayList<>();
     private record Throw(LivingEntity target, Location feet, Block floor, Vector velocity) {}
@@ -37,54 +41,86 @@ public final class Toss extends StoneCast implements ComboAbility {
     private final List<EarthColumnShift> ramps = new ArrayList<>();
     private final Set<Block> bases = new HashSet<>();
     private final EarthColumnShift.Cast cast = new EarthColumnShift.Cast(null, 0, true);
+    private static final double[] TRIG = new double[20];
+    static {
+        for (int i = 0; i < 10; i++) {
+            double angle = i * Math.TAU / 10;
+            TRIG[2 * i] = Math.cos(angle);
+            TRIG[2 * i + 1] = Math.sin(angle);
+        }
+    }
+    private final double[] warning = new double[20];
     private Block destination;
     private EarthLayers.Source snapshot;
 
     public Toss(Player player) {
         super(player);
-        cooldown = Wilds.cooldown(this, 3000);
-        radius = Wilds.number(this, "radius", 10);
-        reach = Math.clamp(Wilds.number(this, "select-range", 15), 1, 32);
-        limit = Wilds.flag(this, "limit-targets", false) ? Math.clamp(Wilds.ticks(this, "max-targets", 10), 1, 64) : 64;
-        stepTicks = Math.max(1, (int) Math.round(20 / Math.clamp(Wilds.number(this, "speed", 10), 1, 20)));
+        cooldown = Wilds.cooldown(this, BloodTuning.Wilds_Toss_Cooldown);
+        radius = Wilds.number(this, "radius", BloodTuning.Wilds_Toss_Radius);
+        double selection = Wilds.number(this, "select-range", BloodTuning.Wilds_Toss_SelectRange);
+        boolean limited = Wilds.flag(this, "limit-targets", BloodTuning.Wilds_Toss_LimitTargets);
+        double[] plan = new double[2];
+        stepTicks = BloodRules.sand_toss_settings(selection, limited, limited ? Wilds.ticks(this, "max-targets", BloodTuning.Wilds_Toss_MaxTargets) : 64,
+                Wilds.number(this, "speed", BloodTuning.Wilds_Toss_Speed), plan);
+        reach = plan[0];
+        limit = (int) plan[1];
         open(this::markTargets);
     }
 
     private Block aim() {
         Block hit = BlockSource.aimed(player, reach);
-        if (hit != null) return BlockSource.earthGround(player, hit, reach);
+        int[] scan = new int[2];
+        int depth = BloodRules.earthform_aim(hit != null, scan);
+        if (depth < 0) return BlockSource.earthGround(player, hit, reach);
         // A level aim picks the first solid landing surface below the end of the sight line.
         Location point = BlockSource.projectileBlockAim(player, reach, null);
         if (point == null) return null;
-        for (int down = 0; down < 128; down++, point.subtract(0, 1, 0)) {
+        for (int down = 0; down < depth; down++, point.subtract(0, scan[1], 0)) {
             if (!CastChecks.permitted(this, point)) return null;
             Block cell = point.getBlock();
-            if (cell.getType().isSolid()) return cell;
-            if (cell.isLiquid() || !cell.isPassable()) return null;
+            for (int checks = scan[0]; checks != 0; checks >>>= 4) {
+                switch (checks & 15) {
+                    case BloodRules.EARTHFORM_OP_SOLID -> { if (cell.getType().isSolid()) return cell; }
+                    case BloodRules.EARTHFORM_OP_DRY -> { if (cell.isLiquid()) return null; }
+                    case BloodRules.EARTHFORM_OP_PASSABLE -> { if (!cell.isPassable()) return null; }
+                    default -> { return null; }
+                }
+            }
         }
         return null;
     }
 
     private boolean landing() {
-        if (destination == null || !EarthColumnGuard.canReadDryCell(this, destination)
-                || !destination.getType().isSolid() || !snapshot.matches(destination)) return false;
+        var gate937 = BloodGate.Toss_landing_gate1.observe(destination == null);
+        if (gate937.probe == 2) gate937 = gate937.observe(EarthColumnGuard.canReadDryCell(this, destination));
+        if (gate937.probe == 3) gate937 = gate937.observe(destination.getType().isSolid());
+        if (gate937.probe == 4) gate937 = gate937.observe(snapshot.matches(destination));
+        if (gate937.accept()) return false;
         Block above = destination.getRelative(BlockFace.UP);
         Block head = above.getRelative(BlockFace.UP);
-        return EarthColumnGuard.canReadDryCell(this, above) && EarthLayers.openSurface(this, above)
-                && EarthColumnGuard.canReadDryCell(this, head) && EarthLayers.openSurface(this, head);
+        var decision536 = BloodGate.Toss_landing_decision1.observe(EarthColumnGuard.canReadDryCell(this, above));
+        if (decision536.probe == 2) decision536 = decision536.observe(EarthLayers.openSurface(this, above));
+        if (decision536.probe == 3) decision536 = decision536.observe(EarthColumnGuard.canReadDryCell(this, head));
+        if (decision536.probe == 4) decision536 = decision536.observe(EarthLayers.openSurface(this, head));
+        return decision536.accept();
     }
 
     private Throw plan(LivingEntity target) {
-        if (!target.isOnGround() || !Wilds.hostile(this, target)) return null;
+        var gate938 = BloodGate.Toss_plan_gate1.observe(target.isOnGround());
+        if (gate938.probe == 2) gate938 = gate938.observe(Wilds.hostile(this, target));
+        if (gate938.accept()) return null;
         Location feet = target.getLocation();
         Block floor = contact(target);
-        double reach = Math.clamp(radius, 1, 16);
-        if (floor == null || !EarthColumnGuard.canCaptureDrySource(this, floor)
-                || feet.distanceSquared(player.getLocation()) > reach * reach
-                || !unobstructed(GeneralMethods.getBendingEye(player), feet.clone().add(0, target.getHeight() / 2, 0))) return null;
+        double sampled = radius;
+        var decision537 = BloodGate.Toss_plan_decision1.observe(floor == null);
+        if (decision537.probe == 2) decision537 = decision537.observe(EarthColumnGuard.canCaptureDrySource(this, floor));
+        if (decision537.probe == 3) decision537 = decision537.observe(BloodRules.flyrock_mark(sampled, feet.distanceSquared(player.getLocation())));
+        if (decision537.probe == 4) decision537 = decision537.observe(unobstructed(GeneralMethods.getBendingEye(player), feet.clone().add(0, target.getHeight() / 2, 0)));
+        if (decision537.accept()) return null;
         Vector delta = origin.toVector().subtract(feet.toVector());
-        delta.setY(delta.getY() < 4 ? 4 : delta.getY() + 1.5).multiply(.175);
-        if (delta.lengthSquared() > 6.5 * 6.5) delta.normalize().multiply(6.5);
+        double[] velocity = new double[3];
+        BloodRules.flyrock_toss(delta.getX(), delta.getY(), delta.getZ(), velocity);
+        delta.setX(velocity[0]).setY(velocity[1]).setZ(velocity[2]);
         if (!CastChecks.canMove(this, target, delta)) return null;
         return new Throw(target, feet, floor, delta);
     }
@@ -92,66 +128,100 @@ public final class Toss extends StoneCast implements ComboAbility {
     private boolean launch(Throw action) {
         LivingEntity target = action.target;
         return GeneralMethods.trySetVelocity(this, target, action.velocity, (actual, velocity) -> {
-            if (actual != target || velocity.getY() <= 0 || !CastChecks.active(this) || !landing() || !Wilds.hostile(this, target)
-                    || target.getWorld() != action.feet.getWorld() || target.getLocation().distanceSquared(action.feet) > .000001
-                    || !action.floor.equals(contact(target)) || !EarthColumnGuard.canCaptureDrySource(this, action.floor)
-                    || !CastChecks.canMove(this, target, velocity)) return false;
-            return committed ? CastChecks.maintain(this, false) : pay();
+            var gate939 = BloodGate.Toss_launch_gate1.observe(actual != target);
+            if (gate939.probe == 2) gate939 = gate939.observe(velocity.getY() <= 0);
+            if (gate939.probe == 3) gate939 = gate939.observe(CastChecks.active(this));
+            if (gate939.probe == 4) gate939 = gate939.observe(landing());
+            if (gate939.probe == 5) gate939 = gate939.observe(Wilds.hostile(this, target));
+            if (gate939.probe == 6) gate939 = gate939.observe(target.getWorld() != action.feet.getWorld());
+            if (gate939.probe == 7) gate939 = gate939.observe(target.getLocation().distanceSquared(action.feet) > .000001);
+            if (gate939.probe == 8) gate939 = gate939.observe(action.floor.equals(contact(target)));
+            if (gate939.probe == 9) gate939 = gate939.observe(EarthColumnGuard.canCaptureDrySource(this, action.floor));
+            if (gate939.probe == 10) gate939 = gate939.observe(CastChecks.canMove(this, target, velocity));
+            if (gate939.accept()) return false;
+            return BloodRules.flyrock_throw(committed, ramps.size(), false) == 2 ? CastChecks.maintain(this, false) : pay();
         });
     }
 
     private boolean markTargets() {
         destination = aim();
-        if (destination == null || !CastChecks.permitted(this, destination.getLocation())) return false;
+        var liveBranch389 = BloodGate.Toss_markTargets_branch1.observe(destination == null);
+        if (liveBranch389.probe == 2) liveBranch389 = liveBranch389.observe(CastChecks.permitted(this, destination.getLocation()));
+        if (liveBranch389.accept()) return false;
         snapshot = new EarthLayers.Source(destination);
         if (!landing()) return false;
         origin = destination.getLocation().add(.5, 0, .5);
         start(false);
-        if (!CastChecks.active(this) || !landing() || !destination.equals(aim())) return false;
+        var gate940 = BloodGate.Toss_markTargets_gate1.observe(CastChecks.active(this));
+        if (gate940.probe == 2) gate940 = gate940.observe(landing());
+        if (gate940.probe == 3) gate940 = gate940.observe(destination.equals(aim()));
+        if (gate940.accept()) return false;
         Location here = player.getLocation();
-        double area = Math.clamp(radius, 1, 16);
+        double area = BloodRules.flyrock_warning(radius, TRIG, warning);
         var candidates = here.getWorld().getNearbyEntities(here, area, area, area).stream()
                 .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                 .sorted(Comparator.comparingDouble(t -> t.getLocation().distanceSquared(here))).toList();
         for (LivingEntity target : candidates) {
-            if (isRemoved() || marks.size() >= limit) break;
+            var gate941 = BloodGate.Toss_markTargets_gate2.observe(isRemoved());
+            if (gate941.probe == 2) gate941 = gate941.observe(marks.size() >= limit);
+            if (gate941.accept()) break;
             Throw action = plan(target);
             if (action != null) marks.add(new Mark(target.getUniqueId(), action.floor, new EarthLayers.Source(action.floor)));
         }
-        if (marks.isEmpty() || isRemoved()) return false;
+        var gate942 = BloodGate.Toss_markTargets_gate3.observe(marks.isEmpty());
+        if (gate942.probe == 2) gate942 = gate942.observe(isRemoved());
+        if (gate942.accept()) return false;
         warn(true);
         return true;
     }
 
     private void warn(boolean sound) {
         Set<Block> shown = new HashSet<>();
-        for (Mark mark : marks) {
-            if (!shown.add(mark.floor) || !EarthColumnGuard.canCaptureDrySource(this, mark.floor)
-                    || !mark.material.matches(mark.floor)) continue;
-            Location at = mark.floor.getLocation().add(.5, 1.04, .5);
-            if (!CastChecks.permitted(this, at)) continue;
-            if (sound) sound(at, Sound.BLOCK_STONE_HIT, .55f, .65f);
-            for (int i = 0; i < 10; i++) {
-                double angle = i * Math.TAU / 10;
-                at.getWorld().spawnParticle(Particle.BLOCK, at.clone().add(Math.cos(angle) * .43, 0,
-                        Math.sin(angle) * .43), 1, 0, 0, 0, 0, mark.material.data());
+        double[] cue = new double[5];
+        int sequence = BloodRules.earthform_warning(sound, cue);
+        floors: for (Mark mark : marks) {
+            Location at = null;
+            for (int plan = sequence; plan != 0; plan >>>= 4) {
+                switch (plan & 15) {
+                    case BloodRules.EARTHFORM_OP_DISTINCT -> { if (!shown.add(mark.floor)) continue floors; }
+                    case BloodRules.EARTHFORM_OP_SOURCE -> { if (!EarthColumnGuard.canCaptureDrySource(this, mark.floor)) continue floors; }
+                    case BloodRules.EARTHFORM_OP_MATCH -> { if (!mark.material.matches(mark.floor)) continue floors; }
+                    case BloodRules.EARTHFORM_OP_PERMIT -> {
+                        at = mark.floor.getLocation().add(cue[0], cue[1], cue[2]);
+                        if (!CastChecks.permitted(this, at)) continue floors;
+                    }
+                    case BloodRules.EARTHFORM_OP_SOUND -> sound(at, Sound.BLOCK_STONE_HIT, (float)cue[3], (float)cue[4]);
+                    case BloodRules.EARTHFORM_OP_RING -> {
+                        for (int i = 0; i < warning.length; i += 2) {
+                            at.getWorld().spawnParticle(Particle.BLOCK, at.clone().add(warning[i], 0, warning[i + 1]),
+                                    1, 0, 0, 0, 0, mark.material.data());
+                        }
+                    }
+                }
             }
         }
     }
 
     private void throwTargets() {
         for (Mark mark : List.copyOf(marks)) {
-            if (isRemoved() || !landing()) break;
-            if (!(org.bukkit.Bukkit.getEntity(mark.id) instanceof LivingEntity target)
-                    || target.getWorld() != origin.getWorld() || !BlockSource.loaded(mark.floor.getLocation())
-                    || !mark.material.matches(mark.floor)) continue;
+            var gate943 = BloodGate.Toss_throwTargets_gate1.observe(isRemoved());
+            if (gate943.probe == 2) gate943 = gate943.observe(landing());
+            if (gate943.accept()) break;
+            if (!(org.bukkit.Bukkit.getEntity(mark.id) instanceof LivingEntity target)) continue;
+            var liveBranch390 = BloodGate.Toss_throwTargets_branch1.observe(target.getWorld() != origin.getWorld());
+            if (liveBranch390.probe == 2) liveBranch390 = liveBranch390.observe(BlockSource.loaded(mark.floor.getLocation()));
+            if (liveBranch390.probe == 3) liveBranch390 = liveBranch390.observe(mark.material.matches(mark.floor));
+            if (liveBranch390.accept()) continue;
             Throw action = plan(target);
-            if (action == null || !action.floor.equals(mark.floor) || !launch(action)) continue;
+            var gate944 = BloodGate.Toss_throwTargets_gate2.observe(action == null);
+            if (gate944.probe == 2) gate944 = gate944.observe(action.floor.equals(mark.floor));
+            if (gate944.probe == 3) gate944 = gate944.observe(launch(action));
+            if (gate944.accept()) continue;
             ramps(action);
         }
         marks.clear();
         if (committed) bPlayer.addCooldown(this);
-        if (!committed || ramps.isEmpty()) remove();
+        if (BloodRules.flyrock_throw(committed, ramps.size(), true) <= 0) remove();
     }
 
     private boolean stillMarked(Mark mark) {
@@ -165,15 +235,15 @@ public final class Toss extends StoneCast implements ComboAbility {
         // Never delegate to the column mover's optional permanent excavation mode.
         if (!isEarthRevertOn()) return;
         Vector reverse = action.velocity.clone().setY(0);
-        if (reverse.lengthSquared() < .001) return;
-        reverse.normalize().multiply(-1);
-        for (int step = 1; step <= 2; step++) {
-            Location at = action.feet.clone().add(reverse.clone().multiply(step));
+        double[] offsets = new double[6];
+        int used = BloodRules.sand_ramps(reverse.getX(), reverse.getZ(), reverse.lengthSquared(), reverse.length(), offsets);
+        for (int i = 0; i < used; i += 3) {
+            Location at = action.feet.clone().add(offsets[i], 0, offsets[i + 1]);
             at.setY(action.floor.getY());
             if (!CastChecks.permitted(this, at)) continue;
             Block ground = at.getBlock();
             if (!bases.add(ground)) continue;
-            int depth = EarthColumnGuard.risingDepth(this, ground, step == 1 ? 2 : 1);
+            int depth = EarthColumnGuard.risingDepth(this, ground, (int) offsets[i + 2]);
             if (!EarthColumnGuard.canShift(this, ground, BlockFace.UP, depth)) continue;
             ramps.add(new EarthColumnShift(this, ground, BlockFace.UP, depth, cast));
             sound(at, Sound.BLOCK_STONE_PLACE, .5f, .75f);
@@ -181,23 +251,26 @@ public final class Toss extends StoneCast implements ComboAbility {
     }
 
     @Override public void progress() {
-        if (!committed) {
-            if (!CastChecks.active(this) || !bPlayer.canBendIgnoreBinds(this) || !bPlayer.canCurrentlyBendWithWeapons()
-                    || origin.getWorld() != player.getWorld() || !landing()) { remove(); return; }
-            marks.removeIf(mark -> !stillMarked(mark));
-            if (marks.isEmpty()) { remove(); return; }
-            if (getRunningTicks() >= WINDUP) input(this::throwTargets);
-            else if (getRunningTicks() == WINDUP / 2) warn(false);
-            return;
+        boolean launched = committed;
+        boolean eligible = launched ? CastChecks.maintain(this, false)
+                : CastChecks.active(this) && bPlayer.canBendIgnoreBinds(this) && bPlayer.canCurrentlyBendWithWeapons()
+                    && origin.getWorld() == player.getWorld() && landing();
+        var effectGate166 = BloodGate.Toss_progress_effect1.observe(launched);
+        if (effectGate166.probe == 2) effectGate166 = effectGate166.observe(eligible);
+        if (effectGate166.accept()) marks.removeIf(mark -> !stillMarked(mark));
+        switch (BloodRules.sand_toss(launched, eligible, launched ? ramps.isEmpty() : marks.isEmpty(),
+                getRunningTicks(), stepTicks)) {
+            case -1 -> { remove(); return; }
+            case 1 -> { warn(false); return; }
+            case 2 -> { input(this::throwTargets); return; }
+            case 3 -> { /* Advance the active ramps below. */ }
+            default -> { return; }
         }
-        if (!CastChecks.maintain(this, false) || ramps.isEmpty() || getRunningTicks() - WINDUP > 45L * stepTicks) {
-            remove();
-            return;
-        }
-        if ((getRunningTicks() - WINDUP) % stepTicks != 0) return;
         for (EarthColumnShift ramp : List.copyOf(ramps)) {
             if (isRemoved()) return;
-            if (ramp.advance() == EarthColumnShift.Result.STOP || ramp.complete()) {
+            var gate945 = BloodGate.Toss_progress_gate1.observe(ramp.advance() == EarthColumnShift.Result.STOP);
+            if (gate945.probe == 2) gate945 = gate945.observe(ramp.complete());
+            if (gate945.accept()) {
                 ramps.remove(ramp);
                 ramp.close();
             }

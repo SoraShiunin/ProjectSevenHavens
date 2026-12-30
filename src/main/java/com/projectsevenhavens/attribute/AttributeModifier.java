@@ -1,57 +1,31 @@
 package com.projectsevenhavens.attribute;
 
+import com.projectsevenhavens.util.BloodRules;
 public enum AttributeModifier {
 
-	ADDITION((oldValue, modifier) -> {
-		if (oldValue instanceof Double) {
-			return oldValue.doubleValue() + modifier.doubleValue();
-		} else if (oldValue instanceof Float) {
-			return oldValue.floatValue() + modifier.floatValue();
-		} else if (oldValue instanceof Long) {
-			return oldValue.longValue() + modifier.longValue();
-		} else if (oldValue instanceof Integer) {
-			return oldValue.intValue() + modifier.intValue();
-		}
-		return 0;
-	}), SUBTRACTION((oldValue, modifier) -> {
-		if (oldValue instanceof Double) {
-			return oldValue.doubleValue() - modifier.doubleValue();
-		} else if (oldValue instanceof Float) {
-			return oldValue.floatValue() - modifier.floatValue();
-		} else if (oldValue instanceof Long) {
-			return oldValue.longValue() - modifier.longValue();
-		} else if (oldValue instanceof Integer) {
-			return oldValue.intValue() - modifier.intValue();
-		}
-		return 0;
-	}), MULTIPLICATION((oldValue, modifier) -> {
-		if (oldValue instanceof Double) {
-			return oldValue.doubleValue() * modifier.doubleValue();
-		} else if (oldValue instanceof Float) {
-			return oldValue.floatValue() * modifier.floatValue();
-		} else if (oldValue instanceof Long) {
-			return (long) (oldValue.longValue() * modifier.doubleValue());
-		} else if (oldValue instanceof Integer) {
-			return (int) (oldValue.intValue() * modifier.doubleValue());
-		}
-		return 0;
-	}), DIVISION((oldValue, modifier) -> {
-		if (oldValue instanceof Double) {
-			return oldValue.doubleValue() / modifier.doubleValue();
-		} else if (oldValue instanceof Float) {
-			return oldValue.floatValue() / modifier.floatValue();
-		} else if (oldValue instanceof Long) {
-			return (long) (oldValue.longValue() / modifier.doubleValue());
-		} else if (oldValue instanceof Integer) {
-			return (int) (oldValue.intValue() / modifier.doubleValue());
-		}
-		return 0;
-	}), SET((oldValue, modifier) -> modifier);
+	ADDITION, SUBTRACTION, MULTIPLICATION, DIVISION, SET;
 
-	private AttributeModifierMethod modifier;
+	private final AttributeModifierMethod modifier = this::applyTyped;
 
-	AttributeModifier(final AttributeModifierMethod modifier) {
-		this.modifier = modifier;
+	private Number applyTyped(final Number oldValue, final Number change) {
+		if (this == SET) return change;
+		if (oldValue instanceof Double)
+			return BloodRules.general_attribute(ordinal(), oldValue.doubleValue(), change.doubleValue());
+		if (oldValue instanceof Float)
+			return BloodRules.general_attribute_float(ordinal(), oldValue.floatValue(), change.floatValue());
+		// Integral +/- use the original integer widths. Multiplication and
+		// division promote to double before Java's saturating narrowing cast.
+		if (oldValue instanceof Long) {
+			if (this == ADDITION || this == SUBTRACTION)
+				return BloodRules.general_attribute_int(ordinal(), oldValue.longValue(), change.longValue());
+			return (long) BloodRules.general_attribute(ordinal(), oldValue.longValue(), change.doubleValue());
+		}
+		if (oldValue instanceof Integer) {
+			if (this == ADDITION || this == SUBTRACTION)
+				return (int) BloodRules.general_attribute_int(ordinal(), oldValue.intValue(), change.intValue());
+			return (int) BloodRules.general_attribute(ordinal(), oldValue.intValue(), change.doubleValue());
+		}
+		return 0;
 	}
 
 	public AttributeModifierMethod getModifier() {

@@ -1,0 +1,319 @@
+// Ordered player transactions. Each nibble is a live read, hook or write,
+// low nibble first. A local plan survives nested casts and plugin callbacks.
+// Registry and permission reads deliberately stay on the owning thread.
+
+priv const people_op_wilds: i32 = 1
+priv const people_op_bind_hooks: i32 = 2
+priv const people_op_online: i32 = 3
+priv const people_op_enabled: i32 = 4
+priv const people_op_permission: i32 = 5
+priv const people_op_element: i32 = 6
+priv const people_op_optional_avatar: i32 = 7
+priv const people_op_admit: i32 = 8
+priv const people_op_preview: i32 = 9
+priv const people_op_primal: i32 = 10
+priv const people_op_parents: i32 = 11
+priv const people_op_branch: i32 = 12
+
+// A bind hook can override every subsequent check. The lending chain is
+// traversed only while the ability lacks its element. Neither lender can
+// satisfy the separate parent and branch checks.
+pub fn people_binding(known: bool, removed: bool, avatar: bool, admission: bool) -> i64 {
+    if !known || removed { return 0 }
+    let plan = players_first(people_op_parents, people_op_branch.to_i64())
+    plan = players_first(people_op_primal, plan)
+    plan = players_first(if admission { people_op_admit } else { people_op_preview }, plan)
+    if avatar { plan = players_first(people_op_optional_avatar, plan) }
+    plan = players_first(people_op_element, plan)
+    plan = players_first(people_op_permission, plan)
+    plan = players_first(people_op_enabled, plan)
+    plan = players_first(people_op_online, plan)
+    plan = players_first(people_op_bind_hooks, plan)
+    players_first(people_op_wilds, plan)
+}
+
+// Hotbar restrictions are independent of normal recipe eligibility.
+pub fn people_direct_bind(cooperative: bool, combo: bool, online: bool) -> i32 {
+    if cooperative || (combo && !online) { return 0 }
+    if combo { return 2 }
+    1
+}
+
+priv const people_op_edit_event: i32 = 1
+priv const people_op_registered: i32 = 2
+priv const people_op_reject_combo: i32 = 3
+priv const people_op_slot_access: i32 = 4
+priv const people_op_unchanged: i32 = 5
+priv const people_op_erase: i32 = 6
+priv const people_op_replace: i32 = 7
+priv const people_op_save_slot: i32 = 8
+priv const people_op_binding_changed: i32 = 9
+priv const people_op_board: i32 = 10
+
+// Empty clears succeed without notifying. Even an invalid offline combo
+// dispatches the event first. Permission callbacks can replace a whole bar,
+// so compare both the original map identity and the old slot after them.
+pub fn people_edit_slot(occupied: bool, assigning: bool, online: bool, combo: bool, cooperative: bool) -> i64 {
+    if !occupied && !assigning { return 0 }
+    let plan: i64 = 0
+    if online { plan = players_first(people_op_binding_changed, people_op_board.to_i64()) }
+    plan = players_first(people_op_save_slot, plan)
+    plan = players_first(if assigning { people_op_replace } else { people_op_erase }, plan)
+    plan = players_first(people_op_unchanged, plan)
+    if assigning {
+        if online {
+            // A bind hook can revoke access or unregister the ability before returning.
+            plan = players_first(people_op_registered, plan)
+            plan = players_first(people_op_slot_access, plan)
+        } else if people_direct_bind(cooperative, combo, online) == 0 {
+            plan = people_op_reject_combo.to_i64()
+        }
+        plan = players_first(people_op_registered, plan)
+    }
+    players_first(people_op_edit_event, plan)
+}
+
+priv const people_op_stance_valid: i32 = 1
+priv const people_op_stance_alive: i32 = 2
+priv const people_op_stance_world: i32 = 3
+priv const people_op_stance_running: i32 = 4
+priv const people_op_stance_access: i32 = 5
+priv const people_op_stance_charge: i32 = 6
+priv const people_op_stance_commit: i32 = 7
+
+// Only an actual entry spends stamina. Clearing a stance or replacing it
+// without an activation still has to survive the same ownership check.
+pub fn people_stance_commit(cancelled: bool, unchanged: bool, activation: bool) -> i64 {
+    if cancelled || !unchanged { return 0 }
+    let plan = people_op_stance_commit.to_i64()
+    if activation {
+        plan = players_first(people_op_stance_charge, plan)
+        plan = players_first(people_op_stance_access, plan)
+        plan = players_first(people_op_stance_running, plan)
+        plan = players_first(people_op_stance_world, plan)
+        plan = players_first(people_op_stance_alive, plan)
+    }
+    players_first(people_op_stance_valid, plan)
+}
+
+// Bloodbenders have to be enabled to resist. Avatar State is immune
+// unless chi blocked. The separate chi check honors the owner's exemption.
+pub fn people_blood_target(avatar: bool, blocked: bool, bends_blood: bool, enabled: bool) -> bool {
+    if avatar { return blocked }
+    !bends_blood || !enabled
+}
+
+pub fn people_chi_target(avatar: bool, permitted: bool, blocked: bool) -> bool {
+    (!avatar || permitted) && !blocked
+}
+
+// Native grant transactions distinguish linked children, independent timers,
+// avatar-wide grants, and offline tombstones. A bulk request expands before
+// checking the duration, exactly as if issued for each registered element.
+priv const people_op_bulk: i32 = 1
+priv const people_op_offer_grant: i32 = 2
+priv const people_op_store_branch: i32 = 3
+priv const people_op_store_parent: i32 = 4
+priv const people_op_grant_children: i32 = 5
+priv const people_op_avatar_children: i32 = 6
+priv const people_op_verify_owner: i32 = 7
+priv const people_op_recalculate: i32 = 8
+priv const people_op_save_times: i32 = 9
+priv const people_op_verify_grant: i32 = 10
+priv const people_op_shorten: i32 = 11
+priv const people_op_retime: i32 = 12
+priv const people_op_remove: i32 = 13
+
+pub fn people_grant_request(adding: bool, removed: bool, forbidden: bool, all_elements: bool, branch: bool, avatar: bool, online: bool, time: i64) -> i64 {
+    if forbidden || (removed && (adding || time > 0)) { return 0 }
+    if all_elements { return people_op_bulk.to_i64() }
+    if !adding {
+        if time == 0 { return people_op_remove.to_i64() }
+        if time < 0 { return players_first(people_op_shorten, people_op_retime.to_i64()) }
+        return people_op_retime.to_i64()
+    }
+    if time <= 0 { return 0 }
+    let plan = players_first(if online { people_op_recalculate } else { people_op_save_times }, people_op_verify_grant.to_i64())
+    plan = players_first(people_op_verify_owner, plan)
+    if branch {
+        plan = players_first(people_op_store_branch, plan)
+    } else {
+        if online { plan = players_first(if avatar { people_op_avatar_children } else { people_op_grant_children }, plan) }
+        plan = players_first(people_op_store_parent, plan)
+    }
+    players_first(people_op_offer_grant, plan)
+}
+
+// An expired timer requires a fresh grant event. A live one is replaced
+// without firing a second grant. A zero result is never a live deadline.
+pub fn people_retime_grant(now: i64, old: i64, duration: i64) -> i64 {
+    if old <= now { return 0 }
+    players_deadline(now, duration)
+}
+
+priv const people_op_bulk_remove: i32 = 1
+priv const people_op_child_active: i32 = 2
+priv const people_op_parent_active: i32 = 3
+priv const people_op_offer_remove: i32 = 4
+priv const people_op_delete: i32 = 5
+priv const people_op_tombstone: i32 = 6
+priv const people_op_detach_children: i32 = 7
+priv const people_op_verify_absent: i32 = 10
+priv const people_op_verify_tombstone: i32 = 11
+
+pub fn people_revoke_grant(bulk: bool, child: bool, online: bool) -> i64 {
+    if bulk { return people_op_bulk_remove.to_i64() }
+    let plan = if online {
+        players_first(people_op_recalculate, people_op_verify_absent.to_i64())
+    } else {
+        players_first(people_op_save_times, people_op_verify_tombstone.to_i64())
+    }
+    if !child { plan = players_first(people_op_detach_children, plan) }
+    plan = players_first(if online { people_op_delete } else { people_op_tombstone }, plan)
+    plan = players_first(people_op_offer_remove, plan)
+    players_first(if child { people_op_child_active } else { people_op_parent_active }, plan)
+}
+
+// A linked child needs a live parent. A timed grant is independent of it.
+pub fn people_temporary(expiry: i64, now: i64, child: bool, include_parent: bool) -> i32 {
+    if child && include_parent && expiry == -1 { return 2 }
+    if expiry > now { return 1 }
+    0
+}
+
+// Permanent grant storage retains the historic letters and order. Scan
+// only the built-in prefix. The host resolves addon names independently.
+pub fn people_decode_grants(sub: bool, units: [i32]) -> i32 {
+    let alphabet = if sub { "mvscltfihbprndg" } else { "awefc" }
+    let mask: i32 = 0
+    let bit: i32 = 1
+    for i in 0..alphabet.len() {
+        let code = alphabet.byte(i).to_i32()
+        for j in 0..units.len() {
+            if units[j] == 59 { break }
+            if units[j] == code {
+                mask += bit
+                break
+            }
+        }
+        bit *= 2
+    }
+    mask
+}
+
+pub fn people_encode_grants(sub: bool, mask: i32, mut units: [i32]) -> i32 {
+    let alphabet = if sub { "mvscltfihbprndg" } else { "awefc" }
+    if units.len() < alphabet.len() { return -1 }
+    let bit: i32 = 1
+    let count: u64 = 0
+    for i in 0..alphabet.len() {
+        if (mask & bit) != 0 {
+            units[count] = alphabet.byte(i).to_i32()
+            count += 1
+        }
+        bit *= 2
+    }
+    count.to_i32()
+}
+
+// Spirit life transitions use separate gates for the beginning, the bar
+// commit, the post-refresh check and the owner's explicit keep command.
+priv const people_op_owns_profile: i32 = 1
+priv const people_op_alive: i32 = 2
+priv const people_op_access: i32 = 3
+priv const people_op_normal_bar: i32 = 4
+priv const people_op_original_bar: i32 = 5
+priv const people_op_replacement: i32 = 6
+
+pub fn people_spirit_gate(phase: i32, busy: bool, active: bool, same_state: bool) -> i64 {
+    if phase == 3 {
+        if busy || !active { return 0 }
+        let keep = players_first(people_op_alive, people_op_replacement.to_i64())
+        return players_first(people_op_owns_profile, players_first(people_op_access, keep))
+    }
+    if phase == 0 && busy { return 0 }
+    if phase != 0 && !same_state { return 0 }
+    let plan: i64 = 0
+    if phase != 2 {
+        if phase == 1 { plan = people_op_original_bar.to_i64() }
+        plan = players_first(people_op_normal_bar, plan)
+        plan = players_first(people_op_access, plan)
+    }
+    plan = players_first(people_op_alive, plan)
+    players_first(people_op_owns_profile, plan)
+}
+
+priv const people_op_resume: i32 = 1
+priv const people_op_personal: i32 = 2
+priv const people_op_server: i32 = 3
+priv const people_op_fallback: i32 = 4
+priv const people_op_empty: i32 = 5
+
+// The first usable bar wins as a unit. A deliberately cleared bar overrides
+// all presets. An unusable nonempty resume may still recover via presets.
+pub fn people_spirit_loadout(resume: bool, cleared: bool) -> i64 {
+    if resume && cleared { return people_op_empty.to_i64() }
+    let plan = players_first(people_op_server, people_op_fallback.to_i64())
+    plan = players_first(people_op_personal, plan)
+    if resume { return players_first(people_op_resume, plan) }
+    plan
+}
+
+// A named preset must contain a usable move for the new Spirit. A saved
+// session may legitimately have a custom layout with no such move.
+pub fn people_spirit_slots(resume: bool, usable: i32, matching: i32) -> i32 {
+    let slots = usable & 511
+    if !resume && (slots & matching) == 0 { return 0 }
+    slots
+}
+
+// Distinguish the three grant paths. During login, a parent with existing
+// children receives only the new branches from a one-time migration. When
+// attaching a new timed parent, keep prior independent timers untouched.
+// Recheck permission and ownership after the cancellable event.
+priv const people_op_parent_live: i32 = 1
+priv const people_op_missing_branch: i32 = 2
+priv const people_op_child_permission: i32 = 3
+priv const people_op_available: i32 = 4
+priv const people_op_independent: i32 = 5
+priv const people_op_parent_event: i32 = 6
+priv const people_op_permanent_event: i32 = 7
+priv const people_op_abort_stale: i32 = 8
+priv const people_op_skip_stale: i32 = 9
+priv const people_op_attach: i32 = 10
+priv const people_op_restore_branch: i32 = 11
+priv const people_op_add_branch: i32 = 12
+
+pub fn people_child_offer(timed: bool, attached_now: bool, has_siblings: bool, upgrade: bool, new_branch: bool) -> i64 {
+    if !attached_now && has_siblings && (!upgrade || !new_branch) { return 0 }
+    let plan = if timed {
+        if attached_now { people_op_attach.to_i64() } else { people_op_restore_branch.to_i64() }
+    } else {
+        people_op_add_branch.to_i64()
+    }
+    plan = players_first(if attached_now { people_op_skip_stale } else { people_op_abort_stale }, plan)
+    plan = players_first(people_op_child_permission, plan)
+    plan = players_first(if timed { people_op_parent_event } else { people_op_permanent_event }, plan)
+    if timed { plan = players_first(if attached_now { people_op_independent } else { people_op_available }, plan) }
+    plan = players_first(people_op_child_permission, plan)
+    if !timed { plan = players_first(people_op_missing_branch, plan) }
+    if attached_now { plan = players_first(people_op_parent_live, plan) }
+    plan
+}
+
+// Toggle changes suspend only matching, living, built-in casts. A passive
+// must pass its personal and global switches before checking the element.
+priv const people_op_global_toggle: i32 = 1
+priv const people_op_all_passives: i32 = 2
+priv const people_op_passive_toggle: i32 = 3
+priv const people_op_player_toggle: i32 = 4
+priv const people_op_element_toggle: i32 = 5
+
+pub fn people_toggle_policy(passive: bool) -> i64 {
+    let plan = people_op_element_toggle.to_i64()
+    if !passive { return players_first(people_op_player_toggle, plan) }
+    plan = players_first(people_op_passive_toggle, plan)
+    plan = players_first(people_op_all_passives, plan)
+    players_first(people_op_global_toggle, plan)
+}
+

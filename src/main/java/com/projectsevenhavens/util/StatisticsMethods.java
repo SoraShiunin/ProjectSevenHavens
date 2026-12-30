@@ -73,8 +73,10 @@ public class StatisticsMethods {
 		if (!ProjectSevenHavens.isStatisticsEnabled()) {
 			return 0;
 		}
-		long totalValue = 0;
-		for (final int statId : Manager.getManager(StatisticsManager.class).getStatisticsMap(uuid).keySet()) {
+		var ids = Manager.getManager(StatisticsManager.class).getStatisticsMap(uuid).keySet();
+		long[] values = new long[ids.size()];
+		int count = 0;
+		for (final int statId : ids) {
 			final String abilName = getAbilityName(statId);
 			final CoreAbility ability = CoreAbility.getAbility(abilName);
 			if (ability == null) {
@@ -86,10 +88,9 @@ public class StatisticsMethods {
 			else if (getId(statistic.getStatisticName(ability)) != statId) {
 				continue;
 			}
-			final long value = getStatisticAbility(uuid, ability, statistic);
-			totalValue += value;
+			values[count++] = getStatisticAbility(uuid, ability, statistic);
 		}
-		return totalValue;
+		return count == 0 ? 0L : BloodRules.ledger_total(values, count);
 	}
 
 	/**
@@ -107,8 +108,10 @@ public class StatisticsMethods {
 		if (!ProjectSevenHavens.isStatisticsEnabled()) {
 			return 0;
 		}
-		long totalValue = 0;
-		for (final int statId : Manager.getManager(StatisticsManager.class).getStatisticsMap(uuid).keySet()) {
+		var ids = Manager.getManager(StatisticsManager.class).getStatisticsMap(uuid).keySet();
+		long[] values = new long[ids.size()];
+		int count = 0;
+		for (final int statId : ids) {
 			final String abilName = getAbilityName(statId);
 			final CoreAbility ability = CoreAbility.getAbility(abilName);
 			if (ability == null) {
@@ -118,10 +121,9 @@ public class StatisticsMethods {
 			else if (getId(statistic.getStatisticName(ability)) != statId) {
 				continue;
 			}
-			final long value = getStatisticAbility(uuid, ability, statistic);
-			totalValue += value;
+			values[count++] = getStatisticAbility(uuid, ability, statistic);
 		}
-		return totalValue;
+		return count == 0 ? 0L : BloodRules.ledger_total(values, count);
 	}
 
 	/**
@@ -170,18 +172,30 @@ public class StatisticsMethods {
 		if (!ProjectSevenHavens.isStatisticsEnabled()) {
 			return 0;
 		}
-		if (!Manager.getManager(StatisticsManager.class).getKeysByName().containsKey(statName)) {
-			DBConnection.sql.modifyQuerySync("INSERT INTO psh_stat_keys (statName) VALUES (?)", statName);
-			try (ResultSet rs = DBConnection.sql.readQuery("SELECT * FROM psh_stat_keys WHERE statName = ?", statName)) {
+		if (statName == null || statName.isBlank()) return -1;
+		final StatisticsManager manager = Manager.getManager(StatisticsManager.class);
+		final Integer cached = manager.getKeysByName().get(statName);
+		if (cached != null) return cached;
+
+		// A previous insert can succeed even when its follow-up read fails.
+		// Check first and prefer the same newest key as setupStatistics().
+		for (int attempt = 0; attempt < 2; attempt++) {
+			try (ResultSet rs = DBConnection.sql.readQuery("SELECT id, statName FROM psh_stat_keys WHERE statName = ? ORDER BY id DESC", statName)) {
+				if (rs == null) return -1;
 				if (rs.next()) {
-					Manager.getManager(StatisticsManager.class).getKeysByName().put(rs.getString("statName"), rs.getInt("id"));
-					Manager.getManager(StatisticsManager.class).getKeysById().put(rs.getInt("id"), rs.getString("statName"));
+					final int id = rs.getInt("id");
+					final String stored = rs.getString("statName");
+					manager.getKeysByName().put(statName, id);
+					manager.getKeysById().put(id, stored);
+					return id;
 				}
 			} catch (final SQLException e) {
-				e.printStackTrace();
+				ProjectSevenHavens.log.log(java.util.logging.Level.SEVERE, "Could not read statistic key", e);
+				return -1;
 			}
+			if (attempt == 0) DBConnection.sql.modifyQuerySync("INSERT INTO psh_stat_keys (statName) VALUES (?)", statName);
 		}
-		return Manager.getManager(StatisticsManager.class).getKeysByName().containsKey(statName) ? Manager.getManager(StatisticsManager.class).getKeysByName().get(statName) : -1;
+		return -1;
 	}
 
 	/**
@@ -196,15 +210,10 @@ public class StatisticsMethods {
 		if (!ProjectSevenHavens.isStatisticsEnabled()) {
 			return "";
 		}
-		if (!Manager.getManager(StatisticsManager.class).getKeysById().containsKey(id)) {
-			return "";
-		}
 		final String statName = Manager.getManager(StatisticsManager.class).getKeysById().get(id);
-		final String[] split = statName.split("_");
-		if (split.length < 2) {
-			return "";
-		}
-		return split[1];
+		if (statName == null) return "";
+		final int separator = statName.indexOf('_');
+		return separator < 0 ? "" : statName.substring(separator + 1);
 	}
 
 }

@@ -1,0 +1,247 @@
+// Bloodbending, BloodControl, hostile pulses, BloodRip and Siphon.
+// Host queries in a plan are consumed from the least significant nibble.
+// The two abilities intentionally test player immunities in different orders.
+priv const plasma_op_profile: i32 = 1
+priv const plasma_op_avatar: i32 = 2
+priv const plasma_op_vulnerable: i32 = 3
+priv const plasma_op_bender: i32 = 4
+priv const plasma_op_anytime: i32 = 5
+
+pub fn plasma_immunity(classic: bool) -> i32 {
+    if classic {
+        return plasma_op_vulnerable | (plasma_op_avatar << 4) | (plasma_op_bender << 8) | (plasma_op_anytime << 12)
+    }
+    plasma_op_profile | (plasma_op_avatar << 4) | (plasma_op_vulnerable << 8) | (plasma_op_bender << 12)
+}
+
+// Keep the deadline inclusive. Partial pulses cannot reserve or charge a body.
+pub fn plasma_pulse(now: i64, began: i64, range: f64) -> bool {
+    !(now.wrapping_sub(began).to_f64() > 2.0 * range + 12.0)
+}
+
+pub fn plasma_capture(advanced: bool, arrived: bool, control: bool, owners: i32) -> i32 {
+    if !advanced { return -1 }
+    if !arrived { return 0 }
+    if control && owners >= 128 { return 2 }
+    1
+}
+
+// Recheck avatar state after the pulse callbacks. A mode change in a
+// stamina event can change which formation is applied in this very tick.
+priv const plasma_op_advance: i32 = 6
+priv const plasma_op_clear: i32 = 7
+priv const plasma_op_wave: i32 = 8
+priv const plasma_op_guide: i32 = 9
+
+pub fn plasma_hold(after_pulses: bool, valid: bool, avatar: bool) -> i32 {
+    if !valid { return 0 }
+    if after_pulses {
+        if avatar { return plasma_op_wave }
+        return plasma_op_guide
+    }
+    if avatar { plasma_op_clear } else { plasma_op_advance }
+}
+
+// Convert the full set of path fractions into offsets before any live
+// region query. Every check still uses the body's current location.
+pub fn plasma_motion(x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    let n = seed_trace(x*x + y*y + z*z, true, mut points)
+    if n < 0 { return -1 }
+    let i = n.to_u64()+1
+    if i*3 > points.len() { return -1 }
+    while i > 0 {
+        i -= 1
+        let d = points[i]
+        points[3*i] = x*d
+        points[3*i+1] = y*d
+        points[3*i+2] = z*d
+    }
+    n
+}
+
+// The control bar treats guidance and fighting as mutually exclusive.
+// Debit only after validating the surviving holds. Preserve the map scan
+// and track order even when a scan hook removes every previous marker.
+priv const plasma_op_debit: i32 = 10
+priv const plasma_op_mapping: i32 = 11
+priv const plasma_op_scan: i32 = 12
+priv const plasma_op_track: i32 = 13
+priv const plasma_op_formation: i32 = 14
+
+pub fn plasma_control(after: i32, alive: bool, held: bool, mapping: bool, now: i64, due: i64, age: i64, populated: bool, mut state: [i64]) -> i32 {
+    if !alive { return -1 }
+    if after == 0 {
+        if held { return plasma_op_debit }
+        return plasma_op_mapping
+    }
+    if after == plasma_op_debit { return plasma_op_mapping }
+    if after == plasma_op_mapping {
+        let plan = heal_map(mapping, now, due, age, populated)
+        if plan < 0 { return plasma_op_clear }
+        state[0] = plan.to_i64()
+        if (plan & 1) != 0 { return plasma_op_scan }
+        if (plan & 2) != 0 { return plasma_op_track }
+    }
+    if after == plasma_op_scan {
+        state[1] = now.wrapping_add(10)
+        if state[0] >= 2 { return plasma_op_track }
+    }
+    plasma_op_formation
+}
+
+pub fn plasma_cooldown(ticks: i32) -> i64 {
+    if ticks == 60 { return -1 }
+    ticks.to_i64() * 50
+}
+
+pub fn plasma_hint(slot: i32, enabled: bool, fighting: bool, sneaking: bool) -> i32 {
+    if !enabled { return -1 }
+    if slot == 1 && fighting { return 9 }
+    if slot == 4 && sneaking { return 10 }
+    slot
+}
+
+// Compute a single guided route in quarter-block steps. The eye is fixed
+// for this trace, unlike the moving eye used for classic Bloodbending.
+pub fn plasma_route(widths: [f64], x: f64, y: f64, z: f64, range: f64, preferred: f64, mut offsets: [f64], mut path: [f64]) -> i32 {
+    if !seed_formation(widths, x, z, true, mut offsets) { return -1 }
+    let n = seed_standoff(offsets, range, preferred, true, mut path)
+    if n < 0 || n.to_u64()*3 > path.len() { return -1 }
+    let i = n.to_u64()
+    while i > 0 {
+        i -= 1
+        let d = path[i]
+        path[i*3] = d*x
+        path[i*3+1] = d*y
+        path[i*3+2] = d*z
+    }
+    n
+}
+
+pub fn plasma_fight(now: i64, due: i64, interval: i32, mut clock: [i64]) -> bool {
+    if now < due { return false }
+    clock[0] = now.wrapping_add(std.num.clamp(interval, 1, 1200).to_i64())
+    true
+}
+
+// Clamp configured damage before dispatch. A plugin that changes it
+// outside the legal range vetoes the entire attack instead of clamping it.
+pub fn plasma_attack(amount: f64, event: bool, cancelled: bool) -> f64 {
+    if !event { return std.num.clamp(amount, 0.0, 100.0) }
+    if cancelled || !amount.is_finite() || amount <= 0.0 || amount > 100.0 { return 0.0 }
+    amount
+}
+
+pub fn plasma_enemy_range(radius: f64, mut limits: [f64]) -> f64 {
+    let range = std.num.clamp(radius, 1.0, 16.0)
+    limits[0] = range*range
+    range
+}
+
+// Marker allocation has separate per-viewer and server limits. A stale
+// marker must relinquish its slot before a replacement can compete for it.
+pub fn plasma_scan(range: f64, mut limits: [i32]) -> f64 {
+    limits[0] = 128
+    limits[1] = 256
+    range*range
+}
+
+pub fn plasma_marker(valid: bool, range: f64, distance2: f64, moved: bool) -> i32 {
+    if !valid { return -1 }
+    if moved {
+        if distance2 > 0.01 { return -1 }
+        return 0
+    }
+    if distance2 > range*range { -1 } else { 1 }
+}
+
+// Resistance consumes a periodic caster debit before the deadline test.
+// Reserve the punch interval before either participant's food event.
+// Do not credit a resisted punch until both participants have paid.
+priv const plasma_op_hunger: i32 = 15
+pub fn plasma_resist(phase: i32, now: i64, deadline: i64, due: i64, next_punch: i64, interval: i32, punch: bool, food: i32, count: i32, food_every: i32, required: i32, mut state: [i64]) -> i32 {
+    if phase == 0 && now >= due {
+        state[0] = now.wrapping_add(20)
+        return plasma_op_hunger
+    }
+    if phase == 2 {
+        state[0] = count.to_i64() + 1
+        if food <= 3 { return -2 }
+        if state[0] >= required.to_i64() { return 4 }
+        return 1
+    }
+    let action = vine_resist(now, deadline, next_punch, food, punch, count, food_every)
+    if action >= 2 { state[0] = now.wrapping_add(interval.to_i64()) }
+    action
+}
+
+pub fn plasma_food(before: i32, cost: i32) -> i32 {
+    std.num.max(0, before.wrapping_sub(cost))
+}
+
+pub fn plasma_countdown(deadline: i64, tick: i64) -> i64 {
+    std.num.max(0, deadline.wrapping_sub(tick).wrapping_add(1)) / 2
+}
+
+// BloodRip charges to a point, not a homing effect. Reapply the health
+// floor at impact because the victim can take other damage during flight.
+pub fn plasma_rip_config(range: f64, damage: f64, mut limits: [f64]) -> bool {
+    limits[0] = std.num.clamp(range, 1.0, 24.0)
+    limits[1] = heal_amount(damage, true)
+    true
+}
+
+pub fn plasma_rip_cue(age: i64, required: i64, mut cue: [f64]) -> i32 {
+    if !seed_rip(age, required, false, mut cue) { return -1 }
+    cue[3] = (age.to_f32() * 0.14).to_f64()
+    if age % 8 != 0 { return 0 }
+    cue[4] = seed_round(cue[0]*100.0).to_f64()
+    if cue[0] >= 1.0 { 2 } else { 8 }
+}
+
+pub fn plasma_hand(side_x: f64, side_z: f64, x: f64, y: f64, z: f64, mut at: [f64]) -> bool {
+    at[0] = at[0] + (-side_z)*0.55 + x*0.75
+    at[1] = at[1] + 1.3 + y*0.75
+    at[2] = at[2] + side_x*0.55 + z*0.75
+    true
+}
+
+pub fn plasma_rip_hit(lethal: bool, damage: f64, health: f64) -> f64 {
+    if lethal { damage } else { std.num.min(damage, health-1.0) }
+}
+
+// A drained pulse and a travelling BloodRip have distinct arrival
+// actions. Only a confirmed drain can enter the return leg and heal.
+pub fn plasma_flight(valid: bool, arrived: bool, returning: bool, rip: bool) -> i32 {
+    if !valid { return -1 }
+    if !arrived { return 0 }
+    if rip { return 3 }
+    if returning { 2 } else { 1 }
+}
+
+pub fn plasma_return(now: i64, drained: i64, duration: i32, range: f64, distance2: f64) -> bool {
+    now.wrapping_sub(drained) <= duration.to_i64() && !(distance2 > range*range*9.0)
+}
+
+// Generate every return trail offset together. Individual random draws
+// stay in the host so each accepted spawn precedes the next random draw.
+pub fn plasma_trail(x: f64, y: f64, z: f64, length: f64, mut path: [f64]) -> i32 {
+    let size = seed_siphon(length, mut path)
+    if size < 0 || size.to_u64()*3 > path.len() { return -1 }
+    let scale = 1.0 / length
+    let i = size.to_u64()
+    while i > 0 {
+        i -= 1
+        let d = path[i]
+        path[3*i] = x*scale*d
+        path[3*i+1] = y*scale*d
+        path[3*i+2] = z*scale*d
+    }
+    size
+}
+
+pub fn plasma_regen(ticks: i32, level: i32, mut effect: [i32]) -> bool {
+    effect[0] = std.num.clamp(ticks, 1, 1200)
+    effect[1] = std.num.clamp(level, 1, 5)-1
+    true
+}

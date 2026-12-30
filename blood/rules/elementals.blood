@@ -1,0 +1,258 @@
+// Shared elemental behavior. Resolve vanilla material families in one batch.
+// Each UTF-16 name is terminated by zero. The host keeps the Bukkit keys,
+// live data-pack tags and reloadable owner lists.
+priv fn elementals_name(text: [i32], pos: u64, end: u64, name: str) -> bool {
+    end - pos == name.len() && tether_match(text, pos, end, name)
+}
+
+// Water 1, fire 2, lava 4, snow 8, filled cauldron 16, wet sponge 32,
+// grass 64, stripped wood 128, mud 256. Higher bits select the dry result
+// and the stable material to install while shifting a falling block.
+priv fn elementals_material(text: [i32], pos: u64, end: u64) -> i32 {
+    if elementals_name(text, pos, end, "WATER") || elementals_name(text, pos, end, "SEAGRASS")
+        || elementals_name(text, pos, end, "TALL_SEAGRASS") || elementals_name(text, pos, end, "KELP_PLANT")
+        || elementals_name(text, pos, end, "KELP") || elementals_name(text, pos, end, "BUBBLE_COLUMN") { return 1 }
+    if elementals_name(text, pos, end, "SOUL_FIRE") || elementals_name(text, pos, end, "FIRE") { return 2 }
+    if elementals_name(text, pos, end, "LAVA") { return 4 }
+    if elementals_name(text, pos, end, "SNOW") || elementals_name(text, pos, end, "SNOW_BLOCK")
+        || elementals_name(text, pos, end, "POWDER_SNOW") { return 8 }
+    if elementals_name(text, pos, end, "WATER_CAULDRON") || elementals_name(text, pos, end, "POWDER_SNOW_CAULDRON") { return 16 }
+    if elementals_name(text, pos, end, "WET_SPONGE") { return 32 + 3 * 512 }
+    if elementals_name(text, pos, end, "GRASS_BLOCK") { return 64 }
+    if tether_match(text, pos, end, "STRIPPED_") { return 128 }
+    if elementals_name(text, pos, end, "MUD") || elementals_name(text, pos, end, "PACKED_MUD") { return 256 + 512 }
+    if elementals_name(text, pos, end, "MUDDY_MANGROVE_ROOTS") { return 256 + 2 * 512 }
+    if elementals_name(text, pos, end, "SAND") { return 2048 }
+    if elementals_name(text, pos, end, "RED_SAND") { return 2 * 2048 }
+    if elementals_name(text, pos, end, "GRAVEL") { return 3 * 2048 }
+    if end - pos >= 15 && tether_match(text, end - 15, end, "CONCRETE_POWDER") { return 4 * 2048 }
+    0
+}
+
+priv fn elementals_effect(text: [i32], pos: u64, end: u64) -> i32 {
+    if elementals_name(text, pos, end, "minecraft:absorption") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:resistance") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:haste") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:fire_resistance") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:instant_health") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:health_boost") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:strength") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:jump_boost") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:night_vision") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:regeneration") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:saturation") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:speed") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:water_breathing") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:breath_of_the_nautilus") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:dolphins_grace") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:luck") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:conduit_power") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:hero_of_the_village") { return 1 }
+    if elementals_name(text, pos, end, "minecraft:invisibility") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:glowing") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:levitation") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:slow_falling") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:infested") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:oozing") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:weaving") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:wind_charged") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:trial_omen") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:raid_omen") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:bad_omen") { return 2 }
+    if elementals_name(text, pos, end, "minecraft:poison") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:blindness") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:nausea") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:instant_damage") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:hunger") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:slowness") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:mining_fatigue") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:weakness") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:wither") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:unluck") { return 3 }
+    if elementals_name(text, pos, end, "minecraft:darkness") { return 3 }
+    0
+}
+
+pub fn elementals_materials(effects: bool, text: [i32], mut kinds: [i32]) -> bool {
+    let pos: u64 = 0
+    for i in 0..kinds.len() {
+        let start = pos
+        while pos < text.len() && text[pos] != 0 { pos += 1 }
+        if pos == text.len() { return false }
+        kinds[i] = if effects { elementals_effect(text, start, pos) } else { elementals_material(text, start, pos) }
+        pos += 1
+    }
+    pos == text.len()
+}
+
+// Plant eligibility for ordinary passage is narrower than source eligibility.
+pub fn elementals_water_material(kind: i32, ice: bool, plant: bool, log: bool, mud: bool) -> bool {
+    (kind & 57) != 0 || ice || (plant && (kind & 192) == 0 && !log) || mud
+}
+
+// A lease must be exposed to use it. Earth additionally requires an unstacked
+// layer. The older frozen, melted, surge and passive sand owners are honored.
+pub fn elementals_earth_layer(count: i32, marked: bool, legacy: bool, soil: bool, metal: bool, sand: bool, lava: bool, mud: bool, use_metal: bool, use_sand: bool, use_lava: bool, use_mud: bool) -> bool {
+    if count != 1 { return false }
+    legacy || (marked && element_earth(soil, metal, sand, lava, mud, use_metal, use_sand, use_lava, use_mud))
+}
+
+pub fn elementals_water_layer(marked: bool, legacy: bool, kind: i32, ice: bool, plant: bool, log: bool, mud: bool) -> bool {
+    legacy || (marked && elementals_water_material(kind, ice, plant, log, mud))
+}
+
+// Path windows are bounded independently of a configured chain length. Output
+// starts with the push velocity and then triples of displacements. The caller
+// resolves blocks lazily so other abilities can alter cells between probes.
+pub fn elementals_line(x: f64, y: f64, z: f64, first: i32, backwards: bool, mut line: [f64]) -> i32 {
+    if line.len() < 6 { return 0 }
+    line[0] = x * 0.75
+    line[1] = y * 0.75
+    line[2] = z * 0.75
+    let dx = if backwards { -x } else { x }
+    let dy = if backwards { -y } else { y }
+    let dz = if backwards { -z } else { z }
+    for i in 0..((line.len() - 3) / 3) {
+        let n = first.to_f64() + i.to_f64()
+        let p = 3 + i * 3
+        line[p] = dx * n
+        line[p + 1] = dy * n
+        line[p + 2] = dz * n
+    }
+    let vertical = x * 0.0 + y + z * 0.0
+    if vertical == 1.0 { return 1 }
+    if vertical == -1.0 { return -1 }
+    0
+}
+
+// Start after the leading block. A break skips intermediate cells but always
+// leaves one last probe at the full chain length, even for zero length casts.
+// State stores current index, final index and direction. Commands are 0 stop,
+// 1 advance, 2 skip to tail, 3 drag cover and skip, 4 drag cover then stop.
+pub fn elementals_chain_start(length: i32, vertical: i32, mut state: [i32]) -> bool {
+    if state.len() < 3 { return false }
+    state[0] = std.num.min(length, 1)
+    state[1] = length
+    state[2] = vertical
+    true
+}
+
+pub fn elementals_chain_step(bendable: bool, transparent: bool, liquid: bool, air: bool, mut state: [i32]) -> i32 {
+    if state.len() < 3 { return 0 }
+    let last = state[0] >= state[1]
+    if bendable {
+        if last { return 0 }
+        state[0] += 1
+        return 1
+    }
+    let drag = state[2] < 0 && transparent && !liquid && !air
+    state[0] = state[1]
+    if last { return if drag { 4 } else { 0 } }
+    if drag { 3 } else { 2 }
+}
+
+pub fn elementals_launch(falling: bool, x: i32, z: i32, cell_x: i32, cell_z: i32) -> bool {
+    !falling && x == cell_x && z == cell_z
+}
+
+@overflow(wrap)
+priv fn elementals_sound_beat(tick: i64, id: i32, reduction: i32) -> bool {
+    let divisor = reduction + 2
+    divisor != 0 && (tick + id.to_i64()) % divisor.to_i64() == 0
+}
+
+pub fn elementals_sound(tick: i64, id: i32, reduction: i32) -> bool {
+    elementals_sound_beat(tick, id, reduction)
+}
+
+// 0 reserved, 1 already correct, 2 occupied (guarded retry), 3 restore now.
+pub fn elementals_vacancy(tile: bool, same: bool, occupied: bool) -> i32 {
+    if tile { return 0 }
+    if same { return 1 }
+    if occupied { return 2 }
+    3
+}
+
+// Ground target validity is sampled before any region callbacks. Fire
+// immunity is sampled afterwards, on the post-hook target.
+pub fn elementals_target(caster: bool, valid: bool, dead: bool, same_world: bool, immune: bool, invulnerable: bool) -> bool {
+    !caster && valid && !dead && same_world && !immune && !invulnerable
+}
+
+pub fn elementals_melee(distance: f64) -> f64 {
+    if distance <= 0.0 { return 0.0 }
+    if distance > 8.0 { return 8.0 }
+    distance
+}
+
+// Time factors use the same phase boundaries as the world queries. A
+// missing player yields 1 for Water and the unmodified value for Fire.
+pub fn elementals_factor(value: f64, factor: f64, water: bool, ticks: i64, fixed_day: bool, attached: bool) -> f64 {
+    if !attached { return if water { 1.0 } else { value } }
+    let phase = element_phase(ticks, fixed_day)
+    if phase == (if water { 2 } else { 0 }) { value * factor } else { value }
+}
+
+pub fn elementals_blue(value: f64, day: f64, blue: bool, configured: f64, inverse: bool) -> f64 {
+    let bonus: f64 = if !blue { 1.0 } else if inverse { 1.0 / configured } else { configured }
+    if inverse {
+        let product = day * bonus
+        return value / (if product == 0.0 { 0.0001 } else { product })
+    }
+    value * (1.0 + ((day - 1.0) + (bonus - 1.0)))
+}
+
+pub fn elementals_metal(value: f64, metal: bool, factor: f64) -> f64 {
+    if metal { value * factor } else { value }
+}
+
+// Material checks after a water contact must use the post-reaction material.
+pub fn elementals_contact(kind: i32, water: bool, temporary: bool, passable: bool, tile: bool) -> bool {
+    if water { return (kind & 6) == 0 }
+    !temporary && (kind & 2) == 0 && passable && !tile
+}
+
+// Color aliases use locale-independent lowercase supplied by the adapter.
+// Exact user hex strings are retained for commands. Invalid colors fall back
+// to the actual fire type. Negative codes distinguish default and rainbow.
+pub fn elementals_color(name: [i32], custom: bool) -> i32 {
+    if breeze_word(name, "orange") { return 255 * 65536 + 133 * 256 + 13 }
+    if breeze_word(name, "blue") { return 40 * 65536 + 201 * 256 + 255 }
+    if breeze_word(name, "jade") { return 54 * 65536 + 220 * 256 + 128 }
+    if breeze_word(name, "violet") { return 173 * 65536 + 104 * 256 + 255 }
+    if breeze_word(name, "crimson") { return 244 * 65536 + 52 * 256 + 83 }
+    if breeze_word(name, "pearl") { return 255 * 65536 + 244 * 256 + 219 }
+    if !custom { return -1 }
+    if breeze_word(name, "rainbow") { return -2 }
+    if name.len() != 7 || name[0] != 35 { return -1 }
+    let rgb: i32 = 0
+    for i in 1..7 {
+        let c = name[i]
+        rgb *= 16
+        if c >= 48 && c <= 57 { rgb += c - 48 } else if c >= 97 && c <= 102 { rgb += c - 87 } else { return -1 }
+    }
+    rgb
+}
+
+priv fn elementals_channel(v: f32) -> i32 {
+    (v * 255.0 + 0.5).to_i32()
+}
+
+// Fixed brightness 1, saturation 0.8. Match HSBtoRGB's single-precision
+// intermediate values and integer rounding at each channel boundary.
+pub fn elementals_rainbow(ms: i64) -> i32 {
+    let hue: f32 = (ms % 3000).to_f32() / 3000.0
+    let h = (if hue < 0.0 { hue + 1.0 } else { hue }) * 6.0
+    let sector = h.to_i32()
+    let f = h - sector.to_f32()
+    let saturation: f32 = 0.8
+    let p = elementals_channel(1.0 - saturation)
+    let q = elementals_channel(1.0 - saturation * f)
+    let t = elementals_channel(1.0 - saturation * (1.0 - f))
+    if sector == 0 { return 255 * 65536 + t * 256 + p }
+    if sector == 1 { return q * 65536 + 255 * 256 + p }
+    if sector == 2 { return p * 65536 + 255 * 256 + t }
+    if sector == 3 { return p * 65536 + q * 256 + 255 }
+    if sector == 4 { return t * 65536 + p * 256 + 255 }
+    255 * 65536 + p * 256 + q
+}

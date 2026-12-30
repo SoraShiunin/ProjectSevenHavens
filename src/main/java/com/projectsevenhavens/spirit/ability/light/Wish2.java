@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
@@ -51,8 +54,10 @@ public final class Wish2 extends LightAbility {
 
     public static void bindingChanged(Player player, int slotOneBased, String replacement) {
         Wish2 cast = preparing(player);
-        if (cast != null && cast.castSlot == slotOneBased
-                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+        var effectGate353 = BloodGate.Wish2_bindingChanged_effect1.observe(cast != null);
+        if (effectGate353.probe == 2) effectGate353 = effectGate353.observe(cast.castSlot == slotOneBased);
+        if (effectGate353.probe == 3) effectGate353 = effectGate353.observe(cast.getName().equalsIgnoreCase(replacement));
+        if (effectGate353.accept()) cast.remove();
     }
 
     public static void release(Player player) {
@@ -67,8 +72,13 @@ public final class Wish2 extends LightAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-		if (bPlayer == null || Wish.isPreparing(player) || Wish2.isPreparing(player) || !Wish.hasRoom(false)
-                || !Wish.hasRoom(true) || !bPlayer.canBend(this)) {
+		var gate1909 = BloodGate.Wish2_Wish2_gate1.observe(bPlayer == null);
+		if (gate1909.probe == 2) gate1909 = gate1909.observe(Wish.isPreparing(player));
+		if (gate1909.probe == 3) gate1909 = gate1909.observe(Wish2.isPreparing(player));
+		if (gate1909.probe == 4) gate1909 = gate1909.observe(Wish.hasRoom(false));
+		if (gate1909.probe == 5) gate1909 = gate1909.observe(Wish.hasRoom(true));
+		if (gate1909.probe == 6) gate1909 = gate1909.observe(bPlayer.canBend(this));
+		if (gate1909.accept()) {
 			return;
 		}
 
@@ -108,7 +118,7 @@ public final class Wish2 extends LightAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Wish2.isSneakAbility;
 	}
 
     public static boolean isPreparing(Player player) {
@@ -117,7 +127,12 @@ public final class Wish2 extends LightAbility {
 
     private static Wish2 preparing(Player player) {
         for (var wish : getAbilities(player, Wish2.class))
-            if (!wish.closing && !wish.isRemoved() && wish.releaseTick < 0) return wish;
+            {
+                var liveBranch580 = BloodGate.Wish2_preparing_branch1.observe(wish.closing);
+                if (liveBranch580.probe == 2) liveBranch580 = liveBranch580.observe(wish.isRemoved());
+                if (liveBranch580.probe == 3) liveBranch580 = liveBranch580.observe(wish.releaseTick < 0);
+                if (liveBranch580.accept()) return wish;
+            }
         return null;
     }
 
@@ -125,83 +140,120 @@ public final class Wish2 extends LightAbility {
         if (bPlayer == null) return false;
         var saved = MultiAbilityManager.playerAbilities.get(player);
         var binds = saved != null ? saved : bPlayer.getAbilities();
-        return getName().equalsIgnoreCase(binds.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
+        var decision915 = BloodGate.Wish2_ownsPreparation_decision1.observe(getName().equalsIgnoreCase(binds.get(castSlot)));
+        if (decision915.probe == 2) decision915 = decision915.observe(bPlayer.canBendIgnoreBinds(this));
+        return decision915.accept();
     }
 
 	@Override
     public void progress() { advance(false); }
 
     private void advance(boolean releasing) {
-        if (closing || !player.isOnline() || player.isDead() || castWorld != player.getWorld()) {
+        var gate1910 = BloodGate.Wish2_advance_gate1.observe(closing);
+        if (gate1910.probe == 2) gate1910 = gate1910.observe(player.isOnline());
+        if (gate1910.probe == 3) gate1910 = gate1910.observe(player.isDead());
+        if (gate1910.probe == 4) gate1910 = gate1910.observe(castWorld != player.getWorld());
+        if (gate1910.accept()) {
             remove();
             return;
         }
         long age = getRunningTicks();
-        if (releaseTick < 0) {
-            if (!ownsPreparation() || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()) || age > 1200) {
-                remove();
-                return;
-            }
-            if (!releasing && player.isSneaking()) {
-                double charge = Math.min(1, age * 50.0 / Math.max(1, chargeTime));
-                drawFragments(player.getLocation().add(0, .7, 0), charge, age, false);
-                if (charge == 1 && age % 5 == 0)
-                    Methods.spawnParticle(Particle.END_ROD, player.getLocation().add(0, .7, 0), 2, .15F, .15F, .15F, 0);
-                return;
-            }
-            if (age * 50 < chargeTime) {
-                remove();
-                return;
-            }
-            if (!Wish.canRelease(player) || !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
-                remove();
-                return;
-            }
-            releaseTick = age;
-            releaseOrigin = player.getLocation().add(0, .7, 0);
-            bPlayer.addCooldown(this);
-            if (closing || player.getWorld() != castWorld) return;
-            drawFragments(releaseOrigin, 1, age, true);
-            if (closing) return;
-            player.getWorld().playSound(releaseOrigin, Sound.BLOCK_PORTAL_AMBIENT, .5F, 1F);
-
-        }
-        if (age - releaseTick >= 6 && !fragments.isEmpty()) {
-            fragments.clear();
-            for (int i = 0; i < 8; i++) {
-                double angle = i * Math.PI / 4;
-                Location point = releaseOrigin.clone().add(Math.cos(angle) * .5, 2.4, Math.sin(angle) * .5);
-                if (allowed(point)) Methods.spawnParticle(Particle.END_ROD, point, 2, .1F, 1.5F, .1F, 0);
-            }
-        }
-        if ((age - releaseTick) * 50 >= Math.min(60000, Math.max(0, waitDuration))) {
-            // Release already paid the activation. The delayed grant is not a channel.
-            if (canReward()) {
-                grantWish();
-            }
+        var gate1911 = BloodGate.Wish2_advance_gate2.observe(releaseTick < 0);
+        if (gate1911.probe == 2) gate1911 = gate1911.observe(ownsPreparation());
+        if (gate1911.probe == 3) gate1911 = gate1911.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+        if (gate1911.accept()) {
             remove();
+            return;
+        }
+        double[] progress = new double[2];
+        int[] actions = new int[9];
+        int count = BloodRules.healers_wish(age, releaseTick, releaseTick < 0 && !releasing && player.isSneaking(),
+                true, chargeTime, waitDuration, progress, actions);
+        for (int step = 0; step < count; step++) {
+            switch (actions[step]) {
+                case 1 -> drawFragments(player.getLocation().add(0, progress[1], 0), progress[0], age, false);
+                case 2 -> Methods.spawnParticle(Particle.END_ROD, player.getLocation().add(0, progress[1], 0),
+                        2, .15F, .15F, .15F, 0);
+                case 3 -> {
+                    var gate1912 = BloodGate.Wish2_advance_gate3.observe(Wish.canRelease(player));
+                    if (gate1912.probe == 2) gate1912 = gate1912.observe(com.projectsevenhavens.ability.util.Stamina.spend(this, false));
+                    if (gate1912.accept()) {
+                        remove();
+                        return;
+                    }
+                }
+                case 4 -> {
+                    releaseTick = age;
+                    releaseOrigin = player.getLocation().add(0, progress[1], 0);
+                    bPlayer.addCooldown(this);
+                    var gate1913 = BloodGate.Wish2_advance_gate4.observe(closing);
+                    if (gate1913.probe == 2) gate1913 = gate1913.observe(player.getWorld() != castWorld);
+                    if (gate1913.accept()) return;
+                }
+                case 5 -> {
+                    drawFragments(releaseOrigin, 1, age, true);
+                    if (closing) return;
+                }
+                case 6 -> {
+                    player.getWorld().playSound(releaseOrigin, Sound.BLOCK_PORTAL_AMBIENT, .5F, 1F);
+                }
+                case 7 -> {
+                    if (fragments.isEmpty()) continue;
+                    fragments.clear();
+                    double[] frame = new double[14];
+                    int motes = BloodRules.healers_fragments(2, age, 1, frame);
+                    for (int i = 0; i < motes; i++) {
+                        Location point = releaseOrigin.clone().add(Math.cos(frame[i]) * frame[8],
+                                frame[9], Math.sin(frame[i]) * frame[8]);
+                        if (allowed(point)) Methods.spawnParticle(Particle.END_ROD, point, 2, .1F, 1.5F, .1F, 0);
+                    }
+                }
+                case 8 -> { if (canReward()) grantWish(); }
+                case 9 -> remove();
+            }
         }
     }
 
-    @Override public boolean consumesSustainedStamina() { return false; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.Wish2.consumesSustainedStamina; }
 
     private boolean allowed(Location point) {
-        return point.getWorld() == castWorld && point.getBlockY() >= castWorld.getMinHeight()
-                && point.getBlockY() < castWorld.getMaxHeight() && castWorld.getWorldBorder().isInside(point)
-                && castWorld.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, point);
+        var policy = BloodGate.Wish2_allowed;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> point.getWorld() == castWorld;
+                case 2 -> point.getBlockY() >= castWorld.getMinHeight();
+                case 3 -> point.getBlockY() < castWorld.getMaxHeight();
+                case 4 -> castWorld.getWorldBorder().isInside(point);
+                case 5 -> castWorld.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+                case 6 -> GeneralMethods.isRegionProtectedFromBuild(this, point);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean canReward() {
-        return !closing && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
-                && bPlayer.canBendIgnoreBindsCooldowns(this) && allowed(player.getLocation());
+        var policy = BloodGate.Wish2_canReward;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> closing;
+                case 2 -> player.isOnline();
+                case 3 -> player.isDead();
+                case 4 -> player.getWorld() == castWorld;
+                case 5 -> bPlayer.canBendIgnoreBindsCooldowns(this);
+                case 6 -> allowed(player.getLocation());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private void drawFragments(Location center, double progress, long age, boolean released) {
-        for (int i = 0; !closing && i < 8; i++) {
-            double angle = i * Math.PI / 4 + (released ? 0 : age * .045);
-            double radius = released ? .5 : 1.15 - .87 * progress;
-            double y = released ? 3 : .22 * Math.sin(angle * 2) * (1 - progress);
+        double[] frame = new double[14];
+        int count = BloodRules.healers_fragments(released ? 1 : 0, age, progress, frame);
+        for (int i = 0; !closing && i < count; i++) {
+            double angle = frame[i], radius = frame[8];
+            double y = released ? frame[9] : frame[10] * Math.sin(angle * 2) * frame[11];
             Location point = center.clone().add(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
             if (!allowed(point)) {
                 fragments.hide(i);
@@ -209,13 +261,16 @@ public final class Wish2 extends LightAbility {
             }
             point.setYaw(0);
             point.setPitch(0);
-            if (!released && !fragments.due(i)) continue;
-            float width = released ? .065F : .12F;
-            float height = released ? 6 : .12F;
+            var gate1914 = BloodGate.Wish2_drawFragments_gate1.observe(released);
+            if (gate1914.probe == 2) gate1914 = gate1914.observe(fragments.due(i));
+            if (gate1914.accept()) continue;
+            float width = (float) frame[12], height = (float) frame[13];
             Quaternionf rotation = released ? new Quaternionf()
                     : new Quaternionf().rotationYXZ((float) angle, (float) -Math.atan(.4), (float) angle);
             var material = SpiritPalette.LIGHT.core;
-            if (!released && !fragments.pose(i, point, material, width, height, width, rotation)) continue;
+            var gate1915 = BloodGate.Wish2_drawFragments_gate2.observe(released);
+            if (gate1915.probe == 2) gate1915 = gate1915.observe(fragments.pose(i, point, material, width, height, width, rotation));
+            if (gate1915.accept()) continue;
             var fragment = fragments.place(i, point, material);
             if (fragment == null) continue;
             Vector3f offset = rotation.transform(new Vector3f(-width / 2, -height / 2, -width / 2));
@@ -230,20 +285,24 @@ public final class Wish2 extends LightAbility {
         {
             double healing = config.getDouble(path() + "Healing", 4);
             var maximum = player.getAttribute(Attribute.MAX_HEALTH);
-            if (maximum != null && Double.isFinite(healing) && healing > 0) {
+            var liveBranch581 = BloodGate.Wish2_grantWish_branch1.observe(maximum != null);
+            if (liveBranch581.probe == 2) liveBranch581 = liveBranch581.observe(BloodRules.healers_regain(0, healing, 0, 0) > 0);
+            if (liveBranch581.accept()) {
                 var event = new org.bukkit.event.entity.EntityRegainHealthEvent(player, healing,
                         org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM);
                 org.bukkit.Bukkit.getPluginManager().callEvent(event);
                 if (!canReward()) return;
-                if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0)
-                    player.setHealth(Math.min(maximum.getValue(), player.getHealth() + event.getAmount()));
+                var effectGate354 = BloodGate.Wish2_grantWish_effect1.observe(event.isCancelled());
+                if (effectGate354.probe == 2) effectGate354 = effectGate354.observe(BloodRules.healers_regain(0, event.getAmount(), 0, 0) > 0);
+                if (effectGate354.accept())
+                    player.setHealth(BloodRules.healers_regain(1, event.getAmount(), maximum.getValue(), player.getHealth()));
             }
             grantEffects();
             if (!canReward()) return;
         }
         var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
         if (maxHealth != null) {
-            double amount = maxHealth.getValue() * Math.clamp(absorptionHealthRatio, 0, 1);
+            double amount = BloodRules.healers_regain(2, absorptionHealthRatio, maxHealth.getValue(), 0);
             if (canReward()) com.projectsevenhavens.spirit.utilities.WishShield.install(this, amount, wishDuration);
         }
 
@@ -254,10 +313,16 @@ public final class Wish2 extends LightAbility {
     @Override public String getInstructions() { return "Hold sneak to gather light. Release once charged, then wait for the wish to resolve."; }
 
     private void grantEffects() {
-        if (canReward() && healthBoostDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.HEALTH_BOOST,
-                Math.min(12000, healthBoostDuration), Math.clamp(healthBoostPower, 0, 15)));
-        if (canReward() && regenerationDuration > 0) player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
-                Math.min(12000, regenerationDuration), Math.clamp(regenerationPower, 0, 15)));
+        int[] effects = {healthBoostDuration, healthBoostPower, regenerationDuration, regenerationPower};
+        absorptionHealthRatio = BloodRules.halo_wish(1, absorptionHealthRatio, 0, true, effects);
+        var effectGate355 = BloodGate.Wish2_grantEffects_effect1.observe(canReward());
+        if (effectGate355.probe == 2) effectGate355 = effectGate355.observe(effects[0] > 0);
+        if (effectGate355.accept())
+            player.addPotionEffect(new PotionEffect(PotionEffectType.HEALTH_BOOST, effects[0], effects[1]));
+        var effectGate356 = BloodGate.Wish2_grantEffects_effect2.observe(canReward());
+        if (effectGate356.probe == 2) effectGate356 = effectGate356.observe(effects[2] > 0);
+        if (effectGate356.accept())
+            player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, effects[2], effects[3]));
     }
 
     @Override

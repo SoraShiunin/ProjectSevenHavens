@@ -18,7 +18,7 @@ Abilities:
       Instructions: "Aim at a nearby opponent and punch."
     AirGlide:
       Description: "Glide forward as you descend. Looking up or down slows your forward movement."
-      Instructions: "Tap Sneak in midair. Look ahead to steer. Land or tap Sneak again to stop."
+      Instructions: "Tap Sneak in open air. Look ahead to steer. Land or tap again to stop. Deep water, swimming, flight, Elytra and Riptide end the glide."
     AirKick:
       Description: "Sweep nearby opponents sideways with a gust of air."
       Instructions: "Face your opponents at close range and tap Sneak."
@@ -253,7 +253,7 @@ Abilities:
       Instructions: "Face a stretch of exposed earth and punch."
     LavaThrow:
       Description: "Throw streams from a nearby lava pool. Each shot draws from a fresh block, which returns later."
-      Instructions: "Punch toward the pool to throw the first stream. Aim and punch again for another."
+      Instructions: "Punch at a lava pool. Stay on this slot and punch again quickly for another shot, even after a hit. Keep the pool in reach."
     Combo:
       Crevice:
         Description: "Open a jagged crack in the earth. Watch your footing. Anyone with Shockwave can close it."
@@ -283,7 +283,7 @@ Abilities:
       Instructions: "Hold Sneak to warm up. Release Sneak to stop."
     Jets:
       Description: "A small jet of fire carries you where you look and uses little stamina."
-      Instructions: "Hold Sneak and look where you want to go. Release Sneak to stop."
+      Instructions: "Hold Sneak for a short burst. Look where you want to go. Release early to stop."
     EmberTrace:
       Description: "Mark a short row of ground. Each spot flares in turn. Jump or step clear to dodge."
       Instructions: "Stand on solid ground, hold Sneak for 0.4 seconds and punch a floor within 4 blocks. The row follows your facing."

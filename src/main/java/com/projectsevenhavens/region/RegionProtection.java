@@ -1,5 +1,7 @@
 package com.projectsevenhavens.region;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.hooks.RegionProtectionHook;
@@ -20,6 +22,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class RegionProtection {
 
     public RegionProtection() {
+        registerMissingProtections();
+    }
+
+    private static void registerMissingProtections() {
         if (enabled("WorldGuard")) new WorldGuard();
         if (enabled("Factions")) {
             Plugin plugin = Bukkit.getPluginManager().getPlugin("Factions");
@@ -110,9 +116,13 @@ public class RegionProtection {
         final var entry = blockMap.get(block);
         long now = System.currentTimeMillis();
         // Both the caster's cell and the destination were checked. Never reuse a previous session's result.
-        if (entry != null && entry.getPlayer() == player && entry.getAbility() == ability
-                && entry.getOrigin().equals(player.getLocation().getBlock())
-                && now >= entry.getTime() && now - entry.getTime() < cacheMillis) return entry.isAllowed();
+        if (entry != null) {
+            boolean samePlayer = entry.getPlayer() == player;
+            boolean sameAbility = samePlayer && entry.getAbility() == ability;
+            boolean sameOrigin = sameAbility && entry.getOrigin().equals(player.getLocation().getBlock());
+            if (com.projectsevenhavens.util.BloodRules.profile_region_cache(samePlayer, sameAbility, sameOrigin,
+                    now, entry.getTime(), cacheMillis)) return entry.isAllowed();
+        }
         final boolean value = isRegionProtectedCached(player, location, ability);
         blockMap.put(block, new BlockCacheElement(player, block, ability, value, now));
         return value;
@@ -196,19 +206,25 @@ public class RegionProtection {
      * @param period The time, in milliseconds, to clean the cache
      */
     public static void startCleanCacheTask(double period) {
+        // Reload reschedules this task. A provider ignored at boot may now be required.
+        registerMissingProtections();
         BLOCK_CACHE.clear();
-        cacheMillis = Double.isFinite(period) ? Math.max(0, (long) period) : 0;
+        cacheMillis = BloodRules.records_cache_period(period);
         if (cacheMillis == 0) return;
         Bukkit.getScheduler().runTaskTimer(ProjectSevenHavens.plugin, () -> {
             long now = System.currentTimeMillis();
             BLOCK_CACHE.forEach((name, map) -> {
-                map.values().removeIf(entry -> now < entry.getTime() || now - entry.getTime() >= cacheMillis);
+                map.values().removeIf(entry -> com.projectsevenhavens.util.BloodRules.profile_region_expired(now, entry.getTime(), cacheMillis));
                 if (map.isEmpty()) BLOCK_CACHE.remove(name, map);
             });
-        }, 1L, Math.clamp(cacheMillis / 50, 1, 1200));
+        }, 1L, com.projectsevenhavens.util.BloodRules.profile_region_interval(cacheMillis));
     }
 
     private static boolean enabled(String plugin) {
-        return Bukkit.getPluginManager().isPluginEnabled(plugin);
+        var manager = Bukkit.getPluginManager();
+        if (!manager.isPluginEnabled(plugin) || PROTECTIONS.containsKey(manager.getPlugin(plugin))) return false;
+        String path = plugin.equals("Residence") ? "Residence.Respect" : "Respect" + plugin;
+        return com.projectsevenhavens.configuration.ConfigManager.defaultConfig.get()
+                .getBoolean("Properties.RegionProtection." + path);
     }
 }

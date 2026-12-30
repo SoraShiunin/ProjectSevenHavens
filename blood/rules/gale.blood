@@ -1,0 +1,271 @@
+// AirBlast and AirSuction share the flight clock and impulse policy.
+// Cast ownership, positions and event results are sampled on the host.
+priv const gale_op_remove: i32 = 1
+priv const gale_op_hold: i32 = 2
+priv const gale_op_fly: i32 = 3
+priv const gale_op_pay: i32 = 4
+priv const gale_op_fail: i32 = 5
+priv const gale_op_pass: i32 = 6
+priv const gale_op_cool: i32 = 7
+priv const gale_op_process: i32 = 8
+priv const gale_op_scan: i32 = 9
+priv const gale_op_damage: i32 = 1
+priv const gale_op_track: i32 = 2
+priv const gale_op_extinguish: i32 = 4
+priv const gale_op_reset: i32 = 8
+priv const gale_op_replace: i32 = 1
+priv const gale_op_record: i32 = 2
+priv const gale_op_hurt: i32 = 4
+
+pub fn gale_profile(swipe: bool, spacing: i32, mut profile: [f64]) -> i32 {
+    if swipe {
+        profile[0] = gust_limit(profile[0], 0.1, 128.0)
+        profile[1] = gust_limit(profile[1], 0.05, 8.0)
+        profile[2] /= 20.0
+    } else {
+        profile[0] = gust_limit(profile[0], 0.25, 128.0)
+        profile[1] = gust_limit(profile[1], 0.05, 3.0)
+    }
+    std.num.max(1, spacing)
+}
+
+// Changing slots cancels a held selection. Rebinding cancels only the
+// affected slot. Already released gusts are independent of their bind.
+pub fn gale_cancel(flying: bool, selected: i32, slot: i32, rebinding: bool) -> bool {
+    !flying && ((selected == slot) == rebinding)
+}
+
+pub fn gale_selection(pull: bool, clock: i64, expires: i64, distance2: f64, reach: f64) -> bool {
+    if pull { return clock <= 600 && distance2 <= reach * reach }
+    let limit = gust_limit(reach, 0.5, 64.0)
+    clock <= expires && distance2 <= limit * limit
+}
+
+// An explicit pull that misses stays prepared with the original timer.
+// Direct pulls have no saved destination. Payment precedes normalization
+// because a stamina hook can move either endpoint.
+pub fn gale_release(valid: bool, selected: bool) -> i32 {
+    if !valid {
+        if selected { return gale_op_fail }
+        return gale_op_remove
+    }
+    gale_op_pay
+}
+
+pub fn gale_direction(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut direction: [f64]) -> bool {
+    let a = tx - x
+    let b = ty - y
+    let c = tz - z
+    let length = std.f64.sqrt(a*a + b*b + c*c)
+    direction[0] = a / length
+    direction[1] = b / length
+    direction[2] = c / length
+    std.f64.is_finite(direction[0]) && std.f64.is_finite(direction[1]) && std.f64.is_finite(direction[2])
+}
+
+pub fn gale_tick(pull: bool, flying: bool, ticks: i32, speed: f64, radius: f64, mut frame: [f64], mut limits: [i32]) -> i32 {
+    limits[1] = ticks
+    if !flying { return gale_op_hold }
+    let next = ticks.wrapping_add(1)
+    limits[1] = next
+    if pull {
+        if next > 400 { return gale_op_remove }
+    } else if !gust_blast_tick(next, speed, radius, mut frame) {
+        return gale_op_remove
+    }
+    limits[0] = 128
+    limits[2] = 128
+    gale_op_fly
+}
+
+// A redirected fire scan resumes in the original cube, strictly after
+// the last queried cell in x/y/z traversal order.
+pub fn gale_grid(x: i32, y: i32, z: i32, radius: f64, mut grid: [i32]) -> i32 {
+    let pad = (-std.f64.floor(-(radius+0.5))).to_i32()
+    grid[0] = x.wrapping_sub(pad)
+    grid[1] = y.wrapping_sub(pad)
+    grid[2] = z.wrapping_sub(pad)
+    grid[3] = 2 * pad + 1
+    grid[3]
+}
+
+pub fn gale_resume(cells: [i32], x: i32, y: i32, z: i32) -> i32 {
+    let size = cells.len() / 3
+    for i in 0..size {
+        let k = 3*i
+        let cx = cells[k]
+        let cy = cells[k+1]
+        if cx > x || (cx == x && (cy > y || (cy == y && cells[k+2] > z))) { return k.to_i32() }
+    }
+    cells.len().to_i32()
+}
+
+// A blast may originate at the caster, a pull must be at least one
+// block away. Check the span after fire and region callbacks.
+pub fn gale_span(pull: bool, same: bool, distance2: f64, reach: f64) -> bool {
+    if pull { return same && gust_pull_span(distance2, reach) }
+    let distance = if same { std.f64.sqrt(distance2) } else { 0.0 }
+    distance == distance && !(distance > reach)
+}
+
+pub fn gale_force(pull: bool, self_hit: bool, selected: bool, self_power: f64, others: f64, same: bool, distance: f64, reach: f64, grounded: bool, norm2: f64) -> f64 {
+    if !pull && self_hit && !selected { return 0.0 }
+    let power = gust_pressure(self_hit, self_power, others, same, distance, reach, grounded && !pull)
+    if !std.f64.is_finite(power) || power <= 0.0 || norm2 <= 0.000001 { return 0.0 }
+    power
+}
+
+// Damage attribution and velocity are planned together, but damage is
+// attempted first. The host must recheck the contact after either event.
+pub fn gale_motion(pull: bool, living: bool, self_hit: bool, burst: bool, damage: f64, hits: i32, mx: f64, my: f64, mz: f64, force: f64, mut impulse: [f64]) -> i32 {
+    wind_gust(mx, my, mz, force, pull, mut impulse)
+    let plan: i32 = 0
+    if pull { plan |= gale_op_reset }
+    if !self_hit {
+        plan |= gale_op_extinguish
+        if living {
+            plan |= gale_op_track
+            if !pull && damage > 0.0 && hits < 128 {
+                plan |= gale_op_damage
+                if burst { plan |= 16 }
+            }
+        }
+    }
+    plan
+}
+
+pub fn gale_blast_cell(liquid: bool, lava: bool, cool: bool, activated: bool) -> i32 {
+    if liquid {
+        if lava && cool { return gale_op_cool }
+        return gale_op_remove
+    }
+    if activated { return gale_op_pass }
+    gale_op_process
+}
+
+pub fn gale_cooling(ticks: i32) -> i64 {
+    std.num.clamp(ticks, 1, 12000).to_i64() * 50
+}
+
+
+// Rank each intersected bounding box by the distance to its center.
+// The host checks a clear path before committing this rank.
+pub fn gale_candidate(ex: f64, ey: f64, ez: f64, cx: f64, cy: f64, cz: f64, best: f64, mut path: [f64]) -> bool {
+    let dx = cx - ex
+    let dy = cy - ey
+    let dz = cz - ez
+    let distance = dx*dx + dy*dy + dz*dz
+    if distance >= best { return false }
+    path[0] = dx
+    path[1] = dy
+    path[2] = dz
+    path[3] = distance
+    true
+}
+
+// Suction doors can be toggled by a hook. Read passability only after
+// the event has run. The previously activated doors remain traversable.
+pub fn gale_pull_cell(removed: bool, liquid: bool, passable: bool, activated: bool) -> bool {
+    !removed && !liquid && (passable || activated)
+}
+
+// A self boost requires both an explicit selection and contact within
+// the wider caster radius. The path always ends half a block above feet.
+pub fn gale_contact(self_hit: bool, selected: bool, radius: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut path: [f64]) -> bool {
+    let dx = tx - x
+    let dy = ty - y
+    let dz = tz - z
+    if self_hit && (!selected || dx*dx + dy*dy + dz*dz > radius * radius) { return false }
+    path[0] = dx
+    path[1] = ty + 0.5 - y
+    path[2] = dz
+    true
+}
+// A charging swipe can spend stamina only while held in its original
+// world with all the preparing slots still bound. Resolve after the
+// payment callback using the current charge clock and attributes.
+pub fn gale_duration(millis: i64) -> i64 {
+    std.num.max(1, seed_round(millis.to_f64() / 50.0))
+}
+
+pub fn gale_swipe_tick(charging: bool, age: i64, millis: i64, retained: bool, online: bool, dead: bool, held: bool, same: bool, empty: bool, mut timing: [i64]) -> i32 {
+    let duration: i64 = if charging { gale_duration(millis) } else { 0 }
+    timing[0] = duration
+    flight_swipe(charging, age, duration, retained, online, dead, held, same, empty)
+}
+
+pub fn gale_charge(sneaking: bool, same: bool, age: i64, paid: bool, active: bool, millis: i64, maximum: f64, mut values: [f64]) -> i32 {
+    if !paid {
+        if !sneaking || !same || age > 1200 { return gale_op_remove }
+        return gale_op_pay
+    }
+    if !active { return gale_op_remove }
+    let damage = values[1]
+    let push = values[0]
+    let result = gust_swipe_charge(age, gale_duration(millis), maximum, damage, push, mut values)
+    values[1] = result
+    gale_op_fly
+}
+
+// A blocked ray retires by itself. Scan only previously unseen cells,
+// and do not spend a block interaction on an already exhausted fan.
+pub fn gale_swipe_cell(lava: bool, passable: bool, liquid: bool, water: bool, touched: i32, scanned: i32, radius: f64, mut scan: [f64]) -> i32 {
+    scan[0] = 128.0
+    scan[1] = if radius == radius { gust_limit(radius, 0.05, 8.0) } else { 0.0 }
+    if lava {
+        if touched >= 128 { return gale_op_remove }
+        return gale_op_cool
+    }
+    if !passable || (liquid && !water) { return gale_op_remove }
+    if touched < 128 && scanned < 128 { return gale_op_scan }
+    gale_op_pass
+}
+
+// Compare canonical Double.compare keys including signed zero. A merged
+// contact and a first damage attempt are separate decisions. A better
+// ray may replace the old one after the body has taken damage.
+priv fn gale_before(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, old: [i64]) -> bool {
+    if a != old[0] { return a < old[0] }
+    if b != old[1] { return b < old[1] }
+    if c != old[2] { return c < old[2] }
+    if d != old[3] { return d < old[3] }
+    if e != old[4] { return e < old[4] }
+    f < old[5]
+}
+
+pub fn gale_hit(first: bool, living: bool, affected: bool, damage: f64, entry: i64, angle: i64, id: i64, x: i64, y: i64, z: i64, old: [i64]) -> i32 {
+    let plan: i32 = 0
+    if first || gale_before(entry, angle, id, x, y, z, old) { plan |= gale_op_replace }
+    if living && !affected {
+        plan |= gale_op_record
+        if damage > 0.0 { plan |= gale_op_hurt }
+    }
+    plan
+}
+
+// Settle the entire fan before handing out pushes. Loose targets never
+// consume a living target's slot, and a veto leaves the slot available.
+pub fn gale_pushes(keys: [i64], living: [i32], budget: i32, mut order: [i32]) -> i32 {
+    let start = flight_order(keys, mut order)
+    let offset = start.to_u64()
+    let count = living.len()
+    let scratch = count - offset
+    for i in 0..count {
+        let target = order[offset+i].to_u64()
+        order[scratch+i] = if living[target] == 1 { budget } else { -1 }
+    }
+    start
+}
+
+// Collision removes the first matching head in the map's traversal order.
+pub fn gale_collision(x: f64, y: f64, z: f64, heads: [f64]) -> i32 {
+    let count = heads.len() / 3
+    for i in 0..count {
+        let dx = heads[3*i] - x
+        let dy = heads[3*i+1] - y
+        let dz = heads[3*i+2] - z
+        if dx*dx + dy*dy + dz*dz < 0.000001 { return i.to_i32() }
+    }
+    -1
+}
+

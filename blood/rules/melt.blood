@@ -1,0 +1,409 @@
+// Molten discs, moving fronts, timed flows, ore rewards and iron control.
+// Disc acquisition is distinct from its flight clock. A useful pending throw
+// survives releasing sneak before the disc has fully risen.
+pub fn melt_disc_phase(flying: bool, recalling: bool, held: bool, queued: bool, paid: bool, distance_sq: f64, reach: f64, travelled: f64, flight: i32, max_flight: i32) -> i32 {
+    if distance_sq > (reach+3.0)*(reach+3.0) { return 0 }
+    if flying {
+        if recalling { return 4 }
+        if travelled >= reach || flight.to_f64()*0.75 >= max_flight.to_f64() { return 0 }
+        return 3
+    }
+    if !held && !queued { return 0 }
+    if paid { 2 } else { 1 }
+}
+
+// Palm displacement keeps a nearly vertical gaze from lowering a disc to the ground.
+pub fn melt_hand(x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, right: bool, mut hand: [f64]) -> bool {
+    if hand.len() < 3 { return false }
+    let side: f64 = if right { 0.52 } else { -0.52 }
+    hand[0] = x + fx*1.38 + (-fz)*side
+    hand[1] = y + (-0.45 + fy*0.14)
+    hand[2] = z + fz*1.38 + fx*side
+    true
+}
+
+// Prepare the entire velocity and distance accounting
+// together. Sub-tick terrain reactions still see each sample sequentially.
+pub fn melt_disc_stride(attack: bool, recalling: bool, paid: bool, x: f64, y: f64, z: f64, speed: f64, range_left: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 4 { return 0 }
+    let sq = x*x + y*y + z*z
+    let norm = std.f64.sqrt(sq)
+    let step = if attack { rock_min(speed, if recalling { norm } else { range_left }) } else { 0.55 }
+    let cap = if attack { sq > 0.000001 } else { !paid && sq > step*step }
+    let vx = if cap { x / norm * step } else { x }
+    let vy = if cap { y / norm * step } else { y }
+    let vz = if cap { z / norm * step } else { z }
+    let length2 = vx*vx + vy*vy + vz*vz
+    if !attack && length2 > 36.0 { return 0 }
+    plan[0] = vx
+    plan[1] = vy
+    plan[2] = vz
+    plan[3] = step
+    1
+}
+
+pub fn melt_samples(vx: f64, vy: f64, vz: f64, mut delta: [f64]) -> i32 {
+    if delta.len() < 3 { return 0 }
+    let length2 = vx*vx + vy*vy + vz*vz
+    let samples = std.f64.ceil(std.f64.sqrt(length2)/0.1)
+    let count: i32 = if samples > 1.0 { samples.to_i32() } else { 1 }
+    let unit = 1.0 / count.to_f64()
+    delta[0] = vx*unit
+    delta[1] = vy*unit
+    delta[2] = vz*unit
+    count
+}
+
+// A contact requires vertical overlap and strict radial intersection. The
+// outgoing ray terminates at the nearest point of the actual victim bounds.
+pub fn melt_rim(px: f64, py: f64, pz: f64, low_x: f64, low_y: f64, low_z: f64, high_x: f64, high_y: f64, high_z: f64, radius: f64, half: f64, mut ray: [f64]) -> bool {
+    if high_y <= py-half || low_y >= py+half { return false }
+    let dx = rock_clamp(px, low_x, high_x) - px
+    let dz = rock_clamp(pz, low_z, high_z) - pz
+    if !(dx*dx + dz*dz < radius*radius) { return false }
+    if ray.len() >= 4 {
+        let dy = rock_clamp(py, low_y, high_y) - py
+        ray[0] = dx
+        ray[1] = dy
+        ray[2] = dz
+        ray[3] = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    }
+    true
+}
+
+// Designating the pool uses the horizontal bearing. Additional punches
+// converge on the point beyond the crosshair by one source-to-eye distance.
+pub fn melt_aim(direct: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, sx: f64, sy: f64, sz: f64, reach: f64, mut unit: [f64]) -> bool {
+    if unit.len() < 3 { return false }
+    let vx = dx
+    let vy = dy
+    let vz = dz
+    if !direct {
+        let ax = x-sx
+        let ay = y-sy
+        let az = z-sz
+        let distance = reach + std.f64.sqrt(ax*ax + ay*ay + az*az)
+        vx = x + dx*distance - sx
+        vy = y + dy*distance - sy
+        vz = z + dz*distance - sz
+    }
+    let square = vx*vx + vy*vy + vz*vz
+    if square < 0.000001 { return false }
+    let norm = std.f64.sqrt(square)
+    unit[0] = vx/norm
+    unit[1] = vy/norm
+    unit[2] = vz/norm
+    true
+}
+
+@overflow(wrap)
+pub fn melt_salvo(now: i64, started: i64, window: i32, cap: i32, used: i32, limit: i32, mut clock: [i64]) -> bool {
+    if clock.len() == 0 { return true }
+    clock[0] = std.num.min(now + window.to_i64(), started + cap.to_i64())
+    used >= limit
+}
+
+// An empty open salvo shows a marker only every fourth tick. A closed
+// salvo may keep its existing heads but never needs an aiming marker.
+pub fn melt_throw_tick(age: i64, closed: bool, maintained: bool, empty: bool) -> i32 {
+    if closed && !maintained { return -1 }
+    if !empty { return 2 }
+    if age % 4 == 0 { 1 } else { 0 }
+}
+
+// Preserve the original conversion of the owner's millisecond settings,
+// including a rounded-up final partial tick.
+priv fn melt_ticks(ms: f64) -> i64 {
+    if !(ms > 0.0) { return 0 }
+    let frames = std.f64.ceil(ms/50.0)
+    if frames >= 9223372036854775808.0 { return 9223372036854775807 }
+    frames.to_i64()
+}
+
+// Clock decisions before live bend checks. Do not query permissions for
+// expired casts or permit an unpaid click to queue behind another one.
+@overflow(wrap)
+pub fn melt_flow_clock(radial: bool, heat: bool, age: i64, counter: i32, shift_delay: f64, lava_delay: i64, land_delay: i64, mut clock: [i64]) -> bool {
+    if clock.len() < 2 { return false }
+    let ttl = if radial { shift_delay } else if heat { lava_delay.to_f64() } else { land_delay.to_f64() }
+    let next = age + 1
+    clock[0] = next
+    clock[1] = melt_ticks(ttl)
+    !(next > clock[1] || (radial && counter > 0))
+}
+
+pub fn melt_flow_input(held: bool, cooling: bool, age: i64, paid: bool, wants_shift: bool) -> i32 {
+    if !held { return if paid { 0 } else { 1 } }
+    if wants_shift { return if age > 1 || cooling { 2 } else { 1 } }
+    if cooling { 0 } else { 1 }
+}
+
+// After permission callbacks, sample the actual current flow mode. A released
+// radial pool leaves its original lifetime untouched. Clicks use a separate
+// conversion delay and can be complete before their cleanup timer expires.
+pub fn melt_spread(radial: bool, sneak: bool, done: bool, heat: bool, age: i64, warmup: i64, cooling: i64, current: f64, lava_radius: f64, land_radius: f64, cap: f64, speed: f64, mut scan: [i32], mut state: [f64]) -> i32 {
+    if radial && !sneak { return -2 }
+    if !radial && done { return -3 }
+    let delay: i64 = if radial { 0 } else if heat { melt_ticks(warmup.to_f64()) } else { melt_ticks(cooling.to_f64()) }
+    let radius = if radial { current } else if heat { lava_radius } else { land_radius }
+    magma_flow(radial, radius, cap, speed, age, delay, mut scan, mut state)
+}
+
+// Retire the oldest cells first. Fractional removal speed accumulates across
+// ticks but at most two restorations can take place during one update.
+pub fn melt_retire(configured: f64, mut credit: [f64]) -> i32 {
+    if credit.len() == 0 { return 0 }
+    // A NaN attribute would keep the repeating cleanup task alive without restoring any blocks.
+    let speed = if configured != configured { tuning_Base_Earth_LavaFlow_ShiftRemoveSpeed } else { configured }
+    let balance = credit[0] + rock_clamp(speed, 0.01, 2.0)
+    let count: i32 = if balance >= 2.0 { 2 } else if balance >= 1.0 { 1 } else { 0 }
+    credit[0] = balance - count.to_f64()
+    count
+}
+
+// The vertical neighborhood includes an extra bottom layer and no origin.
+pub fn melt_neighbors(mut offsets: [i32]) -> i32 {
+    if offsets.len() < 105 { return 0 }
+    let n: u64 = 0
+    for i in 0..3 {
+        for j in 0..4 {
+            for k in 0..3 {
+                if i == 1 && j == 2 && k == 1 { continue }
+                offsets[n] = i.to_i32()-1
+                offsets[n+1] = j.to_i32()-2
+                offsets[n+2] = k.to_i32()-1
+                n += 3
+            }
+        }
+    }
+    n.to_i32()
+}
+
+// LavaFlow may have victims larger than the visual heat probes. Do not
+// truncate the footprint. Respect world limits and exclusive upper faces.
+pub fn melt_body(x: f64, y: f64, z: f64, high_x: f64, high_y: f64, high_z: f64, bottom: i32, top: i32, mut bounds: [i32]) -> bool {
+    if bounds.len() < 6 { return false }
+    bounds[0] = shell_floor(x)
+    bounds[1] = std.num.max(shell_floor(y), bottom)
+    bounds[2] = shell_floor(z)
+    bounds[3] = shell_ceil(high_x)
+    bounds[4] = std.num.min(shell_ceil(high_y), top)
+    bounds[5] = shell_ceil(high_z)
+    bounds[1] < bounds[4] && bounds[0] < bounds[3] && bounds[2] < bounds[5]
+}
+
+// Project the surveyed line once in the horizontal plane. Suppress repeated
+// blocks on diagonals. Each subsequent height is resolved against live terrain.
+pub fn melt_survey(x: f64, z: f64, dx: f64, dz: f64, reach: i32, mut route: [i32]) -> i32 {
+    if reach <= 1 { return 0 }
+    let px = shell_floor(x)
+    let pz = shell_floor(z)
+    let n: u64 = 0
+    for i in 1..reach.to_u64() {
+        let bx = shell_floor(x + dx*i.to_f64())
+        let bz = shell_floor(z + dz*i.to_f64())
+        if px == bx && pz == bz { continue }
+        if n+2 > route.len() { return -1 }
+        route[n] = bx-px
+        route[n+1] = bz-pz
+        px = bx
+        pz = bz
+        n += 2
+    }
+    n.to_i32()
+}
+
+// Both lava techniques fork from a central row. Fissure has a tap limit,
+// after which the same input can instead target the existing pool to close it.
+pub fn melt_lanes(width: i32, maximum: i32, side_x: i32, side_z: i32, mut offsets: [i32]) -> i32 {
+    if offsets.len() < 4 || width >= std.num.min(7, maximum) { return 0 }
+    offsets[0] = -side_x
+    offsets[1] = -side_z
+    offsets[2] = side_x
+    offsets[3] = side_z
+    width+1
+}
+
+// Survey the complete ore/golem ray in 0.2-block sweeps. Bound each segment
+// by the margin on all sides. Its safe distance excludes that segment.
+pub fn melt_ore_ray(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, bottom: i32, top: i32, mut chunks: [i32], mut safe: [f64]) -> i32 {
+    let count = std.num.max(1, rock_ceil(reach/0.2)).to_u64()
+    if chunks.len() < count*4 || safe.len() <= count { return -1 }
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count {
+        let span = reach * (i+1).to_f64() / count.to_f64()
+        let nx = x + dx * span
+        let ny = y + dy * span
+        let nz = z + dz * span
+        safe[i] = reach * i.to_f64() / count.to_f64()
+        if std.f64.minimum(py,ny) - 0.2 < bottom.to_f64() || std.f64.maximum(py,ny) + 0.2 >= top.to_f64() { return i.to_i32() }
+        chunks[i*4] = shell_floor(std.f64.minimum(px,nx) - 0.2) >> 4
+        chunks[i*4+1] = shell_floor(std.f64.maximum(px,nx) + 0.2) >> 4
+        chunks[i*4+2] = shell_floor(std.f64.minimum(pz,nz) - 0.2) >> 4
+        chunks[i*4+3] = shell_floor(std.f64.maximum(pz,nz) + 0.2) >> 4
+        px = nx
+        py = ny
+        pz = nz
+    }
+    safe[count] = reach
+    count.to_i32()
+}
+
+// Host ore identities in order: iron, deep iron, gold, deep gold,
+// quartz, nether gold, gilded blackstone, copper, deep copper.
+// Emit the replacement substrate, reward material and base roll size.
+pub fn melt_deposit(ore: i32, mut recipe: [i32]) -> i32 {
+    if ore < 0 || ore > 8 || recipe.len() < 2 { return 0 }
+    recipe[0] = if ore == 4 || ore == 5 { 2 } else if ore == 6 { 3 } else if ore == 1 || ore == 3 || ore == 8 { 1 } else { 0 }
+    recipe[1] = if ore < 2 { 0 } else if ore < 4 { 1 } else if ore == 4 { 2 } else if ore <= 6 { 3 } else { 4 }
+    if ore == 4 { 1 } else if ore == 5 { 6 } else if ore == 6 { 5 } else { 2 }
+}
+
+// A miss at the triple tier asks the host for another independent RNG draw.
+// A triple reward does not consume any random number from the double tier.
+@overflow(wrap)
+pub fn melt_loot(maximum: i32, triple: bool, chance: f64, roll: f64) -> i32 {
+    if roll*100.0 <= rock_clamp(chance, 0.0, 100.0) {
+        return if triple { 2*maximum + 1 } else { maximum + 1 }
+    }
+    if triple { 0 } else { 1 }
+}
+
+pub fn melt_golem(damage: f64, drops: i32, mut hit: [f64]) -> i32 {
+    if hit.len() == 0 { return 0 }
+    let amount = rock_clamp(damage, 0.0, 1000000.0)
+    if !std.f64.is_finite(amount) || amount <= 0.0 { return 0 }
+    hit[0] = amount
+    std.num.clamp(drops, 1, 64)
+}
+
+// A projectile consumes exactly one plain ingot. A magnet transfers the
+// complete stack. The original slot is always revalidated by the host.
+pub fn melt_debit(shot: bool, stack: i32, mut items: [i32]) -> bool {
+    if items.len() < 2 || stack <= 0 { return false }
+    items[0] = if shot { 1 } else { stack }
+    items[1] = stack - items[0]
+    true
+}
+
+// Both release gestures launch along the live eye direction. A clip must
+// have positive finite speed and range, while a throw may be turned off.
+pub fn melt_launch(ingot: bool, speed: f64, reach: f64, x: f64, y: f64, z: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    if ingot && (!std.f64.is_finite(speed) || speed <= 0.0 || !std.f64.is_finite(reach) || reach <= 0.0) { return false }
+    let boost = if ingot { rock_clamp(speed, 0.1, 4.0) } else { rock_clamp(speed, 0.0, 3.0) }
+    motion[0] = x*boost
+    motion[1] = y*boost
+    motion[2] = z*boost
+    true
+}
+
+// A cancelled windup may preserve existing wraps off-slot. It does not
+// authorize any control inputs or new projectiles.
+pub fn melt_mode(same_world: bool, age: i64, selected: bool, keep_timer: bool) -> i32 {
+    if !same_world || age > 2400 { return 0 }
+    if selected { return 2 }
+    if keep_timer { 1 } else { 0 }
+}
+
+// Clip acquisition cancels the magnet immediately. Zero windup permits
+// control this tick. Timed acquisition broadcasts the warning first.
+@overflow(wrap)
+pub fn melt_acquire(configured: i32, tick: i64, mut clock: [i64]) -> i32 {
+    if clock.len() == 0 { return 0 }
+    let duration = std.num.clamp(configured, 0, 60)
+    clock[0] = if duration == 0 { -1 } else { tick + duration.to_i64() }
+    duration
+}
+
+// Recheck who is eligible after region hooks. Team membership is queried
+// after this gate and live entity validity must be checked again afterwards.
+pub fn melt_restraint(invulnerable: bool, human: bool, online: bool, visible: bool, creative: bool, spectator: bool, pvp: bool, invincible: bool) -> bool {
+    if invulnerable { return false }
+    if !human { return true }
+    online && visible && !creative && !spectator && pvp && !invincible
+}
+
+// The eruption and the moving wave use the same source-to-target vector
+// but differ in their launch scale. Only the eruption clips downward motion.
+pub fn melt_trajectory(wave: bool, vx: f64, vy: f64, vz: f64, reach: f64, mut vector: [f64]) -> bool {
+    if vector.len() < 3 { return false }
+    if !wave {
+        vector[0] = vx * 0.07
+        let lift = vy * 0.07
+        vector[1] = if lift < 0.0 { 0.0 } else { lift }
+        vector[2] = vz * 0.07
+        return true
+    }
+    if vector.len() < 6 { return false }
+    let distance = std.f64.sqrt(vx*vx + vy*vy + vz*vz)
+    vector[0] = vx/distance
+    vector[1] = vy/distance
+    vector[2] = vz/distance
+    for i in 0..3 { vector[i+3] = vector[i]*reach }
+    true
+}
+
+// Particle clock and eligibility are evaluated before terrain callbacks.
+// Once the eruption starts a slot change does not terminate the cast.
+@overflow(wrap)
+pub fn melt_eruption(now: i64, last: i64, interval: i32, alive: bool, erupting: bool, bound: bool, source: bool) -> i32 {
+    if !alive || (!erupting && !bound) { return -1 }
+    if now <= last + interval.to_i64() { return 0 }
+    if erupting { return 2 }
+    if source { 1 } else { 0 }
+}
+
+// Each frame opens one fissure cell or begins the eruption. Test the
+// volley clock again after a terrain callback, since it can change the cast.
+@overflow(wrap)
+pub fn melt_volley(erupting: bool, opening: bool, more: bool, fired: i32, maximum: i32, now: i64, start: i64, interval: i32) -> i32 {
+    if !erupting {
+        if !opening { return 0 }
+        if more { return 1 }
+    }
+    if fired >= maximum { return 2 }
+    let due = start + (interval*fired).to_i64()
+    if now > due { 4 } else { 3 }
+}
+
+// Wave and wall have different clock precisions. Preserve the integer
+// comparison on walls and the floating-point interval on travelling waves.
+@overflow(wrap)
+pub fn melt_surge_tick(now: i64, last: i64, wall: bool, interval: i64, wave_interval: f64, progressing: bool, sneak: bool, forming: bool) -> i32 {
+    let elapsed = now-last
+    if wall {
+        if elapsed < interval { return 0 }
+    } else if !(elapsed.to_f64() >= wave_interval) { return 0 }
+    if !progressing { return 1 }
+    if wall && !sneak { return -1 }
+    if wall && forming { 2 } else { 3 }
+}
+
+// Check the live exposed wave cells, including only strict box intersections.
+// Pack a fresh list for each target: velocity hooks can remove a layer.
+pub fn melt_wave_body(self_hit: bool, allow_self: bool, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, cells: [i32], used: i32) -> bool {
+    if (self_hit && !allow_self) || used <= 0 || used.to_u64() > cells.len() { return false }
+    for i in 0..(used.to_u64()/3) {
+        let x = cells[3*i].to_f64()
+        let y = cells[3*i+1].to_f64()
+        let z = cells[3*i+2].to_f64()
+        if max_x > x && min_x < x+1.0 && max_y > y && min_y < y+1.0 && max_z > z && min_z < z+1.0 { return true }
+    }
+    false
+}
+
+// A stopped wave never expands. Increment by a half step even when the
+// configured maximum lies between two radii.
+pub fn melt_arrive(progressing: bool, gap: f64, radius: f64, maximum: f64, mut next: [f64]) -> bool {
+    if !progressing || gap < 1.0 || next.len() == 0 { return false }
+    next[0] = if radius < maximum { radius+0.5 } else { radius }
+    true
+}
+
+// Apply the bounded draw after the extra-yield rolls. Spigot supplies the random sequence.
+pub fn melt_yield(minimum: i32, draw: i32) -> i32 {
+    minimum.wrapping_add(draw)
+}

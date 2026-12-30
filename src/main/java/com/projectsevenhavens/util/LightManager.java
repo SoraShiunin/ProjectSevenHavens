@@ -27,11 +27,8 @@ public class LightManager {
         private int brightness;
         private long until;
         private int sent;
+        private boolean sentWet;
 
-        int level(long now) {
-            if (now < until) return brightness;
-            return (int) Math.max(0L, brightness - 1L - (now - until) / 50L);
-        }
     }
 
     // Keep a batch strictly within one viewer, one section and one call to tick/restart.
@@ -84,8 +81,17 @@ public class LightManager {
     }
 
     private static boolean visible(Player player, Location at, double range) {
-        return player != null && player.isOnline() && player.getWorld() == at.getWorld()
-                && player.getLocation().distanceSquared(at) <= range * range;
+        var policy = BloodGate.LightManager_visible;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> player != null;
+                case 2 -> player.isOnline();
+                case 3 -> player.getWorld() == at.getWorld();
+                case 4 -> player.getLocation().distanceSquared(at) <= range * range;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private void addLight(Location location, int brightness, long expiry, Collection<? extends Player> observers) {
@@ -96,20 +102,24 @@ public class LightManager {
         }
         if (!loaded(location)) return;
         var block = location.getBlock();
-        if (block.getLightLevel() >= brightness || (!block.isEmpty() && block.getType() != Material.WATER)) return;
+        int requested = BloodRules.motion_light_request(brightness, block.getLightLevel(),
+                block.isEmpty(), block.getType() == Material.WATER);
+        if (requested == 0) return;
         Location cell = block.getLocation();
         long now = System.currentTimeMillis();
-        long until = now + Math.min(Math.max(0L, expiry), Long.MAX_VALUE - now);
         double range = Bukkit.getViewDistance() * 16.0;
-        Map<UUID, Light> viewers = null;
+        Map<UUID, Light> viewers = cells.get(cell);
         for (Player viewer : observers) {
-            if (!visible(viewer, cell, range) || viewer.isDead()) continue;
+            if (!visible(viewer, cell, range)) continue;
+            UUID id = viewer.getUniqueId();
+            Light light = viewers == null ? null : viewers.get(id);
+            long until = BloodRules.motion_light_add(now, expiry, requested, viewer.isDead(),
+                    light == null ? 0 : light.brightness, light == null ? 0 : light.until);
+            if (until < 0) continue;
             if (viewers == null) viewers = cells.computeIfAbsent(cell, key -> new HashMap<>());
-            Light light = viewers.computeIfAbsent(viewer.getUniqueId(), id -> new Light());
-            if (light.level(now) <= brightness || until >= light.until) {
-                light.brightness = brightness;
-                light.until = until;
-            }
+            if (light == null) light = viewers.computeIfAbsent(id, key -> new Light());
+            light.brightness = requested;
+            light.until = until;
         }
     }
 
@@ -128,20 +138,25 @@ public class LightManager {
             }
             var block = at.getBlock();
             boolean water = block.getType() == Material.WATER;
-            boolean open = water || block.isEmpty();
+            var decision1119 = BloodGate.LightManager_tick_decision1.observe(water);
+            if (decision1119.probe == 2) decision1119 = decision1119.observe(block.isEmpty());
+            boolean open = decision1119.accept();
             BlockState[] snapshots = null;
             var viewers = entry.getValue().entrySet().iterator();
             while (viewers.hasNext()) {
                 var view = viewers.next();
                 Player player = Bukkit.getPlayer(view.getKey());
-                if (player == null || player.getWorld() != at.getWorld()) {
-                    viewers.remove();
-                    continue;
-                }
+                boolean sameWorld = player != null && player.getWorld() == at.getWorld();
                 Light light = view.getValue();
-                int level = open && visible(player, at, range) ? light.level(now) : 0;
-                if (level != light.sent) {
-                    if (updates == null || !open) {
+                // Equal brightness only suppresses a packet if the waterlogged bit is also unchanged.
+                // A negative previous level still records a live override for the restore path.
+                int previous = light.sentWet == water ? light.sent : -light.sent;
+                int action = BloodRules.motion_light_tick(now, light.until, light.brightness, previous,
+                        sameWorld, open, sameWorld && open && visible(player, at, range), updates != null);
+                if (action < 0) continue;
+                int level = action & 15;
+                if (action != 0) {
+                    if ((action & 16) != 0) {
                         player.sendBlockChange(at, level == 0 ? block.getBlockData() : levels[water ? 1 : 0][level]);
                     } else {
                         if (snapshots == null) snapshots = new BlockState[16];
@@ -153,6 +168,7 @@ public class LightManager {
                         updates.add(player, at, snapshots[level]);
                     }
                     light.sent = level;
+                    light.sentWet = water;
                 }
                 if (level == 0) viewers.remove();
             }
@@ -170,7 +186,10 @@ public class LightManager {
             var state = cells.size() > 1 && (block.isEmpty() || block.getType() == Material.WATER) ? block.getState() : null;
             viewers.forEach((id, light) -> {
                 Player viewer = Bukkit.getPlayer(id);
-                if (light.sent != 0 && viewer != null && viewer.getWorld() == at.getWorld()) {
+                var gate2339 = BloodGate.LightManager_restart_gate1.observe(light.sent != 0);
+                if (gate2339.probe == 2) gate2339 = gate2339.observe(viewer != null);
+                if (gate2339.probe == 3) gate2339 = gate2339.observe(viewer.getWorld() == at.getWorld());
+                if (gate2339.accept()) {
                     if (state == null) viewer.sendBlockChange(at, block.getBlockData());
                     else updates.add(viewer, at, state);
                 }
@@ -197,7 +216,7 @@ public class LightManager {
          * @return the current instance of the LightBuilder
          */
         public LightBuilder brightness(int brightness) {
-            this.brightness = Math.max(1, Math.min(15, brightness));
+            this.brightness = brightness; // Clamped on the server thread in addLight.
             return this;
         }
 

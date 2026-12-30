@@ -1,5 +1,11 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.ArrayList;
@@ -31,7 +37,11 @@ public class TorrentWave extends WaterAbility {
 
 	private long time;
 	private long interval;
-	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
+	private final long[] waveClock = {19, -1};
+	private final double[] waveFrame = new double[3];
+	private double[] bearings;
+	private double[] directions;
+	private int soundStride;
 	@Attribute(Attribute.COOLDOWN) @DayNightFactor(invert = true)
 	private long cooldown;
 	private double radius;
@@ -74,30 +84,34 @@ public class TorrentWave extends WaterAbility {
 		this.growSpeed = getConfig().getDouble("Abilities.Water.Torrent.Wave.GrowSpeed");
 		this.origin = location.clone();
 		this.time = System.currentTimeMillis();
-		this.heights = new ConcurrentHashMap<>();
 		this.blocks = new ArrayList<>();
 		this.affectedEntities = new ArrayList<>();
 
 		//this.knockback = this.getNightFactor(this.knockback);
 		//this.maxRadius = this.getNightFactor(this.maxRadius);
 
-		if (!Double.isFinite(radius) || !Double.isFinite(maxRadius) || !Double.isFinite(maxHeight)
-				|| !Double.isFinite(growSpeed) || growSpeed <= 0 || radius < 0 || maxRadius <= 0) return;
 		this.initializeHeightsMap();
+		if (heights == null) { heights = new ConcurrentHashMap<>(); return; }
 		this.start(false);
 		if (isStarted()) this.bPlayer.addCooldown("TorrentWave", this.cooldown);
 	}
 
 	private void initializeHeightsMap() {
-		for (int i = -1; i <= Math.min(8, this.maxHeight); i++) {
+		double[] rays = new double[257];
+		int count = BloodRules.tentacle_wave(radius, maxRadius, maxHeight, growSpeed,
+				Math.toDegrees(1 / (maxRadius + 2)), rays);
+		if (count < 0) return;
+		bearings = java.util.Arrays.copyOf(rays, count);
+		directions = new double[2 * count];
+		for (int j = 0; j < count; j++) {
+			double theta = Math.toRadians(rays[j]);
+			directions[2*j] = Math.cos(theta);
+			directions[2*j+1] = Math.sin(theta);
+		}
+		this.heights = new ConcurrentHashMap<>();
+		for (int i = -1; i <= rays[256]; i++) {
 			final ConcurrentHashMap<Integer, Double> angles = new ConcurrentHashMap<>();
-			final double dtheta = Math.toDegrees(1 / (this.maxRadius + 2));
-			int j = 0;
-
-			for (double theta = 0; theta < 360 && j < 256; theta += dtheta) {
-				angles.put(j, theta);
-				j++;
-			}
+			for (int j = 0; j < count; j++) angles.put(j, rays[j]);
 			this.heights.put(i, angles);
 		}
 	}
@@ -105,31 +119,29 @@ public class TorrentWave extends WaterAbility {
 	@Override
 	public boolean consumesSustainedStamina() {
 		// Only the aimed train sustains Torrent. The expanding wave follows a paid release.
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.TorrentWave.consumesSustainedStamina;
 	}
 
 	@Override
 	public void progress() {
-		if (!loaded(origin) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			this.remove();
-			return;
-
-		}
-
-		if (cadence.due(getRunningTicks(), interval, WaterPace.ATTACK)) {
-			if (this.radius < this.maxRadius) {
-				this.radius += this.growSpeed;
-			} else {
-				this.remove();
-				this.returnWater();
-				return;
-			}
-			this.formBurst();
-			this.time = System.currentTimeMillis();
+		var decision1209 = BloodGate.TorrentWave_progress_decision1.observe(loaded(origin));
+		if (decision1209.probe == 2) decision1209 = decision1209.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		boolean allowed = decision1209.accept() && !isRemoved() && loaded(origin);
+		int action = BloodRules.tentacle_burst(allowed, getRunningTicks(), interval, radius, maxRadius,
+				growSpeed, maxHeight, waveClock, waveFrame);
+		if (action < 0) {
+			remove();
+			if (action == -1) returnWater();
+		} else if (action > 0) {
+			radius = waveFrame[0];
+			soundStride = action;
+			formBurst();
+			time = System.currentTimeMillis();
 		}
 	}
 
 	private boolean loaded(Location point) {
+		if (point == null || !point.isWorldLoaded()) return false;
 		var world = point.getWorld();
 		return world == player.getWorld() && point.getBlockY() >= world.getMinHeight()
 				&& point.getBlockY() < world.getMaxHeight() && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
@@ -140,38 +152,68 @@ public class TorrentWave extends WaterAbility {
 		for (TempBlock lease : blocks) previous.put(lease.getBlock(), lease);
 		this.affectedEntities.clear();
 		final var torrentBlocks = new java.util.HashSet<Block>();
-		final var indexList = origin.getWorld().getNearbyEntities(origin, radius + 2, Math.min(8, maxHeight) + 3,
-				radius + 2, target -> target instanceof org.bukkit.entity.LivingEntity && target != player);
+		double[] extent = waveFrame.clone();
+		int soundStride = this.soundStride;
+		double[] offsets = new double[directions.length];
+		double plannedRadius = radius;
+		BloodRules.tentacle_sweep(plannedRadius, directions, offsets);
+		final var indexList = origin.getWorld().getNearbyEntities(origin, extent[1], extent[2], extent[1],
+				target -> target instanceof org.bukkit.entity.LivingEntity && target != player);
 
 		for (final int id : this.heights.keySet()) {
 			final ConcurrentHashMap<Integer, Double> angles = this.heights.get(id);
 			for (final int index : angles.keySet()) {
 				final double angle = angles.get(index);
-				final double theta = Math.toRadians(angle);
-				final double dx = Math.cos(theta) * this.radius;
-				final double dy = id;
-				final double dz = Math.sin(theta) * this.radius;
-
-				final Location location = this.origin.clone().add(dx, dy, dz);
-				boolean blocked = !loaded(location) || RegionProtection.isRegionProtected(this, location);
+				if (plannedRadius != radius) BloodRules.tentacle_sweep(plannedRadius = radius, directions, offsets);
+				Location location = origin.clone();
+				var gate2536 = BloodGate.TorrentWave_formBurst_gate1.observe(index >= 0);
+				if (gate2536.probe == 2) gate2536 = gate2536.observe(index < bearings.length);
+				if (gate2536.probe == 3) gate2536 = gate2536.observe(Double.compare(angle, bearings[index]) == 0);
+				if (gate2536.accept()) {
+					location.add(offsets[2*index], id, offsets[2*index+1]);
+				} else {
+					// Plugins may replace bearings through the public heights map.
+					double theta = Math.toRadians(angle);
+					double[] pair = {Math.cos(theta), Math.sin(theta)};
+					BloodRules.tentacle_path(radius, pair);
+					location.add(pair[0], id, pair[1]);
+				}
+				var decision1210 = BloodGate.TorrentWave_formBurst_decision1.observe(loaded(location));
+				if (decision1210.probe == 2) decision1210 = decision1210.observe(RegionProtection.isRegionProtected(this, location));
+				boolean blocked = decision1210.accept();
 				if (isRemoved()) return;
-				if (blocked || !loaded(location)) {
+				var gate2537 = BloodGate.TorrentWave_formBurst_gate2.observe(blocked);
+				if (gate2537.probe == 2) gate2537 = gate2537.observe(loaded(location));
+				if (gate2537.accept()) {
 					angles.remove(index);
 					continue;
 				}
 				final Block block = location.getBlock();
 				// The budget applies to this frame, including reused water exactly once.
 				// An overlapping ray or a full frame can separate again on the next step.
-				if (torrentBlocks.contains(block) || torrentBlocks.size() >= 2048) continue;
-				if (!previous.containsKey(block) && !contactWater(block)) { angles.remove(index); continue; }
+				var liveBranch805 = BloodGate.TorrentWave_formBurst_branch1.observe(torrentBlocks.contains(block));
+				if (liveBranch805.probe == 2) liveBranch805 = liveBranch805.observe(BloodTuning.Quota_TorrentWave_torrentBlocks.admit(torrentBlocks.size()));
+				if (liveBranch805.accept()) continue;
+				var gate2538 = BloodGate.TorrentWave_formBurst_gate3.observe(previous.containsKey(block));
+				if (gate2538.probe == 2) gate2538 = gate2538.observe(contactWater(block));
+				if (gate2538.accept()) { angles.remove(index); continue; }
 				TempBlock retained = previous.get(block);
-				if (retained != null && retained.isExposed() && block.getType() == Material.WATER) {
+				var gate2539 = BloodGate.TorrentWave_formBurst_gate4.observe(retained != null);
+				if (gate2539.probe == 2) gate2539 = gate2539.observe(retained.isExposed());
+				if (gate2539.probe == 3) gate2539 = gate2539.observe(block.getType() == Material.WATER);
+				if (gate2539.accept()) {
 					previous.remove(block);
-				} else if (block.isPassable() && block.getType() != Material.LAVA
-						&& !TempBlock.isTempBlock(block) && !TempBlock.hasRecoveryRecord(block)
-						&& !(block.getState() instanceof org.bukkit.block.TileState)) {
+				} else {
+					var liveBranch806 = BloodGate.TorrentWave_formBurst_branch2.observe(block.isPassable());
+					if (liveBranch806.probe == 2) liveBranch806 = liveBranch806.observe(block.getType() != Material.LAVA);
+					if (liveBranch806.probe == 3) liveBranch806 = liveBranch806.observe(TempBlock.isTempBlock(block));
+					if (liveBranch806.probe == 4) liveBranch806 = liveBranch806.observe(TempBlock.hasRecoveryRecord(block));
+					if (liveBranch806.probe == 5) liveBranch806 = liveBranch806.observe(block.getState() instanceof org.bukkit.block.TileState);
+					if (liveBranch806.accept()) {
 					TempBlock water = new TempBlock(block, Material.WATER.createBlockData(), this).setBendableSource(false);
-					if (!water.isExposed() || isRemoved()) {
+					var gate2540 = BloodGate.TorrentWave_formBurst_gate5.observe(water.isExposed());
+					if (gate2540.probe == 2) gate2540 = gate2540.observe(isRemoved());
+					if (gate2540.accept()) {
 						WaterSourceVolume.releaseLayer(water);
 						if (isRemoved()) return;
 						continue;
@@ -181,16 +223,21 @@ public class TorrentWave extends WaterAbility {
 					angles.remove(index);
 					continue;
 				}
+				}
 				torrentBlocks.add(block);
 
-				if ((index + id + this.getStartTick()) % Math.max(1, (int)(this.radius * this.radius)) == 0) {
+				if (radius != extent[0]) soundStride = BloodRules.tide_wave_frame(radius, maxHeight, extent);
+				if ((index + id + this.getStartTick()) % soundStride == 0) {
 					playWaterbendingSound(location);
 				}
 
 				for (final Entity entity : indexList) {
-					if (affectedEntities.contains(entity) || entity.getWorld() != origin.getWorld()
-							|| !entity.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(block)) || !mayMove(entity)
-							|| !WaterSpout.clearTravelPath(origin, entity.getBoundingBox().getCenter().subtract(origin.toVector()), .1)) continue;
+					var gate2541 = BloodGate.TorrentWave_formBurst_gate6.observe(affectedEntities.contains(entity));
+					if (gate2541.probe == 2) gate2541 = gate2541.observe(entity.getWorld() != origin.getWorld());
+					if (gate2541.probe == 3) gate2541 = gate2541.observe(entity.getBoundingBox().overlaps(org.bukkit.util.BoundingBox.of(block)));
+					if (gate2541.probe == 4) gate2541 = gate2541.observe(mayMove(entity));
+					if (gate2541.probe == 5) gate2541 = gate2541.observe(WaterSpout.clearTravelPath(origin, entity.getBoundingBox().getCenter().subtract(origin.toVector()), .1));
+					if (gate2541.accept()) continue;
 					affectedEntities.add(entity);
 					affect(entity);
 					if (isRemoved()) return;
@@ -209,10 +256,18 @@ public class TorrentWave extends WaterAbility {
 	}
 
 	private boolean mayMove(Entity entity) {
-		if (isRemoved() || entity == player || !entity.isValid() || entity.isDead() || entity.isInvulnerable()
-				|| entity instanceof org.bukkit.entity.ArmorStand || entity.hasMetadata("BendingImmunity")
-				|| entity.hasMetadata("BendingMovementImmunity") || entity.getWorld() != origin.getWorld()
-				|| BendingBoardManager.isTeammate(player, entity) || RegionProtection.isRegionProtected(this, entity.getLocation())) return false;
+		var gate2542 = BloodGate.TorrentWave_mayMove_gate1.observe(isRemoved());
+		if (gate2542.probe == 2) gate2542 = gate2542.observe(entity == player);
+		if (gate2542.probe == 3) gate2542 = gate2542.observe(entity.isValid());
+		if (gate2542.probe == 4) gate2542 = gate2542.observe(entity.isDead());
+		if (gate2542.probe == 5) gate2542 = gate2542.observe(entity.isInvulnerable());
+		if (gate2542.probe == 6) gate2542 = gate2542.observe(entity instanceof org.bukkit.entity.ArmorStand);
+		if (gate2542.probe == 7) gate2542 = gate2542.observe(entity.hasMetadata("BendingImmunity"));
+		if (gate2542.probe == 8) gate2542 = gate2542.observe(entity.hasMetadata("BendingMovementImmunity"));
+		if (gate2542.probe == 9) gate2542 = gate2542.observe(entity.getWorld() != origin.getWorld());
+		if (gate2542.probe == 10) gate2542 = gate2542.observe(BendingBoardManager.isTeammate(player, entity));
+		if (gate2542.probe == 11) gate2542 = gate2542.observe(RegionProtection.isRegionProtected(this, entity.getLocation()));
+		if (gate2542.accept()) return false;
 		return !(entity instanceof Player target) || target.isOnline() && player.canSee(target) && player.getWorld().getPVP()
 				&& target.getGameMode() != org.bukkit.GameMode.CREATIVE && target.getGameMode() != org.bukkit.GameMode.SPECTATOR
 				&& !Commands.invincible.contains(target.getName());
@@ -220,9 +275,9 @@ public class TorrentWave extends WaterAbility {
 
 	private void affect(final Entity entity) {
 		final Vector direction = GeneralMethods.getDirection(this.origin, entity.getLocation());
-		direction.setY(0);
-		if (direction.lengthSquared() < 1e-10) return;
-		Vector push = entity.getVelocity().clone().add(direction.normalize().multiply(this.knockback));
+		double[] delta = new double[2];
+		if (!BloodRules.torrent_push(direction.getX(), direction.getZ(), 1, 0, knockback, false, delta)) return;
+		Vector push = entity.getVelocity().clone().add(new Vector(delta[0], 0, delta[1]));
 		GeneralMethods.trySetVelocity(this, entity, push, (target, actual) ->
 				target == entity && mayMove(target) && Double.isFinite(actual.lengthSquared())
 				&& loaded(target.getLocation().add(actual))
@@ -238,21 +293,19 @@ public class TorrentWave extends WaterAbility {
 	}
 
 	private void returnWater() {
-		final Location location = new Location(this.origin.getWorld(), this.origin.getX() + this.radius, this.origin.getY(), this.origin.getZ());
-		if (!location.getWorld().equals(this.player.getWorld())) {
-			return;
-		}
-		final double radiusOffsetSquared = (this.maxRadius + 5) * (this.maxRadius + 5);
-		if (location.distanceSquared(this.player.getLocation()) > radiusOffsetSquared) {
-			return;
-		}
-		if (!returnableWater) return;
-        if (WaterReturn.canRefill(player)) {
+		if (!loaded(origin)) return;
+		Location caster = player.getLocation();
+		if (!BloodRules.tide_return(origin.getX(), origin.getY(), origin.getZ(), caster.getX(), caster.getY(),
+				caster.getZ(), radius, maxRadius, returnableWater, waveFrame)) return;
+		final Location location = new Location(origin.getWorld(), waveFrame[0], origin.getY(), origin.getZ());
+		// The outer edge can be in a different chunk from the wave's origin.
+		if (!loaded(location)) return;
+        if (BloodRules.tentacle_refund(false, WaterReturn.canRefill(player), false, false) == 2) {
             returnableWater = false;
             new WaterReturn(player, location.getBlock());
         } else {
             WaterSourceVolume.recover(this, () -> {
-                if (!returnableWater) return false;
+                if (!returnableWater || !loaded(location)) return false;
                 returnableWater = false;
                 return true;
             });
@@ -276,12 +329,12 @@ public class TorrentWave extends WaterAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.TorrentWave.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.TorrentWave.isHarmlessAbility;
 	}
 
 	@Override

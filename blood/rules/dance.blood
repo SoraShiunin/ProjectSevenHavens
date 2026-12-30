@@ -1,0 +1,237 @@
+// Paired wind fields share a query and a contact budget. The column is
+// grounded at its base. The shield is centered on the original guard's eye.
+// field = horizontal radius, full height, query offset, vertical extent.
+pub fn dance_field(tick: i32, shield: bool, radius: f64, helpers: i32, mut tier: [i32], mut field: [f64]) -> i32 {
+    if shield {
+        field[0] = radius
+        field[1] = radius*2.0
+        field[2] = 0.0
+        field[3] = radius
+        return 0
+    }
+    let phase = united_column(helpers,tick,false,0.0,0.0,0.0,0.0,0.0,0.0,mut tier)
+    if phase < 0 { return -1 }
+    field[0] = tier[0].to_f64()
+    field[1] = tier[1].to_f64()
+    field[2] = field[1]*0.5
+    field[3] = field[2]
+    phase
+}
+
+// The budget is tentative until a living target passes both owners' checks.
+// A column's alternate motion drops just the vertical pull at a floor.
+pub fn dance_target(shield: bool, x: f64, y: f64, z: f64, horizontal: f64, field: [f64], shot: bool, vx: f64, vy: f64, vz: f64, cosine: f64, sine: f64, used: i32, mut velocity: [f64]) -> i32 {
+    if shield {
+        return united_shield(x,y,z,field[0],shot,vx,vy,vz,cosine,sine,used,mut velocity)
+    }
+    if !team_vortex(x,y,z,horizontal,field[0].to_i32(),field[1].to_i32(),mut velocity) { return 0 }
+    velocity[2] = velocity[1]
+    velocity[1] = -0.55
+    velocity[3] = 0.0
+    if used >= 128 { -1 } else { used+1 }
+}
+
+// Once a body has been validated by Bukkit, authorize support from its
+// original profile and slot only while it stays near and holds Sneak.
+pub fn dance_support(sneak: bool, distance_squared: f64, original_profile: bool, busy: bool, selected: i32, slot: i32) -> bool {
+    sneak && !(distance_squared > 1024.0) && original_profile && !busy && selected == slot
+}
+
+// Hold the contact until its owner's actual permission check. Each shield
+// computes a closest point over the full step including its two endpoints.
+pub fn dance_intercept(own: bool, removed: bool, held: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, cx: f64, cy: f64, cz: f64, radius: f64, mut contact: [f64]) -> bool {
+    if own || removed || !held { return false }
+    team_shield_hit(x,y,z,dx,dy,dz,cx,cy,cz,radius,mut contact)
+}
+
+// Eclipse lifecycle. Events are poll, commit, test punch, finish charge
+// display, and consume. Advance only after the relevant host veto has passed.
+// Negative poll results distinguish the three expiry hints from silent removal.
+pub fn dance_eclipse(event: i32, stage: i32, now: i64, beam_range: i32, partner: bool, mut clock: [i64]) -> i32 {
+    if event == 1 { return joint_eclipse(stage,now,beam_range,mut clock) }
+    if event == 2 { return if partner && stage == 2 && now < clock[0] { 1 } else { 0 } }
+    if event == 3 { return if clock[0].wrapping_sub(now) == 20 { 1 } else { 0 } }
+    if event == 4 { return 4 }
+    if stage < 0 { return 5 }
+    if now >= clock[0] {
+        if stage == 0 { return -1 }
+        if stage == 1 { return -2 }
+        if stage == 2 { return -3 }
+        return -4
+    }
+    if stage == 4 { return -4 }
+    stage
+}
+
+// Beam geometry and trailing braid are planned together. The host can stop
+// on any substep before spending a distance unit or updating the braid.
+pub fn dance_beam(distance: i32, limit: i32, trail: i32, stored: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut samples: [f64], mut braid: [i32]) -> i32 {
+    let count = united_flight(false,distance,limit,x,y,z,dx,dy,dz,mut samples)
+    let trim: i32 = if stored > trail { 1 } else { 0 }
+    braid[0] = trim
+    braid[1] = stored-trim
+    braid[2] = distance+1
+    braid[3] = if samples[21] != 0.0 { 1 } else { 0 }
+    count
+}
+
+// The light ring grows after delivery. Resolve its six offsets before the
+// host reads the live center again for every potentially cancellable display.
+pub fn dance_charge(radius: f64, mut orbit: [f64]) -> i32 {
+    for i in 0..(orbit.len()/4) {
+        let b = i*4
+        orbit[b] *= radius
+        orbit[b+1] *= 0.08
+        orbit[b+2] *= radius
+        orbit[b+3] = -orbit[b+3]
+    }
+    (orbit.len()/4).to_i32()
+}
+
+// BreakingPoint snapshots the rider's attributes at payment. Clamp power
+// after the rider's multipliers, rejecting unusable or nonfinite damage.
+pub fn dance_kick(power: f64, damage: f64, mut stats: [f64]) -> bool {
+    if !(power > 0.0) || !std.f64.is_finite(damage) || damage <= 0.0 { return false }
+    stats[0] = std.f64.minimum(power,5.0)
+    stats[1] = damage
+    true
+}
+
+// Feed back the last resolved collision top rather than predicting terrain.
+// The server probes from high to low, checking every touched cell in order.
+// Negative rejects a step, zero completes the route, positive requests a probe.
+pub fn dance_probe(index: i32, samples: i32, previous: f64, y: f64, points: [f64], mut cell: [f64]) -> i32 {
+    if index > 0 && std.f64.abs(y-previous) > 1.001 { return -1 }
+    if index >= samples { return 0 }
+    let at = index.to_u64()*2
+    cell[0] = points[at]
+    cell[1] = std.f64.floor(y+0.9999)
+    cell[2] = points[at+1]
+    cell[3] = std.f64.floor(y-1.05)
+    1
+}
+
+// A ridge station emits at most one hit sound and one moving crest. After
+// takeoff the live input check can still veto either the first or the second
+// impulse. Commit the airborne state only after that velocity event succeeds.
+// mode = launched, airborne, kicking, pressing, flightTicks.
+pub fn dance_rider(event: i32, tick: i32, cursor: i32, total: i32, grounded: bool, partner: bool, mut mode: [i32], mut plan: [i32]) -> i32 {
+    if event == 0 {
+        let phase = united_rider(tick,mode[0]!=0,cursor,total,mode[4],mut plan)
+        if phase != 0 { mode[4] = plan[0] }
+        return phase
+    }
+    if event == 1 {
+        let action = joint_flight(mode[4],mode[1]!=0,grounded,mode[2]!=0,mut plan)
+        mode[1] = plan[0]
+        return action
+    }
+    if event == 2 {
+        mode[0] = 1
+        return 1
+    }
+    if event == 3 {
+        return if partner && mode[0]!=0 && mode[2]==0 && mode[3]==0 && !grounded { 1 } else { 0 }
+    }
+    if event == 4 { mode[3] = 1 }
+    if event == 5 {
+        mode[1] = 1
+        mode[2] = 1
+    }
+    if event == 6 { mode[3] = 0 }
+    mode[2]
+}
+
+// Restrict a foot sweep to its original position, world and contact budget.
+// Keep damage and the resolved target set on the host for live event handling.
+pub fn dance_foot(fx: f64, fy: f64, fz: f64, tx: f64, ty: f64, tz: f64, hits: i32, mut trail: [f64]) -> i32 {
+    let count = united_foot(tx-fx,ty-fy,tz-fz,mut trail)
+    if count < 0 { return -1 }
+    for i in 0..count.to_u64() {
+        let j = i*3
+        trail[j] += fx
+        trail[j+1] += fy
+        trail[j+2] += fz
+    }
+    trail[60] = (128-hits).to_f64()
+    trail[61] = 0.000001
+    count
+}
+
+// DragonDance advances a single damaging head. Its path, first-shot cue,
+// strike windows, pulse and flicker are all tied to the same flight tick.
+pub fn dance_dragon(tick: i32, total: i32, last: i32, capacity: i32, x: f64, y: f64, z: f64, speed: f64, pi: f64, mut frame: [f64], mut beat: [f64]) -> i32 {
+    let count = united_dragon(tick,total,last,capacity,x,y,z,speed,pi,mut frame)
+    beat[0] = 6.0
+    beat[1] = if tick == 1 { 1.0 } else { 0.0 }
+    beat[2] = 0.42*tick.to_f64()
+    for i in 0..3 {
+        beat[3+i] = tick.to_f64()*(0.31+0.06*i.to_f64())+2.4*i.to_f64()
+    }
+    beat[6] = team_clamp(y,-1.0,1.0)
+    count
+}
+
+// The first span starts at the fixed point of contact. The last reaches the
+// moving head. Mark a broken span in place so earlier probes still run.
+pub fn dance_spine(tick: i32, spans: i32, heat: [f64], route: [f64], sx: f64, sy: f64, sz: f64, hx: f64, hy: f64, hz: f64, mut frame: [f64], mut rays: [f64]) -> i32 {
+    united_spine(tick,spans,heat,route,mut frame)
+    let x = sx
+    let y = sy
+    let z = sz
+    for i in 0..spans.to_u64() {
+        let b = 8+i*8
+        let p = i*6
+        let last = i+1 == spans.to_u64()
+        let tx = if last { hx } else { frame[b+8] }
+        let ty = if last { hy } else { frame[b+9] }
+        let tz = if last { hz } else { frame[b+10] }
+        let dx = tx-x
+        let dy = ty-y
+        let dz = tz-z
+        let length = std.f64.sqrt(team_square(dx,dy,dz))
+        rays[p+3] = 0.0
+        if length > 5.0 {
+            rays[p+3] = -1.0
+        } else if length > 0.001 {
+            rays[p] = dx/length
+            rays[p+1] = dy/length
+            rays[p+2] = dz/length
+            rays[p+3] = length
+        }
+        rays[p+4] = frame[b+4]+0.045*heat[spans.to_u64()-1-i]
+        rays[p+5] = if frame[b+7] != 0.0 { frame[b+5]+1.0 } else { 0.0 }
+        frame[b+5] += 4.0
+        x = tx
+        y = ty
+        z = tz
+    }
+    spans
+}
+
+// Display transforms use float arithmetic like JOML. Keep all five poses in
+// one plan, with each flame's length, offset and roll on its own beat.
+priv fn dance_pose(i: u64, y: f32, z: f32, width: f32, height: f32, depth: f32, pitch: f32, yaw: f32, roll: f32, mut poses: [f64]) -> bool {
+    let b = i*8
+    poses[b] = y.to_f64()
+    poses[b+1] = z.to_f64()
+    poses[b+2] = width.to_f64()
+    poses[b+3] = height.to_f64()
+    poses[b+4] = depth.to_f64()
+    poses[b+5] = pitch.to_f64()
+    poses[b+6] = yaw.to_f64()
+    poses[b+7] = roll.to_f64()
+    true
+}
+
+pub fn dance_head(pulse: f32, flickers: [f64], mut poses: [f64]) -> i32 {
+    let core: f32 = 0.39+0.025*pulse
+    dance_pose(0,0.0,0.04,core,core,core,0.48,0.58,0.0,mut poses)
+    dance_pose(1,-0.07,-0.03,0.72,0.56,0.67,-0.28+0.08*pulse,0.12,0.0,mut poses)
+    for i in 0..3 {
+        let flicker = flickers[i].to_f32()
+        let length: f32 = 0.68+0.18*flicker
+        dance_pose(i+2,0.14,0.08-length*0.5,0.39,length,0.32,-1.43+0.12*flicker,0.32*i.to_f32(),2.1*i.to_f32()+0.18*flicker,mut poses)
+    }
+    5
+}

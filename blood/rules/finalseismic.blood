@@ -1,0 +1,93 @@
+// Seismic movement, short parries and observation. Each action sequence
+// runs in low-nibble order. World probes and all vetoes stay synchronous.
+
+// Survey and impact use different ranges. The contact sample sits above
+// the lifted face, while damage is measured from the face block center.
+pub fn finalseismic_ripple(reach: f64, mut field: [f64]) -> f64 {
+    field[0] = 0.75
+    field[1] = 0.65
+    field[2] = 2.0
+    field[3] = field[2]*field[2]
+    rock_clamp(reach,0.1,128.0)
+}
+
+// Compare total health including absorption after damage listeners run.
+// Only a confirmed loss allows the impulse and subsequent breath release.
+pub fn finalseismic_hit(before: f64, shield: f64, after: f64, remaining: f64, dx: f64, dz: f64, power: f64, mut impulse: [f64]) -> i32 {
+    if !quake_hit(true,before+shield,after+remaining,dx,dz,power,mut impulse) { return 0 }
+    1 + 16*2
+}
+
+// An ineligible close block cancels the parry, while a miss still arms it.
+// 1 begin, 2 spend, 3 cooldown, 4 queue cover, 5 reserve click, 6 cue.
+pub fn finalseismic_parry(hit: bool, cover: bool, square: f64) -> i32 {
+    if hit && !cover && square < 1.0 { return 0 }
+    let start: i32 = 1 + 16*2 + 256*3 + 4096*4
+    if cover { start + 65536*5 + 1048576*6 } else { start + 65536*6 }
+}
+
+// Aim at the center both when selecting cover and as the expanding front
+// reaches it. The host traces the real face and stops just short of it.
+pub fn finalseismic_face(selecting: bool, bx: f64, by: f64, bz: f64, ox: f64, oy: f64, oz: f64, reached: f64, range: f64, mut ray: [f64]) -> i32 {
+    ray[3] = 0.001
+    flyrock_face(selecting,bx+0.5-ox,by+0.5-oy,bz+0.5-oz,reached,range,mut ray)
+}
+
+// Only the expanding front publishes contact and visits pending layers.
+// The settled front keeps its existing field. 1 remove, 2 record,
+// 3 check and show front, 4 publish, 5 fracture eligible layers.
+pub fn finalseismic_front(distance: f64, last: f64, active: bool) -> i32 {
+    let phase = flyrock_front(distance,last,active)
+    if phase < 0 { return 1 }
+    if phase == 0 { return 2 }
+    2 + 16*3 + 256*4 + 4096*5
+}
+
+// Compute a full corridor sweep in one pass. Expand the fractions backward
+// so the output array can serve as scratch. Both endpoints are included.
+pub fn finalseismic_corridor(dx: f64, dy: f64, dz: f64, squared: f64, length: f64, mut points: [f64]) -> i32 {
+    let slices = rocks_sweep(squared,length,true,mut points)
+    if slices <= 0 { return 0 }
+    let count = slices.to_u64()+1
+    if count*3 > points.len() { return 0 }
+    let i = count
+    while i > 0 {
+        i -= 1
+        let fraction = points[i]
+        points[3*i] = dx*fraction
+        points[3*i+1] = dy*fraction
+        points[3*i+2] = dz*fraction
+    }
+    count.to_i32()*3
+}
+
+// Interrupted casts never attempt relocation. Recheck proximity after a
+// failed launch before taking the return route. 1 guard, 2 launch, 3 return.
+pub fn finalseismic_exit(launch: bool, relocating: bool, paid: bool, interrupted: bool) -> i32 {
+    let request: i32 = if launch { 3 } else { 0 }
+    let route = drill_end(request,relocating,false,paid,interrupted)
+    if route == 2 { return 0 }
+    if route == 3 { return 1 + 16*2 + 256*3 }
+    1 + 16*3
+}
+
+// First landings have a fully elapsed twenty-tick quiet window.
+// 1 stop watching, 2 resolve actor eligibility and publish the landing.
+pub fn finalseismic_landing(grounded: bool, distance: f64, now: i64, known: bool, previous: i64) -> i32 {
+    let last = if known { previous } else { now.wrapping_sub(20) }
+    let outcome = sand_landing(grounded,distance,now,last)
+    if outcome == 0 { return 0 }
+    if outcome < 0 { return 1 }
+    1 + 16*2
+}
+
+// Remote falls can renew a lost contact. Ordinary footsteps cannot.
+// 1 check footing, 2 renew, 3 snap origin, 4 require memory, 5 publish.
+pub fn finalseismic_pulse(enabled: bool, active: bool, count: i32, now: i64, until: i64, radius: f64, movement: bool, fall: bool, remote: bool) -> i32 {
+    let route = sand_receive(enabled,active,count,now,until,radius,movement,fall,remote)
+    if route == 0 { return 0 }
+    let show: i32 = 4 + 16*5
+    if route == 3 { return 1 + 16*2 + 256*3 + 4096*show }
+    if route == 2 { return 1 + 16*3 + 256*show }
+    show
+}

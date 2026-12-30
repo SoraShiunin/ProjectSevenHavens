@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending.blood;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import org.bukkit.Location;
@@ -22,7 +27,6 @@ import com.projectsevenhavens.spirit.utilities.SpiritDisplayParts;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.UiColors;
-import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.wilds.Wilds;
 
 /** The charge locks a body. The released pulse travels to the marked point and can miss. */
@@ -35,7 +39,8 @@ public final class BloodRip extends BloodAbility {
     private long releaseTick = -1;
     private EffectTravel.Flight shot;
     private Location impact;
-    private double releasedDamage;
+    private record Shot(double damage, double padding, int count, double spread) {}
+    private Shot released;
     private boolean closing;
 
     public BloodRip(Player player) {
@@ -43,86 +48,138 @@ public final class BloodRip extends BloodAbility {
         CastChecks.open(this, () -> {
             world = player.getWorld();
             slot = bPlayer.getCurrentSlot();
-            range = Math.clamp(Wilds.number(this, "range", 8), 1, 24);
-            damage = Math.clamp(Wilds.number(this, "damage", 45), 0, 1_000_000);
+            double[] limits = new double[2];
+            BloodRules.plasma_rip_config(Wilds.number(this, "range", BloodTuning.Wilds_BloodRip_Range),
+                    Wilds.number(this, "damage", BloodTuning.Wilds_BloodRip_Damage), limits);
+            range = limits[0];
+            damage = limits[1];
             target = BloodTargets.focus(this, range);
             if (target == null) return;
             start(false);
-            if (isStarted() && !focused()) remove();
+            var effectGate512 = BloodGate.BloodRip_BloodRip_effect1.observe(isStarted());
+            if (effectGate512.probe == 2) effectGate512 = effectGate512.observe(focused());
+            if (effectGate512.accept()) remove();
         });
     }
 
     private boolean focused() {
-        return !closing && player.getWorld() == world && bPlayer.getCurrentSlot() == slot
-                && CastChecks.maintain(this, true) && BloodTargets.focus(this, range) == target && !isRemoved();
+        var decision1278 = BloodGate.BloodRip_focused_decision1.observe(closing);
+        if (decision1278.probe == 2) decision1278 = decision1278.observe(player.getWorld() == world);
+        if (decision1278.probe == 3) decision1278 = decision1278.observe(bPlayer.getCurrentSlot() == slot);
+        if (decision1278.probe == 4) decision1278 = decision1278.observe(CastChecks.maintain(this, true));
+        if (decision1278.probe == 5) decision1278 = decision1278.observe(BloodTargets.focus(this, range) == target);
+        if (decision1278.probe == 6) decision1278 = decision1278.observe(isRemoved());
+        return decision1278.accept();
     }
 
     private long requiredTicks() {
         var max = target.getAttribute(Attribute.MAX_HEALTH);
-        double full = Math.max(1, Math.max(max == null ? target.getHealth() : max.getValue(), damage));
-        long base = Math.clamp(Wilds.ticks(this, "charge", 140), 1, 12000);
-        return WaterPace.ATTACK.ticks(Math.max(1L, (long) Math.ceil(base * target.getHealth() / full)));
+        double maximum = max == null ? target.getHealth() : max.getValue();
+        int base = Wilds.ticks(this, "charge", BloodTuning.Wilds_BloodRip_Charge);
+        return BloodRules.plant_charge(target.getHealth(), maximum, damage, base);
     }
 
     public void release() {
-        if (releaseTick >= 0 || closing || isRemoved()) return;
+        var decision1279 = BloodGate.BloodRip_release_decision1.observe(BloodRules.currentshift_phase(releaseTick, 1, slot, slot, false) != BloodRules.CURRENTSHIFT_OP_RELEASE);
+        if (decision1279.probe == 2) decision1279 = decision1279.observe(closing);
+        if (decision1279.probe == 3) decision1279 = decision1279.observe(isRemoved());
+        if (decision1279.accept()) return;
         if (!focused()) { remove(); return; }
         long required = requiredTicks();
         long age = getRunningTicks();
-        if (age < Math.min(20, required) || age >= required + 120) { remove(); return; }
-        double amount = damage * Math.min(1, age / (double) required);
-        if (!Wilds.flag(this, "can-kill", true)) amount = Math.min(amount, target.getHealth() - 1);
-        // Reserve the release before any callback can dispatch a second sneak-up.
-        releaseTick = getCurrentTick();
-        charge.close();
-        if (!(amount > 0) || !focused() || !CastChecks.pay(this)) { remove(); return; }
-        impact = BloodTargets.center(target);
-        shot = new EffectTravel.Flight(GeneralMethods.getBendingEye(player), 1.15);
-        releasedDamage = amount;
-        ChatUtil.sendActionBar("", player);
-        bPlayer.addCooldown(this);
+        if (!BloodRules.seed_rip(age, required, true, new double[3])) { remove(); return; }
+        boolean lethal = Wilds.flag(this, "can-kill", BloodTuning.Wilds_BloodRip_CanKill);
+        double amount = BloodRules.plant_release(age, required, damage, lethal, lethal ? 0 : target.getHealth());
+        double[] params = new double[5];
+        for (int plan = BloodRules.currentshift_release(amount, params); plan != 0; plan >>>= 4) {
+            switch (plan & 15) {
+                case BloodRules.CURRENTSHIFT_OP_RESERVE -> {
+                    releaseTick = getCurrentTick();
+                    charge.close();
+                }
+                case BloodRules.CURRENTSHIFT_OP_REMOVE -> { remove(); return; }
+                case BloodRules.CURRENTSHIFT_OP_DEBIT -> {
+                    var gate2678 = BloodGate.BloodRip_release_gate1.observe(focused());
+                    if (gate2678.probe == 2) gate2678 = gate2678.observe(CastChecks.pay(this));
+                    if (gate2678.accept()) { remove(); return; }
+                }
+                case BloodRules.CURRENTSHIFT_OP_LAUNCH -> {
+                    impact = BloodTargets.center(target);
+                    shot = new EffectTravel.Flight(GeneralMethods.getBendingEye(player), params[0]);
+                    released = new Shot(params[1], params[2], (int) params[3], params[4]);
+                }
+                case BloodRules.CURRENTSHIFT_OP_HUD -> ChatUtil.sendActionBar("", player);
+                case BloodRules.CURRENTSHIFT_OP_COOLDOWN -> bPlayer.addCooldown(this);
+                default -> throw new IllegalStateException("Unknown BloodRip release step");
+            }
+        }
     }
 
     private void hit() {
-        if (!BloodTargets.eligible(this, target) || !target.getBoundingBox().expand(.15).contains(impact.toVector())) return;
-        double amount = Wilds.flag(this, "can-kill", true) ? releasedDamage : Math.min(releasedDamage, target.getHealth() - 1);
-        if (amount > 0 && DamageHandler.damageEntityConfirmed(target, amount, this) && CastChecks.permitted(this, impact)) {
-            world.spawnParticle(Particle.BLOCK, impact, 24, .4, .4, .4, 0, Material.REDSTONE_BLOCK.createBlockData());
+        var decision1280 = BloodGate.BloodRip_hit_decision1.observe(BloodTargets.eligible(this, target));
+        if (decision1280.probe == 2) decision1280 = decision1280.observe(target.getBoundingBox().expand(released.padding()).contains(impact.toVector()));
+        if (decision1280.accept()) return;
+        boolean lethal = Wilds.flag(this, "can-kill", BloodTuning.Wilds_BloodRip_CanKill);
+        double amount = BloodRules.plasma_rip_hit(lethal, released.damage(), lethal ? 0 : target.getHealth());
+        var gate2679 = BloodGate.BloodRip_hit_gate1.observe(amount > 0);
+        if (gate2679.probe == 2) gate2679 = gate2679.observe(DamageHandler.damageEntityConfirmed(target, amount, this));
+        if (gate2679.probe == 3) gate2679 = gate2679.observe(CastChecks.permitted(this, impact));
+        if (gate2679.accept()) {
+            world.spawnParticle(Particle.BLOCK, impact, released.count(),
+                    released.spread(), released.spread(), released.spread(), 0, Material.REDSTONE_BLOCK.createBlockData());
         }
     }
 
     public void switched(int nextSlot) {
-        if (nextSlot != slot && releaseTick < 0) remove();
+        if (BloodRules.currentshift_phase(releaseTick, 2, slot, nextSlot, false) == BloodRules.CURRENTSHIFT_OP_REMOVE) remove();
     }
 
     @Override public void progress() {
-        if (releaseTick >= 0) {
-            if (shot == null || player.getWorld() != world || !CastChecks.maintain(this, false)
-                    || target.getWorld() != world || !target.isValid() || !shot.advance(this, impact)) { remove(); return; }
-            BloodTargets.pulse(shot.head());
-            if (shot.arrived()) {
-                shot = null;
-                hit();
-                remove();
+        if (BloodRules.currentshift_phase(releaseTick, 0, slot, slot, false) == BloodRules.CURRENTSHIFT_OP_FLIGHT) {
+            var decision1281 = BloodGate.BloodRip_progress_decision1.observe(shot != null);
+            if (decision1281.probe == 2) decision1281 = decision1281.observe(player.getWorld() == world);
+            if (decision1281.probe == 3) decision1281 = decision1281.observe(CastChecks.maintain(this, false));
+            if (decision1281.probe == 4) decision1281 = decision1281.observe(target.getWorld() == world);
+            if (decision1281.probe == 5) decision1281 = decision1281.observe(target.isValid());
+            if (decision1281.probe == 6) decision1281 = decision1281.observe(shot.advance(this, impact));
+            boolean advanced = decision1281.accept();
+            if (advanced) BloodTargets.pulse(shot.head());
+            int action = BloodRules.plasma_flight(advanced, advanced && shot.arrived(), false, true);
+            for (int plan = BloodRules.currentshift_arrival(action); plan != 0; plan >>>= 4) {
+                switch (plan & 15) {
+                    case BloodRules.CURRENTSHIFT_OP_CONSUME -> shot = null;
+                    case BloodRules.CURRENTSHIFT_OP_HIT -> hit();
+                    case BloodRules.CURRENTSHIFT_OP_REMOVE -> remove();
+                    default -> throw new IllegalStateException("Unknown BloodRip flight step");
+                }
             }
             return;
         }
-        if (!player.isSneaking() || !focused()) { remove(); return; }
+        var gate2680 = BloodGate.BloodRip_progress_gate1.observe(player.isSneaking());
+        if (gate2680.probe == 2) gate2680 = gate2680.observe(focused());
+        if (gate2680.accept()) { remove(); return; }
         long required = requiredTicks();
         long age = getRunningTicks();
-        if (age >= required + 120) { remove(); return; }
-        double amount = Math.min(1, age / (double) required);
+        double[] cue = new double[9];
+        int smoke = BloodRules.plasma_rip_cue(age, required, cue);
+        int display = BloodRules.currentshift_visual(smoke, cue);
+        if (display == BloodRules.CURRENTSHIFT_OP_REMOVE) { remove(); return; }
         Location eye = GeneralMethods.getBendingEye(player);
         Vector aim = eye.getDirection();
         eye.setPitch(0);
         Vector side = eye.getDirection();
-        Location hand = player.getLocation().add(-side.getZ() * .55, 1.3, side.getX() * .55).add(aim.multiply(.75));
+        Location hand = player.getLocation();
+        double[] at = {hand.getX(), hand.getY(), hand.getZ()};
+        BloodRules.plasma_hand(side.getX(), side.getZ(), aim.getX(), aim.getY(), aim.getZ(), at);
+        hand.setX(at[0]);
+        hand.setY(at[1]);
+        hand.setZ(at[2]);
         hand.setYaw(0);
         hand.setPitch(0);
         if (!CastChecks.permitted(this, hand)) charge.hide(0);
         else if (charge.due(0)) {
-            float size = (float) (.065 + .095 * amount);
-            Quaternionf rotation = new Quaternionf().rotateY(age * .14f).rotateZ(.7854f);
+            float size = (float) cue[1];
+            Quaternionf rotation = new Quaternionf().rotateY((float) cue[3]).rotateZ((float) cue[6]);
             var part = charge.pose(0, hand, Material.REDSTONE_BLOCK, size, size, size, rotation)
                     ? charge.place(0, hand, Material.REDSTONE_BLOCK) : null;
             if (part != null) {
@@ -131,31 +188,37 @@ public final class BloodRip extends BloodAbility {
                     DisplayMotion.smooth(part);
                     part.setShadowRadius(0);
                 }
-                DisplayMotion.transform(part, new Transformation(rotation.transform(new Vector3f(-size / 2)), rotation,
+                DisplayMotion.transform(part, new Transformation(rotation.transform(new Vector3f((float) cue[5])), rotation,
                         new Vector3f(size), new Quaternionf()));
             }
         }
-        if (age % 8 == 0 && !closing) {
+        var decision1282 = BloodGate.BloodRip_progress_decision2.observe((display >>> 4) == BloodRules.CURRENTSHIFT_OP_CUE);
+        if (decision1282.probe == 2) decision1282 = decision1282.observe(closing);
+        if (decision1282.accept()) {
             if (CastChecks.permitted(this, hand)) BloodTargets.pulse(hand);
-            world.spawnParticle(Particle.SMOKE, BloodTargets.center(target), amount >= 1 ? 2 : 8, .15, .15, .15, .01);
-            String detail = Math.round(amount * 100) + "%" + (age >= Math.min(required, 20) ? " · Release sneak" : "");
+            world.spawnParticle(Particle.SMOKE, BloodTargets.center(target), smoke, cue[7], cue[7], cue[7], cue[8]);
+            String detail = (long) cue[4] + "%" + (cue[2] != 0 ? " · Release sneak" : "");
             ChatUtil.sendActionBar(UiColors.hint(getElement().getColor(), getName(), UiColors.TEXT, detail), player);
         }
     }
 
     @Override public void remove() {
-        if (closing || isRemoved()) return;
+        var gate2681 = BloodGate.BloodRip_remove_gate1.observe(closing);
+        if (gate2681.probe == 2) gate2681 = gate2681.observe(isRemoved());
+        if (gate2681.accept()) return;
         closing = true;
         charge.close();
-        if (isStarted() && releaseTick < 0 && player.isOnline()) ChatUtil.sendActionBar("", player);
+        var effectGate513 = BloodGate.BloodRip_remove_effect1.observe(BloodRules.currentshift_phase(releaseTick, 3, slot, slot, isStarted()) == BloodRules.CURRENTSHIFT_OP_HUD);
+        if (effectGate513.probe == 2) effectGate513 = effectGate513.observe(player.isOnline());
+        if (effectGate513.accept()) ChatUtil.sendActionBar("", player);
         super.remove();
     }
 
     @Override public String getName() { return "BloodRip"; }
     @Override public Location getLocation() { return shot != null ? shot.head() : player == null ? null : player.getLocation(); }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 2000L); }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean consumesSustainedStamina() { return false; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, BloodTuning.Wilds_BloodRip_Cooldown); }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.BloodRip.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.BloodRip.isHarmlessAbility; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.BloodRip.isCollidable; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.BloodRip.consumesSustainedStamina; }
 }

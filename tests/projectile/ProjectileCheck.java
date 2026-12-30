@@ -37,6 +37,7 @@ import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
@@ -58,6 +59,8 @@ import com.projectsevenhavens.attribute.AttributeModification;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.event.AbilityCollisionEvent;
 import com.projectsevenhavens.event.AbilityDamageEntityEvent;
+import com.projectsevenhavens.event.AbilityEndEvent;
+import com.projectsevenhavens.event.AbilityProgressEvent;
 import com.projectsevenhavens.event.AbilityVelocityAffectEntityEvent;
 import com.projectsevenhavens.event.AbilityStartEvent;
 import com.projectsevenhavens.firebending.FireBlast;
@@ -94,6 +97,11 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     private int selfEvents, redirected;
     private String current = "setup";
     private AirSwipe swipe;
+    private Suffocate channel;
+    private int channelProgress, channelHits, channelEnds;
+    private long paidAt, arrivedAt;
+    private double channelBudget;
+    private List<BukkitRunnable> spirals = List.of();
     private AirShield shield;
     private FireShield comboDisc;
     private FireBlast shot;
@@ -311,6 +319,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
     }
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void damage(AbilityDamageEntityEvent e) {
+        if (channel != null && e.getAbility() == channel && e.getEntity() == two) channelHits++;
         if (probingContact && e.getAbility() == swipe && e.getEntity() == one) selfEvents++;
         if (sweep != null && e.getAbility() == sweep && e.getEntity() == two) sweepHits++;
         if (swipe != null && e.getAbility() == swipe && e.getEntity() == two) swipeHits++;
@@ -319,6 +328,16 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             hits++;
             if (vetoDamage) e.setCancelled(true);
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void channelProgress(AbilityProgressEvent e) {
+        if (channel != null && e.getAbility() == channel && channel.isStarted()) channelProgress++;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void channelEnd(AbilityEndEvent e) {
+        if (channel != null && e.getAbility() == channel) channelEnds++;
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -558,6 +577,46 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
         }
     }
 
+    /** Trace along each face in both directions. The broad phase must still
+     * see the body on a miss, so this also exercises the batch slab check. */
+    private void parallelFaces() {
+        BoundingBox body = two.getBoundingBox();
+        int rays = 0;
+        for (double extent : new double[] {0, .25}) {
+            double pad = Math.max(0, extent - 1e-7);
+            double[] low = {body.getMinX() - pad, body.getMinY() - pad, body.getMinZ() - pad};
+            double[] high = {body.getMaxX() + pad, body.getMaxY() + pad, body.getMaxZ() + pad};
+            for (int face = 0; face < 3; face++) {
+                int travel = (face + 2) % 3;
+                double[] edges = {Math.nextDown(low[face]), low[face], Math.nextDown(high[face]), high[face]};
+                for (int edge = 0; edge < edges.length; edge++) {
+                    boolean expected = edge == 1 || edge == 2;
+                    double[] point = {body.getCenterX(), body.getCenterY(), body.getCenterZ()};
+                    point[face] = edges[edge];
+                    point[travel] = low[travel] - 1;
+                    Location a = new Location(world, point[0], point[1], point[2]);
+                    point[travel] = high[travel] + 1;
+                    Location b = new Location(world, point[0], point[1], point[2]);
+                    for (int pass = 0; pass < 2; pass++) {
+                        Location from = pass == 0 ? a : b, to = pass == 0 ? b : a;
+                        String detail = "axis=" + face + " edge=" + edge + " extent=" + extent + " pass=" + pass;
+                        var search = BoundingBox.of(from, to).expand(Math.max(1e-7, extent));
+                        require(world.getNearbyEntities(search, GeneralMethods.getContactFilter(null)).contains(two),
+                                "parallel ray missing candidate " + detail);
+                        double distance = ProjectileContact.entryDistanceSquared(from, to, extent, body);
+                        require(expected ? Math.abs(distance - 1) < 1e-10 : distance == Double.POSITIVE_INFINITY,
+                                "parallel entry squared=" + distance + " " + detail);
+                        require(ProjectileContact.touches(from, to, extent, body) == expected
+                                && ProjectileContact.between(from, to, extent).contains(two) == expected,
+                                "parallel single/batch disagreement " + detail);
+                        rays++;
+                    }
+                }
+            }
+        }
+        getLogger().info("PROJECTILE_CHECK PARALLEL rays=" + rays + " single=batch");
+    }
+
     /** A cast may begin inside two bodies. Only its owner is transparent to that cast. */
     private void originContacts() {
         Location start = one.getLocation().add(0, .8, 0);
@@ -573,6 +632,11 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
                     && ProjectileContact.between(swipe, start, start, .2).isEmpty(), "cast triggered on its emitter or display");
             require(two.teleport(one.getLocation()) && two.getBoundingBox().contains(start.toVector()),
                     "overlapping player setup");
+            Location along = start.clone();
+            along.setX(one.getBoundingBox().getMinX());
+            var tied = ProjectileContact.between(along.clone().subtract(0, 0, 1), along.clone().add(0, 0, 1), 0);
+            require(tied.equals(one.getEntityId() < two.getEntityId() ? List.of(one, two) : List.of(two, one)),
+                    "parallel equal-distance contacts lost entity ID ordering");
             require(ProjectileContact.between(swipe, start, start.clone().add(0, 0, .4), .2).equals(List.of(two))
                     && ProjectileContact.inBlock(swipe, start.getBlock(), .5).equals(List.of(two))
                     && GeneralMethods.getEntitiesAroundPoint(swipe, start, 1).equals(List.of(two)),
@@ -719,8 +783,75 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
         require(active.isRemoved(), "FireShield cleanup failed");
     }
 
+    /** Keep sneak down across real server ticks, including the front's travel time. */
+    private void sustainedSuffocate() {
+        once("Suffocate hold on a visible player", () -> {
+            profile(one).getAbilities().put(9, "Suffocate");
+            one.getInventory().setHeldItemSlot(8);
+            require(two.teleport(new Location(world, 8.5, y+1, 7.5, 180f, 0f)), "place channel target");
+            channelBudget = Stamina.remaining(one);
+            sneak(one, true);
+            channel = CoreAbility.getAbility(one, Suffocate.class);
+            require(channel != null && channel.getTargets().equals(List.of(two)) && !channel.isStarted()
+                    && !channel.isRemoved() && !Suffocate.isBreathbent(two), "missing unpaid channel");
+        });
+        stages.add(new Stage("Suffocate pays once and launches", 80, () -> {
+            require(!channel.isRemoved() && !Suffocate.isBreathbent(two) && two.getHealth() == 20
+                    && channelHits == 0 && !profile(one).isOnCooldown("Suffocate"), "premature channel effect");
+            if (!channel.isStarted()) {
+                require(Stamina.remaining(one) == channelBudget, "Suffocate billed preparation");
+                return false;
+            }
+            paidAt = channel.getRunningTicks();
+            require(paidAt >= (channel.getChargeTime()+49)/50 && channelProgress > 0, "missing charged progress");
+            paid(one, "Suffocate", channelBudget);
+            return true;
+        }));
+        stages.add(new Stage("Suffocate reaches the target after travel", 16, () -> {
+            require(!channel.isRemoved() && channelHits == 0 && two.getHealth() == 20, "failed travelling front");
+            if (!Suffocate.isBreathbent(two)) return false;
+            arrivedAt = channel.getRunningTicks();
+            // Five horizontal blocks plus the eye-to-body height difference at 1.25 blocks per tick.
+            require(arrivedAt - paidAt == 5 && !Suffocate.isBreathbent(one) && !channel.getTasks().isEmpty(),
+                    "wrong channel contact tick " + (arrivedAt - paidAt));
+            return true;
+        }));
+        stages.add(new Stage("Suffocate first delayed damage pulse", 70, () -> {
+            long age = channel.getRunningTicks() - arrivedAt;
+            require(!channel.isRemoved() && Suffocate.isBreathbent(two) && !profile(one).isOnCooldown("Suffocate"),
+                    "channel broke before release at " + age);
+            if (age < (int) (channel.getDamageDelay()*20)) {
+                require(channelHits == 0 && two.getHealth() == 20, "premature damage at " + age);
+                return false;
+            }
+            require(channelHits == 1 && two.getHealth() < 20 && one.getHealth() == 20,
+                    "missing or misdirected damage at " + age + " hits=" + channelHits);
+            require(Stamina.remaining(one) < channelBudget - Stamina.activationCost(channel), "missing channel drain");
+            spirals = channel.getTasks();
+            require(!spirals.isEmpty() && channelEnds == 0, "channel stopped before release");
+            getLogger().info("PROJECTILE_CHECK SUFFOCATE paid=" + paidAt + " arrival=" + arrivedAt
+                    + " pulseDelay=" + age + " health=20->" + two.getHealth() + " progress=" + channelProgress);
+            sneak(one, false);
+            return true;
+        }));
+        once("Suffocate release ends the hold and cancels all spirals", () -> {
+            require(channel.isRemoved() && channelEnds == 1 && !Suffocate.isChannelingSphere(one)
+                    && !Suffocate.isBreathbent(two) && channelHits == 1 && profile(one).isOnCooldown("Suffocate")
+                    && channel.getTasks().isEmpty() && spirals.stream().allMatch(BukkitRunnable::isCancelled),
+                    "Suffocate leaked after release, ends=" + channelEnds);
+            profile(one).removeCooldown("Suffocate");
+            place(two);
+            two.setHealth(20);
+            two.setNoDamageTicks(0);
+            one.getInventory().setHeldItemSlot(0);
+            profile(one).getAbilities().remove(9);
+            ComboManager.forget(one);
+        });
+    }
+
     private void plan() {
         stages.add(new Stage("join warmup", 100, () -> two.getTicksLived() >= 80 && two.getNoDamageTicks() <= 0));
+        once("parallel faces match across direct and batched hits", this::parallelFaces);
         once("Suffocate selects a target before charging", () -> {
             double before = Stamina.remaining(one);
             profile(one).getAbilities().put(9, "Suffocate");
@@ -750,6 +881,7 @@ public final class ProjectileCheck extends JavaPlugin implements Listener {
             profile(one).getAbilities().remove(9);
             ComboManager.forget(one);
         });
+        sustainedSuffocate();
         once("AirSwipe prepare", this::prepareSwipe);
         once("shared casting origin ignores owner and display only", this::originContacts);
         once("AirSwipe release cancels", () -> {

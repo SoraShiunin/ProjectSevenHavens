@@ -1,0 +1,91 @@
+// EarthSphere. Preserve Java's angle sampling and round to the same float
+// unit vector used by JOML before projecting the initial plate positions.
+// Rows hold unit xyz, initial horizontal xz factors, height and visual scale.
+pub fn sphere_seed(points: [f64], trig: [f64], mut rows: [f64]) -> i32 {
+    let count = points.len()/3
+    if trig.len() < count*2 || rows.len() < count*7 { return 0 }
+    for i in 0..count {
+        let side = points[i*3+1]
+        let x = (side*trig[i*2]).to_f32().to_f64()
+        let z = (side*trig[i*2+1]).to_f32().to_f64()
+        let base = i*7
+        rows[base] = x
+        rows[base+1] = points[i*3].to_f32().to_f64()
+        rows[base+2] = z
+        rows[base+3] = x*0.45
+        rows[base+4] = z*0.45
+        rows[base+5] = 0.15
+        rows[base+6] = 0.015
+    }
+    count.to_i32()
+}
+
+// A vertical climb rolls with the signed rise and the caster's heading.
+// A diagonal climb rolls by the length of the full stride. The host supplies
+// the exact hypot result and retains the accumulated display quaternion.
+pub fn sphere_roll(mode: i32, ticks: i64, formation: i32, plates: i32, health: f64, maximum: f64, radius: f64, step: [f64], x: f64, z: f64, rise: f64, diagonal: f64, mut axis: [f64], mut poses: [f64]) -> i32 {
+    let distance = if mode == 1 { rise } else if mode == 2 { diagonal } else { step[4] }
+    axis[4] = 0.15
+    axis[5] = 0.75
+    shape_roll(ticks,formation,plates,health,maximum,radius,step,x,z,distance,mut axis,mut poses)
+}
+
+// Preserve upward momentum, even when the horizontal part of the movement
+// is vetoed. Reuse the completed probe for the fallback horizontal motion.
+pub fn sphere_ascent(speed: f64, y: f64, mut probe: [f64]) -> f64 {
+    let rise = rock_clamp(speed,0.05,0.45)
+    probe[0] = 0.0
+    probe[1] = 0.0
+    if rise >= y || rise != rise { rise } else { y }
+}
+
+// Sweep up to 32 potential missiles, including rejected candidates.
+// Ordered actions for each shape_shot result, low nibble first:
+// 1 remove projectile, 2 debit the current shell, 3 emit damage feedback.
+pub fn sphere_scan(radius: f64, mut plan: [f64]) -> i32 {
+    plan[0] = radius + 5.0
+    plan[1] = 0.0
+    plan[2] = 2.0 + 16.0*3.0
+    plan[3] = 1.0 + 16.0*2.0 + 256.0*3.0
+    32
+}
+
+// A rejected stride retires the shell before rendering. Commit the new
+// center before attempting the climb. Interception can destroy the shell.
+// 1 retire, 2 render, 3 commit, 4 climb, 5 intercept, 6 refresh HUD.
+pub fn sphere_tick(same_world: bool, mode: i32) -> i32 {
+    if !same_world || mode < 0 { return 1 }
+    2 + 16*3 + 256*4 + 4096*5 + 65536*6
+}
+
+// EarthFold. Capture the probe used for riders and the foot tolerance with
+// the hinge. Repeated room checks query live bodies at this same elevation.
+pub fn sphere_hinge(x: f64, z: f64, pi: f64, y: f64, mut axis: [f64], mut angles: [f64], mut tiles: [f64], mut probes: [i32]) -> i32 {
+    let used = shape_hinge(x,z,pi,mut axis,mut angles,mut tiles,mut probes)
+    axis[2] = probes[0].to_f64()
+    axis[3] = 32.0
+    axis[4] = y + 0.5
+    axis[5] = 0.1
+    axis[6] = 0.98
+    used
+}
+
+// Resolve the live clearance check before any movement or settlement.
+// Commands 1 expire, 2 validate all leases, 3 draw rotation, 4 wait when
+// occupied, 5 expire when occupied, 6 place, 7 share, 8 close, 9 cue.
+pub fn sphere_fold(frame: i32, duration: i32, ticks: i64, settled: bool, rotation: i32, fx: f64, fz: f64, cosine: f64, sine: f64, arms: [f64], mut offsets: [f64], mut turn: [f64]) -> i32 {
+    let stage = lands_fold(frame,duration,ticks,settled,rotation,fx,fz,cosine,sine,arms,mut offsets)
+    if stage == 0 { return 1 }
+    if stage == 1 { return 0 }
+    turn[0] = 1.0
+    if stage == 2 {
+        turn[1] = fz
+        turn[2] = -fx
+        return 2 + 16*3
+    }
+    let blocked: i32 = if stage == 4 { 5 } else { 4 }
+    turn[3] = 4.0
+    turn[4] = 0.45
+    turn[5] = 0.02
+    2 + 16*blocked + 256*6 + 4096*7 + 65536*8 + 1048576*9
+}

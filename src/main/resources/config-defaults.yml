@@ -209,6 +209,7 @@ air-avatar-defaults:
   Abilities.Air.AirSlam.Cooldown: 2000
   Abilities.Air.AirSlam.CollisionDamage: 2
   Abilities.Air.AirSlam.CollisionSelfDamage: 1
+  Abilities.Air.AirSlam.CollisionTolerance: 0.1
   Abilities.Air.AirSlam.MobCollisions: 1
   Abilities.Air.AirSlam.Power: 7
   Abilities.Air.AirSlam.Range: 7
@@ -883,6 +884,7 @@ earth-chi-defaults:
   Abilities.Earth.LavaThrow.Range: 12
   Abilities.Earth.LavaThrow.SelectRange: 3
   Abilities.Earth.LavaThrow.Shots: 5
+  Abilities.Earth.LavaThrow.SalvoWindowTicks: 25
   Abilities.Earth.LavaThrow.SourceCooldown: 16
 
   Abilities.Chi.Backstab.Enabled: true
@@ -2254,7 +2256,7 @@ water-defaults:
   Abilities.Water.Passive.FastSwim.Duration: 0
   Abilities.Water.Passive.FastSwim.SpeedFactor: 0.95
   Abilities.Water.Passive.FastSwim.AllowWaterArms: true
-  Abilities.Water.Passive.Hydrosink.Enabled: true
+  Abilities.Water.Passive.HydroSink.Enabled: true
 
   Abilities.Water.Bloodbending.MaxTargets: 8
   Abilities.Water.Bloodbending.Range: 7

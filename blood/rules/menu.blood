@@ -1,0 +1,177 @@
+// Command pages, catalog selection, profile reviews and the sidebar.
+// The host supplies snapshots of live state and renders localized text.
+// Both strict pages and clamped pages share [page, total, first, exclusive end].
+pub fn menu_page(size: i32, width: i32, requested: i32, mut bounds: [i32]) -> bool {
+    if width <= 0 || size < 0 || bounds.len() < 4 { return false }
+    let pages = if size == 0 { 1 } else { 1 + (size - 1) / width }
+    let page = std.num.clamp(requested, 1, pages)
+    let first = (page - 1) * width
+    bounds[0] = page
+    bounds[1] = pages
+    bounds[2] = first
+    bounds[3] = first + std.num.min(width, size - first)
+    page == requested
+}
+
+// Each move carries the tab index from the owner's YAML. Unknown categories
+// stay in scope for the element links, but never acquire a built-in tab.
+pub fn menu_catalog(tabs: [i32], requested: i32, mut counts: [i32]) -> i32 {
+    for i in 0..counts.len() {
+        counts[i] = 0
+    }
+    for i in 0..tabs.len() {
+        let tab = tabs[i]
+        if tab >= 0 && tab.to_u64() < counts.len() {
+            counts[tab.to_u64()] += 1
+        }
+    }
+    if requested >= 0 && requested.to_u64() < counts.len() { return requested }
+    for i in 0..counts.len() {
+        if counts[i] > 0 { return i.to_i32() }
+    }
+    0
+}
+
+// A stable partition keeps each group alphabetical. A known combo without
+// a bindable recipe is in the middle group, including automatic combos.
+pub fn menu_combo_order(known: [i32], ready: [i32], mut order: [i32]) -> i32 {
+    if known.len() != ready.len() || known.len() > order.len() { return 0 }
+    let cursor: u64 = 0
+    let group: i32 = 0
+    while group < 3 {
+        for i in 0..known.len() {
+            let rank: i32 = if known[i] == 0 { 2 } else if ready[i] != 0 { 0 } else { 1 }
+            if group == rank {
+                order[cursor] = i.to_i32()
+                cursor += 1
+            }
+        }
+        group += 1
+    }
+    cursor.to_i32()
+}
+
+// Resolve a command before parsing its optional slot. A visible team recipe
+// opens role help before the usual hidden/combo exclusion is considered.
+pub fn menu_bind_target(enabled: bool, team_help: bool, passive: bool, hidden: bool, combo: bool, debug_bind: bool) -> i32 {
+    if !enabled { return 1 }
+    if team_help { return 2 }
+    if passive || hidden || (combo && !debug_bind) { return 3 }
+    0
+}
+
+// 0 bind, 1 bind with toggle warning, 2 permission denial, 3 missing
+// element, 4 missing parent, 5 missing subelement.
+pub fn menu_bind_result(allowed: bool, toggled: bool, avatar: bool, owns: bool, child: bool, owns_parent: bool) -> i32 {
+    if allowed { return if toggled { 0 } else { 1 } }
+    if avatar || owns { return 2 }
+    if !child { return 3 }
+    if !owns_parent { return 4 }
+    5
+}
+
+// The initial choice is immediate. Replacement is reviewed in the inventory
+// for a selectable personal choice and in chat for other choices.
+pub fn menu_choose_review(admin: bool, selectable: bool, confirming: bool, parents: bool, children: bool, binds: bool) -> i32 {
+    if !confirming && !parents && !children && !binds { return 0 }
+    if !admin && selectable { return 1 }
+    2
+}
+
+pub fn menu_choose_gate(removed: bool, admin: bool, has_elements: bool, rechoose: bool, exempt: bool, cooling: bool) -> i32 {
+    if removed { return 1 }
+    if admin { return 0 }
+    if has_elements && !rechoose { return 2 }
+    if !exempt && cooling { return 3 }
+    0
+}
+
+pub fn menu_review_valid(confirming: bool, unchanged: bool, now: i64, created: i64) -> bool {
+    confirming && unchanged && now.wrapping_sub(created) < 30000000000
+}
+
+// Never infer a choice from a displayed item. Slots are registered by the
+// server. Only a fresh left click by the owner can enqueue an action.
+pub fn menu_click(cancelled: bool, closed: bool, queued: bool, left: bool, owner: bool, choice: bool, close_button: bool) -> bool {
+    !cancelled && !closed && !queued && left && owner && (choice || close_button)
+}
+
+pub fn menu_reminder_config(mut settings: [i32]) -> bool {
+    if settings.len() < 3 { return false }
+    settings[0] = std.num.clamp(settings[0], 10, 300)
+    settings[1] = std.num.clamp(settings[1], 60, 3600)
+    settings[2] = std.num.clamp(settings[2], 0, 10)
+    settings[2] > 0
+}
+
+// A removal notification precedes the edit. Only reset a session's count
+// after observing the last permanent element disappear. Return -1 to skip
+// this sweep and preserve the count when it was not reset.
+pub fn menu_reminder_budget(sent: i32, maximum: i32, removing: bool, empty: bool) -> i32 {
+    if !empty { return -1 }
+    let used = if removing { 0 } else { sent }
+    if used >= maximum { return -1 }
+    used
+}
+
+// Keep the earliest live deadlines and one extra entry for the "more"
+// header. Equal deadlines retain snapshot order. The output holds indices.
+pub fn menu_cooldowns(now: i64, deadlines: [i64], mut order: [i32]) -> i32 {
+    let used: u64 = 0
+    for i in 0..deadlines.len() {
+        let expiry = deadlines[i]
+        if expiry <= now { continue }
+        let pos = used
+        while pos > 0 {
+            let previous = order[pos - 1]
+            if deadlines[previous.to_u64()] <= expiry { break }
+            if pos < order.len() { order[pos] = previous }
+            pos -= 1
+        }
+        if pos < order.len() {
+            order[pos] = i.to_i32()
+            if used < order.len() { used += 1 }
+        }
+    }
+    used.to_i32()
+}
+
+// The event may shorten a set to a reset, but cannot turn a reset into
+// a set. A result of zero still requires the separate reset permission.
+pub fn menu_cooldown_time(requested: i64, event_time: i64, now: i64) -> i64 {
+    if requested <= 0 || event_time <= 0 { return 0 }
+    now + std.num.min(event_time, std.i64.MAX - now)
+}
+
+// Reserve team, separator and region rows before rotating the remaining
+// timer rows every six sidebar frames. Nonnegative values index the sorted
+// timer list. The return value excludes stale rows that must be cleared.
+pub fn menu_board(tick: i64, count: i32, paired: bool, solo: bool, region_flag: bool, mut rows: [i32]) -> i32 {
+    if rows.len() < 4 || count < 0 { return 0 }
+    let row: u64 = 0
+    if paired || solo {
+        rows[row] = if paired { -1 } else { -2 }
+        row += 1
+    }
+    if count > 0 {
+        rows[row] = -3
+        row += 1
+    }
+    if region_flag {
+        rows[row] = -4
+        row += 1
+    }
+    if count > 0 {
+        let capacity = (rows.len() - row).to_i64()
+        let pages = 1 + (count.to_i64() - 1) / capacity
+        let page = (tick / 60) % pages
+        if page < 0 { page += pages }
+        let index = page * capacity
+        while index < count.to_i64() && row < rows.len() {
+            rows[row] = index.to_i32()
+            row += 1
+            index += 1
+        }
+    }
+    row.to_i32()
+}

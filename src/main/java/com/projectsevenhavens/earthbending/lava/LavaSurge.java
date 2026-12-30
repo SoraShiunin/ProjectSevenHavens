@@ -1,5 +1,8 @@
 package com.projectsevenhavens.earthbending.lava;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -91,13 +94,24 @@ public class LavaSurge extends LavaAbility {
 	}
 
 	public boolean isEligible() {
-		return this.bPlayer.canBend(this) && this.bPlayer.canLavabend();
+		var policy = BloodGate.LavaSurge_isEligible;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> this.bPlayer.canBend(this);
+		        case 2 -> this.bPlayer.canLavabend();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public boolean prepare() {
 		final Block targetBlock = BlockSource.getEarthSourceBlock(this.player, this.prepareRange, ClickType.SHIFT_DOWN);
 
-		if (targetBlock == null || !(ElementalAbility.isAir(targetBlock.getRelative(BlockFace.UP).getType())) && !isLava(targetBlock.getRelative(BlockFace.UP))) {
+		var gate1060 = BloodGate.LavaSurge_prepare_gate1.observe(targetBlock == null);
+		if (gate1060.probe == 2) gate1060 = gate1060.observe(ElementalAbility.isAir(targetBlock.getRelative(BlockFace.UP).getType()));
+		if (gate1060.probe == 3) gate1060 = gate1060.observe(isLava(targetBlock.getRelative(BlockFace.UP)));
+		if (gate1060.accept()) {
 			return false;
 		}
 
@@ -106,7 +120,10 @@ public class LavaSurge extends LavaAbility {
 			otherSurge.revertFracture();
 		}
 
-		if ((this.canSourceBeEarth && this.isEarthbendable(targetBlock)) || this.isLavabendable(targetBlock)) {
+		var gate1061 = BloodGate.LavaSurge_prepare_gate2.observe(this.canSourceBeEarth);
+		if (gate1061.probe == 2) gate1061 = gate1061.observe(this.isEarthbendable(targetBlock));
+		if (gate1061.probe == 3) gate1061 = gate1061.observe(this.isLavabendable(targetBlock));
+		if (gate1061.accept()) {
 			this.startLocation = targetBlock.getLocation().add(0, 1, 0);
 			this.sourceBlock = targetBlock;
 			return true;
@@ -128,17 +145,13 @@ public class LavaSurge extends LavaAbility {
 		}
 
 		this.time = System.currentTimeMillis();
-		this.direction = GeneralMethods.getDirection(this.startLocation, targetLocation).multiply(0.07);
-
-		if (this.direction.getY() < 0) {
-			this.direction.setY(0);
-		}
-
-		if (this.canSourceBeEarth) {
-			this.openFracture();
-		} else {
-			this.skipFracture();
-		}
+		Vector delta = GeneralMethods.getDirection(this.startLocation, targetLocation);
+		double[] heading = new double[3];
+		int launch = BloodRules.volcano_eruption(delta.getX(), delta.getY(), delta.getZ(), travelRange, canSourceBeEarth, heading);
+		if (launch == BloodRules.VOLCANO_OP_STOP) throw new IllegalStateException("Missing eruption trajectory");
+		this.direction = new Vector(heading[0], heading[1], heading[2]);
+		if (launch == BloodRules.VOLCANO_OP_CRACK) openFracture();
+		else skipFracture();
 	}
 
 	public void openFracture() {
@@ -174,10 +187,21 @@ public class LavaSurge extends LavaAbility {
 	}
 
 	public boolean canMoveThrough(final Block block) {
-		if (this.isTransparent(this.startLocation.getBlock()) || this.isEarthbendable(this.startLocation.getBlock()) || this.isLavabendable(this.startLocation.getBlock())) {
+		var gate1062 = BloodGate.LavaSurge_canMoveThrough_gate1.observe(this.isTransparent(this.startLocation.getBlock()));
+		if (gate1062.probe == 2) gate1062 = gate1062.observe(this.isEarthbendable(this.startLocation.getBlock()));
+		if (gate1062.probe == 3) gate1062 = gate1062.observe(this.isLavabendable(this.startLocation.getBlock()));
+		if (gate1062.accept()) {
 			return true;
 		}
 		return false;
+	}
+
+	private Vector spray(boolean main) {
+		double[] velocity = new double[3];
+		if (!BloodRules.magma_surge_velocity(direction.getX(), direction.getY(), direction.getZ(),
+				random.nextDouble(), random.nextDouble(), main && random.nextBoolean(), main && random.nextBoolean(),
+				main, velocity)) throw new IllegalStateException("Invalid surge vector");
+		return new Vector(velocity[0], velocity[1], velocity[2]);
 	}
 
 	public void removeLava() {
@@ -190,62 +214,51 @@ public class LavaSurge extends LavaAbility {
 	@Override
 	public void progress() {
 		final long curTime = System.currentTimeMillis();
-		if (!this.player.isOnline() || this.player.isDead()) {
-			this.remove();
-			return;
-		} else if (!this.hasSurgeStarted && !this.bPlayer.getBoundAbilityName().equals(this.getName())) {
-			this.remove();
-			return;
-		}
-
-		if (!this.hasSurgeStarted && this.sourceBlock != null && curTime > this.lastTime + this.particleInterval) {
+		var decision596 = BloodGate.LavaSurge_progress_decision1.observe(player.isOnline());
+		if (decision596.probe == 2) decision596 = decision596.observe(player.isDead());
+		boolean alive = decision596.accept();
+		int effect = BloodRules.melt_eruption(curTime, lastTime, particleInterval, alive, hasSurgeStarted,
+				alive && !hasSurgeStarted && bPlayer.getBoundAbilityName().equals(getName()), sourceBlock != null);
+		if (effect < 0) { remove(); return; }
+		if (effect == 1) {
 			this.lastTime = curTime;
 			SourceFocus.earth(player, sourceBlock, Material.LAVA);
-		} else if (this.hasSurgeStarted && curTime > this.lastTime + this.particleInterval) {
+		} else if (effect == 2) {
 			this.lastTime = curTime;
 			for (final FallingBlock fblock : this.fallingBlocks) {
 				fblock.getWorld().spawnParticle(Particle.LAVA, fblock.getLocation(), 0, 0, 0, 0, 1, null, true);
 			}
 		}
 
-		if (this.isFractureOpen && !this.hasSurgeStarted) {
-			if (!this.listIterator.hasNext()) {
-				this.hasSurgeStarted = true;
-			} else {
-				final Block b = this.listIterator.next();
-				playEarthbendingSound(b.getLocation());
-
-				for (int i = 0; i < 2; i++) {
-					final TempBlock tb = new TempBlock(b, Material.LAVA);
-					this.fractureTempBlocks.add(tb);
-				}
-			}
+		int[] plan = new int[3];
+		int phase = BloodRules.volcano_volley(hasSurgeStarted, isFractureOpen,
+				isFractureOpen && !hasSurgeStarted && listIterator.hasNext(), fallingBlocksCount,
+				maxBlocks, curTime, time, fallingBlockInterval, plan);
+		if (phase == BloodRules.VOLCANO_OP_CRACK) {
+			Block cell = listIterator.next();
+			playEarthbendingSound(cell.getLocation());
+			for (int i = 0; i < plan[0]; i++) fractureTempBlocks.add(new TempBlock(cell, Material.LAVA));
+			phase = BloodRules.volcano_volley(hasSurgeStarted, false, false, fallingBlocksCount,
+					maxBlocks, curTime, time, fallingBlockInterval, plan);
 		}
-
-		if (this.hasSurgeStarted) {
-			if (this.fallingBlocksCount >= this.maxBlocks) {
-				return;
-			}
-
-			if (curTime > this.time + (this.fallingBlockInterval * this.fallingBlocksCount)) {
-				final FallingBlock fbs = GeneralMethods.spawnFallingBlock(this.sourceBlock.getLocation().add(0, 1, 0), Material.MAGMA_BLOCK, Material.MAGMA_BLOCK.createBlockData());
+		if (phase != BloodRules.VOLCANO_OP_HOLD) {
+			hasSurgeStarted = true;
+			if (phase == BloodRules.VOLCANO_OP_CLOSE) return;
+			if (phase == BloodRules.VOLCANO_OP_ERUPT) {
+				final FallingBlock fbs = GeneralMethods.spawnFallingBlock(this.sourceBlock.getLocation().add(0, plan[2], 0), Material.MAGMA_BLOCK, Material.MAGMA_BLOCK.createBlockData());
 				this.fallingBlocks.add(fbs);
 				ALL_FALLING_BLOCKS.add(fbs);
-				double x = this.random.nextDouble() / 5;
-				double z = this.random.nextDouble() / 5;
-
-				x = (this.random.nextBoolean()) ? -x : x;
-				z = (this.random.nextBoolean()) ? -z : z;
-
-				GeneralMethods.setVelocity(this, fbs, this.direction.clone().add(new Vector(x, 0.2, z)).multiply(1.2));
+				GeneralMethods.setVelocity(this, fbs, spray(true));
 				fbs.setDropItem(false);
 
 				for (final Block b : this.fracture) {
-					if (this.random.nextBoolean() && b != this.sourceBlock) {
-						final FallingBlock fb = GeneralMethods.spawnFallingBlock(b.getLocation().add(new Vector(0, 1, 0)), Material.MAGMA_BLOCK, Material.MAGMA_BLOCK.createBlockData());
+					var gate1063 = BloodGate.LavaSurge_progress_gate1.observe(this.random.nextBoolean());
+					if (gate1063.probe == 2) gate1063 = gate1063.observe(b != this.sourceBlock);
+					if (gate1063.accept()) {
+						final FallingBlock fb = GeneralMethods.spawnFallingBlock(b.getLocation().add(new Vector(0, plan[2], 0)), Material.MAGMA_BLOCK, Material.MAGMA_BLOCK.createBlockData());
 						ALL_FALLING_BLOCKS.add(fb);
 						this.fallingBlocks.add(fb);
-						GeneralMethods.setVelocity(this, fb, this.direction.clone().add(new Vector(this.random.nextDouble() / 10, 0.1, this.random.nextDouble() / 10)).multiply(1.2));
+						GeneralMethods.setVelocity(this, fb, spray(false));
 						fb.setDropItem(false);
 					}
 				}
@@ -259,7 +272,7 @@ public class LavaSurge extends LavaAbility {
 					if (e instanceof LivingEntity) {
 						if (e.getEntityId() != this.player.getEntityId()) {
 							DamageHandler.damageEntity(e, this.impactDamage, this);
-							e.setFireTicks(100);
+							e.setFireTicks(plan[1]);
 							GeneralMethods.setVelocity(this, e, this.direction.clone());
 						}
 					}
@@ -285,12 +298,12 @@ public class LavaSurge extends LavaAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.LavaSurge.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.LavaSurge.isHarmlessAbility;
 	}
 
 	@Override

@@ -79,12 +79,13 @@ public abstract class Database {
 
 	private final ArrayDeque<Runnable> pending = new ArrayDeque<>();
 	private boolean scheduled;
+	private boolean accepting = true;
 	private volatile boolean closed;
 
 	public <T> CompletableFuture<T> submit(Work<T> action) {
 		CompletableFuture<T> result = new CompletableFuture<>();
 		synchronized (pending) {
-			if (closed) return CompletableFuture.failedFuture(new SQLException("Database closed"));
+			if (!accepting) return CompletableFuture.failedFuture(new SQLException("Database closed"));
 			pending.add(() -> {
 				try {
 					result.complete(action.run(connected()));
@@ -129,17 +130,34 @@ public abstract class Database {
 		return connection;
 	}
 
+	/** A failed rollback or mode change leaves the transaction state unknown. Never reuse that connection. */
+	synchronized void discardConnection(Connection failed, Throwable primary) {
+		if (connection == failed) connection = null;
+		try {
+			failed.close();
+		} catch (SQLException | RuntimeException closeFailure) {
+			if (closeFailure != primary) primary.addSuppressed(closeFailure);
+		}
+	}
+
 	public synchronized void close() {
 		synchronized (pending) {
-			if (closed) return;
-			closed = true;
+			if (!accepting) return;
+			accepting = false;
 		}
-		flush();
-		if (connection != null) {
-			try {
-				connection.close();
-			} catch (SQLException e) {
-				log.log(Level.SEVERE, dbprefix + "Could not close connection", e);
+		try {
+			// Already queued writes may still need to reconnect after a failed transaction.
+			flush();
+		} finally {
+			closed = true;
+			if (connection != null) {
+				try {
+					connection.close();
+				} catch (SQLException | RuntimeException e) {
+					log.log(Level.SEVERE, dbprefix + "Could not close connection", e);
+				} finally {
+					connection = null;
+				}
 			}
 		}
 	}

@@ -12,6 +12,7 @@ import com.projectsevenhavens.firebending.FireBlastCharged;
 import com.projectsevenhavens.firebending.FireJet;
 import com.projectsevenhavens.firebending.combustion.Combustion;
 import com.projectsevenhavens.firebending.lightning.ChargeBolt;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.TempBlock;
 import org.bukkit.Axis;
 import org.bukkit.Location;
@@ -278,10 +279,10 @@ final class FireChecks {
     private boolean checkStrands(boolean trimmed) {
         var pieces = q.world.getEntitiesByClass(BlockDisplay.class).stream().filter(BlockDisplay::isValid).toList();
         var core = strand(pieces, Material.SEA_LANTERN);
-        var ash = strand(pieces, Material.LIGHT_GRAY_CONCRETE);
-        var gold = strand(pieces, Material.GOLD_BLOCK);
-        q.require(core.size() >= 2 && core.size() <= 24 && core.size() == ash.size() && ash.size() == gold.size()
-                && q.displays() == 3 * core.size(), "wrong beam counts " + core.size() + "/" + ash.size() + "/" + gold.size());
+        var ash = strand(pieces, Material.TUFF);
+        var flame = strand(pieces, beam.getFireType());
+        q.require(core.size() >= 2 && core.size() <= 24 && core.size() == ash.size() && ash.size() == flame.size()
+                && q.displays() == 3 * core.size(), "wrong beam counts " + core.size() + "/" + ash.size() + "/" + flame.size());
         for (var piece : pieces) {
             var size = piece.getTransformation().getScale();
             q.require(piece.getScoreboardTags().contains("psh.beam") && !piece.isPersistent() && !piece.hasGravity()
@@ -290,7 +291,7 @@ final class FireChecks {
                     && size.x() > 0 && size.y() > 0 && Math.max(size.x(), size.y()) <= .09 && size.z() > 0,
                     "not a thin lit temporary beam segment " + piece.getBlock() + " size " + size);
         }
-        for (var strand : List.of(core, ash, gold)) {
+        for (var strand : List.of(core, ash, flame)) {
             if (!trimmed) q.require(q.one.getBoundingBox().contains(AvatarChecks.end(strand.getFirst(), 0)),
                     "Combustion begins outside the caster's head");
             for (int i = 1; i < strand.size(); i++) {
@@ -311,7 +312,7 @@ final class FireChecks {
         for (int i = 0; i < core.size(); i++) {
             var center = AvatarChecks.end(core.get(i), 1);
             var a = AvatarChecks.end(ash.get(i), 1).subtract(center);
-            var b = AvatarChecks.end(gold.get(i), 1).subtract(center);
+            var b = AvatarChecks.end(flame.get(i), 1).subtract(center);
             q.require(a.length() > .01 && a.length() < .16 && a.clone().add(b).length() < .035,
                     "filaments off center at " + i + " offsets " + a + "/" + b);
             if (initial == null) initial = a.normalize();
@@ -469,9 +470,25 @@ final class FireChecks {
             q.require(!cast.getLocations().isEmpty() && cast.getLocation().getZ() < 6
                     && q.hits("FlameBreath", target) == 0, "instantly full cone");
         });
-        q.until("growing cone ignites exposed body and dry floor", 14,
-                () -> q.hits("FlameBreath", target) > 0 && target.getHealth() < 10 && target.getFireTicks() > 0
-                        && FireAbility.getFlameSource(q.b(7, 1, 9)) == cast);
+        q.until("growing cone ignites exposed body and dry floor", 14, () -> {
+            Block groundFire = q.b(7, 1, 9);
+            boolean hit = q.hits("FlameBreath", target) > 0 && target.getHealth() < 10 && target.getFireTicks() > 0;
+            boolean lit = FireAbility.getFlameSource(groundFire) == cast;
+            if (hit && lit) return true;
+            if (q.elapsed == 6 || q.elapsed == 13) {
+                var eye = q.one.getEyeLocation();
+                var samples = cast.getLocations().stream().filter(at -> at.getZ() >= 9)
+                        .map(at -> at.getBlockX() + "," + (at.getBlockY() - q.floor) + "," + at.getBlockZ()
+                                + "@" + Math.round(100 * eye.distance(at)) / 100.0).toList();
+                q.log("FLAME_BREATH age=" + cast.getRunningTicks() + " removed=" + cast.isRemoved()
+                        + " eye=" + eye.toVector() + " aim=" + eye.getDirection() + " head=" + cast.getLocation().toVector()
+                        + " target=" + target.getLocation().toVector() + " hits=" + q.hits("FlameBreath", target)
+                        + " health=" + target.getHealth() + " burn=" + target.getFireTicks() + " samples=" + samples
+                        + " floor=" + q.b(7, 0, 9).getType() + " cell=" + groundFire.getType() + " owned=" + lit
+                        + " temp=" + TempBlock.isTempBlock(groundFire) + " recovery=" + TempBlock.hasRecoveryRecord(groundFire));
+            }
+            return false;
+        });
         q.until("reach the stone wall", 6, () -> cast.getLocation().getZ() > 10.2);
         q.once("cover shields far body", () -> {
             q.require(cast.getLocations().stream().allMatch(at -> at.getZ() < 11)
@@ -704,8 +721,21 @@ final class FireChecks {
         });
         q.once("punch metal connected to water", () -> {
             dry = cow(7.5, 1, 9.5);
-            target = cow(10.5, 1, 9.5);
+            // The metal front arrives one tick earlier. Its .08 contact margin reaches
+            // a centered cow's flank and would reserve that victim for ten ticks.
+            target = cow(10.65, 1, 9.5);
+            q.require(target.getBoundingBox().getMinX() > 10.08, "wet victim also touches the iron");
             neighbor = cow(7.5, 1, 11.5);
+            // The previous punch was a tick ago. A queued loopback position/rotation
+            // update can change that aim before the permitted punch samples it.
+            Block source = q.b(7, 0, 9);
+            Block aimed = BlockSource.aimed(q.one, 12);
+            if (!source.equals(aimed)) {
+                q.log("ELECTRIFY_REAIM prior=" + (aimed == null ? "none" : aimed.getType())
+                        + " pitch=" + q.one.getEyeLocation().getPitch());
+                q.top(q.one, source);
+            }
+            q.require(q.one.hasPermission("bending.ability.Electrify"), "field permission not restored");
             q.punch(q.one);
             cast = q.active("Electrify");
             spent(28);
@@ -713,8 +743,20 @@ final class FireChecks {
             // The late bridge must not add the isolated water to this paid field.
             q.put(q.b(7, 0, 10), Material.IRON_BLOCK);
         });
-        q.until("arc and connected water shock", 5, () -> q.displays() > 0 && q.hits("Electrify", target) == 1
-                && target.getHealth() < 10 && debuffed(target));
+        q.until("lead reaches metal before shocking connected water", 5, () -> {
+            q.require(!cast.isRemoved() && q.hits("Electrify", target) == 0
+                    && target.getHealth() == 10 && unaffected(target), "premature water shock or lost lead");
+            if (!debuffed(dry)) return false;
+            q.require(cast.getLocation().distanceSquared(q.mid(q.b(7, 0, 9))) < .001,
+                    "field energized away from the source");
+            return true;
+        });
+        q.until("arc and connected water shock", 3, () -> q.world.getEntitiesByClass(BlockDisplay.class).stream()
+                .anyMatch(p -> p.isValid() && !p.isPersistent() && p.getBrightness() != null
+                        && p.getBrightness().getBlockLight() == 15
+                        && p.getBlock().getMaterial() == Material.LIGHT_BLUE_CONCRETE_POWDER
+                        && p.getTransformation().getScale().z() > 0)
+                && q.hits("Electrify", target) == 1 && target.getHealth() < 10 && debuffed(target));
         q.once("metal weakens without damage and lightning users resist", () -> {
             q.require(debuffed(dry) && dry.getHealth() == 10 && q.hits("Electrify", dry) == 0,
                     "wrong metal effects " + dry.getActivePotionEffects());

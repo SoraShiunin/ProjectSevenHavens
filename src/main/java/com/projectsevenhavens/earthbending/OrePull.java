@@ -1,5 +1,10 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.EffectTravel;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -24,21 +29,20 @@ import com.projectsevenhavens.wilds.Wilds;
 public final class OrePull extends EarthAbility {
     private record Deposit(Material host, Material item, int count) {}
 
+    private static final java.util.List<Material> ORES = java.util.List.of(
+            Material.IRON_ORE, Material.DEEPSLATE_IRON_ORE, Material.GOLD_ORE, Material.DEEPSLATE_GOLD_ORE,
+            Material.COPPER_ORE, Material.DEEPSLATE_COPPER_ORE, Material.COAL_ORE, Material.DEEPSLATE_COAL_ORE,
+            Material.DIAMOND_ORE, Material.DEEPSLATE_DIAMOND_ORE, Material.EMERALD_ORE, Material.DEEPSLATE_EMERALD_ORE,
+            Material.LAPIS_ORE, Material.DEEPSLATE_LAPIS_ORE, Material.REDSTONE_ORE, Material.DEEPSLATE_REDSTONE_ORE,
+            Material.NETHER_QUARTZ_ORE, Material.NETHER_GOLD_ORE);
+    private static final Material[] HOSTS = {Material.STONE, Material.DEEPSLATE, Material.NETHERRACK};
+    private static final Material[] DROPS = {Material.RAW_IRON, Material.RAW_GOLD, Material.RAW_COPPER, Material.COAL,
+            Material.DIAMOND, Material.EMERALD, Material.LAPIS_LAZULI, Material.REDSTONE, Material.QUARTZ, Material.GOLD_NUGGET};
+
     private static Deposit deposit(Material ore) {
-        Material rock = ore.name().startsWith("DEEPSLATE_") ? Material.DEEPSLATE : Material.STONE;
-        return switch (ore) {
-            case IRON_ORE, DEEPSLATE_IRON_ORE -> new Deposit(rock, Material.RAW_IRON, 1);
-            case GOLD_ORE, DEEPSLATE_GOLD_ORE -> new Deposit(rock, Material.RAW_GOLD, 1);
-            case COPPER_ORE, DEEPSLATE_COPPER_ORE -> new Deposit(rock, Material.RAW_COPPER, 1);
-            case COAL_ORE, DEEPSLATE_COAL_ORE -> new Deposit(rock, Material.COAL, 1);
-            case DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE -> new Deposit(rock, Material.DIAMOND, 1);
-            case EMERALD_ORE, DEEPSLATE_EMERALD_ORE -> new Deposit(rock, Material.EMERALD, 1);
-            case LAPIS_ORE, DEEPSLATE_LAPIS_ORE -> new Deposit(rock, Material.LAPIS_LAZULI, 4);
-            case REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE -> new Deposit(rock, Material.REDSTONE, 4);
-            case NETHER_QUARTZ_ORE -> new Deposit(Material.NETHERRACK, Material.QUARTZ, 1);
-            case NETHER_GOLD_ORE -> new Deposit(Material.NETHERRACK, Material.GOLD_NUGGET, 6);
-            default -> null;
-        };
+        int[] recipe = new int[2];
+        int count = BloodRules.ore_deposit(ORES.indexOf(ore), recipe);
+        return count == 0 ? null : new Deposit(HOSTS[recipe[0]], DROPS[recipe[1]], count);
     }
 
     private final boolean rich;
@@ -55,14 +59,20 @@ public final class OrePull extends EarthAbility {
         super(player);
         rich = chargeUp;
         CastChecks.open(this, () -> {
-            range = Math.clamp(Wilds.number(this, "range", 4), 1, 24);
-            charge = Math.clamp(Wilds.ticks(this, "charge", 40), 1, 240);
+            double[] setup = new double[1];
+            charge = BloodRules.ore_charge(Wilds.number(this, "range", BloodTuning.Wilds_OrePull_Range),
+                    Wilds.ticks(this, "charge", BloodTuning.Wilds_OrePull_Charge), setup);
+            range = setup[0];
             slot = player.getInventory().getHeldItemSlot();
             source = BlockSource.aimed(player, range);
-            if (source == null || !MetalSupply.ready(player)) return;
+            var gate836 = BloodGate.OrePull_OrePull_gate1.observe(source == null);
+            if (gate836.probe == 2) gate836 = gate836.observe(MetalSupply.ready(player));
+            if (gate836.accept()) return;
             original = source.getBlockData();
             ore = deposit(original.getMaterial());
-            if (ore == null || !unchanged()) return;
+            var liveBranch358 = BloodGate.OrePull_open_branch1.observe(ore == null);
+            if (liveBranch358.probe == 2) liveBranch358 = liveBranch358.observe(unchanged());
+            if (liveBranch358.accept()) return;
             start(false);
             if (!CastChecks.active(this)) return;
             if (!unchanged()) { remove(); return; }
@@ -74,15 +84,29 @@ public final class OrePull extends EarthAbility {
     }
 
     private boolean unchanged() {
-        return source.getWorld() == player.getWorld() && PermanentTerrain.available(this, source)
-                && source.equals(BlockSource.aimed(player, range)) && source.getBlockData().equals(original)
-                && !TempBlock.ownsForEdit(source)
-                && player.getInventory().getHeldItemSlot() == slot && MetalSupply.ready(player);
+        var policy = BloodGate.OrePull_unchanged;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> source.getWorld() == player.getWorld();
+                case 2 -> PermanentTerrain.available(this, source);
+                case 3 -> source.equals(BlockSource.aimed(player, range));
+                case 4 -> source.getBlockData().equals(original);
+                case 5 -> TempBlock.ownsForEdit(source);
+                case 6 -> player.getInventory().getHeldItemSlot() == slot;
+                case 7 -> MetalSupply.ready(player);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean valid() {
-        return CastChecks.active(this) && bPlayer.canBend(this) && (!rich || returning != null || player.isSneaking())
-                && unchanged() && CastChecks.active(this);
+        var decision500 = BloodGate.OrePull_valid_decision1.observe(CastChecks.active(this));
+        if (decision500.probe == 2) decision500 = decision500.observe(bPlayer.canBend(this));
+        if (decision500.probe == 3) decision500 = decision500.observe(BloodRules.ore_authorized(rich, returning != null, rich && returning == null && player.isSneaking()));
+        if (decision500.probe == 4) decision500 = decision500.observe(unchanged());
+        if (decision500.probe == 5) decision500 = decision500.observe(CastChecks.active(this));
+        return decision500.accept();
     }
 
     private void draw() {
@@ -94,8 +118,9 @@ public final class OrePull extends EarthAbility {
 
     private void extract() {
         try {
-            if (rich && getRunningTicks() < charge) return;
-            ItemStack reward = new ItemStack(ore.item(), ore.count() * (rich ? 3 : 1));
+            int units = BloodRules.rocks_reward(rich, getRunningTicks(), charge, ore.count());
+            if (units == 0) return;
+            ItemStack reward = new ItemStack(ore.item(), units);
             var edit = new PermanentTerrain.Cell(source, original, ore.host().createBlockData());
             if (!Extraction.pullOre(this, edit, reward, this::valid)) return;
             // Do this after the cancellable break probe so it cannot veto its own transaction.
@@ -112,8 +137,10 @@ public final class OrePull extends EarthAbility {
     }
 
     @Override public void progress() {
-        if (!valid() || getRunningTicks() > charge + 60) { remove(); return; }
-        if (returning != null) {
+        if (!valid()) { remove(); return; }
+        double size = BloodRules.magma_ore(getRunningTicks(), charge, returning != null);
+        if (size == -3) { remove(); return; }
+        if (size == -2) {
             Location eye = GeneralMethods.getBendingEye(player);
             if (!returning.advance(this, eye)) { remove(); return; }
             Location point = returning.head();
@@ -123,13 +150,14 @@ public final class OrePull extends EarthAbility {
             point.getWorld().spawnParticle(Particle.CRIT, point, 2, .04, .04, .04, .002);
             return;
         }
-        if (getRunningTicks() >= charge) { draw(); return; }
-        if (getRunningTicks() % 2 != 0) return;
+        if (size == -1) { draw(); return; }
+        if (size == 0) return;
         Location eye = GeneralMethods.getBendingEye(player);
         var hit = source.getBoundingBox().rayTrace(eye.toVector(), eye.getDirection(), range);
-        if (hit == null || hit.getHitBlockFace() == null) return;
+        var gate837 = BloodGate.OrePull_progress_gate1.observe(hit == null);
+        if (gate837.probe == 2) gate837 = gate837.observe(hit.getHitBlockFace() == null);
+        if (gate837.accept()) return;
         var normal = hit.getHitBlockFace().getDirection();
-        double size = .07 + .13 * getRunningTicks() / charge;
         Location point = hit.getHitPosition().toLocation(eye.getWorld()).add(normal.clone().multiply(size / 2));
         if (!CastChecks.permitted(this, point)) return;
         chip.piece(0, point, original.getMaterial(), normal, size, size, size);
@@ -143,8 +171,8 @@ public final class OrePull extends EarthAbility {
 
     @Override public String getName() { return "OrePull"; }
     @Override public Location getLocation() { return source == null ? null : source.getLocation().add(.5, .5, .5); }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 1000); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.OrePull.getCooldown); }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.OrePull.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.OrePull.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.OrePull.isHarmlessAbility; }
 }

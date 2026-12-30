@@ -1,0 +1,198 @@
+// Backdraft reserves and the continuous lightning channel. Stop a plan at
+// each event boundary where a listener can change ownership or attributes.
+
+pub fn scales_reservoir(cooldown: i64, duration: i32, prepare: i32, capacity: i32, mut limits: [i32]) -> i64 {
+    if limits.len() < 2 { return 0 }
+    limits[0] = duration.wrapping_add(prepare)
+    limits[1] = std.num.clamp(capacity, 1, 12)
+    std.num.max(cooldown, 0)
+}
+
+// Draws can re-enter while taking fire from a field. External offers also
+// require a fresh timer and an idle intake. An already claimed draw does not.
+priv const scales_op_hold: i32 = 1
+priv const scales_op_take: i32 = 2
+priv const scales_op_offer: i32 = 4
+priv const scales_op_release: i32 = 8
+
+pub fn scales_reserve(outbound: bool, removed: bool, drawing: bool, stored: i32, capacity: i32, age: i64, duration: i32) -> i32 {
+    if removed || outbound { return 0 }
+    let actions = scales_op_hold
+    if !drawing { actions |= scales_op_release }
+    if stored < capacity {
+        actions |= scales_op_take
+        if !drawing && age < duration.to_i64() { actions |= scales_op_offer }
+    }
+    actions
+}
+
+// A new draw delays ignition even if another flame arrived this tick.
+pub fn scales_store(age: i64, prepare: i32, charges: i32, mut clock: [i64]) -> i32 {
+    if clock.len() < 1 { return charges }
+    clock[0] = age.wrapping_add(prepare.to_i64())
+    charges.wrapping_add(1)
+}
+
+pub fn scales_sound(age: i64, previous: i64, charges: i32) -> f32 {
+    if age == previous { return 0.0 }
+    let tone: f32 = 1.1
+    let step: f32 = 0.06
+    tone + charges.to_f32() * step
+}
+
+// Supply both harmonics together, leaving the host's exact Math.sin and
+// Math.cos results intact. Replan on any charge change during rendering.
+pub fn scales_orbit(age: i64, stored: i32, mut angles: [f64]) -> i32 {
+    let count = std.num.max(stored, 1)
+    if angles.len() < count.to_u64()*2 + 2 { return 0 }
+    angles[0] = 0.65
+    angles[1] = 0.22
+    for i in 0..count.to_u64() {
+        let theta = age.to_f64() * 0.28 + 6.283185307179586 * i.to_f64() / count.to_f64()
+        angles[2*i+2] = theta
+        angles[2*i+3] = theta * 2.0
+    }
+    if stored > 0 { count } else { -count }
+}
+
+// Detach before checking permission, then sample the eye and clock again
+// after the bind check. An empty reserve expires even while still preparing.
+pub fn scales_release(stored: i32, age: i64, ready: i64, aimed: bool, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    if !aimed { return if stored == 0 { -1 } else { 0 } }
+    if plan.len() < 3 { return -1 }
+    let length = volt_distance(x,y,z)
+    plan[0] = x/length
+    plan[1] = y/length
+    plan[2] = z/length
+    if age >= ready { 1 } else { 0 }
+}
+
+pub fn scales_phase(holding: bool, age: i64, duration: i32, started: bool, ready: i64, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    let action = embers_backdraft(holding, age, duration, started, ready)
+    if action == 1 && plan.len() >= 3 {
+        plan[0] = x * 0.55
+        plan[1] = y * 0.55
+        plan[2] = z * 0.55
+    }
+    action
+}
+
+// Recheck the post-hook location as the last fraction of a step may enter
+// the arrival tolerance before the ember is snapped to the hand.
+pub fn scales_embers(x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    if points.len() % 4 != 1 { return -1 }
+    let count = charge_embers(x,y,z, mut points)
+    let tolerance = points.len() - 1
+    points[tolerance] = 0.001
+    count
+}
+
+pub fn scales_burst(reach: f64, traveled: f64, charges: i32, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 17 { return 0 }
+    let steps = charge_burst(reach, traveled, charges, x,y,z, mut plan)
+    plan[16] = 64.0
+    steps
+}
+
+// Only the burst needs a front hemisphere. Only the direct lightning beam
+// waives visibility for a point blank touch. Divide each axis separately.
+pub fn scales_sight(px: f64, py: f64, pz: f64, ox: f64, oy: f64, oz: f64, burst: bool, dx: f64, dy: f64, dz: f64, mut ray: [f64]) -> i32 {
+    if ray.len() < 4 { return -1 }
+    let x = px - ox
+    let y = py - oy
+    let z = pz - oz
+    if burst {
+        if x*dx + y*dy + z*dz <= 0.0 { return -1 }
+    } else if !(contact_norm(x,y,z) > 0.001) { return 0 }
+    let length = volt_distance(x,y,z)
+    ray[0] = x/length
+    ray[1] = y/length
+    ray[2] = z/length
+    ray[3] = length
+    1
+}
+
+// Read damage after the last protection callback, never from a cached sweep.
+pub fn scales_damage(base: f64, stored: i32, extra: f64) -> f64 {
+    fire_bound(base + stored.to_f64() * extra, 0.0, 100.0)
+}
+
+// Stream guard sequences. Each nibble is a live query in execution order.
+// Activation alone pays. Revalidate after the ability-start event.
+priv const scales_op_lightning: i32 = 1
+priv const scales_op_ground: i32 = 2
+priv const scales_op_allowed: i32 = 3
+priv const scales_op_bound: i32 = 4
+priv const scales_op_pay: i32 = 5
+priv const scales_op_sneak: i32 = 6
+priv const scales_op_maintain: i32 = 7
+priv const scales_op_open: i32 = 8
+priv const scales_op_activate: i32 = 9
+priv const scales_op_tick: i32 = 10
+
+pub fn scales_guards(request: i32, jet: bool) -> i32 {
+    let gates = scales_op_lightning
+    if !jet { gates += 16*scales_op_ground }
+    if request == scales_op_tick {
+        return scales_op_sneak + 16*scales_op_maintain + 256*scales_op_bound + 4096*gates
+    }
+    let weight: i32 = if jet { 16 } else { 256 }
+    if request == scales_op_activate {
+        return gates + weight*(scales_op_bound + 16*scales_op_allowed + 256*scales_op_pay)
+    }
+    if request == scales_op_open { return gates + weight*scales_op_allowed }
+    0
+}
+
+// Keep the retirement hook ahead of the live pulse counter update. An
+// invalidated stream still visits its eye guard before retiring.
+pub fn scales_channel(age: i64, started: i64, charge: i32, duration: i32, last: i64, period: i32, pulses: i32, reach: f64, removed: bool, mut beam: [f64], mut timers: [i64]) -> i32 {
+    let phase = flash_channel(age, started, charge, duration, last, period, pulses, reach, mut beam, mut timers)
+    if started < 0 || removed {
+        if phase < 0 { return -2 }
+        if phase == 8 { return 8 }
+        if phase == 16 { return 16 }
+        return 32
+    }
+    phase
+}
+
+// Pool searches and segment sweeps have independent budgets. Direct
+// segments perform the near-zero check before asking Bukkit for a box.
+pub fn scales_area(pool: bool, self_hit: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, radius: f64, mut area: [f64]) -> i32 {
+    if area.len() < 4 { return 0 }
+    if pool {
+        area[0] = 0.02
+        area[1] = 0.12
+        area[2] = 0.02
+        area[3] = if self_hit { 1.0 } else { 0.0 }
+        return 128
+    }
+    if contact_norm(tx-x,ty-y,tz-z) < 0.0001 { return 0 }
+    area[0] = radius
+    area[1] = radius
+    area[2] = radius
+    96
+}
+
+pub fn scales_contact(now: i64, since: i64, speed: f64, pulse: bool, wet: bool, metal: bool, close_hit: bool, liquid: bool, water_arcs: i32, mut branch: [f64]) -> i32 {
+    if branch.len() < 3 { return 0 }
+    let action = bolt_stream_contact(now.wrapping_sub(since), speed, pulse, wet, metal, close_hit, liquid, water_arcs, mut branch)
+    branch[2] = 9.0
+    if action == 1 && pulse { return 4 }
+    action
+}
+
+// The continuous stroke is drawn even between damage pulses.
+pub fn scales_line(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut samples: [f64]) -> i32 {
+    storm_line(tx-x,ty-y,tz-z,4.0,0.000225,mut samples)
+}
+
+// Consume whole or partial rod hops and return the live tip displacement.
+pub fn scales_hop(remaining: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut delta: [f64]) -> f64 {
+    if delta.len() < 3 { return -1.0 }
+    delta[0] = tx - x
+    delta[1] = ty - y
+    delta[2] = tz - z
+    bolt_stream_hop(remaining, mut delta)
+}

@@ -1,0 +1,194 @@
+// Stamina requests. Each low nibble requests one host operation, preserving
+// the order of owner lookups, permission callbacks and live price reads.
+// A quote skips the exhaustion gate, but a team reservation must pass it.
+priv const fatigue_op_activate: i32 = 1
+priv const fatigue_op_sustain: i32 = 2
+priv const fatigue_op_action: i32 = 3
+priv const fatigue_op_exact: i32 = 4
+priv const fatigue_op_quote: i32 = 5
+priv const fatigue_op_combo: i32 = 6
+priv const fatigue_op_role: i32 = 7
+priv const fatigue_op_enabled: i32 = 8
+priv const fatigue_op_bypass: i32 = 9
+priv const fatigue_op_optional_owner: i32 = 10
+priv const fatigue_op_live_owner: i32 = 11
+priv const fatigue_op_visible: i32 = 12
+priv const fatigue_op_free: i32 = 13
+priv const fatigue_op_team: i32 = 14
+priv const fatigue_op_primary: i32 = 15
+
+priv fn fatigue_then(step: i32, rest: i32) -> i32 {
+    step + rest * 16
+}
+
+pub fn fatigue_payment(kind: i32, known: bool, value: f64) -> i32 {
+    if kind == fatigue_op_team {
+        return fatigue_then(fatigue_op_primary, fatigue_then(fatigue_op_enabled, kind))
+    }
+    if kind == fatigue_op_quote || kind == fatigue_op_combo || kind == fatigue_op_role {
+        let end = if kind == fatigue_op_quote { fatigue_then(fatigue_op_visible, kind) } else { kind }
+        return fatigue_then(fatigue_op_enabled, fatigue_then(fatigue_op_bypass, end))
+    }
+    if kind == fatigue_op_action {
+        if value < 0.0 { return -1 }
+        if value == 0.0 { return fatigue_op_free }
+    }
+    let checks = fatigue_then(fatigue_op_enabled, fatigue_then(fatigue_op_visible, fatigue_then(fatigue_op_bypass, kind)))
+    if kind == fatigue_op_exact {
+        if !known || !value.is_finite() || value < 0.0 { return 0 }
+        return fatigue_then(fatigue_op_primary, fatigue_then(fatigue_op_live_owner, checks))
+    }
+    if kind == fatigue_op_action || kind == fatigue_op_sustain || kind == fatigue_op_activate {
+        return fatigue_then(fatigue_op_optional_owner, checks)
+    }
+    0
+}
+
+pub fn fatigue_price(kind: i32, raw: f64, units: f64) -> f64 {
+    let count = if kind == fatigue_op_sustain { 0.05 } else if kind == fatigue_op_action { units } else { 1.0 }
+    stamina_price(raw, count)
+}
+
+priv const fatigue_op_check_first: i32 = 1
+priv const fatigue_op_check_last: i32 = 2
+priv const fatigue_op_pay_first: i32 = 3
+priv const fatigue_op_pay_last: i32 = 4
+
+// Preflight both roles before the first payment. Read each permission again
+// at commit time, because one of the intervening callbacks may change it.
+pub fn fatigue_team(cost: f64, first: f64, second: f64, solo: bool, mut due: [f64]) -> i32 {
+    if !stamina_team(cost, first, second, solo, mut due) { return 0 }
+    if solo { return fatigue_then(fatigue_op_check_first, fatigue_op_pay_first) }
+    let payments = fatigue_then(fatigue_op_pay_first, fatigue_op_pay_last)
+    fatigue_then(fatigue_op_check_first, fatigue_then(fatigue_op_check_last, payments))
+}
+
+// Never materialize a new row for a free debit. For a live row, a zero
+// charge must still go through the exhaustion gate, skipping the Hunt hook.
+priv const fatigue_op_open: i32 = 1
+priv const fatigue_op_hunt: i32 = 2
+priv const fatigue_op_ledger: i32 = 3
+priv const fatigue_op_store: i32 = 4
+priv const fatigue_op_penalty: i32 = 5
+priv const fatigue_op_paid: i32 = 6
+
+pub fn fatigue_begin(clock: i64, until: i64, cost: f64, fresh: bool) -> i32 {
+    if fresh && cost == 0.0 { return fatigue_op_paid }
+    let steps = fatigue_op_ledger
+    if cost != 0.0 && until <= clock { steps = fatigue_then(fatigue_op_hunt, steps) }
+    if fresh { steps = fatigue_then(fatigue_op_open, steps) }
+    steps
+}
+
+pub fn fatigue_commit(clock: i64, cost: f64, multiplier: f64, capacity: f64, delay: i64, fresh: bool, mut pool: [f64], mut gates: [i64]) -> i32 {
+    let status = chain_debit(clock, cost, multiplier, capacity, delay, fresh, mut pool, mut gates)
+    if status == 0 { return 0 }
+    let result = if status < 0 { fatigue_op_penalty } else { fatigue_op_paid }
+    if status == 3 || status == -2 { return fatigue_then(fatigue_op_store, result) }
+    result
+}
+
+priv const fatigue_op_slow: i32 = 1
+priv const fatigue_op_fatigue: i32 = 2
+priv const fatigue_op_ground: i32 = 3
+priv const fatigue_op_warn: i32 = 4
+
+// Pack the shared duration and amplifier above four ordered commands.
+// The game mode is queried after applying both effects, not before.
+pub fn fatigue_penalty(clock: i64, duration: i64, mut pool: [f64], mut gates: [i64]) -> i64 {
+    let ticks = stamina_exhaust(clock, duration, mut pool, mut gates)
+    if ticks <= 0 { return fatigue_op_warn.to_i64() }
+    let end = fatigue_then(fatigue_op_ground, fatigue_op_warn)
+    let steps = fatigue_then(fatigue_op_slow, fatigue_then(fatigue_op_fatigue, end))
+    ticks.to_i64() * 1048576 + 9 * 65536 + steps.to_i64()
+}
+
+priv const fatigue_op_empty: i32 = 1
+priv const fatigue_op_emergency: i32 = 2
+priv const fatigue_op_ready: i32 = 3
+priv const fatigue_op_modifiers: i32 = 4
+priv const fatigue_op_retire: i32 = 5
+
+// Suspend only for the player callbacks actually needed. Re-entering after
+// the empty-pool callback samples the live row again before delaying regen.
+pub fn fatigue_tick(clock: i64, delay: i64, cap: f64, regen: f64, stage: i32, sampled: f64, dead: bool, sprinting: bool, rage: f64, trained: f64, hunt: f64, mut pool: [f64], mut gates: [i64]) -> i32 {
+    if pool.len() < 1 || gates.len() < 2 { return 0 }
+    let phase: i32 = 0
+    if stage == 0 || stage == fatigue_op_empty {
+        phase = stamina_step(clock, delay, sampled, cap, regen, dead, sprinting, stage == fatigue_op_empty, mut gates)
+        if phase < 0 { return fatigue_op_empty }
+        if phase == 1 { return fatigue_op_emergency }
+        if phase == 2 { return fatigue_op_ready }
+    } else if stage == fatigue_op_emergency {
+        phase = 1
+    } else {
+        if stage == fatigue_op_ready && rage < 0.0 { return fatigue_op_modifiers }
+        phase = 2
+    }
+    if stamina_recover(clock, phase, cap, regen, rage, trained, hunt, mut pool, mut gates) { return fatigue_op_retire }
+    0
+}
+
+// A donor may be exempt from the opening price, but never from the
+// ownership check. Read both balances before validating that opening cast.
+priv const fatigue_op_donor: i32 = 1
+priv const fatigue_op_balances: i32 = 2
+priv const fatigue_op_owner: i32 = 3
+priv const fatigue_op_opening: i32 = 4
+priv const fatigue_op_move: i32 = 5
+
+pub fn fatigue_offer(distance_sq: f64, offered: f64, efficiency: f64, reserve: f64, opening: bool) -> i32 {
+    if !stamina_valid_offer(distance_sq, offered, efficiency, reserve) { return 0 }
+    let steps = fatigue_op_move
+    if opening { steps = fatigue_then(fatigue_op_owner, fatigue_then(fatigue_op_opening, steps)) }
+    fatigue_then(fatigue_op_donor, fatigue_then(fatigue_op_balances, steps))
+}
+
+// A status query needs only a strict deadline comparison. The meter also
+// needs the remaining ticks, including a possible change during the hook.
+pub fn fatigue_expiry(clock: i64, until: i64, bypass: bool, meter: bool) -> i64 {
+    if bypass { return 0 }
+    if meter { return until.wrapping_sub(clock) }
+    if until > clock { 1 } else { 0 }
+}
+
+priv const fatigue_op_available: i32 = 1
+priv const fatigue_op_allowed: i32 = 2
+priv const fatigue_op_toggles: i32 = 3
+priv const fatigue_op_unique: i32 = 4
+priv const fatigue_op_instance: i32 = 5
+priv const fatigue_op_start: i32 = 6
+
+// Listener-only passives can be eligible without an instance. Resolve
+// existing casts before querying whether the passive can be constructed.
+pub fn fatigue_passive(profile: bool, passive: bool, registration: bool) -> i32 {
+    if !profile || !passive { return 0 }
+    let steps: i32 = 0
+    if registration {
+        steps = fatigue_then(fatigue_op_unique, fatigue_then(fatigue_op_instance, fatigue_op_start))
+    }
+    steps = fatigue_then(fatigue_op_toggles, steps)
+    fatigue_then(fatigue_op_available, fatigue_then(fatigue_op_allowed, steps))
+}
+
+priv const fatigue_op_profile: i32 = 1
+priv const fatigue_op_air_live: i32 = 2
+priv const fatigue_op_chi_live: i32 = 3
+priv const fatigue_op_prototypes: i32 = 4
+priv const fatigue_op_factors: i32 = 5
+priv const fatigue_op_world: i32 = 6
+priv const fatigue_op_eligible: i32 = 7
+priv const fatigue_op_hunger: i32 = 8
+priv const fatigue_op_food: i32 = 9
+
+// Hunger consults live passives independently, whereas the exhaustion
+// listener snapshots both factors, then checks the world and player toggles.
+pub fn fatigue_saturation(hunger: bool) -> i32 {
+    if hunger {
+        let live_steps = fatigue_then(fatigue_op_chi_live, fatigue_op_hunger)
+        return fatigue_then(fatigue_op_profile, fatigue_then(fatigue_op_air_live, live_steps))
+    }
+    let end = fatigue_then(fatigue_op_profile, fatigue_then(fatigue_op_eligible, fatigue_op_food))
+    let check = fatigue_then(fatigue_op_factors, fatigue_then(fatigue_op_world, end))
+    fatigue_then(fatigue_op_prototypes, check)
+}

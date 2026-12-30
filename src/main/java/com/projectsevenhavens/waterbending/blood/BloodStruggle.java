@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending.blood;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.GameMode;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.FoodLevelChangeEvent;
@@ -16,21 +21,36 @@ final class BloodStruggle {
     /** Gather all participating food vetoes and check the snapshots before paying either party. */
     record Food(Player player, int before, int after, float saturation) {
         Food(Player player, int cost) {
-            this(player, player.getFoodLevel(), Math.max(0, player.getFoodLevel() - cost), player.getSaturation());
+            this(player, player.getFoodLevel(), BloodRules.plasma_food(player.getFoodLevel(), cost), player.getSaturation());
         }
 
         boolean approve() {
             if (before == after) return true;
-            if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) return false;
+            var gate2682 = BloodGate.BloodStruggle_approve_gate1.observe(player.getGameMode() == GameMode.CREATIVE);
+            if (gate2682.probe == 2) gate2682 = gate2682.observe(player.getGameMode() == GameMode.SPECTATOR);
+            if (gate2682.accept()) return false;
             var event = new FoodLevelChangeEvent(player, after);
             player.getServer().getPluginManager().callEvent(event);
-            return !event.isCancelled() && event.getFoodLevel() == after;
+            var decision1283 = BloodGate.BloodStruggle_approve_decision1.observe(event.isCancelled());
+            if (decision1283.probe == 2) decision1283 = decision1283.observe(event.getFoodLevel() == after);
+            return decision1283.accept();
         }
 
         boolean current() {
-            return player.isOnline() && !player.isDead() && player.getGameMode() != GameMode.SPECTATOR
-                    && (before == after || player.getGameMode() != GameMode.CREATIVE) && player.getFoodLevel() == before
-                    && player.getSaturation() == saturation;
+            var policy = BloodGate.BloodStruggle_current;
+            while (policy.probe > 0) {
+                policy = policy.observe(switch (policy.probe) {
+                    case 1 -> player.isOnline();
+                    case 2 -> player.isDead();
+                    case 3 -> player.getGameMode() != GameMode.SPECTATOR;
+                    case 4 -> before == after;
+                    case 5 -> player.getGameMode() != GameMode.CREATIVE;
+                    case 6 -> player.getFoodLevel() == before;
+                    case 7 -> player.getSaturation() == saturation;
+                    default -> throw new IllegalStateException("Unknown cast observation");
+                });
+            }
+            return policy.accept();
         }
 
         void apply() {
@@ -42,7 +62,7 @@ final class BloodStruggle {
     private final BloodControl owner;
     private final Player caster;
     final Player victim;
-    private final int required, interval, foodEvery;
+    private final int required, interval, foodEvery, upkeep, punchCost;
     private final long deadline;
     private long nextHunger, nextPunch;
     private int count;
@@ -52,12 +72,18 @@ final class BloodStruggle {
         this.owner = owner;
         this.caster = owner.getPlayer();
         this.victim = victim;
-        required = Math.clamp(Wilds.ticks(owner, "resist-clicks", 12), 1, 100);
-        interval = Math.clamp(Wilds.ticks(owner, "resist-interval", 2), 1, 20);
-        foodEvery = Math.clamp(Wilds.ticks(owner, "clicks-per-food", 3), 1, 100);
+        int[] options = {Wilds.ticks(owner, "resist-clicks", BloodTuning.Wilds_BloodStruggle_ResistClicks), Wilds.ticks(owner, "resist-interval", BloodTuning.Wilds_BloodStruggle_ResistInterval),
+                Wilds.ticks(owner, "clicks-per-food", BloodTuning.Wilds_BloodStruggle_ClicksPerFood), 0, 0, 0};
         long now = CoreAbility.getCurrentTick();
-        deadline = now + Math.clamp(Wilds.ticks(owner, "struggle-duration", 100), 10, 1200);
-        nextHunger = now + 20;
+        options[3] = Wilds.ticks(owner, "struggle-duration", BloodTuning.Wilds_BloodStruggle_StruggleDuration);
+        long[] initial = new long[1];
+        deadline = BloodRules.finalpulsewave_begin(now, options, initial);
+        required = options[0];
+        interval = options[1];
+        foodEvery = options[2];
+        nextHunger = initial[0];
+        upkeep = options[4];
+        punchCost = options[5];
     }
 
     void begin() {
@@ -67,7 +93,7 @@ final class BloodStruggle {
     }
 
     private String secondsLeft() {
-        long tenths = Math.max(0, deadline - CoreAbility.getCurrentTick() + 1) / 2;
+        long tenths = BloodRules.plasma_countdown(deadline, CoreAbility.getCurrentTick());
         return tenths / 10 + "." + tenths % 10 + "s";
     }
 
@@ -83,35 +109,50 @@ final class BloodStruggle {
         try {
             if (!owner.valid(this)) { owner.finish(this, Outcome.CANCELLED); return; }
             long now = CoreAbility.getCurrentTick();
-            if (now >= nextHunger) {
-                nextHunger = now + 20;
-                Food cost = new Food(caster, 1);
-                if (!cost.approve() || !owner.valid(this) || !cost.current()) {
+            long[] state = new long[1];
+            int debit = BloodRules.finalpulsewave_debit(now, nextHunger, upkeep, state);
+            if (debit != 0) {
+                nextHunger = state[0];
+                Food cost = new Food(caster, debit);
+                var gate2683 = BloodGate.BloodStruggle_update_gate1.observe(cost.approve());
+                if (gate2683.probe == 2) gate2683 = gate2683.observe(owner.valid(this));
+                if (gate2683.probe == 3) gate2683 = gate2683.observe(cost.current());
+                if (gate2683.accept()) {
                     owner.finish(this, Outcome.CANCELLED);
                     return;
                 }
                 cost.apply();
             }
-            if (caster.getFoodLevel() <= 3) { owner.finish(this, Outcome.EXHAUSTED); return; }
-            if (now >= deadline) { owner.finish(this, Outcome.EXPIRED); return; }
-            if (!punch) {
-                if ((deadline - now) % 4 == 0) show();
-                return;
+            int action = BloodRules.plasma_resist(1, now, deadline, nextHunger, nextPunch, interval,
+                    punch, caster.getFoodLevel(), count, foodEvery, required, state);
+            switch (action) {
+                case -2 -> { owner.finish(this, Outcome.EXHAUSTED); return; }
+                case -1 -> { owner.finish(this, Outcome.EXPIRED); return; }
+                case 0 -> { return; }
+                case 1 -> { show(); return; }
+                case 2, 3 -> nextPunch = state[0];
+                default -> throw new IllegalStateException("Unknown resistance action");
             }
-            if (now < nextPunch) return;
-            nextPunch = now + interval;
-            if ((count + 1) % foodEvery == 0) {
-                Food source = new Food(caster, 1);
-                Food target = new Food(victim, 1);
-                if (!source.approve() || !target.approve() || !owner.valid(this)
-                        || !source.current() || !target.current()) return;
+            if (action == 3) {
+                Food source = new Food(caster, punchCost);
+                Food target = new Food(victim, punchCost);
+                var gate2684 = BloodGate.BloodStruggle_update_gate2.observe(source.approve());
+                if (gate2684.probe == 2) gate2684 = gate2684.observe(target.approve());
+                if (gate2684.probe == 3) gate2684 = gate2684.observe(owner.valid(this));
+                if (gate2684.probe == 4) gate2684 = gate2684.observe(source.current());
+                if (gate2684.probe == 5) gate2684 = gate2684.observe(target.current());
+                if (gate2684.accept()) return;
                 source.apply();
                 target.apply();
             }
-            count++;
-            if (caster.getFoodLevel() <= 3) owner.finish(this, Outcome.EXHAUSTED);
-            else if (count >= required) owner.finish(this, Outcome.ESCAPED);
-            else show();
+            action = BloodRules.plasma_resist(2, now, deadline, nextHunger, nextPunch, interval,
+                    punch, caster.getFoodLevel(), count, foodEvery, required, state);
+            count = (int) state[0];
+            switch (action) {
+                case -2 -> owner.finish(this, Outcome.EXHAUSTED);
+                case 4 -> owner.finish(this, Outcome.ESCAPED);
+                default -> show();
+            }
         } finally {
             processing = false;
         }

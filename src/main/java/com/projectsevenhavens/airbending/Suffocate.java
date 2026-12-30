@@ -1,6 +1,11 @@
 package com.projectsevenhavens.airbending;
 
-import com.projectsevenhavens.interaction.EffectTravel;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -75,26 +80,32 @@ public class Suffocate extends AirAbility {
 		this.castWorld = player == null ? null : player.getWorld();
 		this.castSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
 		this.ability = this;
-		if (this.bPlayer == null || !this.bPlayer.canBend(this)) {
+		var gate293 = BloodGate.Suffocate_Suffocate_gate1.observe(this.bPlayer == null);
+		if (gate293.probe == 2) gate293 = gate293.observe(this.bPlayer.canBend(this));
+		if (gate293.accept()) {
 			return;
-		} else if (hasAbility(player, Suffocate.class) || getAbilities(Suffocate.class).size() >= 256) {
+		} else {
+			var liveBranch62 = BloodGate.Suffocate_open_branch1.observe(hasAbility(player, Suffocate.class));
+			if (liveBranch62.probe == 2) liveBranch62 = liveBranch62.observe(BloodTuning.Quota_SuffocateCasts.admit(getAbilities(Suffocate.class).size()));
+			if (liveBranch62.accept()) {
 			return;
+		}
 		}
 
 		this.started = false;
 		this.requireConstantAim = getConfig().getBoolean("Abilities.Air.Suffocate.RequireConstantAim");
 		this.canSuffocateUndead = getConfig().getBoolean("Abilities.Air.Suffocate.CanBeUsedOnUndeadMobs");
 		this.particleCount = getConfig().getInt("Abilities.Air.Suffocate.AnimationParticleAmount");
-		this.animationSpeed = Math.clamp(getConfig().getDouble("Abilities.Air.Suffocate.AnimationSpeed"), 0, 20);
-		this.chargeTime = Math.clamp(getConfig().getLong("Abilities.Air.Suffocate.ChargeTime"), 0, 600000);
+		this.animationSpeed = getConfig().getDouble("Abilities.Air.Suffocate.AnimationSpeed");
+		this.chargeTime = getConfig().getLong("Abilities.Air.Suffocate.ChargeTime");
 		this.cooldown = getConfig().getLong("Abilities.Air.Suffocate.Cooldown");
-		this.range = Math.clamp(getConfig().getDouble("Abilities.Air.Suffocate.Range"), 0, 128);
-		this.radius = Math.clamp(getConfig().getDouble("Abilities.Air.Suffocate.AnimationRadius"), .05, 8);
+		this.range = getConfig().getDouble("Abilities.Air.Suffocate.Range");
+		this.radius = getConfig().getDouble("Abilities.Air.Suffocate.AnimationRadius");
 		this.constantAimRadius = getConfig().getDouble("Abilities.Air.Suffocate.RequireConstantAimRadius");
 		this.damage = getConfig().getDouble("Abilities.Air.Suffocate.Damage");
 		this.damageDelay = getConfig().getDouble("Abilities.Air.Suffocate.DamageInitialDelay");
 		this.damageRepeat = getConfig().getDouble("Abilities.Air.Suffocate.DamageInterval");
-		this.slow = Math.clamp(getConfig().getInt("Abilities.Air.Suffocate.SlowPotency"), 0, 255);
+		this.slow = getConfig().getInt("Abilities.Air.Suffocate.SlowPotency");
 		this.slowRepeat = getConfig().getDouble("Abilities.Air.Suffocate.SlowInterval");
 		this.slowDelay = getConfig().getDouble("Abilities.Air.Suffocate.SlowDelay");
 		this.blind = getConfig().getInt("Abilities.Air.Suffocate.BlindPotentcy");
@@ -103,23 +114,32 @@ public class Suffocate extends AirAbility {
 		this.targets = new ArrayList<>();
 		this.tasks = new ArrayList<>();
 
-		if (this.particleCount < 1) {
-			this.particleCount = 1;
-		} else if (this.particleCount > 2) {
-			this.particleCount = 2;
-		}
+		double[] setup = {animationSpeed, range, radius, slow, particleCount, 0};
+		chargeTime = BloodRules.gasp_cast(bPlayer.isAvatarState(), chargeTime, setup);
+		animationSpeed = setup[0];
+		range = setup[1];
+		radius = setup[2];
+		slow = setup[3];
+		particleCount = (int) setup[4];
+		int limit = (int) setup[5];
 
-		if (this.bPlayer.isAvatarState()) {
+		if (limit > 1) {
 			for (final Entity ent : GeneralMethods.getEntitiesAroundPoint(this, player.getLocation(), this.range)) {
-				if (ent instanceof LivingEntity living && this.targets.size() < 16 && validTarget(living)) {
+				if (ent instanceof LivingEntity living) {
+					var liveBranch63 = BloodGate.Suffocate_open_branch2.observe(this.targets.size() < limit);
+					if (liveBranch63.probe == 2) liveBranch63 = liveBranch63.observe(validTarget(living));
+					if (liveBranch63.accept()) {
 					this.targets.add((LivingEntity) ent);
+				}
 				}
 			}
 		} else {
 			Location eye = GeneralMethods.getBendingEye(player);
 			var direction = eye.getDirection();
-			for (int step = 0; step < range && targets.isEmpty(); step++) {
-				var offset = direction.clone().multiply(step);
+			double[] samples = new double[128 * 3];
+			int steps = BloodRules.gusts_aim_line(direction.getX(), direction.getY(), direction.getZ(), range, samples);
+			for (int step = 0; step < steps && targets.isEmpty(); step++) {
+				var offset = new org.bukkit.util.Vector(samples[step*3], samples[step*3+1], samples[step*3+2]);
 				if (!AirMovementRoute.clear(this, eye, offset, .01)) break;
 				var point = eye.clone().add(offset);
 				for (Entity body : castWorld.getNearbyEntities(point, .5, .5, .5)) {
@@ -134,34 +154,36 @@ public class Suffocate extends AirAbility {
 	}
 
 	private boolean validTarget(LivingEntity target) {
-		return target != player && target.isValid() && !target.isDead() && !(target instanceof ArmorStand)
-				&& target.getWorld() == castWorld && player.getWorld() == castWorld && AirWallImpact.allowed(this, target)
-                && target.getLocation().distanceSquared(player.getEyeLocation()) <= range * range
-                && !target.hasMetadata("BendingImmunity")
-                && !(target instanceof Player other && (!other.isOnline()
-                || other.getGameMode() == org.bukkit.GameMode.CREATIVE || other.getGameMode() == org.bukkit.GameMode.SPECTATOR))
-				&& !(target instanceof Player other && com.projectsevenhavens.command.Commands.invincible.contains(other.getName()))
-				&& (canSuffocateUndead || !GeneralMethods.isUndead(target))
-				&& AirMovementRoute.clear(this, player.getEyeLocation(),
-						target.getBoundingBox().getCenter().subtract(player.getEyeLocation().toVector()), .05);
-	}
-
-	private boolean pulse(int contactTick, double delay, double repeat, int factor) {
-		int elapsed = contactTick - Math.clamp((int)(delay * 20), 0, 12000);
-		return elapsed >= 0 && elapsed % Math.clamp((int)(repeat * 20 * factor), 1, 12000) == 0;
+		var gate294 = BloodGate.Suffocate_validTarget_gate1.observe(target == player);
+		if (gate294.probe == 2) gate294 = gate294.observe(target.isValid());
+		if (gate294.probe == 3) gate294 = gate294.observe(target.isDead());
+		if (gate294.probe == 4) gate294 = gate294.observe(target instanceof ArmorStand);
+		if (gate294.probe == 5) gate294 = gate294.observe(target.getWorld() != castWorld);
+		if (gate294.probe == 6) gate294 = gate294.observe(player.getWorld() != castWorld);
+		if (gate294.probe == 7) gate294 = gate294.observe(AirWallImpact.allowed(this, target));
+		if (gate294.accept()) return false;
+		Player other = target instanceof Player p ? p : null;
+		GameMode mode = other == null ? null : other.getGameMode();
+		var decision185 = BloodGate.Suffocate_validTarget_decision1.observe(BloodRules.flight_target(target.getLocation().distanceSquared(player.getEyeLocation()), range, target.hasMetadata("BendingImmunity"), other == null || other.isOnline(), mode == GameMode.CREATIVE, mode == GameMode.SPECTATOR, other != null && com.projectsevenhavens.command.Commands.invincible.contains(other.getName()), !canSuffocateUndead && GeneralMethods.isUndead(target), canSuffocateUndead));
+		if (decision185.probe == 2) decision185 = decision185.observe(AirMovementRoute.clear(this, player.getEyeLocation(), target.getBoundingBox().getCenter().subtract(player.getEyeLocation().toVector()), .05));
+		return decision185.accept();
 	}
 
 	public static void interrupt(Player player) {
 		Suffocate active = getAbility(player, Suffocate.class);
-		if (active != null && !active.ending) {
+		var liveBranch64 = BloodGate.Suffocate_interrupt_branch1.observe(active != null);
+		if (liveBranch64.probe == 2) liveBranch64 = liveBranch64.observe(active.ending);
+		if (liveBranch64.accept()) {
 			active.interrupted = true;
-            active.cooldown = Math.max(active.cooldown, getConfig().getLong("Abilities.Air.Suffocate.InterruptedCooldown", 12000));
+            active.cooldown = BloodRules.gasp_interrupt(active.cooldown, getConfig().getLong("Abilities.Air.Suffocate.InterruptedCooldown", BloodTuning.Read_Air_Suffocate_InterruptedCooldown));
 			active.remove();
 		}
 	}
 	public static void slotChanged(final Player player, final int nextSlot) {
 		final Suffocate active = getAbility(player, Suffocate.class);
-		if (active != null && active.castSlot != nextSlot) active.remove();
+		var effectGate45 = BloodGate.Suffocate_slotChanged_effect1.observe(active != null);
+		if (effectGate45.probe == 2) effectGate45 = effectGate45.observe(active.castSlot != nextSlot);
+		if (effectGate45.accept()) active.remove();
 	}
 
 	public static void worldChanged(final Player player) {
@@ -170,115 +192,170 @@ public class Suffocate extends AirAbility {
 	}
 
 	private boolean holdsChannel() {
-		return !this.ending && !this.isRemoved() && player.isOnline() && !player.isDead()
-				&& player.getWorld() == this.castWorld && player.getInventory().getHeldItemSlot() == this.castSlot
-				&& player.isSneaking() && getRunningTicks() <= 12000;
+		var decision186 = BloodGate.Suffocate_holdsChannel_decision1.observe(ending);
+		if (decision186.probe == 2) decision186 = decision186.observe(isRemoved());
+		if (decision186.probe == 3) decision186 = decision186.observe(player.isOnline());
+		if (decision186.probe == 4) decision186 = decision186.observe(BloodRules.flight_channel( player.isDead(), player.getWorld() == castWorld, player.getInventory().getHeldItemSlot(), castSlot, player.isSneaking(), getRunningTicks()));
+		return decision186.accept();
 	}
 
     @Override
     public boolean consumesSustainedStamina() {
-        return started && holdsChannel();
+        var policy = BloodGate.Suffocate_consumesSustainedStamina;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> started;
+                case 2 -> holdsChannel();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override
     public void progress() {
-		if (!holdsChannel()) { remove(); return; }
-        for (LivingEntity target : List.copyOf(targets)) {
-            if (!validTarget(target)) breakSuffocateLocal(target);
+        long[] clock = new long[2];
+        int[] plan = new int[28];
+        int op = BloodRules.windwalk_suffocate(holdsChannel(), targets == null ? 0 : targets.size(),
+                requireConstantAim, getRunningTicks(), chargeTime, started, clock, plan);
+        java.util.Iterator<LivingEntity> snapshot = null;
+        LivingEntity target = null;
+        while (op != 0 && op != 7) {
+            boolean result = switch (op) {
+                case 1 -> { snapshot = List.copyOf(targets).iterator(); yield true; }
+                case 2 -> { checkAim(); yield true; }
+                case 3 -> {
+                    ChargeParticles.gather(player.getLocation().add(0, .95, 0), getRunningTicks(),
+                            clock[0], false, particleCount, at -> playAirbendingParticles(at, 1, 0, 0, 0));
+                    yield true;
+                }
+                case 4 -> com.projectsevenhavens.ability.util.Stamina.spend(this, false);
+                case 5 -> { started = true; yield true; }
+                case 6 -> applyChannel();
+                case 8 -> snapshot.hasNext();
+                case 9 -> validTarget(target = snapshot.next());
+                case 10 -> { breakSuffocateLocal(target); yield true; }
+                case 11 -> !targets.isEmpty();
+                case 12 -> bPlayer.canBendIgnoreCooldowns(this);
+                case 13 -> holdsChannel();
+                default -> throw new IllegalStateException("Unknown Suffocate phase");
+            };
+            op = plan[op * 2 + (result ? 1 : 0)];
+            if (op < 0) {
+                int after = -op;
+                if (after == 6) clock[1] = channelTick;
+                op = channelAction(after, result, clock);
+                if (after == 6) channelTick = (int) clock[1];
+            }
         }
-		if (this.targets.size() == 0 || !this.bPlayer.canBendIgnoreCooldowns(this)) {
-			this.remove();
-			return;
+        if (op == 0) remove();
+    }
+
+    private int channelAction(int after, boolean ok, long[] clock) {
+        return BloodRules.vacuum_channel(after, ok, targets == null ? 0 : targets.size(),
+                requireConstantAim, getRunningTicks(), chargeTime, started, clock);
+    }
+
+    private void checkAim() {
+        LivingEntity first = targets.get(0);
+        boolean same = player.getWorld().equals(first.getWorld());
+        Location view = same ? player.getEyeLocation() : null;
+        Location at = same ? first.getLocation() : null;
+        double height = same ? first.getHeight() : 0;
+        Location eye = GeneralMethods.getBendingEye(player);
+        if (!same) view = at = eye;
+        var direction = eye.getDirection();
+		var bodies = List.copyOf(targets);
+		double[] boxes = new double[6 * bodies.size()];
+		int[] keep = new int[bodies.size()];
+		for (int i = 0; i < bodies.size(); i++) {
+			var box = bodies.get(i).getBoundingBox();
+			int n = 6 * i;
+			boxes[n] = box.getMinX();
+			boxes[n + 1] = box.getMinY();
+			boxes[n + 2] = box.getMinZ();
+			boxes[n + 3] = box.getMaxX();
+			boxes[n + 4] = box.getMaxY();
+			boxes[n + 5] = box.getMaxZ();
 		}
-
-		if (this.requireConstantAim) {
-			double dist = 0;
-			if (this.player.getWorld().equals(this.targets.get(0).getWorld())) {
-				LivingEntity first = this.targets.get(0);
-				dist = this.player.getEyeLocation().distance(first.getLocation().add(0, first.getHeight() * .9, 0));
-			}
-			final Location eye = GeneralMethods.getBendingEye(player);
-            final Location targetLoc = eye.clone().add(eye.getDirection().multiply(dist));
-			double aimRadius = Math.clamp(this.constantAimRadius, .05, 16);
-            final var aim = org.bukkit.util.BoundingBox.of(targetLoc.toVector(), aimRadius, aimRadius, aimRadius);
-
-			for (LivingEntity target : List.copyOf(targets)) {
-				if (!aim.overlaps(target.getBoundingBox())) {
-					this.breakSuffocateLocal(target);
-				}
-			}
-			if (this.targets.size() == 0) {
-				this.remove();
-				return;
-			}
+		int kept = BloodRules.vacuum_aim(same, view.getX(), view.getY(), view.getZ(),
+                    at.getX(), at.getY(), at.getZ(), height, eye.getX(), eye.getY(), eye.getZ(),
+                    direction.getX(), direction.getY(), direction.getZ(), constantAimRadius, boxes, keep);
+		if (kept < bodies.size()) {
+			for (int i = 0; i < bodies.size(); i++) if (keep[i] == 0) breakSuffocateLocal(bodies.get(i));
 		}
+    }
 
-		if (getRunningTicks() < (this.chargeTime + 49L) / 50L) {
-			ChargeParticles.gather(player.getLocation().add(0, .95, 0), getRunningTicks(),
-					(chargeTime + 49L) / 50L, false, particleCount, at -> playAirbendingParticles(at, 1, 0, 0, 0));
-			return;
-		} else if (!this.started) {
-			if (!com.projectsevenhavens.ability.util.Stamina.spend(this, false) || !holdsChannel()) { remove(); return; }
-			this.started = true;
-		}
-
-		for (LivingEntity target : List.copyOf(targets)) {
-			if (!holdsChannel()) { remove(); return; }
-			if (!targets.contains(target)) continue;
-			if (!validTarget(target)) {
-				breakSuffocateLocal(target);
-				continue;
-			}
+    private boolean applyChannel() {
+        int[] effect = new int[2];
+        double[] front = new double[3];
+        perTarget: for (LivingEntity target : List.copyOf(targets)) {
+            if (!holdsChannel()) return false;
+            if (!targets.contains(target)) continue;
+            if (!validTarget(target)) { breakSuffocateLocal(target); continue; }
 			Integer arrived = arrivals.get(target);
 			if (arrived == null) {
 				Location eye = GeneralMethods.getBendingEye(player);
 				Location at = target.getBoundingBox().getCenter().toLocation(castWorld);
-				double distance = EffectTravel.reach(channelTick, 1.25, range + 2);
-				Location tip = EffectTravel.tip(eye, at, distance);
+				int arrival = BloodRules.gasp_front(channelTick, range,
+                        eye.getX(), eye.getY(), eye.getZ(), at.getX(), at.getY(), at.getZ(), front);
+				Location tip = (arrival & 1) != 0 ? at.clone() : eye.clone();
+                if ((arrival & 1) == 0) {
+                    tip.setX(front[0]);
+                    tip.setY(front[1]);
+                    tip.setZ(front[2]);
+                }
 				playAirbendingParticles(tip, 2, .06, .06, .06);
-				if (channelTick == 0 || eye.distanceSquared(at) > distance * distance) continue;
+				if (arrival < 2) continue;
 				arrived = channelTick;
 				arrivals.put(target, arrived);
 			}
-			int contactTick = channelTick - arrived;
-			if (damage > 0 && pulse(contactTick, damageDelay, damageRepeat, 1)) {
-				double oldHealth = target.getHealth() + target.getAbsorptionAmount();
-				DamageHandler.damageEntity(target, damage, this);
-				if (!holdsChannel()) { remove(); return; }
-				if (!targets.contains(target)) continue;
-				if (!validTarget(target) || target.getHealth() + target.getAbsorptionAmount() >= oldHealth) {
-					breakSuffocateLocal(target);
-					continue;
-				}
-			}
-			if (slow > 0 && pulse(contactTick, slowDelay, slowRepeat, 4)) {
-				target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, Math.clamp((int)(slowRepeat * 20), 1, 12000), Math.clamp((int)slow, 0, 255)));
-				if (!holdsChannel()) { remove(); return; }
-				if (!targets.contains(target)) continue;
-				if (!validTarget(target)) {
-					breakSuffocateLocal(target);
-					continue;
-				}
-			}
-			if (blind > 0 && pulse(contactTick, blindDelay, blindRepeat, 1)) {
-				target.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, Math.clamp((int)(blindRepeat * 20), 1, 12000), Math.clamp((int)blind, 0, 255)));
-				if (!holdsChannel()) { remove(); return; }
-				if (!targets.contains(target)) continue;
-				if (!validTarget(target)) {
-					breakSuffocateLocal(target);
-					continue;
-				}
-			}
-			this.animate(target);
-		}
-		channelTick++;
-		if (this.targets.isEmpty()) this.remove();
-	}
+            int tick = channelTick;
+            int phase = 0;
+            boolean held = true, tracked = true, valid = true;
+            double before = 0, after = 0;
+            while (true) {
+                phase = BloodRules.vacuum_contact(held, tracked, valid, before, after, phase, tick,
+                        arrived, damage, damageDelay, damageRepeat, slow, slowDelay, slowRepeat,
+                        blind, blindDelay, blindRepeat, effect);
+                switch (phase) {
+                    case -3 -> { return false; }
+                    case -2 -> { continue perTarget; }
+                    case -1 -> { breakSuffocateLocal(target); continue perTarget; }
+                    case 0 -> { animate(target); continue perTarget; }
+                    case 1 -> {
+                        before = target.getHealth() + target.getAbsorptionAmount();
+                        DamageHandler.damageEntity(target, damage, this);
+                    }
+                    case 2, 3 -> {
+                        var type = phase == 2 ? PotionEffectType.SLOWNESS : PotionEffectType.BLINDNESS;
+                        target.addPotionEffect(new PotionEffect(type, effect[0], effect[1]));
+                    }
+                    default -> throw new IllegalStateException("Unknown Suffocate contact");
+                }
+                held = holdsChannel();
+                var decision187 = BloodGate.Suffocate_applyChannel_decision1.observe(held);
+                if (decision187.probe == 2) decision187 = decision187.observe(targets.contains(target));
+                tracked = decision187.accept();
+                var decision188 = BloodGate.Suffocate_applyChannel_decision2.observe(tracked);
+                if (decision188.probe == 2) decision188 = decision188.observe(validTarget(target));
+                valid = decision188.accept();
+                var effectGate46 = BloodGate.Suffocate_applyChannel_effect1.observe(valid);
+                if (effectGate46.probe == 2) effectGate46 = effectGate46.observe(phase == 1);
+                if (effectGate46.accept()) after = target.getHealth() + target.getAbsorptionAmount();
+            }
+        }
+        return true;
+    }
 
-	/** Stops an entity from being suffocated **/
+    /** Stops an entity from being suffocated **/
 	public static void breakSuffocate(final Entity entity) {
 		for (final Suffocate suffocate : getAbilities(Suffocate.class)) {
-			if (suffocate.started && !suffocate.ending && !suffocate.isRemoved() && suffocate.targets.contains(entity)) {
+			var gate295 = BloodGate.Suffocate_breakSuffocate_gate1.observe(suffocate.started);
+			if (gate295.probe == 2) gate295 = gate295.observe(suffocate.ending);
+			if (gate295.probe == 3) gate295 = gate295.observe(suffocate.isRemoved());
+			if (gate295.probe == 4) gate295 = gate295.observe(suffocate.targets.contains(entity));
+			if (gate295.accept()) {
 				suffocate.breakSuffocateLocal(entity);
 			}
 		}
@@ -288,7 +365,10 @@ public class Suffocate extends AirAbility {
 	public static boolean isBreathbent(final Entity entity) {
 		for (final Suffocate suffocate : getAbilities(Suffocate.class)) {
 			if (suffocate.arrivals.containsKey(entity)) {
-				if (suffocate.started && !suffocate.ending && !suffocate.isRemoved()) return true;
+				var gate296 = BloodGate.Suffocate_isBreathbent_gate1.observe(suffocate.started);
+				if (gate296.probe == 2) gate296 = gate296.observe(suffocate.ending);
+				if (gate296.probe == 3) gate296 = gate296.observe(suffocate.isRemoved());
+				if (gate296.accept()) return true;
 			}
 		}
 		return false;
@@ -324,7 +404,9 @@ public class Suffocate extends AirAbility {
 		for (final Suffocate suff : getAbilities(Suffocate.class)) {
 			if (!suff.player.equals(causer)) {
 				final Location playerLoc = suff.getPlayer().getLocation();
-				if (playerLoc.getWorld().equals(loc.getWorld()) && playerLoc.distanceSquared(loc) <= radius * radius) {
+				var decision189 = BloodGate.Suffocate_removeAtLocation_decision1.observe(playerLoc.getWorld().equals(loc.getWorld()));
+				if (decision189.probe == 2) decision189 = decision189.observe(BloodRules.gasp_volume(playerLoc.distanceSquared(loc), radius));
+				if (decision189.accept()) {
 					suff.remove();
 					return true;
 				}
@@ -339,38 +421,20 @@ public class Suffocate extends AirAbility {
 	 * SuffocationSpirals.
 	 */
 	public void animate(final LivingEntity target) {
-		if (tasks.size() >= 2040) return;
-        final int steps = 8 * this.particleCount;
+		int[] schedule = new int[7];
+        double[] shape = new double[7];
+        int end = BloodRules.gasp_spirals(tasks.size(), particleCount, channelTick,
+                arrivals.getOrDefault(target, channelTick), animationSpeed, radius, shape, schedule);
+        for (int p = 1; p < end; p += 2) {
+            int kind = schedule[p];
+            new SuffocateSpiral(target, schedule[p+1], shape[0], schedule[0], 0,
+                    shape[p+1], 0, SPIRALS[kind]);
+        }
+    }
 
-		final long dt = (channelTick - arrivals.getOrDefault(target, channelTick)) * 50L;
-		final long delay = Math.max(1, 2 / this.particleCount);
-		final long t1 = (long) (1500 * this.animationSpeed);
-		final long t2 = (long) (2500 * this.animationSpeed);
-		final long t3 = (long) (5000 * this.animationSpeed);
-		final long t4 = (long) (6000 * this.animationSpeed);
-		if (dt < t1) {
-			new SuffocateSpiral(target, steps, this.radius, delay, 0, 0.25 - (0.25 * dt / t1), 0, SpiralType.HORIZONTAL1);
-			new SuffocateSpiral(target, steps, this.radius, delay, 0, 0.25 - (0.25 * dt / t1), 0, SpiralType.HORIZONTAL2);
-		} else if (dt < t2) {
-			new SuffocateSpiral(target, steps, this.radius, delay, 0, 0, 0, SpiralType.HORIZONTAL1);
-			new SuffocateSpiral(target, steps * 2, this.radius, delay, 0, 0, 0, SpiralType.VERTICAL1);
-			new SuffocateSpiral(target, steps * 2, this.radius, delay, 0, 0, 0, SpiralType.VERTICAL2);
-		} else if (dt < t3) {
-			new SuffocateSpiral(target, steps, this.radius, delay, 0, 0, 0, SpiralType.HORIZONTAL1);
-			new SuffocateSpiral(target, steps, this.radius, delay, 0, 0, 0, SpiralType.VERTICAL1);
-			new SuffocateSpiral(target, steps, this.radius, delay, 0, 0, 0, SpiralType.VERTICAL2);
-		} else if (dt < t4) {
-			new SuffocateSpiral(target, steps, this.radius - Math.min(this.radius * 3 / 4, (this.radius * 3.0 / 4 * ((double) (dt - t3) / (double) (t4 - t3)))), delay, 0, 0, 0, SpiralType.HORIZONTAL1);
-			new SuffocateSpiral(target, steps, this.radius - Math.min(this.radius * 3 / 4, (this.radius * 3.0 / 4 * ((double) (dt - t3) / (double) (t4 - t3)))), delay, 0, 0, 0, SpiralType.VERTICAL1);
-			new SuffocateSpiral(target, steps, this.radius - Math.min(this.radius * 3 / 4, (this.radius * 3.0 / 4 * ((double) (dt - t3) / (double) (t4 - t3)))), delay, 0, 0, 0, SpiralType.VERTICAL2);
-		} else {
-			new SuffocateSpiral(target, steps, this.radius - (this.radius * 3.0 / 4.0), delay, 0, 0, 0, SpiralType.HORIZONTAL1);
-			new SuffocateSpiral(target, steps, this.radius - (this.radius * 3.0 / 4.0), delay, 0, 0, 0, SpiralType.VERTICAL1);
-			new SuffocateSpiral(target, steps, this.radius - (this.radius * 3.0 / 4.0), delay, 0, 0, 0, SpiralType.VERTICAL2);
-		}
-	}
+    private static final SpiralType[] SPIRALS = SpiralType.values();
 
-	/** Stops an entity from being suffocated **/
+    /** Stops an entity from being suffocated **/
 	public void breakSuffocateLocal(final Entity entity) {
         if (!targets.remove(entity)) return;
 		arrivals.remove(entity);
@@ -383,7 +447,9 @@ public class Suffocate extends AirAbility {
 	/** Removes this instance of the ability **/
 	@Override
 	public void remove() {
-		if (this.ending || this.isRemoved()) return;
+		var gate297 = BloodGate.Suffocate_remove_gate1.observe(this.ending);
+		if (gate297.probe == 2) gate297 = gate297.observe(this.isRemoved());
+		if (gate297.accept()) return;
 		this.ending = true;
 		arrivals.clear();
 		super.remove();
@@ -391,7 +457,7 @@ public class Suffocate extends AirAbility {
 			for (SuffocateSpiral spiral : List.copyOf(this.tasks)) spiral.cancel();
 			this.tasks.clear();
 		}
-		if (started || interrupted) this.bPlayer.addCooldown(this);
+		if (BloodRules.gasp_finish(started, interrupted)) this.bPlayer.addCooldown(this);
 	}
 
 	/**
@@ -464,40 +530,29 @@ public class Suffocate extends AirAbility {
 		public void run() {
 			Location tempLoc;
 			if (this.target != null) {
-				if (ending || !targets.contains(target) || !target.isValid() || target.getWorld() != castWorld) {
+				var gate298 = BloodGate.Suffocate_run_gate1.observe(ending);
+				if (gate298.probe == 2) gate298 = gate298.observe(targets.contains(target));
+				if (gate298.probe == 3) gate298 = gate298.observe(target.isValid());
+				if (gate298.probe == 4) gate298 = gate298.observe(target.getWorld() != castWorld);
+				if (gate298.accept()) {
 					cancel();
 					tasks.remove(this);
 					return;
 				}
-				tempLoc = this.target.getLocation().add(0, this.target.getHeight() * .9 - .5, 0);
+				tempLoc = this.target.getLocation();
 			} else {
 				tempLoc = this.startLoc.clone();
 			}
 
-			if (this.type == SpiralType.HORIZONTAL1) {
-				this.loc.setX(tempLoc.getX() + this.radius * Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setY(tempLoc.getY() + this.dy * this.i);
-				this.loc.setZ(tempLoc.getZ() + this.radius * Math.sin(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-			} else if (this.type == SpiralType.HORIZONTAL2) {
-				this.loc.setX(tempLoc.getX() + this.radius * -Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setY(tempLoc.getY() + this.dy * this.i);
-				this.loc.setZ(tempLoc.getZ() + this.radius * -Math.sin(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-			} else if (this.type == SpiralType.VERTICAL1) {
-				this.loc.setX(tempLoc.getX() + this.radius * Math.sin(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setY(tempLoc.getY() + this.radius * Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setZ(tempLoc.getZ() + this.dz * this.i);
-			} else if (this.type == SpiralType.VERTICAL2) {
-				this.loc.setX(tempLoc.getX() + this.dx * this.i);
-				this.loc.setY(tempLoc.getY() + this.radius * Math.sin(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setZ(tempLoc.getZ() + this.radius * Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-			} else if (this.type == SpiralType.DIAGONAL1) {
-				this.loc.setX(tempLoc.getX() + this.radius * Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setY(tempLoc.getY() + this.radius * Math.sin(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setZ(tempLoc.getZ() + this.radius * -Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-			} else if (this.type == SpiralType.DIAGONAL2) {
-				this.loc.setX(tempLoc.getX() + this.radius * Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setY(tempLoc.getY() + this.radius * Math.sin(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
-				this.loc.setZ(tempLoc.getZ() + this.radius * Math.cos(Math.toRadians((double) this.i / (double) this.totalSteps * 360)));
+			double angle = Math.toRadians((double) i / totalSteps * 360);
+			double[] point = {tempLoc.getX(), tempLoc.getY(), tempLoc.getZ()};
+			boolean finished = BloodRules.vacuum_spiral_tick(type == null ? -1 : type.ordinal(), i, totalSteps,
+                    target != null, target == null ? 0 : target.getHeight(),
+					radius, dx, dy, dz, Math.sin(angle), Math.cos(angle), point);
+			if (type != null) {
+				loc.setX(point[0]);
+				loc.setY(point[1]);
+				loc.setZ(point[2]);
 			}
 
 			if (this.loc.getWorld() != castWorld || !AirMovementRoute.loaded(this.loc)) {
@@ -508,7 +563,7 @@ public class Suffocate extends AirAbility {
 			if (!GeneralMethods.isRegionProtectedFromBuild(Suffocate.this, this.loc))
 				playAirbendingParticles(this.loc, 0, 0, 0, 0, 1);
 
-			if (this.i == this.totalSteps + 1) {
+			if (finished) {
 				this.cancel();
                 tasks.remove(this);
 			}
@@ -539,12 +594,12 @@ public class Suffocate extends AirAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Suffocate.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Suffocate.isHarmlessAbility;
 	}
 
 	@Override

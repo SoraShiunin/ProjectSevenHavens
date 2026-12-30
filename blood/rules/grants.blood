@@ -1,0 +1,277 @@
+// Profile access, grant expiry and cooldown transactions. Each plan is
+// consumed locally so nested Bukkit callbacks cannot overwrite a caller.
+
+priv const grants_op_cooldown_veto: i32 = 1
+priv const grants_op_duration: i32 = 2
+priv const grants_op_session: i32 = 3
+priv const grants_op_timer: i32 = 4
+priv const grants_op_start_clock: i32 = 5
+priv const grants_op_stop_clock: i32 = 6
+priv const grants_op_preview: i32 = 7
+priv const grants_op_mark: i32 = 8
+priv const grants_op_unmark: i32 = 9
+priv const grants_op_register: i32 = 10
+
+// A listener may swap profiles or renew this timer. Removal checks the
+// original timer first. Addition checks the post-event duration and login
+// before looking at that timer, and only registers a committed addition.
+pub fn grants_cooldown(online: bool, adding: bool, duration: i64) -> i64 {
+    if adding && duration <= 0 { return 0 }
+    let clock = if adding { grants_op_start_clock } else { grants_op_stop_clock }
+    let plan: i64 = 0
+    if adding { plan = grants_op_register.to_i64() }
+    if !online { return players_first(clock, plan) }
+    plan = players_first(if adding { grants_op_mark } else { grants_op_unmark }, plan)
+    plan = players_first(grants_op_preview, plan)
+    plan = players_first(clock, plan)
+    if adding {
+        plan = players_first(grants_op_timer, plan)
+        plan = players_first(grants_op_session, plan)
+        plan = players_first(grants_op_duration, plan)
+    } else {
+        plan = players_first(grants_op_session, plan)
+        plan = players_first(grants_op_timer, plan)
+    }
+    players_first(grants_op_cooldown_veto, plan)
+}
+
+// Compact rows of [isPersistent, deadline] into indexes of timers safe to
+// persist. The login loader uses the same strict deadline comparison.
+pub fn grants_persistent(now: i64, mut rows: [i64]) -> i32 {
+    let count: u64 = 0
+    for i in 0..(rows.len() / 2) {
+        if rows[i * 2] != 0 && players_cooling(rows[i * 2 + 1], now) {
+            rows[count] = i.to_i64()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+// Snapshot each map only as its phase begins. In particular a child expiry
+// listener may change a parent deadline or convert a linked grant.
+priv const grants_op_children: i32 = 1
+priv const grants_op_parents: i32 = 2
+priv const grants_op_orphans: i32 = 3
+priv const grants_op_recheck: i32 = 4
+priv const grants_op_reschedule: i32 = 5
+priv const grants_op_persist: i32 = 6
+priv const grants_op_new_grants: i32 = 7
+
+pub fn grants_expiry(login: bool, had_grants: bool) -> i64 {
+    let save = if login && !had_grants { grants_op_new_grants } else { grants_op_persist }
+    let plan = players_first(grants_op_reschedule, save.to_i64())
+    plan = players_first(grants_op_recheck, plan)
+    plan = players_first(grants_op_orphans, plan)
+    plan = players_first(grants_op_parents, plan)
+    players_first(grants_op_children, plan)
+}
+
+pub fn grants_due(now: i64, child: bool, mut timers: [i64]) -> i32 {
+    let count: u64 = 0
+    for i in 0..timers.len() {
+        if players_grant_due(timers[i], now, child) {
+            timers[count] = i.to_i64()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+priv const grants_op_linked: i32 = 1
+priv const grants_op_no_parent: i32 = 2
+priv const grants_op_removed: i32 = 3
+priv const grants_op_expired: i32 = 4
+priv const grants_op_unlink: i32 = 5
+priv const grants_op_owner: i32 = 6
+
+// A linked branch is detached only while its last parent is absent both
+// before and after the callback. A veto or restored parent still requires
+// a login check before continuing with the next branch.
+pub fn grants_detach(expired: bool) -> i64 {
+    let plan = players_first(grants_op_unlink, grants_op_owner.to_i64())
+    plan = players_first(if expired { grants_op_expired } else { grants_op_removed }, plan)
+    plan = players_first(grants_op_no_parent, plan)
+    players_first(grants_op_linked, plan)
+}
+
+pub fn grants_retime(child: bool, online: bool) -> i64 {
+    let plan = players_first(if online { people_op_recalculate } else { people_op_save_times }, people_op_verify_grant.to_i64())
+    players_first(if child { people_op_store_branch } else { people_op_store_parent }, plan)
+}
+
+// Parent policies use short-circuit evaluation. Binding and inherited
+// toggles require every parent. A permission or a linked grant needs any.
+priv const grants_op_deny: i32 = 1
+priv const grants_op_allow: i32 = 2
+priv const grants_op_single: i32 = 3
+priv const grants_op_every: i32 = 4
+priv const grants_op_any: i32 = 5
+
+pub fn grants_ancestry(blocked: bool, child: bool, multiple: bool, strict: bool) -> i32 {
+    if blocked { return grants_op_deny }
+    if !child { return grants_op_allow }
+    if !multiple { return grants_op_single }
+    if strict { return grants_op_every }
+    grants_op_any
+}
+
+priv const grants_op_avatar: i32 = 1
+priv const grants_op_permission: i32 = 2
+priv const grants_op_owned: i32 = 3
+priv const grants_op_timed: i32 = 4
+priv const grants_op_element: i32 = 5
+
+// The legacy canUse query only consults permanent grants, except for
+// Sound, Daggers and Energy. Direct Energy ownership always needs Avatar.
+pub fn grants_branch(legacy: bool, online: bool, sound: bool, daggers: bool, energy: bool) -> i64 {
+    if legacy {
+        if sound || daggers || energy { return grants_op_element.to_i64() }
+        return grants_op_owned.to_i64()
+    }
+    let plan = players_first(grants_op_owned, grants_op_timed.to_i64())
+    if !energy { return plan }
+    if online { plan = players_first(grants_op_permission, plan) }
+    players_first(grants_op_avatar, plan)
+}
+
+priv const grants_op_preference_clear: i32 = 1
+priv const grants_op_preference_set: i32 = 2
+priv const grants_op_passives: i32 = 3
+priv const grants_op_clear_instances: i32 = 4
+
+pub fn grants_individual(enabled: bool) -> i64 {
+    if enabled { return players_first(grants_op_preference_clear, grants_op_passives.to_i64()) }
+    players_first(grants_op_preference_set, grants_op_clear_instances.to_i64())
+}
+
+priv const grants_op_passive_access: i32 = 1
+priv const grants_op_free_hands: i32 = 2
+priv const grants_op_enabled: i32 = 3
+priv const grants_op_control: i32 = 4
+priv const grants_op_ready: i32 = 5
+priv const grants_op_region: i32 = 6
+
+pub fn grants_passive(activation: bool) -> i64 {
+    let plan = players_first(grants_op_ready, grants_op_region.to_i64())
+    plan = players_first(grants_op_control, plan)
+    if !activation { return plan }
+    plan = players_first(grants_op_enabled, plan)
+    plan = players_first(grants_op_free_hands, plan)
+    players_first(grants_op_passive_access, plan)
+}
+
+// Hotbar plans use values 1..9 for individual Bukkit slot callbacks.
+// Clear-all locks every slot, but emits offers only for occupied ones.
+priv const grants_op_replace_bar: i32 = 10
+priv const grants_op_underlay: i32 = 11
+priv const grants_op_interrupt: i32 = 12
+priv const grants_op_clear_bar: i32 = 13
+priv const grants_op_redraw: i32 = 14
+priv const grants_op_check_clear: i32 = 15
+
+priv fn grants_slots(mask: i32, tail: i64) -> i64 {
+    let plan = tail
+    let bit: i32 = 256
+    let slot: i32 = 9
+    while slot > 0 {
+        if (mask & bit) != 0 { plan = players_first(slot, plan) }
+        slot -= 1
+        bit = bit / 2
+    }
+    plan
+}
+
+pub fn grants_clear(occupied: i32, online: bool) -> i64 {
+    let plan = grants_op_check_clear.to_i64()
+    if online { plan = players_first(grants_op_redraw, plan) }
+    grants_slots(occupied, players_first(grants_op_clear_bar, plan))
+}
+
+pub fn grants_install(online: bool, overlay: bool, offhand: bool) -> i64 {
+    if !online { return grants_op_replace_bar.to_i64() }
+    let plan = grants_slots(511, 0)
+    if offhand { plan = players_first(grants_op_interrupt, plan) }
+    players_first(if overlay { grants_op_underlay } else { grants_op_replace_bar }, plan)
+}
+
+pub fn grants_slot(slot: i32) -> bool {
+    slot >= 1 && slot <= 9
+}
+
+// Restrict SQL cleanup to the intersection of real hotbar keys, previously
+// occupied and now absent both after validation and after callback edits.
+// Inputs are triples (slot, still validated, still present after swap).
+pub fn grants_prune(mut rows: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..(rows.len() / 3) {
+        let slot = rows[i * 3]
+        if grants_slot(slot) && rows[i * 3 + 1] == 0 && rows[i * 3 + 2] == 0 {
+            rows[count] = slot
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+priv const grants_op_stop_invalid: i32 = 1
+priv const grants_op_validate_slots: i32 = 2
+priv const grants_op_commit_slots: i32 = 3
+priv const grants_op_prune: i32 = 4
+priv const grants_op_refresh: i32 = 5
+
+pub fn grants_reconcile() -> i64 {
+    let plan = players_first(grants_op_prune, grants_op_refresh.to_i64())
+    plan = players_first(grants_op_commit_slots, plan)
+    plan = players_first(grants_op_validate_slots, plan)
+    players_first(grants_op_stop_invalid, plan)
+}
+
+priv const grants_op_remind: i32 = 1
+priv const grants_op_presets: i32 = 2
+priv const grants_op_prefix: i32 = 3
+priv const grants_op_restore: i32 = 4
+priv const grants_op_login_owner: i32 = 5
+priv const grants_op_expire_clocks: i32 = 6
+priv const grants_op_expire_access: i32 = 7
+priv const grants_op_register_passives: i32 = 8
+priv const grants_op_fire: i32 = 9
+priv const grants_op_board: i32 = 10
+
+// Never activate passives against grants left over from an older login.
+pub fn grants_login(enabled: bool) -> i64 {
+    let plan = players_first(grants_op_fire, grants_op_board.to_i64())
+    plan = players_first(grants_op_login_owner, plan)
+    plan = players_first(grants_op_register_passives, plan)
+    plan = players_first(grants_op_login_owner, plan)
+    plan = players_first(grants_op_expire_access, plan)
+    plan = players_first(grants_op_login_owner, plan)
+    plan = players_first(grants_op_expire_clocks, plan)
+    plan = players_first(grants_op_login_owner, plan)
+    plan = players_first(grants_op_restore, plan)
+    plan = players_first(grants_op_prefix, plan)
+    plan = players_first(grants_op_presets, plan)
+    if enabled { return plan }
+    players_first(grants_op_remind, plan)
+}
+
+// Map a temporary grant onto its actual parents. Avatar expands only to
+// Avatar elements. Existing children restrict a one-time migration to new
+// branches, using the same filter as normal grant restoration.
+pub fn grants_restore_parent(avatar: bool, avatar_element: bool, identical: bool) -> bool {
+    if avatar { return avatar_element }
+    identical
+}
+
+pub fn grants_restore_offer(timed: bool, siblings: bool, upgrade: bool, sound: bool, daggers: bool) -> i64 {
+    people_child_offer(timed, false, siblings, upgrade, sound || daggers)
+}
+
+pub fn grants_slow_until(now: i64, delay: i64) -> i64 {
+    now.wrapping_add(delay)
+}
+
+pub fn grants_held(slot: i32) -> i32 {
+    slot % 9
+}
+

@@ -1,0 +1,595 @@
+// Ordered checks for avatar. Every parameter is a live observation in the Spigot adapter.
+// gates_all, gates_any and gates_not preserve lazy evaluation in declaration order.
+
+priv fn gates_rule_AvatarContact_visible_gate1(q_target_getWorld_Differs_source_getWorld: i32, q_target_isValid: i32, q_target_isDead: i32, q_CastChecks_permitted_owner_source: i32, q_CastChecks_permitted_owner_target_getLocation: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_target_getWorld_Differs_source_getWorld, gates_not(q_target_isValid)), gates_any(q_target_isDead, gates_not(q_CastChecks_permitted_owner_source))), gates_not(q_CastChecks_permitted_owner_target_getLocation))
+}
+
+priv fn gates_rule_AvatarState_AvatarState_gate1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_isStarted), q_isRemoved)
+}
+
+priv fn gates_rule_AvatarState_AvatarState_gate2(q_inCastWorld: i32, q_player_isOnline: i32, q_player_isDead: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_inCastWorld), gates_not(q_player_isOnline)), q_player_isDead)
+}
+
+priv fn gates_rule_AvatarState_progress_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_AvatarState_progress_gate2(q_cues_4_Differs_0: i32, q_player_isGlowing: i32) -> i32 {
+    gates_all(q_cues_4_Differs_0, gates_not(q_player_isGlowing))
+}
+
+priv fn gates_rule_AvatarState_activateLowHealth_gate1(q_activated_isStarted: i32, q_activated_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_activated_isStarted), q_activated_isRemoved)
+}
+
+priv fn gates_rule_AvatarState_activateLowHealth_gate2(q_owner_isOnline: i32, q_owner_isDead: i32, q_activated_closing: i32, q_activated_isRemoved: i32, q_activated_inCastWorld: i32, q_getAbility_owner_AvatarState_class_Differs_activated: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_owner_isOnline), q_owner_isDead), gates_any(q_activated_closing, q_activated_isRemoved)), gates_any(gates_not(q_activated_inCastWorld), q_getAbility_owner_AvatarState_class_Differs_activated))
+}
+
+priv fn gates_rule_AvatarState_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_AvatarState_addPotionEffects_gate1(q_closing: i32, q_isRemoved: i32, q_inCastWorld: i32) -> i32 {
+    gates_any(gates_any(q_closing, q_isRemoved), gates_not(q_inCastWorld))
+}
+
+priv fn gates_rule_AvatarState_getValue_gate1(q_cache_Absent: i32, q_cache_getAvatarStateModifier_isPresent: i32) -> i32 {
+    gates_any(q_cache_Absent, gates_not(q_cache_getAvatarStateModifier_isPresent))
+}
+
+priv fn gates_rule_AvatarState_getValue_gate2(q_cache_Absent: i32, q_cache_getAvatarStateModifier_isPresent: i32) -> i32 {
+    gates_any(q_cache_Absent, gates_not(q_cache_getAvatarStateModifier_isPresent))
+}
+
+priv fn gates_rule_AvatarVisuals_line_gate1(q_length_Is_0: i32, q_CastChecks_permitted_owner_from: i32, q_CastChecks_permitted_owner_to: i32) -> i32 {
+    gates_any(gates_any(q_length_Is_0, gates_not(q_CastChecks_permitted_owner_from)), gates_not(q_CastChecks_permitted_owner_to))
+}
+
+priv fn gates_rule_AvatarVisuals_place_gate1(q_closed: i32, q_CastChecks_permitted_owner_at: i32) -> i32 {
+    gates_any(q_closed, gates_not(q_CastChecks_permitted_owner_at))
+}
+
+priv fn gates_rule_AvatarVisuals_place_gate2(q_part_Present: i32, q_part_getWorld_Is_at_getWorld: i32, q_displayMotion_due: i32, q_part_getBlock_equals_data: i32, q_displayMotion_pose_index_part_at_width_width_length_angle: i32) -> i32 {
+    gates_all(gates_all(q_part_Present, q_part_getWorld_Is_at_getWorld), gates_any(gates_not(q_displayMotion_due), gates_all(q_part_getBlock_equals_data, gates_not(q_displayMotion_pose_index_part_at_width_width_length_angle))))
+}
+
+priv fn gates_rule_AvatarVisuals_place_gate3(q_MovingBlock_move_owner_part_at: i32, q_closed: i32, q_pieces_index_Differs_part: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_MovingBlock_move_owner_part_at), q_closed), q_pieces_index_Differs_part)
+}
+
+priv fn gates_rule_AvatarVisuals_place_gate4(q_part_isValid: i32, q_part_getWorld_Differs_at_getWorld: i32, q_part_getLocation_position_distanceSquared_at_Over_001: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_part_isValid), q_part_getWorld_Differs_at_getWorld), q_part_getLocation_position_distanceSquared_at_Over_001)
+}
+
+priv fn gates_rule_ElementSphere_open_gate1(q_eligible: i32, q_MultiAbilityManager_hasMultiAbilityBound_player: i32) -> i32 {
+    gates_any(gates_not(q_eligible), q_MultiAbilityManager_hasMultiAbilityBound_player)
+}
+
+priv fn gates_rule_ElementSphere_runActions_gate1(q_CastChecks_active_this: i32, q_eligible: i32, q_MultiAbilityManager_hasMultiAbilityBound_player: i32, q_player_getInventory_getHeldItemSlot_1_Differs_slot: i32, q_bPlayer_canBend_this: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_CastChecks_active_this), gates_not(q_eligible)), gates_any(q_MultiAbilityManager_hasMultiAbilityBound_player, q_player_getInventory_getHeldItemSlot_1_Differs_slot)), gates_not(q_bPlayer_canBend_this))
+}
+
+priv fn gates_rule_ElementSphere_runActions_gate2(q_ownsOverlay: i32, q_eligible: i32, q_CastChecks_bound_this_slot: i32, q_bPlayer_canBendIgnoreBinds_this: i32, q_ownsOverlay_2: i32, q_isRemoved: i32, q_Stamina_spend_this_false: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_ownsOverlay), gates_not(q_eligible)), gates_any(gates_not(q_CastChecks_bound_this_slot), gates_not(q_bPlayer_canBendIgnoreBinds_this))), gates_any(gates_any(gates_not(q_ownsOverlay_2), q_isRemoved), gates_not(q_Stamina_spend_this_false)))
+}
+
+priv fn gates_rule_ElementSphere_punch_gate1(q_firing: i32, q_endRequested: i32, q_controls: i32) -> i32 {
+    gates_any(gates_any(q_firing, q_endRequested), gates_not(q_controls))
+}
+
+priv fn gates_rule_ElementSphere_punch_gate2(q_CastChecks_maintain_this_false: i32, q_endRequested: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_maintain_this_false), q_endRequested)
+}
+
+priv fn gates_rule_ElementSphere_punch_gate3(q_CastChecks_permitted_this_eye: i32, q_Double_isFinite_eye_getDirection_lengthSquared: i32, q_endRequested: i32, q_controls: i32, q_index_Differs_player_getInventory_getHeldItemSlot: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_CastChecks_permitted_this_eye), gates_not(q_Double_isFinite_eye_getDirection_lengthSquared)), gates_any(q_endRequested, gates_not(q_controls))), q_index_Differs_player_getInventory_getHeldItemSlot)
+}
+
+priv fn gates_rule_ElementSphere_fly_gate1(q_CastChecks_permitted_this_feet: i32, q_controls: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_this_feet), gates_not(q_controls))
+}
+
+priv fn gates_rule_ElementSphere_fly_gate2(q_block_isPassable: i32, q_block_isLiquid: i32) -> i32 {
+    gates_any(gates_not(q_block_isPassable), q_block_isLiquid)
+}
+
+priv fn gates_rule_ElementSphere_fly_gate3(q_player_isSneaking: i32, q_speed_Is_0: i32) -> i32 {
+    gates_any(gates_not(q_player_isSneaking), q_speed_Is_0)
+}
+
+priv fn gates_rule_ElementSphere_earthSurface_gate1(q_floor_isPassable: i32, q_floor_isLiquid: i32) -> i32 {
+    gates_all(q_floor_isPassable, gates_not(q_floor_isLiquid))
+}
+
+priv fn gates_rule_ElementSphere_render_gate1(q_isRemoved: i32, q_ended: i32) -> i32 {
+    gates_any(q_isRemoved, q_ended)
+}
+
+priv fn gates_rule_ElementSphere_render_gate2(q_fallback_Under_0: i32, q_uses_mode_AtMost_0: i32) -> i32 {
+    gates_any(q_fallback_Under_0, q_uses_mode_AtMost_0)
+}
+
+priv fn gates_rule_ElementSphere_render_gate3(q_CastChecks_permitted_this_at: i32, q_GeneralMethods_projectileClear_world_at_toVector_ring_2: i32, q_BlockSource_clearAim_center_ray_ring_3_null: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_permitted_this_at), gates_not(q_GeneralMethods_projectileClear_world_at_toVector_ring_2)), gates_not(q_BlockSource_clearAim_center_ray_ring_3_null))
+}
+
+priv fn gates_rule_ElementSphere_progress_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_ElementSphere_remove_gate1(q_isRemoved: i32, q_closing: i32) -> i32 {
+    gates_any(q_isRemoved, q_closing)
+}
+
+priv fn gates_rule_EnergyBeam_EnergyBeam_gate1(q_bPlayer_hasElement_Element_AVATAR: i32, q_CastChecks_permitted_this_origin: i32) -> i32 {
+    gates_any(gates_not(q_bPlayer_hasElement_Element_AVATAR), gates_not(q_CastChecks_permitted_this_origin))
+}
+
+priv fn gates_rule_EnergyBeam_EnergyBeam_gate2(q_CastChecks_active_this: i32, q_player_getWorld_Differs_world: i32, q_bPlayer_hasElement_Element_AVATAR: i32, q_CastChecks_bound_this_slot: i32, q_CastChecks_permitted_this_origin: i32, q_CastChecks_pay_this: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_CastChecks_active_this), q_player_getWorld_Differs_world), gates_any(gates_not(q_bPlayer_hasElement_Element_AVATAR), gates_not(q_CastChecks_bound_this_slot))), gates_any(gates_not(q_CastChecks_permitted_this_origin), gates_not(q_CastChecks_pay_this)))
+}
+
+priv fn gates_rule_EnergyBeam_advance_gate1(q_CastChecks_permitted_this_pulse_from: i32, q_GeneralMethods_projectileClear_pulse_from_RADIUS: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_this_pulse_from), gates_not(q_GeneralMethods_projectileClear_pulse_from_RADIUS))
+}
+
+priv fn gates_rule_EnergyBeam_advance_gate2(q_CastChecks_permitted_this_next: i32, q_AirShield_blocksAttack_this_pulse_head_next: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_this_next), q_AirShield_blocksAttack_this_pulse_head_next)
+}
+
+priv fn gates_rule_EnergyBeam_advance_gate3(q_GeneralMethods_crossesClosedCorner_pulse_head_next: i32, q_GeneralMethods_projectileClear_next_RADIUS: i32) -> i32 {
+    gates_any(q_GeneralMethods_crossesClosedCorner_pulse_head_next, gates_not(q_GeneralMethods_projectileClear_next_RADIUS))
+}
+
+priv fn gates_rule_EnergyBeam_advance_gate4(q_wall_Is_1: i32, q_reactAt_next_ElementalPart_FLAME_axis: i32) -> i32 {
+    gates_all(q_wall_Is_1, q_reactAt_next_ElementalPart_FLAME_axis)
+}
+
+priv fn gates_rule_EnergyBeam_advance_gate5(q_clash_pulse: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_clash_pulse, q_isRemoved)
+}
+
+priv fn gates_rule_EnergyBeam_advance_gate6(q_touch_Present: i32, q_contact_pulse_target_touch: i32) -> i32 {
+    gates_all(q_touch_Present, q_contact_pulse_target_touch)
+}
+
+priv fn gates_rule_EnergyBeam_touching_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_EnergyBeam_heal_gate1(q_max_Absent: i32, q_supportAllowed_pulse_target: i32) -> i32 {
+    gates_any(q_max_Absent, gates_not(q_supportAllowed_pulse_target))
+}
+
+priv fn gates_rule_EnergyBeam_heal_gate2(q_event_isCancelled: i32, q_Double_isFinite_event_getAmount: i32, q_event_getAmount_AtMost_0: i32, q_supportAllowed_pulse_target: i32) -> i32 {
+    gates_any(gates_any(q_event_isCancelled, gates_not(q_Double_isFinite_event_getAmount)), gates_any(q_event_getAmount_AtMost_0, gates_not(q_supportAllowed_pulse_target)))
+}
+
+priv fn gates_rule_EnergyBeam_contact_gate1(q_Wilds_hostile_this_target: i32, q_touching_pulse_target: i32) -> i32 {
+    gates_any(gates_not(q_Wilds_hostile_this_target), gates_not(q_touching_pulse_target))
+}
+
+priv fn gates_rule_EnergyBeam_contact_gate2(q_hit: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_hit), q_isRemoved)
+}
+
+priv fn gates_rule_EnergyBeam_clash_gate1(q_point_Absent: i32, q_opposed_other_point: i32, q_GeneralMethods_projectileClear_world_point_toVector_limits_3: i32) -> i32 {
+    gates_any(gates_any(q_point_Absent, gates_not(q_opposed_other_point)), gates_not(q_GeneralMethods_projectileClear_world_point_toVector_limits_3))
+}
+
+priv fn gates_rule_EnergyBeam_remove_gate1(q_closing: i32, q_isRemoved: i32) -> i32 {
+    gates_any(q_closing, q_isRemoved)
+}
+
+priv fn gates_rule_EnergyChannel_begin_gate1(q_eligible: i32, q_LIVE_putIfAbsent_player_getUniqueId_this_Present: i32) -> i32 {
+    gates_any(gates_not(q_eligible), q_LIVE_putIfAbsent_player_getUniqueId_this_Present)
+}
+
+priv fn gates_rule_EnergyChannel_begin_gate2(q_CastChecks_active_this: i32, q_eligible: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_active_this), gates_not(q_eligible))
+}
+
+priv fn gates_rule_EnergyChannel_progress_gate1(q_CastChecks_permitted_this_point: i32, q_point_getBlock_isPassable: i32, q_clear_point: i32, q_visual_move_point_center_toVector_subtract_point_toVector: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_permitted_this_point), gates_not(q_point_getBlock_isPassable)), gates_any(gates_not(q_clear_point), gates_not(q_visual_move_point_center_toVector_subtract_point_toVector)))
+}
+
+priv fn gates_rule_EnergyChannel_remove_gate1(q_isRemoved: i32, q_player_Absent: i32) -> i32 {
+    gates_any(q_isRemoved, q_player_Absent)
+}
+
+priv fn gates_rule_EnergyLockStore_pump_gate1(q_dirty: i32, q_now_Under_retryAt: i32) -> i32 {
+    gates_any(gates_not(q_dirty), q_now_Under_retryAt)
+}
+
+priv fn gates_rule_EnergyLocks_apply_gate1(q_target_isOnline: i32, q_isLocked_target_getUniqueId: i32) -> i32 {
+    gates_all(q_target_isOnline, q_isLocked_target_getUniqueId)
+}
+
+priv fn gates_rule_EnergyLocks_restore_gate1(q_Bukkit_isPrimaryThread: i32, q_canRestore_sender: i32, q_isLocked_id: i32, q_store_writable: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_Bukkit_isPrimaryThread), gates_not(q_canRestore_sender)), gates_any(gates_not(q_isLocked_id), gates_not(q_store_writable)))
+}
+
+priv fn gates_rule_EnergyLocks_resume_gate1(q_player_Absent: i32, q_player_isOnline: i32, q_isLocked_id: i32) -> i32 {
+    gates_any(gates_any(q_player_Absent, gates_not(q_player_isOnline)), q_isLocked_id)
+}
+
+priv fn gates_rule_SphereShot_advance_gate1(q_courseType_Under_0: i32, q_CastChecks_permitted_owner_point: i32) -> i32 {
+    gates_any(q_courseType_Under_0, gates_not(q_CastChecks_permitted_owner_point))
+}
+
+priv fn gates_rule_SphereShot_advance_gate2(q_courseType_AtLeast_2: i32, q_owner_controls: i32) -> i32 {
+    gates_all(q_courseType_AtLeast_2, q_owner_controls)
+}
+
+priv fn gates_rule_SphereShot_advance_gate3(q_live: i32, q_CastChecks_permitted_owner_next: i32, q_GeneralMethods_crossesClosedCorner_point_next: i32, q_AirShield_blocksAttack_owner_point_next: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_live), gates_not(q_CastChecks_permitted_owner_next)), gates_any(q_GeneralMethods_crossesClosedCorner_point_next, q_AirShield_blocksAttack_owner_point_next))
+}
+
+priv fn gates_rule_SphereShot_advance_gate4(q_owner_reactAt_next_material_direction: i32, q_live: i32, q_blocked_next_false_step_world: i32) -> i32 {
+    gates_any(gates_any(q_owner_reactAt_next_material_direction, gates_not(q_live)), q_blocked_next_false_step_world)
+}
+
+priv fn gates_rule_SphereShot_advance_gate5(q_fresh: i32, q_rules_1_Differs_0: i32) -> i32 {
+    gates_all(q_fresh, q_rules_1_Differs_0)
+}
+
+priv fn gates_rule_SphereShot_advance_gate6(q_wet: i32, q_lease_Present: i32) -> i32 {
+    gates_all(q_wet, q_lease_Present)
+}
+
+priv fn gates_rule_SphereShot_blocked_gate1(q_world_getWorldBorder_isInside_box_getMin_toLocation_world: i32, q_world_getWorldBorder_isInside_box_getMax_toLocation_world: i32) -> i32 {
+    gates_any(gates_not(q_world_getWorldBorder_isInside_box_getMin_toLocation_world), gates_not(q_world_getWorldBorder_isInside_box_getMax_toLocation_world))
+}
+
+priv fn gates_rule_SphereShot_blocked_gate2(q_block_isPassable: i32, q_block_getCollisionShape_overlaps_box_clone_shift_x_y_z: i32) -> i32 {
+    gates_all(gates_not(q_block_isPassable), q_block_getCollisionShape_overlaps_box_clone_shift_x_y_z)
+}
+
+priv fn gates_rule_SphereShot_strike_gate1(q_live: i32, q_hit_contains_target_getUniqueId: i32, q_AvatarContact_enemy_owner_contact_target: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_live), q_hit_contains_target_getUniqueId), gates_not(q_AvatarContact_enemy_owner_contact_target))
+}
+
+priv fn gates_rule_SphereShot_strike_gate2(q_live: i32, q_AvatarContact_enemy_owner_contact_target: i32, q_rules_3_Differs_0: i32) -> i32 {
+    gates_all(gates_all(q_live, q_AvatarContact_enemy_owner_contact_target), q_rules_3_Differs_0)
+}
+
+priv fn gates_rule_SphereShot_impact_gate1(q_live: i32, q_CastChecks_permitted_owner_surface: i32, q_CastChecks_permitted_owner_point: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_live), gates_not(q_CastChecks_permitted_owner_surface)), gates_not(q_CastChecks_permitted_owner_point))
+}
+
+priv fn gates_rule_SphereShot_drawStream_gate1(q_CastChecks_permitted_owner_end: i32, q_strands_ray_Under_0: i32, q_BlockSource_clearAim_point_new_Vector_strands_ray_1_strands_ray_2: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_permitted_owner_end), q_strands_ray_Under_0), gates_not(q_BlockSource_clearAim_point_new_Vector_strands_ray_1_strands_ray_2))
+}
+
+priv fn gates_rule_SphereTerrain_trail_gate1(q_lifetime_Is_0: i32, q_block_getType_isAir: i32, q_PermanentTerrain_available_owner_block: i32) -> i32 {
+    gates_any(gates_any(q_lifetime_Is_0, gates_not(q_block_getType_isAir)), gates_not(q_PermanentTerrain_available_owner_block))
+}
+
+priv fn gates_rule_SphereTerrain_trail_gate2(q_plan_1_Differs_0: i32, q_block_getY_AtMost_block_getWorld_getMinHeight: i32, q_block_getRelative_BlockFace_DOWN_getType_isSolid: i32) -> i32 {
+    gates_all(q_plan_1_Differs_0, gates_any(q_block_getY_AtMost_block_getWorld_getMinHeight, gates_not(q_block_getRelative_BlockFace_DOWN_getType_isSolid)))
+}
+
+priv fn gates_rule_SphereTerrain_trail_gate3(q_event_isCancelled: i32, q_event_getBlockData_equals_data: i32, q_CastChecks_active_owner: i32, q_PermanentTerrain_available_owner_block: i32, q_block_getType_isAir: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_event_isCancelled, gates_not(q_event_getBlockData_equals_data)), gates_any(gates_not(q_CastChecks_active_owner), gates_not(q_PermanentTerrain_available_owner_block))), gates_not(q_block_getType_isAir))
+}
+
+priv fn gates_rule_SphereTerrain_editable_gate1(q_policy_Is_0: i32, q_policy_Is_2: i32, q_EarthAbility_isEarthbendable_owner_getPlayer_owner_getName_cell: i32) -> i32 {
+    gates_any(q_policy_Is_0, gates_all(q_policy_Is_2, gates_not(q_EarthAbility_isEarthbendable_owner_getPlayer_owner_getName_cell)))
+}
+
+priv fn gates_rule_SphereTerrain_editable_gate2(q_cover_getType_hasGravity: i32, q_cover_getType_isAir: i32, q_cover_isPassable: i32, q_cover_isLiquid: i32) -> i32 {
+    gates_any(q_cover_getType_hasGravity, gates_all(gates_not(q_cover_getType_isAir), gates_any(q_cover_isPassable, q_cover_isLiquid)))
+}
+
+priv fn gates_rule_SphereTerrain_crater_gate1(q_capacity_Is_0: i32, q_CastChecks_permitted_owner_contact: i32, q_CastChecks_permitted_owner_surface: i32) -> i32 {
+    gates_any(gates_any(q_capacity_Is_0, gates_not(q_CastChecks_permitted_owner_contact)), gates_not(q_CastChecks_permitted_owner_surface))
+}
+
+priv fn gates_rule_SphereTerrain_crater_gate2(q_changed_AtLeast_layout_2: i32, q_CastChecks_active_owner: i32) -> i32 {
+    gates_any(q_changed_AtLeast_layout_2, gates_not(q_CastChecks_active_owner))
+}
+
+priv fn gates_rule_SphereTerrain_crater_gate3(q_event_isCancelled: i32, q_CastChecks_active_owner: i32, q_accessible_contact_point_stream: i32, q_before_equals_cell_getBlockData: i32) -> i32 {
+    gates_any(gates_any(q_event_isCancelled, gates_not(q_CastChecks_active_owner)), gates_any(gates_not(q_accessible_contact_point_stream), gates_not(q_before_equals_cell_getBlockData)))
+}
+
+priv fn gates_rule_SphereTerrain_accessible_gate1(q_BlockSource_loaded_point: i32, q_editable_point_getBlock_stream: i32) -> i32 {
+    gates_any(gates_not(q_BlockSource_loaded_point), gates_not(q_editable_point_getBlock_stream))
+}
+
+priv fn gates_rule_SphereTerrain_accessible_gate2(q_AirMovementRoute_permitted_owner_contact_ray: i32, q_GeneralMethods_checkDiagonalWall_contact_ray: i32, q_AirShield_blocksAttack_owner_contact_point: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_AirMovementRoute_permitted_owner_contact_ray), q_GeneralMethods_checkDiagonalWall_contact_ray), q_AirShield_blocksAttack_owner_contact_point)
+}
+
+priv fn gates_rule_SpiritAvatar_onLink_gate1(q_hasAbility_recipient_SpiritAvatar_class: i32, q_recipient_hasPermission_bending_avatar: i32) -> i32 {
+    gates_any(q_hasAbility_recipient_SpiritAvatar_class, gates_not(q_recipient_hasPermission_bending_avatar))
+}
+
+priv fn gates_rule_SpiritAvatar_progress_gate1(q_definition_Absent: i32, q_bPlayer_isOnCooldown_definition: i32, q_Stamina_canAffordActivation_player_definition: i32, q_bPlayer_canBendIgnoreBinds_definition: i32, q_linked: i32, q_hasAbility_player_AvatarState_class: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_definition_Absent, q_bPlayer_isOnCooldown_definition), gates_any(gates_not(q_Stamina_canAffordActivation_player_definition), gates_not(q_bPlayer_canBendIgnoreBinds_definition))), gates_any(gates_not(q_linked), q_hasAbility_player_AvatarState_class))
+}
+
+priv fn gates_rule_SpiritAvatar_progress_gate2(q_linked: i32, q_CastChecks_active_state: i32) -> i32 {
+    gates_any(gates_not(q_linked), gates_not(q_CastChecks_active_state))
+}
+
+priv fn gates_rule_AvatarContact_visible_decision1(q_length_Is_0: i32, q_BlockSource_clearAim_source_new_Vector_ray_0_ray_1_ray_2_length_n: i32, q_AirMovementRoute_permitted_owner_source_new_Vector_ray_3_ray_4_ra: i32, q_owner_isRemoved: i32) -> i32 {
+    gates_all(gates_any(q_length_Is_0, gates_all(q_BlockSource_clearAim_source_new_Vector_ray_0_ray_1_ray_2_length_n, q_AirMovementRoute_permitted_owner_source_new_Vector_ray_3_ray_4_ra)), gates_not(q_owner_isRemoved))
+}
+
+priv fn gates_rule_AvatarContact_movable_decision1(q_immune: i32, q_MovementHandler_isStopped_target: i32) -> i32 {
+    gates_all(gates_not(q_immune), q_MovementHandler_isStopped_target)
+}
+
+priv fn gates_rule_AvatarContact_movable_decision2(q_immune: i32, q_stopped: i32, q_target_isInsideVehicle: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_immune), gates_not(q_stopped)), q_target_isInsideVehicle)
+}
+
+priv fn gates_rule_AvatarState_AvatarState_decision1(q_oldAbil_Absent: i32, q_bPlayer_isOnCooldown_this: i32) -> i32 {
+    gates_all(q_oldAbil_Absent, q_bPlayer_isOnCooldown_this)
+}
+
+priv fn gates_rule_AvatarState_progress_decision1(q_player_isOnline: i32, q_player_isDead: i32, q_inCastWorld: i32, q_bPlayer_canBendIgnoreBindsCooldowns_this: i32) -> i32 {
+    gates_all(gates_all(q_player_isOnline, gates_not(q_player_isDead)), gates_all(q_inCastWorld, q_bPlayer_canBendIgnoreBindsCooldowns_this))
+}
+
+priv fn gates_rule_AvatarState_referenceValue_decision1(q_state_Absent: i32, q_state_bPlayer_Differs_owner: i32, q_state_closing: i32, q_state_isRemoved: i32, q_state_inCastWorld: i32, q_ConfigManager_avatarStateConfig_get_getBoolean_AvatarState_Refere: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_state_Absent, q_state_bPlayer_Differs_owner), gates_any(q_state_closing, q_state_isRemoved)), gates_any(gates_not(q_state_inCastWorld), gates_not(q_ConfigManager_avatarStateConfig_get_getBoolean_AvatarState_Refere)))
+}
+
+priv fn gates_rule_ElementSphere_punch_decision1(q_remaining_AtLeast_0: i32, q_FIRE_code_Is_Fire_STREAM: i32, q_Wilds_flag_this_stream_ends_BloodTuning_Wilds_ElementSphere_Strea: i32) -> i32 {
+    gates_all(gates_all(q_remaining_AtLeast_0, q_FIRE_code_Is_Fire_STREAM), q_Wilds_flag_this_stream_ends_BloodTuning_Wilds_ElementSphere_Strea)
+}
+
+priv fn gates_rule_ElementSphere_progress_decision1(q_paid: i32, q_world_Is_player_getWorld: i32, q_bPlayer_hasElement_Element_AVATAR: i32, q_CastChecks_maintain_this_false: i32, q_CastChecks_bound_this_slot: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_paid, q_world_Is_player_getWorld), gates_all(q_bPlayer_hasElement_Element_AVATAR, q_CastChecks_maintain_this_false)), q_CastChecks_bound_this_slot)
+}
+
+priv fn gates_rule_ElementSphere_progress_decision2(q_maintained: i32, q_finished: i32, q_controls: i32) -> i32 {
+    gates_all(gates_all(q_maintained, gates_not(q_finished)), q_controls)
+}
+
+priv fn gates_rule_EnergyBeam_channeling_decision1(q_paid: i32, q_closing: i32, q_player_isSneaking: i32) -> i32 {
+    gates_all(gates_all(q_paid, gates_not(q_closing)), q_player_isSneaking)
+}
+
+priv fn gates_rule_EnergyBeam_channeling_decision2(q_held: i32, q_player_getWorld_Is_world: i32) -> i32 {
+    gates_all(q_held, q_player_getWorld_Is_world)
+}
+
+priv fn gates_rule_EnergyBeam_advance_decision1(q_pulse_from_distanceSquared_touch_Over_limits_5: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_pulse_from_distanceSquared_touch_Over_limits_5, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_EnergyBeam_advance_decision2(q_edge_1_Differs_0: i32, q_isRemoved: i32) -> i32 {
+    gates_all(q_edge_1_Differs_0, gates_not(q_isRemoved))
+}
+
+priv fn gates_rule_EnergyBeam_touching_decision1(q_point_Present: i32, q_AvatarContact_visible_this_point_target: i32) -> i32 {
+    gates_all(q_point_Present, q_AvatarContact_visible_this_point_target)
+}
+
+priv fn gates_rule_EnergyBeam_clash_decision1(q_other_Is_this: i32, q_other_world_Differs_world: i32, q_BloodRules_constellations_pair_getCurrentTick_clashChecks_getOrDe: i32) -> i32 {
+    gates_any(gates_any(q_other_Is_this, q_other_world_Differs_world), gates_not(q_BloodRules_constellations_pair_getCurrentTick_clashChecks_getOrDe))
+}
+
+priv fn gates_rule_EnergyBeam_clash_decision2(q_cancelled: i32, q_result_Present: i32, q_result_getAbilityFirst_Is_this: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_cancelled), q_result_Present), q_result_getAbilityFirst_Is_this)
+}
+
+priv fn gates_rule_EnergyBeam_clash_decision3(q_first: i32, q_result_getAbilitySecond_Is_other: i32) -> i32 {
+    gates_all(q_first, q_result_getAbilitySecond_Is_other)
+}
+
+priv fn gates_rule_EnergyBeam_clash_decision4(q_second: i32, q_result_isRemovingFirst: i32) -> i32 {
+    gates_all(q_second, q_result_isRemovingFirst)
+}
+
+priv fn gates_rule_EnergyBeam_clash_decision5(q_BloodRules_constellations_collision_cancelled_first_second_drop_d: i32, q_opposed_other_point: i32, q_channeling: i32, q_other_channeling: i32, q_GeneralMethods_projectileClear_world_point_toVector_limits_3: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_BloodRules_constellations_collision_cancelled_first_second_drop_d), gates_not(q_opposed_other_point)), gates_any(gates_not(q_channeling), gates_not(q_other_channeling))), gates_not(q_GeneralMethods_projectileClear_world_point_toVector_limits_3))
+}
+
+priv fn gates_rule_EnergyChannel_begin_decision1(q_sever: i32, q_player_isOp: i32) -> i32 {
+    gates_any(gates_not(q_sever), q_player_isOp)
+}
+
+priv fn gates_rule_EnergyChannel_begin_decision2(q_privileged: i32, q_player_hasPermission_bending_avatar: i32) -> i32 {
+    gates_all(q_privileged, q_player_hasPermission_bending_avatar)
+}
+
+priv fn gates_rule_EnergyChannel_eligible_decision1(q_isRemoved: i32, q_sever: i32, q_player_isOp: i32, q_player_hasPermission_bending_avatar: i32, q_slot_Is_player_getInventory_getHeldItemSlot: i32, q_getName_equals_bPlayer_getBoundAbilityName: i32, q_world_Is_player_getWorld: i32, q_world_Is_target_getWorld: i32, q_target_hasMetadata_NPC: i32, q_Bukkit_getPlayer_target_getUniqueId_Is_target: i32, q_EnergyLocks_accepts_target_sever: i32, q_player_getLocation_distanceSquared_target_getLocation_AtMost_orbi: i32, q_Wilds_hostile_this_target: i32, q_isRemoved_2: i32, q_clear_target_getBoundingBox_getCenter_toLocation_world: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(gates_not(q_isRemoved), gates_any(gates_not(q_sever), q_player_isOp)), gates_all(q_player_hasPermission_bending_avatar, q_slot_Is_player_getInventory_getHeldItemSlot)), gates_all(gates_all(q_getName_equals_bPlayer_getBoundAbilityName, q_world_Is_player_getWorld), gates_all(q_world_Is_target_getWorld, gates_not(q_target_hasMetadata_NPC)))), gates_all(gates_all(gates_all(q_Bukkit_getPlayer_target_getUniqueId_Is_target, q_EnergyLocks_accepts_target_sever), gates_all(q_player_getLocation_distanceSquared_target_getLocation_AtMost_orbi, q_Wilds_hostile_this_target)), gates_all(gates_not(q_isRemoved_2), q_clear_target_getBoundingBox_getCenter_toLocation_world)))
+}
+
+priv fn gates_rule_EnergyChannel_clear_decision1(q_eye_getWorld_Is_at_getWorld: i32, q_length_Is_0: i32, q_BlockSource_clearAim_eye_new_util_Vector_ray_0_ray_1_ray_2_length: i32) -> i32 {
+    gates_all(q_eye_getWorld_Is_at_getWorld, gates_any(q_length_Is_0, q_BlockSource_clearAim_eye_new_util_Vector_ray_0_ray_1_ray_2_length))
+}
+
+priv fn gates_rule_EnergyChannel_progress_decision1(q_CastChecks_active_this: i32, q_player_isSneaking: i32, q_bPlayer_canBend_this: i32, q_eligible: i32) -> i32 {
+    gates_all(gates_all(q_CastChecks_active_this, q_player_isSneaking), gates_all(q_bPlayer_canBend_this, q_eligible))
+}
+
+priv fn gates_rule_EnergyChannel_progress_decision2(q_valid: i32, q_energy_Present: i32, q_energy_deliver_this_target_Particle_END_ROD: i32) -> i32 {
+    gates_all(gates_all(q_valid, q_energy_Present), q_energy_deliver_this_target_Particle_END_ROD)
+}
+
+priv fn gates_rule_EnergyLocks_isLocked_decision1(q_current_Present: i32, q_id_Present: i32, q_BloodRules_force_status_current_deadline_id_System_currentTimeMil: i32) -> i32 {
+    gates_all(gates_all(q_current_Present, q_id_Present), q_BloodRules_force_status_current_deadline_id_System_currentTimeMil)
+}
+
+priv fn gates_rule_EnergyLocks_isSevered_decision1(q_current_Present: i32, q_id_Present: i32, q_BloodRules_force_status_current_deadline_id_0_2_Differs_0: i32) -> i32 {
+    gates_all(gates_all(q_current_Present, q_id_Present), q_BloodRules_force_status_current_deadline_id_0_2_Differs_0)
+}
+
+priv fn gates_rule_EnergyLocks_accepts_decision1(q_current_Present: i32, q_BloodRules_avatar_lock_accepts_current_writable_sever_current_dea: i32) -> i32 {
+    gates_all(q_current_Present, q_BloodRules_avatar_lock_accepts_current_writable_sever_current_dea)
+}
+
+priv fn gates_rule_EnergyLocks_apply_decision1(q_Bukkit_isPrimaryThread: i32, q_CastChecks_active_cast: i32, q_accepts_target_sever: i32, q_sever: i32, q_caster_isOp: i32, q_Stamina_spend_cast_false: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_Bukkit_isPrimaryThread, q_CastChecks_active_cast), gates_all(q_accepts_target_sever, gates_any(gates_not(q_sever), q_caster_isOp))), q_Stamina_spend_cast_false)
+}
+
+priv fn gates_rule_EnergyLocks_resume_decision1(q_owned: i32, q_profile_isPermaRemoved: i32) -> i32 {
+    gates_all(q_owned, q_profile_isPermaRemoved)
+}
+
+priv fn gates_rule_SphereTerrain_editable_decision1(q_solid: i32, q_cell_isPassable: i32) -> i32 {
+    gates_all(q_solid, q_cell_isPassable)
+}
+
+priv fn gates_rule_SphereTerrain_editable_decision2(q_solid: i32, q_passable: i32, q_type_hasGravity: i32) -> i32 {
+    gates_all(gates_all(q_solid, gates_not(q_passable)), q_type_hasGravity)
+}
+
+priv fn gates_rule_SphereTerrain_editable_decision3(q_type_Is_Material_REINFORCED_DEEPSLATE: i32, q_type_Is_Material_END_PORTAL_FRAME: i32) -> i32 {
+    gates_any(q_type_Is_Material_REINFORCED_DEEPSLATE, q_type_Is_Material_END_PORTAL_FRAME)
+}
+
+priv fn gates_rule_SphereTerrain_editable_decision4(q_solid: i32, q_passable: i32, q_gravity: i32, q_protectedKind: i32) -> i32 {
+    gates_all(gates_all(q_solid, gates_not(q_passable)), gates_all(gates_not(q_gravity), gates_not(q_protectedKind)))
+}
+
+priv fn gates_rule_SphereTerrain_editable_decision5(q_inspect: i32, q_cell_getBlockData_instanceof_Bisected: i32, q_cell_getBlockData_instanceof_Bed: i32) -> i32 {
+    gates_all(q_inspect, gates_any(q_cell_getBlockData_instanceof_Bisected, q_cell_getBlockData_instanceof_Bed))
+}
+
+priv fn gates_rule_SphereTerrain_accessible_decision1(q_first_Absent: i32, q_point_getBlock_equals_first_getHitBlock: i32) -> i32 {
+    gates_any(q_first_Absent, q_point_getBlock_equals_first_getHitBlock)
+}
+
+priv fn gates_rule_SpiritAvatar_progress_decision1(q_active: i32, q_linked: i32) -> i32 {
+    gates_all(q_active, q_linked)
+}
+
+priv fn gates_rule_AvatarInputs_leave_effect1(q_passive_Present: i32, q_passive_getPlayer_Is_player: i32) -> i32 {
+    gates_all(q_passive_Present, q_passive_getPlayer_Is_player)
+}
+
+priv fn gates_rule_AvatarState_progress_effect1(q_isRemoved: i32, q_inCastWorld: i32) -> i32 {
+    gates_all(gates_not(q_isRemoved), q_inCastWorld)
+}
+
+priv fn gates_rule_ElementSphere_open_effect1(q_uses_i_Over_0: i32, q_permitted_MODES_i: i32) -> i32 {
+    gates_all(q_uses_i_Over_0, q_permitted_MODES_i)
+}
+
+priv fn gates_rule_ElementSphere_render_effect1(q_rings_place_index_at_block_size_size_rotation: i32, q_isRemoved: i32, q_fallback_Over_0: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_rings_place_index_at_block_size_size_rotation), gates_not(q_isRemoved)), q_fallback_Over_0)
+}
+
+priv fn gates_rule_EnergyBeam_progress_effect1(q_pulses_isEmpty: i32, q_plans_MAX_RANGE_7_Differs_0: i32) -> i32 {
+    gates_all(gates_not(q_pulses_isEmpty), q_plans_MAX_RANGE_7_Differs_0)
+}
+
+priv fn gates_rule_EnergyBeam_effect_effect1(q_Wilds_hostile_this_target: i32, q_touching_pulse_target: i32) -> i32 {
+    gates_all(q_Wilds_hostile_this_target, q_touching_pulse_target)
+}
+
+priv fn gates_rule_EnergyBeam_draw_effect1(q_isRemoved: i32, q_lit: i32, q_plans_index_5_4_Differs_0: i32) -> i32 {
+    gates_all(gates_not(q_isRemoved), gates_any(gates_not(q_lit), q_plans_index_5_4_Differs_0))
+}
+
+priv fn gates_rule_EnergyChannel_begin_effect1(q_isStarted: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_isStarted), q_isRemoved)
+}
+
+priv fn gates_rule_EnergyChannel_release_effect1(q_active_Present: i32, q_BloodRules_force_release_active_player_Is_player_false_active_slo: i32) -> i32 {
+    gates_all(q_active_Present, q_BloodRules_force_release_active_player_Is_player_false_active_slo)
+}
+
+priv fn gates_rule_EnergyChannel_endFor_effect1(q_player_Absent: i32, q_active_player_Is_player: i32, q_active_target_Is_player: i32) -> i32 {
+    gates_any(gates_any(q_player_Absent, q_active_player_Is_player), q_active_target_Is_player)
+}
+
+priv fn gates_rule_EnergyLockStore_setup_effect1(q_id_toString_equalsIgnoreCase_parts_0: i32, q_until_AtMost_0: i32, q_loaded_put_id_until_Present: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_id_toString_equalsIgnoreCase_parts_0), q_until_AtMost_0), q_loaded_put_id_until_Present)
+}
+
+priv fn gates_rule_EnergyLocks_apply_effect1(q_active_getPlayer_Is_target: i32, q_active_isRemoved: i32) -> i32 {
+    gates_all(q_active_getPlayer_Is_target, gates_not(q_active_isRemoved))
+}
+
+priv fn gates_rule_SphereShot_impact_effect1(q_live: i32, q_CastChecks_permitted_owner_surface: i32, q_CastChecks_permitted_owner_point: i32) -> i32 {
+    gates_all(gates_all(q_live, q_CastChecks_permitted_owner_surface), q_CastChecks_permitted_owner_point)
+}
+
+priv fn gates_rule_SphereShot_drawStream_effect1(q_visuals_line_index_start_end_data_14f: i32, q_live: i32) -> i32 {
+    gates_all(gates_not(q_visuals_line_index_start_end_data_14f), q_live)
+}
+
+priv fn gates_rule_SphereTerrain_crater_effect1(q_BlockSource_loaded_point: i32, q_point_getBlock_getType_isSolid: i32) -> i32 {
+    gates_all(q_BlockSource_loaded_point, q_point_getBlock_getType_isSolid)
+}
+
+priv fn gates_rule_SpiritAvatar_progress_effect1(q_present: i32, q_awakened_Present: i32, q_awakened_isRemoved: i32) -> i32 {
+    gates_all(gates_all(q_present, q_awakened_Present), q_awakened_isRemoved)
+}
+
+// Decisions at the Spigot event, target and loop boundaries.
+priv fn gates_rule_AvatarInputs_switched_branch1(q_sphere_Present: i32, q_sphere_getPlayer_Is_player: i32) -> i32 {
+    gates_all(q_sphere_Present, q_sphere_getPlayer_Is_player)
+}
+
+priv fn gates_rule_AvatarInputs_fall_branch1(q_sphere_Present: i32, q_sphere_controls: i32) -> i32 {
+    gates_all(q_sphere_Present, q_sphere_controls)
+}
+
+priv fn gates_rule_AvatarInputs_leave_branch1(q_active_Present: i32, q_active_getPlayer_Is_player: i32) -> i32 {
+    gates_all(q_active_Present, q_active_getPlayer_Is_player)
+}
+
+priv fn gates_rule_AvatarState_open_branch1(q_bPlayer_Absent: i32, q_isEnabled: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_isEnabled))
+}
+
+priv fn gates_rule_AvatarState_worldChanged_branch1(q_state_Present: i32, q_state_inCastWorld: i32) -> i32 {
+    gates_all(q_state_Present, gates_not(q_state_inCastWorld))
+}
+
+priv fn gates_rule_ElementSphere_releaseFlight_branch1(q_lease_Present: i32, q_lease_getPlayer_Is_player: i32) -> i32 {
+    gates_all(q_lease_Present, q_lease_getPlayer_Is_player)
+}
+
+priv fn gates_rule_ElementSphere_repel_branch1(q_controls: i32, q_budget_Under_0: i32) -> i32 {
+    gates_any(gates_not(q_controls), q_budget_Under_0)
+}
+
+priv fn gates_rule_ElementSphere_repel_branch2(q_target_Is_player: i32, q_ProjectileContact_overlapsSphere_origin_repelRange_target_getBoun: i32, q_AvatarContact_enemy_this_player_getEyeLocation_target: i32) -> i32 {
+    gates_any(gates_any(q_target_Is_player, gates_not(q_ProjectileContact_overlapsSphere_origin_repelRange_target_getBoun)), gates_not(q_AvatarContact_enemy_this_player_getEyeLocation_target))
+}
+
+priv fn gates_rule_ElementSphere_earthSurface_branch1(q_CastChecks_permitted_this_at: i32, q_EarthAbility_isEarthbendable_player_getName_floor: i32, q_BlockSource_loaded_at: i32, q_floor_getType_isOccluding: i32, q_TempBlock_isTempBlock_floor: i32, q_floor_getState_instanceof_TileState: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(gates_all(q_CastChecks_permitted_this_at, q_EarthAbility_isEarthbendable_player_getName_floor), q_BlockSource_loaded_at), q_floor_getType_isOccluding), gates_not(q_TempBlock_isTempBlock_floor)), gates_not(q_floor_getState_instanceof_TileState))
+}
+
+priv fn gates_rule_EnergyBeam_advance_branch1(q_target_Is_player: i32, q_affected_contains_target_getUniqueId: i32) -> i32 {
+    gates_any(q_target_Is_player, q_affected_contains_target_getUniqueId)
+}
+
+priv fn gates_rule_EnergyBeam_contact_branch1(q_Wilds_hostile_this_target: i32, q_touching_pulse_target: i32) -> i32 {
+    gates_any(gates_not(q_Wilds_hostile_this_target), gates_not(q_touching_pulse_target))
+}
+
+priv fn gates_rule_EnergyBeam_clash_branch1(q_other_pulses_isEmpty: i32, q_other_player_getWorld_Differs_world: i32, q_other_pulses_getFirst_from_distanceSquared_other_origin_Over_limi: i32, q_other_pulses_getFirst_direction_dot_GeneralMethods_getBendingEye: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_other_pulses_isEmpty, q_other_player_getWorld_Differs_world), q_other_pulses_getFirst_from_distanceSquared_other_origin_Over_limi), q_other_pulses_getFirst_direction_dot_GeneralMethods_getBendingEye)
+}
+
+priv fn gates_rule_EnergyChannel_bindingChanged_branch1(q_active_Absent: i32, q_active_player_Differs_player: i32) -> i32 {
+    gates_any(q_active_Absent, q_active_player_Differs_player)
+}
+
+priv fn gates_rule_SphereShot_blocked_branch1(q_at_getWorld_Differs_world: i32, q_at_getX_Differs_samples_step: i32, q_at_getY_Differs_samples_step_1: i32, q_at_getZ_Differs_samples_step_2: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_at_getWorld_Differs_world, q_at_getX_Differs_samples_step), q_at_getY_Differs_samples_step_1), q_at_getZ_Differs_samples_step_2)
+}
+
+priv fn gates_rule_SphereTerrain_editable_branch1(q_living_Differs_owner_getPlayer: i32, q_Wilds_hostile_owner_living: i32, q_AvatarContact_movable_living: i32) -> i32 {
+    gates_all(q_living_Differs_owner_getPlayer, gates_any(gates_not(q_Wilds_hostile_owner_living), gates_not(q_AvatarContact_movable_living)))
+}
+
+priv fn gates_rule_SpiritAvatar_release_branch1(q_owned_Present: i32, q_owned_isRemoved: i32) -> i32 {
+    gates_all(q_owned_Present, gates_not(q_owned_isRemoved))
+}

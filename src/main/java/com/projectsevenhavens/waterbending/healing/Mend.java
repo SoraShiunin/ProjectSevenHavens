@@ -1,10 +1,14 @@
 package com.projectsevenhavens.waterbending.healing;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.waterbending.WaterPace;
 
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.HealingAbility;
-import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.region.RegionProtection;
 import org.bukkit.Location;
@@ -38,12 +42,17 @@ public final class Mend extends HealingAbility {
         super(player);
         this.castingWorld = player == null ? null : player.getWorld();
         this.startingSlot = player == null ? -1 : player.getInventory().getHeldItemSlot();
-        this.chargeTicks = WaterPace.UTILITY.ticks(getConfig().getLong(CONFIG + "ChargeTicks", 120));
-        this.durationTicks = Math.clamp(getConfig().getInt(CONFIG + "DurationTicks", 100), 1, 12000);
-        this.healingAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HealingAmplifier", 0), 0, 4);
-        this.hungerAmplifier = Math.clamp(getConfig().getInt(CONFIG + "HungerAmplifier", 1), 0, 4);
-        this.cooldown = Math.max(0, getConfig().getLong(CONFIG + "Cooldown", 2000));
-        if (player != null && !CoreAbility.hasAbility(player, Mend.class) && STARTING.add(player.getUniqueId())) {
+        this.chargeTicks = WaterPace.UTILITY.ticks(getConfig().getLong(CONFIG + "ChargeTicks", BloodTuning.Read_Mend_ChargeTicks));
+        int[] effects = {getConfig().getInt(CONFIG + "DurationTicks", BloodTuning.Read_Mend_DurationTicks),
+                getConfig().getInt(CONFIG + "HealingAmplifier", BloodTuning.Read_Mend_HealingAmplifier), getConfig().getInt(CONFIG + "HungerAmplifier", BloodTuning.Read_Mend_HungerAmplifier)};
+        this.cooldown = BloodRules.seed_mend(getConfig().getLong(CONFIG + "Cooldown", BloodTuning.Read_Mend_Cooldown), effects);
+        this.durationTicks = effects[0];
+        this.healingAmplifier = effects[1];
+        this.hungerAmplifier = effects[2];
+        var gate2755 = BloodGate.Mend_Mend_gate1.observe(player != null);
+        if (gate2755.probe == 2) gate2755 = gate2755.observe(CoreAbility.hasAbility(player, Mend.class));
+        if (gate2755.probe == 3) gate2755 = gate2755.observe(STARTING.add(player.getUniqueId()));
+        if (gate2755.accept()) {
             try {
                 if (this.canContinue(false)) this.start(false);
             } finally {
@@ -53,53 +62,78 @@ public final class Mend extends HealingAbility {
     }
 
     private boolean canContinue(final boolean ignoreOwnCooldown) {
-        if (this.bPlayer == null || this.player == null || !this.player.isOnline() || this.player.isDead()
-                || this.player.getWorld() != this.castingWorld
-                || this.player.getInventory().getHeldItemSlot() != this.startingSlot
-                || !this.getName().equals(this.bPlayer.getAbilities().get(this.startingSlot + 1))) return false;
+        var gate2756 = BloodGate.Mend_canContinue_gate1.observe(this.bPlayer == null);
+        if (gate2756.probe == 2) gate2756 = gate2756.observe(this.player == null);
+        if (gate2756.probe == 3) gate2756 = gate2756.observe(this.player.isOnline());
+        if (gate2756.probe == 4) gate2756 = gate2756.observe(this.player.isDead());
+        if (gate2756.probe == 5) gate2756 = gate2756.observe(this.player.getWorld() != this.castingWorld);
+        if (gate2756.probe == 6) gate2756 = gate2756.observe(this.player.getInventory().getHeldItemSlot() != this.startingSlot);
+        if (gate2756.probe == 7) gate2756 = gate2756.observe(this.getName().equals(this.bPlayer.getAbilities().get(this.startingSlot + 1)));
+        if (gate2756.accept()) return false;
         return (ignoreOwnCooldown ? this.bPlayer.canBendIgnoreCooldowns(this) : this.bPlayer.canBend(this))
                 && this.bPlayer.canCurrentlyBendWithWeapons() && this.allowed(this.player.getLocation());
     }
 
     private boolean allowed(final Location location) {
         final World world = location.getWorld();
-        return world != null && world == this.castingWorld
-                && location.getBlockY() >= world.getMinHeight() && location.getBlockY() < world.getMaxHeight()
-                && world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                && !RegionProtection.isRegionProtected(this, location);
+        var decision1325 = BloodGate.Mend_allowed_decision1.observe(world != null);
+        if (decision1325.probe == 2) decision1325 = decision1325.observe(world == this.castingWorld);
+        if (decision1325.probe == 3) decision1325 = decision1325.observe(location.getBlockY() >= world.getMinHeight());
+        if (decision1325.probe == 4) decision1325 = decision1325.observe(location.getBlockY() < world.getMaxHeight());
+        if (decision1325.probe == 5) decision1325 = decision1325.observe(world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4));
+        if (decision1325.probe == 6) decision1325 = decision1325.observe(RegionProtection.isRegionProtected(this, location));
+        return decision1325.accept();
     }
 
     private boolean isCurrentCast() {
-        return !this.isRemoved() && CoreAbility.getAbility(this.player, Mend.class) == this;
+        var policy = BloodGate.Mend_isCurrentCast;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> this.isRemoved();
+                case 2 -> CoreAbility.getAbility(this.player, Mend.class) == this;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean effectCasterLive() {
-        return this.canContinue(true) && this.isCurrentCast();
+        var policy = BloodGate.Mend_effectCasterLive;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> this.canContinue(true);
+                case 2 -> this.isCurrentCast();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static void slotChanged(final Player player, final int selectedSlot) {
         final Mend mend = CoreAbility.getAbility(player, Mend.class);
-        if (mend != null && selectedSlot != mend.startingSlot) mend.remove();
+        var effectGate526 = BloodGate.Mend_slotChanged_effect1.observe(mend != null);
+        if (effectGate526.probe == 2) effectGate526 = effectGate526.observe(selectedSlot != mend.startingSlot);
+        if (effectGate526.accept()) mend.remove();
     }
 
     @Override
     public void progress() {
-        if (!this.player.isSneaking() || !this.canContinue(false) || getRunningTicks() > Math.max(2400, chargeTicks + 20)) {
+        var gate2757 = BloodGate.Mend_progress_gate1.observe(this.player.isSneaking());
+        if (gate2757.probe == 2) gate2757 = gate2757.observe(this.canContinue(false));
+        if (gate2757.accept()) {
             this.remove();
             return;
         }
-
-        if (this.radius >= 0.1) {
-            this.radius -= WaterPace.UTILITY.scale(.01);
-        }
+        double[] orbit = new double[5];
+        int phase = BloodRules.finalnetting_mend(getRunningTicks(), chargeTicks, charged, radius, angle, orbit);
+        if (phase == 0) { this.remove(); return; }
+        this.radius = orbit[0];
         final Location center = this.player.getLocation();
         final ThreadLocalRandom random = ThreadLocalRandom.current();
-        final double progress = ChargeParticles.progress(getRunningTicks(), chargeTicks);
+        final int particles = (int) orbit[3];
+        final int chance = (int) orbit[4];
         for (int i = 0; i < 2; i++) {
-            this.angle += WaterPace.UTILITY.scale(6);
-            if (this.angle > 360) {
-                this.angle = 0;
-            }
+            this.angle = orbit[i + 1];
             final double radians = Math.toRadians(this.angle);
             final Location point = center.clone().add(this.radius * Math.cos(radians), 1,
                     this.radius * Math.sin(radians));
@@ -108,30 +142,29 @@ public final class Mend extends HealingAbility {
                 return;
             }
 
-            if (this.charged) {
-                this.player.getWorld().spawnParticle(Particle.FISHING, point, 2, 0, 0, 0, 0.01);
-                if (random.nextInt(10) == 0) {
-                    this.player.getWorld().playSound(point, Sound.BLOCK_WATER_AMBIENT, 1, 1);
-                }
-            } else if (getRunningTicks() > chargeTicks) {
-                this.player.getWorld().spawnParticle(Particle.FISHING, point, 5, 0, 0, 0, 0.01);
-            } else {
-                this.player.getWorld().spawnParticle(Particle.CLOUD, point, 1 + (int) (progress * 2), 0, 0, 0, 0.01);
-                if (random.nextInt(40) == 0) {
+            if (phase == BloodRules.FINALNETTING_OP_GATHER) {
+                this.player.getWorld().spawnParticle(Particle.CLOUD, point, particles, 0, 0, 0, 0.01);
+                if (random.nextInt(chance) == 0) {
                     this.player.getWorld().spawnParticle(Particle.DRIPPING_WATER, point, 3, 0, 0, 0, 0);
+                }
+            } else {
+                this.player.getWorld().spawnParticle(Particle.FISHING, point, particles, 0, 0, 0, 0.01);
+                var decision1326 = BloodGate.Mend_progress_decision1.observe(phase == BloodRules.FINALNETTING_OP_CHARGED);
+                if (decision1326.probe == 2) decision1326 = decision1326.observe(random.nextInt(chance) == 0);
+                if (decision1326.accept()) {
+                    this.player.getWorld().playSound(point, Sound.BLOCK_WATER_AMBIENT, 1, 1);
                 }
             }
         }
-
-        if (CoreAbility.getCurrentTick() - this.getStartTick() > this.chargeTicks) {
-            this.charged = true;
-        }
+        if (phase == BloodRules.FINALNETTING_OP_FLASH) this.charged = true;
     }
 
     /** Dispatch only from the actual sneak-up input, never from generic cancellation. */
     public static void release(final Player player) {
         final Mend mend = CoreAbility.getAbility(player, Mend.class);
-        if (mend == null || mend.releasing) {
+        var liveBranch717 = BloodGate.Mend_release_branch1.observe(mend == null);
+        if (liveBranch717.probe == 2) liveBranch717 = liveBranch717.observe(mend.releasing);
+        if (liveBranch717.accept()) {
             return;
         }
         mend.releasing = true;
@@ -143,31 +176,38 @@ public final class Mend extends HealingAbility {
     }
 
     private void finishCharge() {
-        if (!this.charged || !this.canContinue(false) || !this.isCurrentCast() || !Stamina.spend(this, false)) {
-            return;
-        }
-        this.bPlayer.addCooldown(this);
-        if (!this.effectCasterLive()) return;
-
-        // An existing Hunger effect of equal or greater strength can already satisfy the cost.
-        this.player.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER,
-                this.durationTicks, this.hungerAmplifier));
-        final PotionEffect hunger = this.player.getPotionEffect(PotionEffectType.HUNGER);
-        if (hunger == null || hunger.getDuration() <= 0 || hunger.getAmplifier() < this.hungerAmplifier
-                || !this.effectCasterLive()) {
-            return;
-        }
-        this.player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
-                this.durationTicks, this.healingAmplifier));
-        if (this.effectCasterLive()) {
-            this.castingWorld.spawnParticle(Particle.SPLASH, this.player.getLocation(), 500, 0.3, 1, 0.3, 0);
+        int plan = BloodRules.finalnetting_release(charged, false, false, 0, 0, hungerAmplifier);
+        while (plan != 0) {
+            int action = plan & 15;
+            plan >>>= 4;
+            switch (action) {
+                case BloodRules.FINALNETTING_OP_PAY -> {
+                    var gate2758 = BloodGate.Mend_finishCharge_gate1.observe(canContinue(false));
+                    if (gate2758.probe == 2) gate2758 = gate2758.observe(isCurrentCast());
+                    if (gate2758.probe == 3) gate2758 = gate2758.observe(Stamina.spend(this, false));
+                    if (gate2758.accept()) return;
+                }
+                case BloodRules.FINALNETTING_OP_COOLDOWN -> bPlayer.addCooldown(this);
+                case BloodRules.FINALNETTING_OP_LIVE -> { if (!effectCasterLive()) return; }
+                case BloodRules.FINALNETTING_OP_HUNGER -> {
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.HUNGER, durationTicks, hungerAmplifier));
+                    PotionEffect hunger = player.getPotionEffect(PotionEffectType.HUNGER);
+                    if (hunger == null) return;
+                    plan = BloodRules.finalnetting_release(charged, true, hunger.isInfinite(), hunger.getDuration(),
+                            hunger.getAmplifier(), hungerAmplifier);
+                }
+                case BloodRules.FINALNETTING_OP_HEAL ->
+                        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, durationTicks, healingAmplifier));
+                case BloodRules.FINALNETTING_OP_SPLASH ->
+                        castingWorld.spawnParticle(Particle.SPLASH, player.getLocation(), 500, 0.3, 1, 0.3, 0);
+            }
         }
     }
 
     @Override public String getName() { return "Mend"; }
     @Override public Location getLocation() { return this.player == null ? null : this.player.getLocation(); }
     @Override public long getCooldown() { return this.cooldown; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return true; }
-    @Override public boolean consumesSustainedStamina() { return false; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Mend.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Mend.isHarmlessAbility; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.Mend.consumesSustainedStamina; }
 }

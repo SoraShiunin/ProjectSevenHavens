@@ -1,0 +1,49 @@
+// IceBlast routes input before asking the host about cooldown. The two
+// continuations are indexed by the live answer, clear then cooling.
+priv const frostpath_op_check: i32 = 1
+priv const frostpath_op_launch: i32 = 2
+priv const frostpath_op_turn: i32 = 3
+priv const frostpath_op_lift_turn: i32 = 4
+
+pub fn frostpath_input(ready: bool, flying: bool, lifting: bool, slot: i32, mut choices: [i32]) -> i32 {
+    let mode = waterfall_control(0, ready, flying, lifting, 0, slot)
+    if mode == 1 {
+        choices[0] = frostpath_op_launch
+        choices[1] = 0
+        return frostpath_op_check
+    }
+    if mode == 3 { return frostpath_op_lift_turn }
+    if mode == 2 { return frostpath_op_turn }
+    0
+}
+
+// Retain the lift destination even for an impossible course. Clearance
+// precedes the finite source draw, whose callback still owns the debit.
+priv const frostpath_op_clear: i32 = 1
+priv const frostpath_op_draw: i32 = 2
+pub fn frostpath_launch(y: f64, dx: f64, aim_y: f64, dz: f64, limit: f64, mut lift: [f64]) -> i32 {
+    let route = hail_lift(true, y, y, dx, aim_y, dz, limit, mut lift)
+    lift[1] = 0.55
+    lift[2] = 2.0
+    if route < 0 { return 0 }
+    fatigue_then(frostpath_op_clear, frostpath_op_draw)
+}
+
+// Only publish a step after its terrain and reaction callbacks. The
+// previous point must be read at publication, since a callback can move
+// the live tip. Replanning samples never overwrites the route or expiry.
+priv const frostpath_op_protection: i32 = 1
+priv const frostpath_op_terrain: i32 = 2
+priv const frostpath_op_react: i32 = 3
+priv const frostpath_op_move: i32 = 4
+priv const frostpath_op_contact: i32 = 5
+pub fn frostpath_flight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, reach: f64, traveled: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 74 { return -1 }
+    let count = finalchilling_flight(x, y, z, tx, ty, tz, speed, reach, traveled, mut plan)
+    if count < 0 || count > 20 { return -1 }
+    let route = fatigue_then(frostpath_op_move, frostpath_op_contact)
+    route = fatigue_then(frostpath_op_react, route)
+    route = fatigue_then(frostpath_op_terrain, route)
+    plan[73] = fatigue_then(frostpath_op_protection, route).to_f64()
+    count
+}

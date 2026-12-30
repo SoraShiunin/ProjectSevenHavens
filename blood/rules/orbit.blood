@@ -1,0 +1,127 @@
+// WaterRing. Fix the shape once per cast, independent of changes to the
+// rider's pose and to the damage, speed and range attributes during play.
+pub fn orbit_setup(delay: i64, radius: f64, mut shape: [f64]) -> i64 {
+    if shape.len() < 9 { return 0 }
+    let guard = radius + 0.35
+    shape[0] = guard
+    shape[1] = guard + 5.0 // include missiles approaching from outside the guard
+    shape[2] = 32.0
+    shape[3] = 0.19 // frozen orbit clearance
+    shape[4] = 0.48 // detached elemental contact
+    shape[5] = 0.24 // detached entity contact
+    shape[6] = 0.55 // target acquisition
+    shape[7] = 0.14 // wave height
+    shape[8] = 0.92 // intake preview
+    if delay < 0 { 0 } else { delay }
+}
+
+pub fn orbit_chest(height: f64) -> f64 {
+    let lift = height * 0.6
+    if lift > 1.05 { 1.05 } else { lift }
+}
+
+// Check the source only after the binding and both protection checks.
+// A paid draw can form just once, even if a callback already formed it.
+pub fn orbit_source(valid: bool, distance2: f64, reach: f64) -> bool {
+    valid && !(distance2 > reach * reach)
+}
+
+pub fn orbit_form(formed: bool, paid: bool, removed: bool) -> i32 {
+    if formed || !paid || removed { return 0 }
+    4
+}
+
+// Dismiss only the guards, never a flying shot. A block
+// republishes its contacts before checking whether the ring is empty.
+pub fn orbit_finish(remaining: i32, flying: i32, published: bool, removed: bool) -> i32 {
+    if remaining == 0 && flying == 0 { return -1 }
+    if published || removed { return 0 }
+    1
+}
+
+// The liquid spray rotates around a stable block ring. Trig samples use
+// the same JVM sine and cosine as the display rotations and frozen orbit.
+pub fn orbit_spray(radius: f64, amplitude: f64, mut samples: [f64]) -> bool {
+    if samples.len() != 12 { return false }
+    let i: u64 = 0
+    while i < samples.len() {
+        samples[i] *= radius
+        samples[i+1] *= amplitude
+        samples[i+2] *= radius
+        i += 3
+    }
+    true
+}
+
+pub fn orbit_row(feet: f64) -> i32 {
+    shell_floor(feet + 0.10).wrapping_add(1)
+}
+
+pub fn orbit_level(y: f64, row: i32) -> f64 {
+    torrent_limit(y, row.to_f64() + 0.2, row.to_f64() + 0.8)
+}
+
+// The approach ray is length-limited. A detached portion uses the same
+// normalization after its first block has been checked for clearance.
+pub fn orbit_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, guard: f64, launching: bool, mut ray: [f64]) -> bool {
+    if ray.len() < 4 { return false }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let d2 = dx*dx + dy*dy + dz*dz
+    if !launching && d2 > guard*guard { return false }
+    let d = std.f64.sqrt(d2)
+    ray[0] = dx/d
+    ray[1] = dy/d
+    ray[2] = dz/d
+    ray[3] = d
+    true
+}
+
+// Reuse an exposed layer even if its role changed. The trailing pass
+// releases both obscured layers and layers no portion still occupies.
+pub fn orbit_layer(trailing: bool, wanted: bool, exposed: bool, available: bool) -> i32 {
+    if trailing {
+        if wanted && exposed { return 0 }
+        return -1
+    }
+    if exposed { return 1 }
+    if available { return 2 }
+    0
+}
+
+pub fn orbit_request(empty_cell: bool, guarding: bool, anchored: bool) -> bool {
+    empty_cell && (!guarding || anchored)
+}
+
+// The display may be recreated between scheduled frames. Ice shots point
+// down their trajectory, while ice guards rock twice per revolution.
+pub fn orbit_pose(shot: bool, spawn: bool, due: bool, theta: f64, wave: f64, heading_y: f64, mut pose: [f64]) -> bool {
+    if pose.len() < 5 || (!spawn && !due) { return false }
+    pose[0] = 0.25
+    pose[1] = if shot { 0.72 } else { 0.54 }
+    pose[2] = if shot { torrent_limit(heading_y, -1.0, 1.0) } else { -theta }
+    pose[3] = wave * 0.28
+    pose[4] = 0.7854
+    true
+}
+
+pub fn orbit_fire(fired: i64, tick: i64, guards: i32) -> bool {
+    fired != tick && guards > 0
+}
+
+pub fn orbit_aim(reach: f64) -> f64 {
+    torrent_limit(reach, 1.0, 48.0)
+}
+
+pub fn orbit_hit(frozen: bool, ice: f64, water: f64) -> f64 {
+    let damage = if frozen { ice } else { water }
+    if damage <= 0.0 { return 0.0 }
+    if damage > 100.0 { return 100.0 }
+    damage
+}
+
+// Reject cancelled or reversed redirects before spending a reserve.
+pub fn orbit_outgoing(vx: f64, vy: f64, vz: f64, dx: f64, dy: f64, dz: f64) -> bool {
+    vx*dx + vy*dy + vz*dz > 0.0
+}

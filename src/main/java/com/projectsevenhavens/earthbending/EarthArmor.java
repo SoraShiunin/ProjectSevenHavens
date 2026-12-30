@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.configuration.ConfigManager;
 
 import java.util.HashMap;
@@ -18,6 +22,7 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.command.Commands;
@@ -64,7 +69,11 @@ public class EarthArmor extends EarthAbility {
 	public EarthArmor(final Player player) {
 		super(player);
 		castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
-		if (bPlayer == null || hasAbility(player, EarthArmor.class) || getAbilities(EarthArmor.class).size() >= 128 || !this.canBend()) {
+		var decision361 = BloodGate.EarthArmor_EarthArmor_decision1.observe(bPlayer == null);
+		if (decision361.probe == 2) decision361 = decision361.observe(hasAbility(player, EarthArmor.class));
+		if (decision361.probe == 3) decision361 = decision361.observe(BloodTuning.Quota_EarthArmorCasts.admit(getAbilities(EarthArmor.class).size()));
+		if (decision361.probe == 4) decision361 = decision361.observe(this.canBend());
+		if (decision361.accept()) {
 			return;
 		}
 
@@ -75,12 +84,15 @@ public class EarthArmor extends EarthAbility {
 		this.cooldown = getConfig().getLong("Abilities.Earth.EarthArmor.Cooldown");
 		this.maxDuration = getConfig().getLong("Abilities.Earth.EarthArmor.MaxDuration");
 		this.selectRange = getConfig().getDouble("Abilities.Earth.EarthArmor.SelectRange");
-		this.maxGoldHearts = Math.clamp(getConfig().getInt("Abilities.Earth.EarthArmor.GoldHearts"), 1, 128);
+		double[] setup = new double[1];
+		this.maxGoldHearts = BloodRules.grip_equip(getConfig().getInt("Abilities.Earth.EarthArmor.GoldHearts"), selectRange, setup);
 
 		if (COLORS.isEmpty()) defineColors();
 
-		this.headBlock = EarthAim.resolve(this, Math.clamp(this.selectRange, 1, 128), 32, this::armorPair);
-		if (this.headBlock != null && armorPair(headBlock)) {
+		this.headBlock = EarthAim.resolve(this, setup[0], 32, this::armorPair);
+		var gate573 = BloodGate.EarthArmor_EarthArmor_gate1.observe(this.headBlock != null);
+		if (gate573.probe == 2) gate573 = gate573.observe(armorPair(headBlock));
+		if (gate573.accept()) {
 			this.intake = headBlock;
 			this.legsBlock = this.headBlock.getRelative(BlockFace.DOWN);
 			EarthLayers.SnowCover cover = EarthLayers.snowOver(this, headBlock);
@@ -94,15 +106,23 @@ public class EarthArmor extends EarthAbility {
 			this.legsBlockLocation = this.legsBlock.getLocation().add(.5, .5, .5);
 
 			this.start(false);
-			if (!isStarted() || isRemoved()) return;
-			if (!canBend() || !sourceReady(headBlock) || !sourceReady(legsBlock)
-					|| !head.matches(headBlock) || !legs.matches(legsBlock)) {
+			var gate574 = BloodGate.EarthArmor_EarthArmor_gate2.observe(isStarted());
+			if (gate574.probe == 2) gate574 = gate574.observe(isRemoved());
+			if (gate574.accept()) return;
+			var gate575 = BloodGate.EarthArmor_EarthArmor_gate3.observe(canBend());
+			if (gate575.probe == 2) gate575 = gate575.observe(sourceReady(headBlock));
+			if (gate575.probe == 3) gate575 = gate575.observe(sourceReady(legsBlock));
+			if (gate575.probe == 4) gate575 = gate575.observe(head.matches(headBlock));
+			if (gate575.probe == 5) gate575 = gate575.observe(legs.matches(legsBlock));
+			if (gate575.accept()) {
 				remove();
 				return;
 			}
 			if (isEarthRevertOn()) {
-				if (!cover.borrow(this, sources) || !head.take(this, headBlock, sources)
-						|| !legs.take(this, legsBlock, sources)) {
+				var gate576 = BloodGate.EarthArmor_EarthArmor_gate4.observe(cover.borrow(this, sources));
+				if (gate576.probe == 2) gate576 = gate576.observe(head.take(this, headBlock, sources));
+				if (gate576.probe == 3) gate576 = gate576.observe(legs.take(this, legsBlock, sources));
+				if (gate576.accept()) {
 					remove();
 					return;
 				}
@@ -116,9 +136,18 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	private boolean armorPair(Block top) {
-		return top.getY() > top.getWorld().getMinHeight() && sourceReady(top)
-				&& sourceReady(top.getRelative(BlockFace.DOWN)) && EarthLayers.snowOver(this, top) != null
-				&& getEarthbendableBlocksLength(top, new Vector(0, -1, 0), 2) >= 2;
+		var policy = BloodGate.EarthArmor_armorPair;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> top.getY() > top.getWorld().getMinHeight();
+		        case 2 -> sourceReady(top);
+		        case 3 -> sourceReady(top.getRelative(BlockFace.DOWN));
+		        case 4 -> EarthLayers.snowOver(this, top) != null;
+		        case 5 -> getEarthbendableBlocksLength(top, new Vector(0, -1, 0), 2) >= 2;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean sourceReady(Block cell) {
@@ -133,13 +162,19 @@ public class EarthArmor extends EarthAbility {
 	private void formArmor() {
 		releaseMovingBlocks();
 
-		if (isRemoved() || !canBend() || TempArmor.hasTempArmor(player)) { remove(); return; }
+		var gate577 = BloodGate.EarthArmor_formArmor_gate1.observe(isRemoved());
+		if (gate577.probe == 2) gate577 = gate577.observe(canBend());
+		if (gate577.probe == 3) gate577 = gate577.observe(TempArmor.hasTempArmor(player));
+		if (gate577.accept()) { remove(); return; }
 		final ItemStack[] armors = {piece(legsMaterial, "BOOTS"), piece(legsMaterial, "LEGGINGS"),
 				piece(headMaterial, "CHESTPLATE"), piece(headMaterial, "HELMET")};
 		this.armor = new TempArmor(this.player, 72000000L, this, armors); // Duration of 2 hours.
-		if (isRemoved() || TempArmor.getVisibleTempArmor(player) != armor
-				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)
-				|| isRemoved() || TempArmor.getVisibleTempArmor(player) != armor) {
+		int hearts = BloodRules.grip_form(!isRemoved() && TempArmor.getVisibleTempArmor(player) == armor, false, maxGoldHearts);
+		var effectGate93 = BloodGate.EarthArmor_formArmor_effect1.observe(hearts == 0);
+		if (effectGate93.probe == 2) effectGate93 = effectGate93.observe(com.projectsevenhavens.ability.util.Stamina.spend(this, false));
+		if (effectGate93.accept())
+			hearts = BloodRules.grip_form(!isRemoved() && TempArmor.getVisibleTempArmor(player) == armor, true, maxGoldHearts);
+		if (hearts <= 0) {
 			armor.revert();
 			remove();
 			return;
@@ -148,14 +183,18 @@ public class EarthArmor extends EarthAbility {
 		this.formed = true;
 		if (isEarthRevertOn()) DynamicSources.remember(this, intake, headMaterial);
 
-		goldHearts = Math.clamp(maxGoldHearts, 1, 128) * 2.0;
+		goldHearts = hearts;
 		installShield();
 		if (!isRemoved()) player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_PLACE, 1, .8f);
 	}
 
 	private ItemStack piece(Material source, String slot) {
 		boolean metal = isMetalbendable(source);
-		String prefix = metal ? (source == Material.GOLD_BLOCK ? "GOLDEN_" : "IRON_") : "LEATHER_";
+		String prefix = switch (BloodRules.tunnels_material(metal, source == Material.GOLD_BLOCK, false, false)) {
+			case 2 -> "GOLDEN_";
+			case 1 -> "IRON_";
+			default -> "LEATHER_";
+		};
 		ItemStack item = new ItemStack(Material.valueOf(prefix + slot));
 		if (item.getItemMeta() instanceof LeatherArmorMeta leather) {
 			leather.setColor(Color.fromRGB(getColor(source)));
@@ -165,8 +204,9 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	public double damageMultiplier() {
-		boolean metal = isMetalbendable(headMaterial) && isMetalbendable(legsMaterial);
-		return 1 - Math.clamp(getConfig().getDouble("Abilities.Earth.EarthArmor." + (metal ? "MetalReduction" : "EarthReduction")), 0, .6);
+		boolean upper = isMetalbendable(headMaterial);
+		boolean metal = BloodRules.tunnels_material(upper, false, true, upper && isMetalbendable(legsMaterial)) == 1;
+		return BloodRules.grip_multiplier(getConfig().getDouble("Abilities.Earth.EarthArmor." + (metal ? "MetalReduction" : "EarthReduction")));
 	}
 
 	private record WardDebit(EarthArmor cast, double amount) {}
@@ -176,28 +216,51 @@ public class EarthArmor extends EarthAbility {
 	public double ward(org.bukkit.event.entity.EntityDamageEvent event) {
 		double before = goldHearts;
 		double applied = ward(event.getDamage());
-		if (before > goldHearts) reserved.put(event, new WardDebit(this, before - goldHearts));
+		double debit = BloodRules.tunnels_reserve(before, goldHearts, 0, false, false);
+		if (debit > 0) reserved.put(event, new WardDebit(this, debit));
 		return applied;
 	}
 
 	public static void finishWard(org.bukkit.event.entity.EntityDamageEvent event) {
 		WardDebit debit = reserved.remove(event);
-		if (debit != null && event.isCancelled() && !debit.cast().isRemoved()) debit.cast().goldHearts += debit.amount();
+		var liveBranch286 = BloodGate.EarthArmor_finishWard_branch1.observe(debit == null);
+		if (liveBranch286.probe == 2) liveBranch286 = liveBranch286.observe(event.isCancelled());
+		if (liveBranch286.accept()) return;
+		EarthArmor cast = debit.cast();
+		boolean removed = cast.isRemoved();
+		cast.goldHearts = BloodRules.tunnels_reserve(0, cast.goldHearts, debit.amount(), true, removed);
 	}
 
 	/** Preserve foreign absorption. Only the fallback pool absorbs combat damage here. */
 	public double ward(double damage) {
-		if (!formed || isRemoved() || !canBend() || TempArmor.getVisibleTempArmor(player) != armor
-				|| (installedShield && !ownsShield()) || goldHearts < .9) return damage;
-		double reduced = damage * damageMultiplier();
-		if (installedShield) return reduced;
-		double used = Math.min(goldHearts, reduced);
-		goldHearts -= used;
-		return reduced - used;
+		var gate578 = BloodGate.EarthArmor_ward_gate1.observe(formed);
+		if (gate578.probe == 2) gate578 = gate578.observe(isRemoved());
+		if (gate578.probe == 3) gate578 = gate578.observe(canBend());
+		if (gate578.accept()) return damage;
+		boolean visible = TempArmor.getVisibleTempArmor(player) == armor;
+		boolean installed = installedShield;
+		var decision362 = BloodGate.EarthArmor_ward_decision1.observe(visible);
+		if (decision362.probe == 2) decision362 = decision362.observe(installed);
+		if (decision362.probe == 3) decision362 = decision362.observe(ownsShield());
+		boolean owned = decision362.accept();
+		if (!BloodRules.tunnels_ward(goldHearts, installed, owned, visible)) return damage;
+		double multiplier = damageMultiplier();
+		double[] pool = { goldHearts };
+		double applied = BloodRules.rock_ward(damage, multiplier, installedShield, pool);
+		goldHearts = pool[0];
+		return applied;
 	}
 
 	private boolean inPosition() {
-		return this.headBlock.equals(this.player.getEyeLocation().getBlock()) && this.legsBlock.equals(this.player.getLocation().getBlock());
+		var policy = BloodGate.EarthArmor_inPosition;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> this.headBlock.equals(this.player.getEyeLocation().getBlock());
+		        case 2 -> this.legsBlock.equals(this.player.getLocation().getBlock());
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean lowerCellWasPassable;
@@ -207,64 +270,80 @@ public class EarthArmor extends EarthAbility {
 		final Location feet = player.getLocation();
 		final Block eyeCell = loadedFormationBlock(eye);
 		final Block feetCell = loadedFormationBlock(feet);
-		if (headBlockLocation.getWorld() != player.getWorld() || eyeCell == null || feetCell == null
-				|| headBlockLocation.distanceSquared(eye) > selectRange * selectRange) {
+		if (headBlockLocation.getWorld() != player.getWorld() || eyeCell == null || feetCell == null) {
 			remove();
 			return false;
 		}
-
-		final double speed = Math.clamp(getConfig().getDouble("Abilities.Earth.EarthArmor.FormationSpeed", .5), .1, 2);
-		if (!Double.isFinite(speed)) {
-			remove();
-			return false;
-		}
-		final int samples = (int) Math.ceil(speed / .5);
-		final double step = speed / samples;
+		double[] point = new double[8];
+		int samples = BloodRules.grip_formation(headBlockLocation.getX(), headBlockLocation.getY(),
+				headBlockLocation.getZ(), eye.getX(), eye.getY(), eye.getZ(), selectRange,
+				getConfig().getDouble("Abilities.Earth.EarthArmor.FormationSpeed", BloodTuning.Read_Earth_EarthArmor_FormationSpeed), point);
+		if (samples <= 0) { remove(); return false; }
 		Location nextHead = headBlockLocation.clone();
+		Location nextLegs = nextHead.clone();
 		Block top = headBlock;
 		Block bottom = legsBlock;
 		boolean fits = false;
 		for (int i = 0; i < samples; i++) {
-			final int y = Integer.signum(eye.getBlockY() - nextHead.getBlockY());
+			final int y = (int) point[4];
 			final Block vertical = y == 0 ? null : loadedFormationBlock(nextHead.clone().add(0, y, 0));
-			final Vector offset = eye.toVector().subtract(nextHead.toVector());
 			// While descending, the next head cell can still display our own lower
 			// piece. Use the original clearance only while that exact layer is live.
 			boolean ownLower = y < 0 && movingLegs != null && movingLegs.getBlock().equals(vertical)
 					&& movingLegs.isExposed();
-			if (vertical != null && (ownLower ? lowerCellWasPassable : vertical.isPassable() && !vertical.isLiquid())) {
-				nextHead.add(0, y * step, 0);
-			} else {
-				if (offset.lengthSquared() > step * step) offset.normalize().multiply(step);
-				nextHead.add(offset);
-			}
+			var decision363 = BloodGate.EarthArmor_moveBlocks_decision1.observe(vertical != null);
+			if (decision363.probe == 2) decision363 = decision363.observe(ownLower);
+			if (decision363.probe == 3) decision363 = decision363.observe(vertical.isPassable());
+			if (decision363.probe == 4) decision363 = decision363.observe(vertical.isLiquid());
+			boolean clear = decision363.accept();
+			if (!BloodRules.tunnels_pair(eye.getX(), eye.getY(), eye.getZ(), ownLower, lowerCellWasPassable, clear, point)) { remove(); return false; }
+			nextHead.setX(point[0]);
+			nextHead.setY(point[1]);
+			nextHead.setZ(point[2]);
 			top = loadedFormationBlock(nextHead);
-			bottom = loadedFormationBlock(nextHead.clone().subtract(0, 1, 0));
-			fits = eyeCell.equals(top) && feetCell.equals(bottom);
-			if (!canFormThrough(top, fits) || !canFormThrough(bottom, fits)) {
+			nextLegs.setX(point[5]);
+			nextLegs.setY(point[6]);
+			nextLegs.setZ(point[7]);
+			bottom = loadedFormationBlock(nextLegs);
+			var decision364 = BloodGate.EarthArmor_moveBlocks_decision2.observe(eyeCell.equals(top));
+			if (decision364.probe == 2) decision364 = decision364.observe(feetCell.equals(bottom));
+			fits = decision364.accept();
+			var gate579 = BloodGate.EarthArmor_moveBlocks_gate1.observe(canFormThrough(top, fits));
+			if (gate579.probe == 2) gate579 = gate579.observe(canFormThrough(bottom, fits));
+			if (gate579.accept()) {
 				remove();
 				return false;
 			}
 			if (fits) break;
 		}
 
-		boolean suppressPaint = fits || overlapsCaster(top) || overlapsCaster(bottom);
+		var decision365 = BloodGate.EarthArmor_moveBlocks_decision3.observe(fits);
+		if (decision365.probe == 2) decision365 = decision365.observe(overlapsCaster(top));
+		if (decision365.probe == 3) decision365 = decision365.observe(overlapsCaster(bottom));
+		boolean overlap = decision365.accept();
+		int paint = BloodRules.grip_paint(fits, overlap, formationPaintSuppressed,
+				!fits && !overlap && !formationPaintSuppressed && (!top.equals(headBlock) || !bottom.equals(legsBlock)));
+		boolean suppressPaint = paint < 0;
 		if (suppressPaint) {
 			releaseMovingBlocks();
-		} else if (formationPaintSuppressed || !top.equals(headBlock) || !bottom.equals(legsBlock)) {
+		} else if (paint > 0) {
 			releaseMovingBlocks();
-			if (!paintFormation(top, headMaterial, true) || !paintFormation(bottom, legsMaterial, false)) {
+			var gate580 = BloodGate.EarthArmor_moveBlocks_gate2.observe(paintFormation(top, headMaterial, true));
+			if (gate580.probe == 2) gate580 = gate580.observe(paintFormation(bottom, legsMaterial, false));
+			if (gate580.accept()) {
 				remove();
 				return false;
 			}
-			suppressPaint = overlapsCaster(top) || overlapsCaster(bottom);
+			var decision366 = BloodGate.EarthArmor_moveBlocks_decision4.observe(overlapsCaster(top));
+			if (decision366.probe == 2) decision366 = decision366.observe(overlapsCaster(bottom));
+			suppressPaint = decision366.accept();
 			if (suppressPaint) releaseMovingBlocks();
 		}
 		formationPaintSuppressed = suppressPaint;
 		headBlock = top;
 		legsBlock = bottom;
 		headBlockLocation = nextHead;
-		legsBlockLocation = nextHead.clone().subtract(0, 1, 0);
+		legsBlockLocation = nextLegs;
 		return true;
 	}
 
@@ -276,10 +355,15 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	private boolean canFormThrough(final Block cell, final boolean fits) {
-		if (cell == null || loadedFormationBlock(cell.getLocation()) == null || cell.isLiquid()
-				|| GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
-				|| !mayMoveThrough(cell) || cell.getState() instanceof org.bukkit.block.TileState
-				|| (!isTransparent(cell) && !isEarthbendable(cell))) return false;
+		var gate581 = BloodGate.EarthArmor_canFormThrough_gate1.observe(cell == null);
+		if (gate581.probe == 2) gate581 = gate581.observe(loadedFormationBlock(cell.getLocation()) == null);
+		if (gate581.probe == 3) gate581 = gate581.observe(cell.isLiquid());
+		if (gate581.probe == 4) gate581 = gate581.observe(GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation()));
+		if (gate581.probe == 5) gate581 = gate581.observe(mayMoveThrough(cell));
+		if (gate581.probe == 6) gate581 = gate581.observe(cell.getState() instanceof org.bukkit.block.TileState);
+		if (gate581.probe == 7) gate581 = gate581.observe(isTransparent(cell));
+		if (gate581.probe == 8) gate581 = gate581.observe(isEarthbendable(cell));
+		if (gate581.accept()) return false;
 		if (fits) return true; // The finishing pair never places terrain.
 		return cell.getWorld().getNearbyEntities(formationBounds(cell), entity -> entity != player
 				&& entity instanceof org.bukkit.entity.LivingEntity && entity.isValid() && !entity.isDead()
@@ -292,23 +376,56 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	private boolean overlapsCaster(final Block cell) {
-		return cell.getWorld() == player.getWorld() && formationBounds(cell).overlaps(player.getBoundingBox());
+		var policy = BloodGate.EarthArmor_overlapsCaster;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> cell.getWorld() == player.getWorld();
+		        case 2 -> formationBounds(cell).overlaps(player.getBoundingBox());
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean paintFormation(final Block cell, final Material material, final boolean upper) {
-		if (isRemoved() || !canFormThrough(cell, false) || isRemoved()) return false;
-		if (overlapsCaster(cell) || sources.contains(TempBlock.get(cell))) return true;
-		final var data = material.createBlockData();
-		if (cell.getBlockData().equals(data)) return true;
-		if (!upper) lowerCellWasPassable = cell.isPassable() && !cell.isLiquid();
-		final TempBlock lease = new TempBlock(cell, data, this);
-		if (isRemoved() || TempBlock.get(cell) != lease || !cell.getBlockData().equals(data)) {
-			final var installed = TempBlock.getAll(cell);
-			if (installed != null && installed.contains(lease)) lease.revertBlock();
-			return false;
+		org.bukkit.block.data.BlockData data = null;
+		TempBlock lease = null;
+		for (int plan = BloodRules.earthform_paint(upper); plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.EARTHFORM_OP_ROUTE -> {
+					var gate582 = BloodGate.EarthArmor_paintFormation_gate1.observe(isRemoved());
+					if (gate582.probe == 2) gate582 = gate582.observe(canFormThrough(cell, false));
+					if (gate582.probe == 3) gate582 = gate582.observe(isRemoved());
+					if (gate582.accept()) return false;
+				}
+				case BloodRules.EARTHFORM_OP_SKIP -> {
+					var gate583 = BloodGate.EarthArmor_paintFormation_gate2.observe(overlapsCaster(cell));
+					if (gate583.probe == 2) gate583 = gate583.observe(sources.contains(TempBlock.get(cell)));
+					if (gate583.accept()) return true;
+				}
+				case BloodRules.EARTHFORM_OP_COMPARE -> {
+					data = material.createBlockData();
+					if (cell.getBlockData().equals(data)) return true;
+				}
+				case BloodRules.EARTHFORM_OP_CACHE -> lowerCellWasPassable = cell.isPassable() && !cell.isLiquid();
+				case BloodRules.EARTHFORM_OP_INSTALL -> {
+					lease = new TempBlock(cell, data, this);
+					var gate584 = BloodGate.EarthArmor_paintFormation_gate3.observe(isRemoved());
+					if (gate584.probe == 2) gate584 = gate584.observe(TempBlock.get(cell) != lease);
+					if (gate584.probe == 3) gate584 = gate584.observe(cell.getBlockData().equals(data));
+					if (gate584.accept()) {
+						final var installed = TempBlock.getAll(cell);
+						var liveBranch287 = BloodGate.EarthArmor_paintFormation_branch1.observe(installed != null);
+						if (liveBranch287.probe == 2) liveBranch287 = liveBranch287.observe(installed.contains(lease));
+						if (liveBranch287.accept()) lease.revertBlock();
+						return false;
+					}
+				}
+				case BloodRules.EARTHFORM_OP_HEAD -> movingHead = lease;
+				case BloodRules.EARTHFORM_OP_LEGS -> movingLegs = lease;
+				default -> { return false; }
+			}
 		}
-		if (upper) movingHead = lease;
-		else movingLegs = lease;
 		return true;
 	}
 
@@ -319,28 +436,20 @@ public class EarthArmor extends EarthAbility {
 			return;
 		}
 
-		if (getRunningTicks() >= ticksForMillis(this.maxDuration)) {
-			if (formed) this.bPlayer.addCooldown(this);
-			this.remove();
-			return;
-		}
-
-		if (this.formed) {
+		long tick = getRunningTicks();
+		long duration = maxDuration;
+		int phase = BloodRules.iron_armor(tick, duration, formed, false, active, goldHearts, false);
+		if (phase == 3) {
 			updateAbsorbtion();
-			if (!this.active || goldHearts < .9 || TempArmor.getVisibleTempArmor(player) != armor) {
-				this.bPlayer.addCooldown(this);
-				this.remove();
-				return;
-			}
-
-			this.player.setFireTicks(0);
-		} else {
-			if (!this.moveBlocks()) {
-				return;
-			}
-			if (this.inPosition()) {
-				this.formArmor();
-			}
+			phase = BloodRules.iron_armor(tick, duration, true, true, active, goldHearts, TempArmor.getVisibleTempArmor(player) == armor);
+		}
+		switch (phase) {
+			case 0 -> remove();
+			case 1 -> { bPlayer.addCooldown(this); remove(); }
+			case 2 -> { var liveBranch288 = BloodGate.EarthArmor_progress_branch1.observe(moveBlocks());
+			if (liveBranch288.probe == 2) liveBranch288 = liveBranch288.observe(inPosition());
+			if (liveBranch288.accept()) formArmor(); }
+			case 4 -> player.setFireTicks(0);
 		}
 	}
 
@@ -349,23 +458,41 @@ public class EarthArmor extends EarthAbility {
 		if (isRemoved()) return;
 		super.remove();
 		releaseMovingBlocks();
-		if (formed) EarthLayers.recoverSources(sources);
-		else EarthLayers.rollback(sources);
-		if (armor != null && TempArmor.getTempArmorList(player).contains(armor)) armor.revert();
-
-		if (!formed) return;
-		if (ownsShield()) player.removePotionEffect(PotionEffectType.ABSORPTION);
-		if (player.isOnline() && player.getWorld() == headBlockLocation.getWorld()) {
-			player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
-			player.getWorld().spawnParticle(Particle.BLOCK, player.getEyeLocation(), 8, .1, .1, .1, 0, headMaterial.createBlockData(), true);
-			player.getWorld().spawnParticle(Particle.BLOCK, player.getLocation(), 8, .1, .1, .1, 0, legsMaterial.createBlockData(), true);
+		for (int plan = BloodRules.earthform_release(formed, false); plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.EARTHFORM_OP_RECOVER -> EarthLayers.recoverSources(sources);
+				case BloodRules.EARTHFORM_OP_ROLLBACK -> EarthLayers.rollback(sources);
+				case BloodRules.EARTHFORM_OP_UNEQUIP -> {
+					var effectGate94 = BloodGate.EarthArmor_remove_effect1.observe(armor != null);
+					if (effectGate94.probe == 2) effectGate94 = effectGate94.observe(TempArmor.getTempArmorList(player).contains(armor));
+					if (effectGate94.accept()) armor.revert();
+				}
+			}
+		}
+		for (int plan = BloodRules.earthform_release(formed, true); plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.EARTHFORM_OP_ABSORPTION -> {
+					if (ownsShield()) player.removePotionEffect(PotionEffectType.ABSORPTION);
+				}
+				case BloodRules.EARTHFORM_OP_SHATTER -> {
+					var gate585 = BloodGate.EarthArmor_remove_gate1.observe(player.isOnline());
+					if (gate585.probe == 2) gate585 = gate585.observe(player.getWorld() != headBlockLocation.getWorld());
+					if (gate585.accept()) return;
+					player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_BREAK, 2, 1);
+					player.getWorld().spawnParticle(Particle.BLOCK, player.getEyeLocation(), 8, .1, .1, .1, 0, headMaterial.createBlockData(), true);
+					player.getWorld().spawnParticle(Particle.BLOCK, player.getLocation(), 8, .1, .1, .1, 0, legsMaterial.createBlockData(), true);
+				}
+			}
 		}
 	}
 
 	private boolean mayMoveThrough(Block block) {
 		if (!TempBlock.isTempBlock(block)) return true;
 		TempBlock temporary = TempBlock.get(block);
-		return temporary == movingHead || temporary == movingLegs || sources.contains(temporary);
+		var decision367 = BloodGate.EarthArmor_mayMoveThrough_decision1.observe(temporary == movingHead);
+		if (decision367.probe == 2) decision367 = decision367.observe(temporary == movingLegs);
+		if (decision367.probe == 3) decision367 = decision367.observe(sources.contains(temporary));
+		return decision367.accept();
 	}
 
 	private void releaseMovingBlocks() {
@@ -376,12 +503,17 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	private void installShield() {
-		if (player.hasPotionEffect(PotionEffectType.ABSORPTION) || player.getAbsorptionAmount() > 0) return;
-		shieldAmplifier = (int) Math.ceil(goldHearts / 4) - 1;
-		shieldDuration = Math.clamp(ticksForMillis(maxDuration) - getRunningTicks(), 1, Integer.MAX_VALUE - 1);
+		var gate586 = BloodGate.EarthArmor_installShield_gate1.observe(player.hasPotionEffect(PotionEffectType.ABSORPTION));
+		if (gate586.probe == 2) gate586 = gate586.observe(player.getAbsorptionAmount() > 0);
+		if (gate586.accept()) return;
+		int[] effect = new int[1];
+		shieldDuration = BloodRules.grip_shield(goldHearts, maxDuration, getRunningTicks(), effect);
+		shieldAmplifier = effect[0];
 		// Spigot snapshots derive icon visibility from particle visibility.
 		PotionEffect shield = new PotionEffect(PotionEffectType.ABSORPTION, shieldDuration, shieldAmplifier, false, false);
-		if (!player.addPotionEffect(shield) || !shield.equals(player.getPotionEffect(PotionEffectType.ABSORPTION))) return;
+		var gate587 = BloodGate.EarthArmor_installShield_gate2.observe(player.addPotionEffect(shield));
+		if (gate587.probe == 2) gate587 = gate587.observe(shield.equals(player.getPotionEffect(PotionEffectType.ABSORPTION)));
+		if (gate587.accept()) return;
 		if (isRemoved()) {
 			player.removePotionEffect(PotionEffectType.ABSORPTION);
 			return;
@@ -393,20 +525,35 @@ public class EarthArmor extends EarthAbility {
 	public static void absorptionChanged(org.bukkit.event.entity.EntityPotionEffectEvent event) {
 		if (!(event.getEntity() instanceof Player target) || !PotionEffectType.ABSORPTION.equals(event.getModifiedType())) return;
 		EarthArmor cast = getAbility(target, EarthArmor.class);
-		if (cast == null || !cast.installedShield || cast.isRemoved()) return;
-		if (event.getNewEffect() == null || event.getOldEffect() == null || event.isOverride()) cast.shieldReplaced = true;
+		var gate588 = BloodGate.EarthArmor_absorptionChanged_gate1.observe(cast == null);
+		if (gate588.probe == 2) gate588 = gate588.observe(cast.installedShield);
+		if (gate588.probe == 3) gate588 = gate588.observe(cast.isRemoved());
+		if (gate588.accept()) return;
+		boolean added = event.getNewEffect() != null;
+		var decision368 = BloodGate.EarthArmor_absorptionChanged_decision1.observe(added);
+		if (decision368.probe == 2) decision368 = decision368.observe(event.getOldEffect() != null);
+		boolean prior = decision368.accept();
+		var decision369 = BloodGate.EarthArmor_absorptionChanged_decision2.observe(prior);
+		if (decision369.probe == 2) decision369 = decision369.observe(event.isOverride());
+		boolean override = decision369.accept();
+		cast.shieldReplaced = BloodRules.tunnels_absorption(added, prior, override, cast.shieldReplaced);
 	}
 
 	private boolean ownsShield() {
-		if (!installedShield || shieldReplaced) return false;
+		var gate589 = BloodGate.EarthArmor_ownsShield_gate1.observe(installedShield);
+		if (gate589.probe == 2) gate589 = gate589.observe(shieldReplaced);
+		if (gate589.accept()) return false;
 		var current = player.getPotionEffect(PotionEffectType.ABSORPTION);
-		return current != null && current.getAmplifier() == shieldAmplifier && !current.isAmbient()
-				&& !current.hasParticles() && !current.hasIcon() && !current.isInfinite()
-				&& current.getDuration() <= shieldDuration && player.getAbsorptionAmount() <= goldHearts + .00001;
+		var decision370 = BloodGate.EarthArmor_ownsShield_decision1.observe(current != null);
+		if (decision370.probe == 2) decision370 = decision370.observe(BloodRules.iron_shield(current.getAmplifier(), shieldAmplifier, current.isAmbient(), current.hasParticles(), current.hasIcon(), current.isInfinite(), current.getDuration(), shieldDuration, player.getAbsorptionAmount(), goldHearts));
+		return decision370.accept();
 	}
 
 	public void updateAbsorbtion() {
-		if (formed && installedShield && !isRemoved()) goldHearts = ownsShield() ? player.getAbsorptionAmount() : 0;
+		var effectGate95 = BloodGate.EarthArmor_updateAbsorbtion_effect1.observe(formed);
+		if (effectGate95.probe == 2) effectGate95 = effectGate95.observe(installedShield);
+		if (effectGate95.probe == 3) effectGate95 = effectGate95.observe(isRemoved());
+		if (effectGate95.accept()) goldHearts = ownsShield() ? player.getAbsorptionAmount() : 0;
 	}
 
 	/**
@@ -642,35 +789,9 @@ public class EarthArmor extends EarthAbility {
 	 */
 	public static int getColor(Material material) {
 		String mat = material.name().toLowerCase();
-
-		if (mat.startsWith("waxed_")) { //For copper
-			mat = mat.substring(6);
-		} else if (mat.startsWith("smooth_") && !mat.equals("smooth_stone") && !mat.equals("smooth_basalt")) { //For smoothed block variants
-			mat = mat.substring(7);
-		}
-		if (mat.endsWith("_slab") || mat.endsWith("_wall")) {
-			mat = mat.substring(0, mat.length() - 5);
-		} else if (mat.endsWith("_stairs")) {
-			mat = mat.substring(0, mat.length() - 7);
-		} else if (mat.endsWith("_trap_door")) {
-			mat = mat.substring(0, mat.length() - 10) + "_block";
-		} else if (mat.endsWith("_door")) {
-			mat = mat.substring(0, mat.length() - 5) + "_block";
-		} else if (mat.equals("chipped_anvil") || mat.equals("damaged_anvil")) {
-			mat = "anvil";
-		} else if (mat.equals("grass_path")) {
-			mat = "dirt_path";
-		}
-
-		if (COLORS.containsKey(mat)) {
-			return COLORS.get(mat);
-		}
-
-		return 0x7d7d7d; //Stone
-	}
-
-	private static long ticksForMillis(long millis) {
-		return millis <= 0 ? 0 : 1 + (millis - 1) / 50;
+		int[] key = java.util.Arrays.copyOf(mat.chars().toArray(), mat.length() + 1);
+		int size = BloodRules.tether_paint_key(key, mat.length());
+		return COLORS.getOrDefault(new String(key, 0, size), 0x7d7d7d);
 	}
 
 	private boolean wallCellAvailable(Block cell) {
@@ -682,37 +803,42 @@ public class EarthArmor extends EarthAbility {
 	}
 
 	private void raiseWall() {
-		if (getRunningTicks() < nextWallTick) return;
 		Vector forward = player.getLocation().getDirection();
-		int dx = Math.abs(forward.getX()) > Math.abs(forward.getZ()) ? (forward.getX() < 0 ? -1 : 1) : 0;
-		int dz = dx == 0 ? (forward.getZ() < 0 ? -1 : 1) : 0;
-		var cells = new java.util.ArrayList<Block>();
 		Location feet = player.getLocation();
 		var world = feet.getWorld();
-		if (feet.getBlockY() - 1 < world.getMinHeight() || feet.getBlockY() + 1 >= world.getMaxHeight()) return;
-		for (int side = -1; side <= 1; side++) {
-			int x = feet.getBlockX() + dx * 2 + dz * side;
-			int z = feet.getBlockZ() + dz * 2 - dx * side;
+		int[] plan = new int[15];
+		int end = BloodRules.grip_wall(forward.getX(), forward.getZ(), feet.getBlockX(), feet.getBlockY(), feet.getBlockZ(),
+				world.getMinHeight(), world.getMaxHeight(), new int[6], plan);
+		if (end == 0) return;
+		var cells = new java.util.ArrayList<Block>(6);
+		for (int p = 0; p < end; p += 5) {
+			int x = plan[p], z = plan[p + 2];
 			if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
-			Block base = world.getBlockAt(x, feet.getBlockY() - 1, z);
+			Block base = world.getBlockAt(x, plan[p + 1], z);
 			if (!sourceReady(base)) return;
-			for (int y = 1; y <= 2; y++) {
-				Block cell = base.getRelative(0, y, 0);
+			for (int i = p + 3; i <= p + 4; i++) {
+				Block cell = base.getRelative(0, plan[i], 0);
 				if (!wallCellAvailable(cell)) return;
 				cells.add(cell);
 			}
 		}
 		if (!com.projectsevenhavens.ability.util.Stamina.spendForAction(this, "Wall")) return;
-		long duration = Math.max(50, getConfig().getLong("Abilities.Earth.EarthArmor.WallDuration", 120000));
+		long duration = BloodRules.grip_lease(getConfig().getLong("Abilities.Earth.EarthArmor.WallDuration", BloodTuning.Read_Earth_EarthArmor_WallDuration));
 		var installed = new java.util.ArrayList<TempBlock>(cells.size());
         boolean complete = false;
         try {
             for (Block cell : cells) {
-                if (!wallCellAvailable(cell) || isRemoved()) return;
+                var gate590 = BloodGate.EarthArmor_raiseWall_gate1.observe(wallCellAvailable(cell));
+                if (gate590.probe == 2) gate590 = gate590.observe(isRemoved());
+                if (gate590.accept()) return;
                 TempBlock wall = new TempBlock(cell, wallData, duration, this);
                 var layers = TempBlock.getAll(cell);
-                if (layers != null && layers.contains(wall)) installed.add(wall);
-                if (isRemoved() || !wall.isExposed()) return;
+                var liveBranch289 = BloodGate.EarthArmor_raiseWall_branch1.observe(layers != null);
+                if (liveBranch289.probe == 2) liveBranch289 = liveBranch289.observe(layers.contains(wall));
+                if (liveBranch289.accept()) installed.add(wall);
+                var gate591 = BloodGate.EarthArmor_raiseWall_gate2.observe(isRemoved());
+                if (gate591.probe == 2) gate591 = gate591.observe(wall.isExposed());
+                if (gate591.accept()) return;
             }
             if (installed.stream().anyMatch(wall -> !wall.isExposed())) return;
             installed.forEach(EarthLayers::settled);
@@ -721,48 +847,46 @@ public class EarthArmor extends EarthAbility {
         } finally {
             if (!complete) for (TempBlock wall : installed.reversed()) EarthLayers.retire(wall);
         }
-        nextWallTick = getRunningTicks() + ticksForMillis(getConfig().getLong("Abilities.Earth.EarthArmor.WallCooldown", 1500));
+        nextWallTick = BloodRules.tunnels_wall(getRunningTicks(), getConfig().getLong("Abilities.Earth.EarthArmor.WallCooldown", BloodTuning.Read_Earth_EarthArmor_WallCooldown));
 		player.getWorld().playSound(player.getLocation(), Sound.BLOCK_STONE_PLACE, .8f, .7f);
 	}
 
 	public void click() {
-		if (!formed || isRemoved() || !canBend() || TempArmor.getVisibleTempArmor(player) != armor) return;
-		if (!this.player.isSneaking()) {
-			raiseWall();
-			return;
+		var decision371 = BloodGate.EarthArmor_click_decision1.observe(formed);
+		if (decision371.probe == 2) decision371 = decision371.observe(isRemoved());
+		if (decision371.probe == 3) decision371 = decision371.observe(canBend());
+		if (decision371.probe == 4) decision371 = decision371.observe(TempArmor.getVisibleTempArmor(player) == armor);
+		boolean equipped = decision371.accept();
+		switch (BloodRules.grip_click(equipped, equipped && player.isSneaking(), getRunningTicks(), nextWallTick)) {
+			case -1 -> { bPlayer.addCooldown(this); remove(); }
+			case 1 -> raiseWall();
 		}
-
-		this.bPlayer.addCooldown(this);
-		this.remove();
 	}
 
 	private boolean canBend() {
-
-		final List<String> disabledWorlds = ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds");
-		final Location playerLoc = this.player.getLocation();
-
-		if (!this.player.isOnline() || this.player.isDead()) {
-			return false;
-
-		} else if (!EarthInput.bound(player, castSlot, getName()) || this.bPlayer.isOnCooldown("EarthArmor")) {
-			return false;
-		} else if (!this.bPlayer.canBind(this)) {
-			return false;
-		} else if (this.getPlayer() != null && this.getLocation() != null && !this.getLocation().getWorld().equals(this.player.getWorld())) {
-			return false;
-		} else if (disabledWorlds != null && disabledWorlds.contains(this.player.getWorld().getName())) {
-			return false;
-		} else if (Commands.isToggledForAll || !this.bPlayer.isToggled() || !this.bPlayer.isElementToggled(this.getElement())) {
-			return false;
-		} else if (this.player.getGameMode() == GameMode.SPECTATOR) {
-			return false;
-		}
-
-		if (RegionProtection.isRegionProtected(this.player, playerLoc, this.getName())) {
-			return false;
-		}
-
-		return true;
+		List<String> disabled = ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds");
+		Location at = player.getLocation();
+		var decision372 = BloodGate.EarthArmor_canBend_decision1.observe(player.isOnline());
+		if (decision372.probe == 2) decision372 = decision372.observe(player.isDead());
+		if (decision372.probe == 3) decision372 = decision372.observe(EarthInput.bound(player, castSlot, getName()));
+		if (decision372.probe == 4) decision372 = decision372.observe(bPlayer.isOnCooldown("EarthArmor"));
+		if (decision372.probe == 5) decision372 = decision372.observe(bPlayer.canBind(this));
+		boolean live = decision372.accept();
+		var decision373 = BloodGate.EarthArmor_canBend_decision2.observe(live);
+		if (decision373.probe == 2) decision373 = decision373.observe(getPlayer() == null);
+		if (decision373.probe == 3) decision373 = decision373.observe(getLocation() == null);
+		if (decision373.probe == 4) decision373 = decision373.observe(getLocation().getWorld().equals(player.getWorld()));
+		if (decision373.probe == 5) decision373 = decision373.observe(disabled == null);
+		if (decision373.probe == 6) decision373 = decision373.observe(disabled.contains(player.getWorld().getName()));
+		boolean world = decision373.accept();
+		var decision374 = BloodGate.EarthArmor_canBend_decision3.observe(world);
+		if (decision374.probe == 2) decision374 = decision374.observe(Commands.isToggledForAll);
+		if (decision374.probe == 3) decision374 = decision374.observe(bPlayer.isToggled());
+		if (decision374.probe == 4) decision374 = decision374.observe(bPlayer.isElementToggled(getElement()));
+		boolean toggled = decision374.accept();
+		var decision375 = BloodGate.EarthArmor_canBend_decision4.observe(BloodRules.grip_enabled(live, world, toggled, toggled && player.getGameMode() == GameMode.SPECTATOR));
+		if (decision375.probe == 2) decision375 = decision375.observe(RegionProtection.isRegionProtected(player, at, getName()));
+		return decision375.accept();
 	}
 
 	@Override
@@ -787,7 +911,7 @@ public class EarthArmor extends EarthAbility {
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthArmor.isHarmlessAbility;
 	}
 
 	public boolean isFormed() {

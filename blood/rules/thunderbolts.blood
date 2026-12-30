@@ -1,0 +1,235 @@
+// Lightning discharge, catch, conduction, branching and aftermath.
+// Packed actions run low nibble first. Reevaluate the live world between
+// actions so that an earlier shield, damage or power event can veto later work.
+priv const thunderbolts_op_bound: i32 = 1
+priv const thunderbolts_op_ready: i32 = 2
+priv const thunderbolts_op_feet: i32 = 3
+priv const thunderbolts_op_eye: i32 = 4
+priv const thunderbolts_op_loaded: i32 = 5
+priv const thunderbolts_op_visible: i32 = 6
+priv const thunderbolts_op_commit: i32 = 7
+
+// The catch path consumes a charge even off slot. Manual release needs
+// the selected ability and the charge threshold before permission probes.
+pub fn thunderbolts_charge(catching: bool, eligible: bool, held: bool) -> i32 {
+    if !eligible { return 0 }
+    let checks = thunderbolts_op_feet | (thunderbolts_op_eye << 4)
+    if catching {
+        if !held { return 0 }
+        return checks | (thunderbolts_op_loaded << 8) | (thunderbolts_op_visible << 12) | (thunderbolts_op_commit << 16)
+    }
+    thunderbolts_op_bound | (thunderbolts_op_ready << 4) | (checks << 8) | (thunderbolts_op_commit << 16)
+}
+
+// The receiver spark starts ahead of the eye and above its tangent.
+// Preserve both additions on Y so rounding at block faces is identical.
+pub fn thunderbolts_spark(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    point[0] = x + dx * 1.2 + 0.0
+    point[1] = y + dy * 1.2 + 0.3
+    point[2] = z + dz * 1.2 + 0.0
+    true
+}
+
+priv const thunderbolts_op_charge: i32 = 1
+priv const thunderbolts_op_bolt: i32 = 2
+priv const thunderbolts_op_expire: i32 = 3
+priv const thunderbolts_op_wait: i32 = 4
+
+// The hand cast owns attached tasks. The cloud cast belongs to its
+// caller and survives only while it has a front, rod or living hold.
+pub fn thunderbolts_frame(after: bool, cloud: bool, charging: bool, removed: bool, samples: i32, rods: i32, holds: i32, tasks: i32) -> i32 {
+    if !after {
+        if !cloud && charging { return thunderbolts_op_charge }
+        return thunderbolts_op_bolt
+    }
+    if cloud && removed { return thunderbolts_op_expire }
+    if samples != 0 || rods != 0 || holds != 0 || (!cloud && tasks != 0) { return thunderbolts_op_wait }
+    thunderbolts_op_expire
+}
+
+// Each strike kind carries its vertical displacement, initial depth
+// and launch delay. Only hand casts seed random offshoots on launch.
+priv const thunderbolts_op_hand: i32 = 1
+priv const thunderbolts_op_span: i32 = 2
+priv const thunderbolts_op_cloud: i32 = 3
+pub fn thunderbolts_launch(kind: i32, mut launch: [i32]) -> bool {
+    if launch.len() < 4 { return false }
+    launch[0] = if kind == thunderbolts_op_cloud { 16 } else { 0 }
+    launch[1] = if kind == thunderbolts_op_hand { 0 } else { 3 }
+    launch[2] = if kind == thunderbolts_op_hand { 2 } else { 0 }
+    launch[3] = if kind == thunderbolts_op_cloud { 3 } else { 0 }
+    true
+}
+
+// Random draws remain depth first. The legacy animation API uses a
+// normalized rotated vector, while ordinary forks use Bukkit Y rotation.
+pub fn thunderbolts_branch(legacy: bool, x: f64, y: f64, z: f64, cosine: f64, sine: f64, sample: f64, reach: f64, chance: f64, mut branch: [f64]) -> bool {
+    if branch.len() < 5 { return false }
+    let length = sample * reach + reach / 3.0
+    if legacy {
+        let scale = volt_distance(x, y, z)
+        branch[0] = x / scale * length
+        branch[1] = y / scale * length
+        branch[2] = z / scale * length
+    } else {
+        branch[0] = (cosine * x + sine * z) * length
+        branch[1] = y * length
+        branch[2] = (-sine * x + cosine * z) * length
+    }
+    branch[3] = chance / 2.0
+    branch[4] = reach / 2.0
+    true
+}
+
+priv const thunderbolts_op_backlash: i32 = 1
+priv const thunderbolts_op_wall: i32 = 2
+priv const thunderbolts_op_cancel: i32 = 3
+priv const thunderbolts_op_power: i32 = 4
+priv const thunderbolts_op_ground: i32 = 5
+priv const thunderbolts_op_conduct: i32 = 6
+priv const thunderbolts_op_torrent: i32 = 7
+priv const thunderbolts_op_spread: i32 = 8
+priv const thunderbolts_op_bodies: i32 = 9
+priv const thunderbolts_op_self: i32 = 10
+
+// A wall is terminal, but its backlash may invalidate the subsequent
+// impact callback. Grounding is evaluated after the power event. A rod
+// reached before the linked conductor lets the original arc continue.
+pub fn thunderbolts_front(surface: i32) -> i32 {
+    if (surface & 1) != 0 {
+        let wall = thunderbolts_op_wall | (thunderbolts_op_cancel << 4)
+        if (surface & 2) != 0 { return thunderbolts_op_backlash | (wall << 4) }
+        return wall
+    }
+    let path = thunderbolts_op_spread | (thunderbolts_op_bodies << 4) | (thunderbolts_op_self << 8)
+    if (surface & 16) != 0 { path = thunderbolts_op_torrent | (path << 4) }
+    if (surface & 4) != 0 {
+        if (surface & 8) != 0 { path = thunderbolts_op_conduct | (thunderbolts_op_cancel << 4) }
+        path = thunderbolts_op_power | (thunderbolts_op_ground << 4) | (path << 8)
+    }
+    path
+}
+
+pub fn thunderbolts_shock(ice: bool, copper: bool, hit_water: bool, immersed: bool, squared: f64) -> bool {
+    (ice || copper || (hit_water && immersed)) && squared <= 6.25
+}
+
+// A secondary cloud arc is half strength. Damage and the per-cast
+// limit use separate samples because opponent queries can reenter.
+pub fn thunderbolts_damage(cloud: bool, main: bool, damage: f64) -> f64 {
+    if cloud && !main { damage * 0.5 } else { damage }
+}
+
+priv const thunderbolts_op_scope: i32 = 1
+priv const thunderbolts_op_survived: i32 = 2
+priv const thunderbolts_op_enemy: i32 = 3
+priv const thunderbolts_op_avatar: i32 = 4
+priv const thunderbolts_op_stun: i32 = 5
+
+// Neither absorbed nor cancelled damage grants a restraint. Death and
+// self backlash are successful contacts but never grant control.
+pub fn thunderbolts_aftermath(dead: bool, before: f64, health: f64, absorption: f64) -> i32 {
+    if !dead && health + absorption >= before { return 0 }
+    thunderbolts_op_scope | (thunderbolts_op_survived << 4) | (thunderbolts_op_enemy << 8) | (thunderbolts_op_avatar << 12) | (thunderbolts_op_stun << 16)
+}
+
+priv const thunderbolts_op_copper: i32 = 1
+priv const thunderbolts_op_chain: i32 = 2
+priv const thunderbolts_op_victim: i32 = 3
+pub fn thunderbolts_budget(kind: i32, used: i32, limit: f64) -> bool {
+    if used >= 12 { return false }
+    if kind == thunderbolts_op_victim { return true }
+    if kind == thunderbolts_op_copper { return used.to_f64() < limit }
+    !(used.to_f64() >= limit)
+}
+
+// Follow copper at different heights on entry and exit. The skew is
+// intentional and is retained for vertical chains as well.
+pub fn thunderbolts_link(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut points: [f64]) -> bool {
+    if points.len() < 6 { return false }
+    points[0] = x + 0.5
+    points[1] = y + 0.65
+    points[2] = z + 0.5
+    points[3] = tx + 0.5
+    points[4] = ty + 0.8
+    points[5] = tz + 0.5
+    true
+}
+
+priv const thunderbolts_op_mushroom: i32 = 1
+priv const thunderbolts_op_witch: i32 = 2
+priv const thunderbolts_op_piglin: i32 = 3
+priv const thunderbolts_op_bowl: i32 = 4
+pub fn thunderbolts_transform(enabled: bool, mooshroom: bool, villager: bool, pig: bool, turtle: bool) -> i32 {
+    if !enabled { return 0 }
+    if mooshroom { return thunderbolts_op_mushroom }
+    if villager { return thunderbolts_op_witch }
+    if pig { return thunderbolts_op_piglin }
+    if turtle { return thunderbolts_op_bowl }
+    0
+}
+
+// Legacy particles check collision only on their first active frame.
+pub fn thunderbolts_particle(active: bool, count: i32, frames: i32) -> i32 {
+    if !active || count >= frames { return 0 }
+    if count == 0 { 2 } else { 1 }
+}
+
+// External discharges use their owner's admission and payment. Only a
+// new hand charge competes for the global limit and the player's slot.
+priv const thunderbolts_op_external: i32 = 1
+priv const thunderbolts_op_register: i32 = 2
+pub fn thunderbolts_start(hand: bool, eligible: bool, active: i32) -> i32 {
+    if !eligible { return 0 }
+    if !hand { return thunderbolts_op_external }
+    if active >= 256 { return 0 }
+    thunderbolts_op_register
+}
+
+// Recovery is claimed before addCooldown can reenter removal.
+pub fn thunderbolts_recovery(started: bool, committed: bool, recovering: bool) -> bool {
+    started && committed && !recovering
+}
+
+// Resolve a conductive endpoint at the center first. Otherwise try
+// only the six faces within 1.25 blocks in the original x/y/z scan order.
+pub fn thunderbolts_terminal(center: bool, x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    if center { return 0 }
+    if points.len() < 18 { return -1 }
+    for i in 0..6 {
+        let p = i * 3
+        points[p] = x + (if i == 0 { -1.0 } else if i == 5 { 1.0 } else { 0.0 })
+        points[p + 1] = y + (if i == 1 { -1.0 } else if i == 4 { 1.0 } else { 0.0 })
+        points[p + 2] = z + (if i == 2 { -1.0 } else if i == 3 { 1.0 } else { 0.0 })
+    }
+    6
+}
+
+// Compute a mark contact only after checking that its supporting block
+// is still anchored. Wet material and rods conduct without copper enabled.
+pub fn thunderbolts_anchor(wet: bool, rod: bool, enabled: bool, copper: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 || !(wet || rod || (enabled && copper)) { return false }
+    point[0] = x - dx * 0.08
+    point[1] = y - dy * 0.08
+    point[2] = z - dz * 0.08
+    true
+}
+
+priv const thunderbolts_op_close: i32 = 1
+priv const thunderbolts_op_tasks: i32 = 2
+priv const thunderbolts_op_samples: i32 = 3
+priv const thunderbolts_op_forget: i32 = 4
+priv const thunderbolts_op_effects: i32 = 5
+priv const thunderbolts_op_remove: i32 = 6
+priv const thunderbolts_op_cooldown: i32 = 7
+
+// The cloud owner retains its own registration. A paid catch that
+// never launched still owes recovery after the removal hook returns.
+pub fn thunderbolts_clear(cloud: bool, removed: bool) -> i32 {
+    if cloud { return thunderbolts_op_close }
+    if removed { return 0 }
+    let discard = thunderbolts_op_tasks | (thunderbolts_op_samples << 4) | (thunderbolts_op_forget << 8)
+    let finish = thunderbolts_op_effects | (thunderbolts_op_remove << 4) | (thunderbolts_op_cooldown << 8)
+    discard | (finish << 12)
+}

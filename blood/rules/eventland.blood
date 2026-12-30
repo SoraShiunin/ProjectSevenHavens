@@ -1,0 +1,128 @@
+// Listener routes. Cache the control flow, never a world query or a cast.
+// Terrain and damage consume the existing packed sequences. A -1 edge
+// advances to their next entry. Zero stops processing the event.
+
+// Always release the source blast first. For a player break the first
+// matching owner wins, even if a thaw or lava removal declines to cancel.
+// Explosion owners (9..12) continue through the remaining cleanup steps.
+pub fn eventland_edit(mut plan: [i32]) -> i32 {
+    if plan.len() < 52 { return 0 }
+    gestures_edge(mut plan, 13, -1, 14)
+    gestures_edge(mut plan, 14, -1, -1)
+    gestures_edge(mut plan, 1, -1, 15)
+    gestures_edge(mut plan, 2, -1, 16)
+    gestures_edge(mut plan, 3, 17, -1)
+    gestures_edge(mut plan, 4, -1, 18)
+    // Moved earth must keep its recovery record until the break commits.
+    gestures_edge(mut plan, 5, -1, 0)
+    gestures_edge(mut plan, 6, -1, 19)
+    gestures_edge(mut plan, 7, -1, 21)
+    gestures_edge(mut plan, 8, 0, 16)
+    gestures_edge(mut plan, 9, -1, 22)
+    gestures_edge(mut plan, 10, -1, 23)
+    gestures_edge(mut plan, 11, 24, -1)
+    gestures_edge(mut plan, 12, -1, 25)
+    gestures_edge(mut plan, 15, 0, 16)
+    gestures_edge(mut plan, 16, 0, 0)
+    gestures_edge(mut plan, 17, 16, 16)
+    gestures_edge(mut plan, 18, 0, 16)
+    gestures_edge(mut plan, 19, 20, 20)
+    gestures_edge(mut plan, 20, 0, 0)
+    gestures_edge(mut plan, 21, 0, 0)
+    for i in 22..26 { gestures_edge(mut plan, i, -1, -1) }
+    13
+}
+
+// Interrupt each still-active cast in events_interrupt order. Group and
+// independent combustion handlers share the lookup and dispatch policy.
+pub fn eventland_interrupt(mut plan: [i32]) -> i32 {
+    if plan.len() < 22 { return 0 }
+    gestures_edge(mut plan, 1, -1, -1)
+    gestures_edge(mut plan, 2, -1, -1)
+    for i in 3..7 {
+        gestures_edge(mut plan, i, -1, i.to_i32() + 4)
+        gestures_edge(mut plan, i+4, -1, -1)
+    }
+    -1
+}
+
+// Do not let a tracked falling block place itself in vanilla. Lava
+// ownership and tracked cleanup must run even for an already vetoed edit.
+// -1 cancels and retires, -2 cancels and invokes placement before retiring.
+pub fn eventland_falling(mut plan: [i32]) -> i32 {
+    if plan.len() < 24 { return 0 }
+    gestures_edge(mut plan, 1, 2, 6)
+    gestures_edge(mut plan, 2, 3, 5)
+    gestures_edge(mut plan, 3, 4, 6)
+    gestures_edge(mut plan, 4, 6, 5)
+    gestures_edge(mut plan, 5, 6, 6)
+    gestures_edge(mut plan, 6, 0, 7)
+    gestures_edge(mut plan, 7, 9, 8)
+    gestures_edge(mut plan, 8, 9, 9)
+    gestures_edge(mut plan, 9, 0, 10)
+    gestures_edge(mut plan, 10, 11, -1)
+    gestures_edge(mut plan, 11, -2, -1)
+    1
+}
+
+// Only unreserved primary-hand gestures consume this tick. Replay a veto
+// once on the complementary callback for the same target, without recasting.
+// A skipped use, including the off hand, must still protect temporary stands.
+// -1 cancels and -2 dispatches the off-axis hit.
+pub fn eventland_entity(mut plan: [i32]) -> i32 {
+    if plan.len() < 36 { return 0 }
+    gestures_edge(mut plan, 1, 14, 2)
+    gestures_edge(mut plan, 2, 14, 3)
+    gestures_edge(mut plan, 3, 4, -1)
+    gestures_edge(mut plan, 4, 14, 5)
+    gestures_edge(mut plan, 5, 6, 0)
+    gestures_edge(mut plan, 6, 7, 15)
+    gestures_edge(mut plan, 7, 8, 8)
+    gestures_edge(mut plan, 8, 13, 9)
+    gestures_edge(mut plan, 9, 8, 10)
+    gestures_edge(mut plan, 10, 8, 11)
+    gestures_edge(mut plan, 11, 12, 8)
+    gestures_edge(mut plan, 12, -1, -1)
+    gestures_edge(mut plan, 13, -2, -1)
+    gestures_edge(mut plan, 14, 0, -1)
+    gestures_edge(mut plan, 15, 14, 16)
+    gestures_edge(mut plan, 16, 14, 17)
+    gestures_edge(mut plan, 17, -1, -1)
+    1
+}
+
+// Compare against visible temporary equipment only. Skip empty slots
+// and veto the event on the first similar item, regardless of slot.
+pub fn eventland_armor(mut plan: [i32]) -> i32 {
+    if plan.len() < 12 { return 0 }
+    gestures_edge(mut plan, 1, 0, 2)
+    gestures_edge(mut plan, 2, 3, 3)
+    gestures_edge(mut plan, 3, 0, 4)
+    gestures_edge(mut plan, 4, 3, 5)
+    gestures_edge(mut plan, 5, 3, -1)
+    1
+}
+
+// Protect the piston, then its actual head even on a zero-block push.
+// Moving blocks also protect the destination in the movement direction,
+// which can differ from the direction the piston faces.
+pub fn eventland_piston(mut plan: [i32]) -> i32 {
+    if plan.len() < 14 { return 0 }
+    gestures_edge(mut plan, 1, 2, -1)
+    gestures_edge(mut plan, 2, 3, -1)
+    gestures_edge(mut plan, 3, 4, 4)
+    gestures_edge(mut plan, 4, 0, 5)
+    gestures_edge(mut plan, 5, 6, -1)
+    gestures_edge(mut plan, 6, 4, -1)
+    1
+}
+
+// Binding notifications arrive before external callers update their maps.
+// A temporary bar refresh checks the original player object. A regular
+// edit rechecks the profile first and skips changes under a temporary bar.
+pub fn eventland_bind(multi: bool, slot: i32, present: bool, editing: bool) -> i64 {
+    if !present { return 0 }
+    if multi { return intent_four(1, 2, 3, 6) }
+    if editing || slot < 1 || slot > 9 { return 0 }
+    intent_four(3, 1, 4, 5) + 65536 * 6
+}

@@ -1,0 +1,479 @@
+// Ordered checks for core. Every parameter is a live observation in the Spigot adapter.
+// gates_all, gates_any and gates_not preserve lazy evaluation in declaration order.
+
+priv fn gates_rule_BendingListener_iceInput_gate1(q_ice_Absent: i32, q_ice_ownsInput: i32) -> i32 {
+    gates_any(q_ice_Absent, gates_not(q_ice_ownsInput))
+}
+
+priv fn gates_rule_BendingListener_onBlockBreak_gate1(q_interaction_PermanentTerrain_checking_event: i32, q_BlockSource_reservedMiningClick_event_getPlayer_event_getBlock: i32) -> i32 {
+    gates_all(gates_not(q_interaction_PermanentTerrain_checking_event), q_BlockSource_reservedMiningClick_event_getPlayer_event_getBlock)
+}
+
+priv fn gates_rule_BendingListener_confirmedPlacement_gate1(q_heldType_Is_Material_FLINT_AND_STEEL: i32, q_heldType_Is_Material_FIRE_CHARGE: i32) -> i32 {
+    gates_any(q_heldType_Is_Material_FLINT_AND_STEEL, q_heldType_Is_Material_FIRE_CHARGE)
+}
+
+priv fn gates_rule_BendingListener_protectDispenserTarget_gate1(q_item_Differs_Material_BUCKET: i32, q_item_Is_Material_MILK_BUCKET: i32, q_item_name_endsWith__BUCKET: i32) -> i32 {
+    gates_all(q_item_Differs_Material_BUCKET, gates_any(q_item_Is_Material_MILK_BUCKET, gates_not(q_item_name_endsWith__BUCKET)))
+}
+
+priv fn gates_rule_BendingListener_refreshAfterElementEdit_gate1(q_player_Absent: i32, q_pendingElementRefresh_add_player_getUniqueId: i32) -> i32 {
+    gates_any(q_player_Absent, gates_not(q_pendingElementRefresh_add_player_getUniqueId))
+}
+
+priv fn gates_rule_BendingListener_handleTempBlockDamage_gate1(q_block_Absent: i32, q_BendingPlayer_isWorldDisabled_block_getWorld: i32, q_GeneralMethods_isFakeEvent_event: i32) -> i32 {
+    gates_any(gates_any(q_block_Absent, q_BendingPlayer_isWorldDisabled_block_getWorld), q_GeneralMethods_isFakeEvent_event)
+}
+
+priv fn gates_rule_BendingListener_onEntityDamageEvent_gate1(q_armor_Present: i32, q_armor_isFormed: i32) -> i32 {
+    gates_all(q_armor_Present, q_armor_isFormed)
+}
+
+priv fn gates_rule_BendingListener_onEntityDamageEvent_gate2(q_event_isCancelled: i32, q_LavaFlow_handleOwnedContact_event: i32) -> i32 {
+    gates_any(q_event_isCancelled, q_LavaFlow_handleOwnedContact_event)
+}
+
+priv fn gates_rule_BendingListener_onEntityDamageEvent_gate3(q_block_Absent: i32, q_TempBlock_isTempBlock_block: i32) -> i32 {
+    gates_any(q_block_Absent, gates_not(q_TempBlock_isTempBlock_block))
+}
+
+priv fn gates_rule_BendingListener_onEntityDamageEvent_gate4(q_profile_Absent: i32, q_profile_canBendInWorld: i32) -> i32 {
+    gates_any(q_profile_Absent, gates_not(q_profile_canBendInWorld))
+}
+
+priv fn gates_rule_BendingListener_onEntityDamageEventArmorIgnore_gate1(q_DamageHandler_ignoreArmor_event_getEntity: i32, q_GeneralMethods_isFakeEvent_event: i32) -> i32 {
+    gates_all(q_DamageHandler_ignoreArmor_event_getEntity, gates_not(q_GeneralMethods_isFakeEvent_event))
+}
+
+priv fn gates_rule_BendingListener_onEntityTransform_gate1(q_event_getTransformReason_Is_EntityTransformEvent_TransformReason: i32, q_event_getEntity_instanceof_entity_Slime: i32) -> i32 {
+    gates_all(q_event_getTransformReason_Is_EntityTransformEvent_TransformReason, q_event_getEntity_instanceof_entity_Slime)
+}
+
+priv fn gates_rule_BendingListener_onHorizontalCollision_gate1(q_event_getEntity_Is_event_getInstigator: i32, q_event_getEntity_instanceof_LivingEntity: i32) -> i32 {
+    gates_any(q_event_getEntity_Is_event_getInstigator, gates_not(q_event_getEntity_instanceof_LivingEntity))
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamage_gate1(q_profile_Absent: i32, q_profile_isChiBlocked: i32) -> i32 {
+    gates_any(q_profile_Absent, q_profile_isChiBlocked)
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamage_gate2(q_profile_hasElement_Element_EARTH: i32, q_TempBlock_isTempBlock_player_getEyeLocation_getBlock: i32) -> i32 {
+    gates_all(q_profile_hasElement_Element_EARTH, q_TempBlock_isTempBlock_player_getEyeLocation_getBlock)
+}
+
+priv fn gates_rule_BendingListener_catchesFall_gate1(q_ability_Absent: i32, q_ability_isEnabled: i32, q_profile_hasElement_ability_getElement: i32, q_profile_canBendPassive_ability: i32, q_profile_canUsePassive_ability: i32, q_PassiveManager_hasPassive_player_ability: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_ability_Absent, gates_not(q_ability_isEnabled)), gates_any(gates_not(q_profile_hasElement_ability_getElement), gates_not(q_profile_canBendPassive_ability))), gates_any(gates_not(q_profile_canUsePassive_ability), gates_not(q_PassiveManager_hasPassive_player_ability)))
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamageByPlayer_gate1(q_BendingPlayer_isWorldDisabled_entity_getWorld: i32, q_GeneralMethods_isFakeEvent_event: i32) -> i32 {
+    gates_any(q_BendingPlayer_isWorldDisabled_entity_getWorld, q_GeneralMethods_isFakeEvent_event)
+}
+
+priv fn gates_rule_BendingListener_onBendingMelee_gate1(q_BendingPlayer_isWorldDisabled_entity_getWorld: i32, q_GeneralMethods_isFakeEvent_event: i32, q_MovementHandler_blocksAttacks_source: i32) -> i32 {
+    gates_any(gates_any(q_BendingPlayer_isWorldDisabled_entity_getWorld, q_GeneralMethods_isFakeEvent_event), q_MovementHandler_blocksAttacks_source)
+}
+
+priv fn gates_rule_BendingListener_onCommittedChiHit_gate1(q_plan_Is_0: i32, q_GeneralMethods_isFakeEvent_event: i32, q_DamageHandler_isReceivingDamage_target: i32, q_BendingPlayer_isWorldDisabled_target_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_plan_Is_0, q_GeneralMethods_isFakeEvent_event), gates_any(q_DamageHandler_isReceivingDamage_target, q_BendingPlayer_isWorldDisabled_target_getWorld))
+}
+
+priv fn gates_rule_BendingListener_onCommittedChiHit_gate2(q_profile_Absent: i32, q_profile_canBendInWorld: i32) -> i32 {
+    gates_any(q_profile_Absent, gates_not(q_profile_canBendInWorld))
+}
+
+priv fn gates_rule_BendingListener_onPlayerItemDrop_gate1(q_bPlayer_Present: i32, q_bPlayer_getBoundAbility_Present: i32) -> i32 {
+    gates_all(q_bPlayer_Present, q_bPlayer_getBoundAbility_Present)
+}
+
+priv fn gates_rule_BendingListener_onComboUseAir_gate1(q_event_getAction_Differs_Action_RIGHT_CLICK_AIR: i32, q_event_getHand_Differs_EquipmentSlot_HAND: i32) -> i32 {
+    gates_any(q_event_getAction_Differs_Action_RIGHT_CLICK_AIR, q_event_getHand_Differs_EquipmentSlot_HAND)
+}
+
+priv fn gates_rule_BendingListener_onComboUseAir_gate2(q_bPlayer_Absent: i32, q_bPlayer_canBendInWorld: i32, q_useBlocked_player: i32, q_event_useItemInHand_Is_Event_Result_DENY: i32) -> i32 {
+    gates_any(gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBendInWorld)), gates_any(q_useBlocked_player, q_event_useItemInHand_Is_Event_Result_DENY))
+}
+
+priv fn gates_rule_BendingListener_onPlayerInteraction_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBendInWorld: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBendInWorld))
+}
+
+priv fn gates_rule_BendingListener_onCastTurn_gate1(q_event_isCancelled: i32, q_event_instanceof_event_player_PlayerTeleportEvent: i32, q_to_Absent: i32, q_to_getWorld_Differs_player_getWorld: i32, q_player_isInsideVehicle: i32, q_Float_isFinite_to_getYaw: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_event_isCancelled, q_event_instanceof_event_player_PlayerTeleportEvent), gates_any(q_to_Absent, q_to_getWorld_Differs_player_getWorld)), gates_any(q_player_isInsideVehicle, gates_not(q_Float_isFinite_to_getYaw)))
+}
+
+priv fn gates_rule_BendingListener_onCastTurn_gate2(q_from_getYaw_Is_to_getYaw: i32, q_CAST_TURNS_containsKey_player: i32) -> i32 {
+    gates_all(q_from_getYaw_Is_to_getYaw, gates_not(q_CAST_TURNS_containsKey_player))
+}
+
+priv fn gates_rule_BendingListener_onSkiffJump_gate1(q_event_getInput_isJump: i32, q_player_getCurrentInput_isJump: i32, q_player_isInsideVehicle: i32, q_useBlocked_player: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_event_getInput_isJump), q_player_getCurrentInput_isJump), gates_any(gates_not(q_player_isInsideVehicle), q_useBlocked_player))
+}
+
+priv fn gates_rule_BendingListener_onSkiffJump_gate2(q_profile_Present: i32, q_CurrentSkiff_equals_profile_getBoundAbilityName: i32, q_spiritInputReserved_player_CurrentSkiff: i32) -> i32 {
+    gates_all(gates_all(q_profile_Present, q_CurrentSkiff_equals_profile_getBoundAbilityName), gates_not(q_spiritInputReserved_player_CurrentSkiff))
+}
+
+priv fn gates_rule_BendingListener_onPlayerInteract_gate1(q_BendingPlayer_isWorldDisabled_player_getWorld: i32, q_event_getHand_Differs_EquipmentSlot_HAND: i32, q_event_getAction_Differs_Action_LEFT_CLICK_BLOCK: i32, q_event_getAction_Differs_Action_LEFT_CLICK_AIR: i32, q_event_getAction_Is_Action_LEFT_CLICK_BLOCK: i32, q_event_isCancelled: i32) -> i32 {
+    gates_any(gates_any(q_BendingPlayer_isWorldDisabled_player_getWorld, q_event_getHand_Differs_EquipmentSlot_HAND), gates_any(gates_all(q_event_getAction_Differs_Action_LEFT_CLICK_BLOCK, q_event_getAction_Differs_Action_LEFT_CLICK_AIR), gates_all(q_event_getAction_Is_Action_LEFT_CLICK_BLOCK, q_event_isCancelled)))
+}
+
+priv fn gates_rule_BendingListener_onPlayerInteract_gate2(q_bPlayer_Absent: i32, q_bPlayer_canBendInWorld: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBendInWorld))
+}
+
+priv fn gates_rule_BendingListener_onTimeChange_gate1(q_ability_instanceof_WaterAbility: i32, q_ability_instanceof_FireAbility: i32) -> i32 {
+    gates_any(q_ability_instanceof_WaterAbility, q_ability_instanceof_FireAbility)
+}
+
+priv fn gates_rule_BendingListener_onAttributeRecalc_gate1(q_event_hasMarker_DayNightFactor_class: i32, q_player_Present: i32, q_location_Present: i32) -> i32 {
+    gates_all(gates_all(q_event_hasMarker_DayNightFactor_class, q_player_Present), q_location_Present)
+}
+
+priv fn gates_rule_BendingListener_onAttributeRecalc_gate2(q_element_Is_Element_FIRE: i32, q_element_Is_Element_BLUE_FIRE: i32, q_bPlayer_hasElement_Element_BLUE_FIRE: i32, q_player_hasPermission_bending_fire_bluefirefactor: i32) -> i32 {
+    gates_all(gates_all(gates_any(q_element_Is_Element_FIRE, q_element_Is_Element_BLUE_FIRE), q_bPlayer_hasElement_Element_BLUE_FIRE), q_player_hasPermission_bending_fire_bluefirefactor)
+}
+
+priv fn gates_rule_BendingListener_onAttributeRecalc_gate3(q_cache_Present: i32, q_cache_getAvatarStateModifier_isPresent: i32) -> i32 {
+    gates_all(q_cache_Present, q_cache_getAvatarStateModifier_isPresent)
+}
+
+priv fn gates_rule_BendingListener_onItemMerge_gate1(q_trackedIngots_contains_entity: i32, q_trackedIngots_contains_event_getTarget: i32) -> i32 {
+    gates_any(q_trackedIngots_contains_entity, q_trackedIngots_contains_event_getTarget)
+}
+
+priv fn gates_rule_BendingManager_handleDayNight_gate1(q_bPlayer_hasElement_Element_WATER: i32, q_player_hasPermission_bending_message_daymessage: i32, q_transition_16_Differs_0: i32) -> i32 {
+    gates_all(gates_all(q_bPlayer_hasElement_Element_WATER, q_player_hasPermission_bending_message_daymessage), q_transition_16_Differs_0)
+}
+
+priv fn gates_rule_BendingManager_handleDayNight_gate2(q_bPlayer_hasElement_Element_FIRE: i32, q_player_hasPermission_bending_message_nightmessage: i32, q_transition_64_Differs_0: i32) -> i32 {
+    gates_all(gates_all(q_bPlayer_hasElement_Element_FIRE, q_player_hasPermission_bending_message_nightmessage), q_transition_64_Differs_0)
+}
+
+priv fn gates_rule_BendingPlayer_addCooldown_gate1(q_plan_Is_0: i32, q_addingCooldowns_add_ability: i32) -> i32 {
+    gates_any(q_plan_Is_0, gates_not(q_addingCooldowns_add_ability))
+}
+
+priv fn gates_rule_BendingPlayer_canBend_gate1(q_ability_getPlayer_Present: i32, q_ability_getLocation_Present: i32, q_player_getWorld_equals_ability_getLocation_getWorld: i32) -> i32 {
+    gates_all(gates_all(q_ability_getPlayer_Present, q_ability_getLocation_Present), gates_not(q_player_getWorld_equals_ability_getLocation_getWorld))
+}
+
+priv fn gates_rule_BendingPlayer_reconcileCast_gate1(q_element_Absent: i32, q_togglesPermit_active_element: i32) -> i32 {
+    gates_any(q_element_Absent, q_togglesPermit_active_element)
+}
+
+priv fn gates_rule_BendingPlayer_passiveAccess_gate1(q_ability_Absent: i32, q_individualPassiveEnabled_ability: i32) -> i32 {
+    gates_any(q_ability_Absent, gates_not(q_individualPassiveEnabled_ability))
+}
+
+priv fn gates_rule_BendingPlayer_passiveAccess_gate2(q_live: i32, q_element_Absent: i32) -> i32 {
+    gates_all(gates_not(q_live), q_element_Absent)
+}
+
+priv fn gates_rule_BendingPlayer_passiveAccess_gate3(q_player_Absent: i32, q_player_hasPermission_bending_element_getName_passive: i32, q_player_hasPermission_bending_ability_ability_getName: i32) -> i32 {
+    gates_any(gates_any(q_player_Absent, gates_not(q_player_hasPermission_bending_element_getName_passive)), gates_not(q_player_hasPermission_bending_ability_ability_getName))
+}
+
+priv fn gates_rule_BendingPlayer_passiveAccess_gate4(q_canBendInWorld: i32, q_player_getGameMode_Is_GameMode_SPECTATOR: i32) -> i32 {
+    gates_any(gates_not(q_canBendInWorld), q_player_getGameMode_Is_GameMode_SPECTATOR)
+}
+
+priv fn gates_rule_BendingPlayer_canBind_gate1(q_owned: i32, q_spirit_utilities_PrimalConnectionLease_lendsElement_player_abilit: i32) -> i32 {
+    gates_all(gates_not(q_owned), gates_not(q_spirit_utilities_PrimalConnectionLease_lendsElement_player_abilit))
+}
+
+priv fn gates_rule_BendingPlayer_canBind_gate2(q_branch_Present: i32, q_hasSubElement_branch: i32) -> i32 {
+    gates_all(q_branch_Present, gates_not(q_hasSubElement_branch))
+}
+
+priv fn gates_rule_BendingPlayer_removeOldCooldowns_gate1(q_cooldownTimes_length_Under_n: i32, q_cooldownTimes_length_Over_Math_max_32L_n_4L: i32) -> i32 {
+    gates_any(q_cooldownTimes_length_Under_n, q_cooldownTimes_length_Over_Math_max_32L_n_4L)
+}
+
+priv fn gates_rule_BendingPlayer_postLoad_gate1(q_player_isOnline: i32, q_getBendingPlayer_player_Differs_this: i32) -> i32 {
+    gates_any(gates_not(q_player_isOnline), q_getBendingPlayer_player_Differs_this)
+}
+
+priv fn gates_rule_BendingPlayer_updateDisplayPrefix_gate1(q_complete: i32, q_hasElement_Element_WATER: i32) -> i32 {
+    gates_all(q_complete, q_hasElement_Element_WATER)
+}
+
+priv fn gates_rule_SpiritSwitch_apply_gate1(q_slots_Absent: i32, q_permitsSwitch_1_pending_player: i32) -> i32 {
+    gates_any(q_slots_Absent, gates_not(q_permitsSwitch_1_pending_player))
+}
+
+priv fn gates_rule_SpiritSwitch_permitsSwitch_gate1(q_Preset_ready_player: i32, q_Preset_withinLimit_player_name: i32) -> i32 {
+    gates_any(gates_not(q_Preset_ready_player), gates_not(q_Preset_withinLimit_player_name))
+}
+
+priv fn gates_rule_SpiritSwitch_permitsSwitch_gate2(q_name_Absent: i32, q_name_isBlank: i32, q_null_equalsIgnoreCase_name: i32) -> i32 {
+    gates_any(gates_any(q_name_Absent, q_name_isBlank), q_null_equalsIgnoreCase_name)
+}
+
+priv fn gates_rule_SpiritSwitch_permitsSwitch_gate3(q_Preset_selectable_move: i32, q_profile_canBindPreview_move: i32) -> i32 {
+    gates_any(gates_not(q_Preset_selectable_move), gates_not(q_profile_canBindPreview_move))
+}
+
+priv fn gates_rule_BendingListener_reservedPunch_decision1(q_wave_Absent: i32, q_AirInput_heldShield_player: i32) -> i32 {
+    gates_all(q_wave_Absent, q_AirInput_heldShield_player)
+}
+
+priv fn gates_rule_BendingListener_reservedPunch_decision2(q_wave_Absent: i32, q_shield: i32, q_CoreAbility_hasAbility_player_Tornado_class: i32) -> i32 {
+    gates_all(gates_all(q_wave_Absent, gates_not(q_shield)), q_CoreAbility_hasAbility_player_Tornado_class)
+}
+
+priv fn gates_rule_BendingListener_reservedPunch_decision3(q_tornado: i32, q_Twister_equalsIgnoreCase_selected: i32, q_ComboManager_canDebugBind_player_profile_getBoundAbility: i32) -> i32 {
+    gates_all(gates_all(q_tornado, q_Twister_equalsIgnoreCase_selected), q_ComboManager_canDebugBind_player_profile_getBoundAbility)
+}
+
+priv fn gates_rule_BendingListener_reservedPunch_decision4(q_wave_Present: i32, q_IceWave_equalsIgnoreCase_selected: i32, q_ComboManager_canDebugBind_player_profile_getBoundAbility: i32) -> i32 {
+    gates_all(gates_all(q_wave_Present, q_IceWave_equalsIgnoreCase_selected), q_ComboManager_canDebugBind_player_profile_getBoundAbility)
+}
+
+priv fn gates_rule_BendingListener_handleTempBlockDamage_decision1(q_EarthAbility_isEarthbendable_block_getType_true_true_true: i32, q_GeneralMethods_isSolid_block: i32) -> i32 {
+    gates_all(q_EarthAbility_isEarthbendable_block_getType_true_true_true, q_GeneralMethods_isSolid_block)
+}
+
+priv fn gates_rule_BendingListener_handleTempBlockDamage_decision2(q_solidEarth: i32, q_event_getCause_Is_DamageCause_LAVA: i32, q_EarthAbility_isLava_block: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_solidEarth), q_event_getCause_Is_DamageCause_LAVA), q_EarthAbility_isLava_block)
+}
+
+priv fn gates_rule_BendingListener_handleTempBlockDamage_decision3(q_flow: i32, q_event_getEntity_equals_ability_getPlayer: i32, q_GeneralMethods_isRegionProtectedFromBuild_ability_event_getEntity: i32) -> i32 {
+    gates_all(q_flow, gates_any(q_event_getEntity_equals_ability_getPlayer, q_GeneralMethods_isRegionProtectedFromBuild_ability_event_getEntity))
+}
+
+priv fn gates_rule_BendingListener_onEntityDamageEvent_decision1(q_fake: i32, q_event_isCancelled: i32) -> i32 {
+    gates_all(gates_not(q_fake), q_event_isCancelled)
+}
+
+priv fn gates_rule_BendingListener_poweredJet_decision1(q_jet_Present: i32, q_jet_isFlying: i32, q_ski_Present: i32, q_ski_isFlying: i32) -> i32 {
+    gates_any(gates_all(q_jet_Present, q_jet_isFlying), gates_all(q_ski_Present, q_ski_isFlying))
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamage_decision1(q_acrobatics_Present: i32, q_profile_canBendPassive_acrobatics: i32, q_profile_canUsePassive_acrobatics: i32, q_PassiveManager_hasPassive_player_acrobatics: i32) -> i32 {
+    gates_all(gates_all(q_acrobatics_Present, q_profile_canBendPassive_acrobatics), gates_all(q_profile_canUsePassive_acrobatics, q_PassiveManager_hasPassive_player_acrobatics))
+}
+
+priv fn gates_rule_BendingListener_onPlayerDeath_decision1(q_element_Present: i32, q_HorizontalVelocityTracker_hasBeenDamagedByHorizontalVelocity_play: i32) -> i32 {
+    gates_all(q_element_Present, q_HorizontalVelocityTracker_hasBeenDamagedByHorizontalVelocity_play)
+}
+
+priv fn gates_rule_BendingListener_onPlayerSlotChange_decision1(q_scale: i32, q_BendingPlayer_isWorldDisabled_player_getWorld: i32) -> i32 {
+    gates_all(gates_not(q_scale), q_BendingPlayer_isWorldDisabled_player_getWorld)
+}
+
+priv fn gates_rule_BendingListener_onOffhandPreset_decision1(q_bender_Absent: i32, q_BloodRules_input_offhand_preset_bender_isToggled_bender_getElemen: i32, q_player_hasPermission_bending_command_preset_bind: i32) -> i32 {
+    gates_any(gates_any(q_bender_Absent, gates_not(q_BloodRules_input_offhand_preset_bender_isToggled_bender_getElemen)), gates_not(q_player_hasPermission_bending_command_preset_bind))
+}
+
+priv fn gates_rule_BendingListener_onPlayerInteract_decision1(q_BloodInputs_resist_player: i32, q_BloodInputs_held_player: i32) -> i32 {
+    gates_any(q_BloodInputs_resist_player, q_BloodInputs_held_player)
+}
+
+priv fn gates_rule_BendingListener_onPlayerToggleGlide_decision1(q_flight: i32, q_player_isGliding: i32) -> i32 {
+    gates_all(q_flight, q_player_isGliding)
+}
+
+priv fn gates_rule_BendingListener_onPlayerToggleGlide_decision2(q_flight: i32, q_ConfigManager_getConfig_getBoolean_Abilities_Fire_FireJet_ShowGli: i32) -> i32 {
+    gates_all(gates_not(q_flight), q_ConfigManager_getConfig_getBoolean_Abilities_Fire_FireJet_ShowGli)
+}
+
+priv fn gates_rule_BendingPlayer_canBeBloodbent_decision1(q_avatar: i32, q_canBendIgnoreBindsCooldowns_CoreAbility_getAbility_Bloodbending: i32) -> i32 {
+    gates_all(gates_not(q_avatar), q_canBendIgnoreBindsCooldowns_CoreAbility_getAbility_Bloodbending)
+}
+
+priv fn gates_rule_BendingPlayer_canBend_decision1(q_spirit_utilities_PrimalConnectionLease_controlsCaster_player: i32, q_step_Is_BloodRules_PLAYERS_OP_FREE: i32, q_spirit_utilities_PrimalConnectionLease_mayMaintain_player_ability: i32) -> i32 {
+    gates_all(q_spirit_utilities_PrimalConnectionLease_controlsCaster_player, gates_any(q_step_Is_BloodRules_PLAYERS_OP_FREE, gates_not(q_spirit_utilities_PrimalConnectionLease_mayMaintain_player_ability)))
+}
+
+priv fn gates_rule_BendingPlayer_canBend_decision2(q_player_isDead: i32, q_player_getGameMode_Is_GameMode_SPECTATOR: i32, q_step_Is_BloodRules_PLAYERS_OP_LIVING: i32, q_spirit_utilities_PrimalConnectionLease_mayFollow_player_ability: i32) -> i32 {
+    gates_any(q_player_isDead, gates_all(q_player_getGameMode_Is_GameMode_SPECTATOR, gates_any(q_step_Is_BloodRules_PLAYERS_OP_LIVING, gates_not(q_spirit_utilities_PrimalConnectionLease_mayFollow_player_ability))))
+}
+
+priv fn gates_rule_BendingPlayer_permitted_decision1(q_Commands_isToggledForAll: i32, q_isToggled: i32, q_ConfigManager_defaultConfig_get_getBoolean_Properties_TogglePassi: i32) -> i32 {
+    gates_all(gates_any(q_Commands_isToggledForAll, gates_not(q_isToggled)), q_ConfigManager_defaultConfig_get_getBoolean_Properties_TogglePassi)
+}
+
+priv fn gates_rule_BendingPlayer_allowsControl_decision1(q_chi: i32, q_isParalyzed: i32) -> i32 {
+    gates_all(gates_not(q_chi), q_isParalyzed)
+}
+
+priv fn gates_rule_BendingPlayer_allowsControl_decision2(q_chi: i32, q_paralyzed: i32, q_isBloodbent: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_chi), gates_not(q_paralyzed)), q_isBloodbent)
+}
+
+priv fn gates_rule_BendingPlayer_allowsChiBlock_decision1(q_avatar: i32, q_ConfigManager_avatarStateConfig_get_getBoolean_AvatarState_CanBeC: i32) -> i32 {
+    gates_all(q_avatar, q_ConfigManager_avatarStateConfig_get_getBoolean_AvatarState_CanBeC)
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamage_effect1(q_flight_Present: i32, q_flight_getPlayer_Is_flight_getSource: i32) -> i32 {
+    gates_all(q_flight_Present, q_flight_getPlayer_Is_flight_getSource)
+}
+
+priv fn gates_rule_BendingListener_onCommittedChiHit_effect1(q_ChiPassive_canBlockOnContact_profile_source_victim: i32, q_ChiPassive_willChiBlock_source_victim: i32) -> i32 {
+    gates_all(q_ChiPassive_canBlockOnContact_profile_source_victim, q_ChiPassive_willChiBlock_source_victim)
+}
+
+priv fn gates_rule_BendingManager_run_effect1(q_current_Present: i32, q_current_getPlayer_Is_pair_getLeft: i32) -> i32 {
+    gates_all(q_current_Present, q_current_getPlayer_Is_pair_getLeft)
+}
+
+priv fn gates_rule_SpiritSwitch_apply_effect1(q_applied: i32, q_state_Is_pending: i32) -> i32 {
+    gates_all(gates_not(q_applied), q_state_Is_pending)
+}
+
+// Decisions at the Spigot event, target and loop boundaries.
+priv fn gates_rule_BendingListener_protectSelectedSource_branch1(q_BlockSource_reservedMiningClick_event_getPlayer_event_getBlock: i32, q_BlockSource_selectsOnPunch_event_getPlayer_event_getBlock: i32) -> i32 {
+    gates_any(q_BlockSource_reservedMiningClick_event_getPlayer_event_getBlock, q_BlockSource_selectsOnPunch_event_getPlayer_event_getBlock)
+}
+
+priv fn gates_rule_BendingListener_refreshAfterElementEdit_branch1(q_profile_Absent: i32, q_profile_getPlayer_Differs_player: i32) -> i32 {
+    gates_any(q_profile_Absent, q_profile_getPlayer_Differs_player)
+}
+
+priv fn gates_rule_BendingListener_onEntityDamageEvent_branch1(q_event_getDamage_EntityDamageEvent_DamageModifier_BASE_Is_0: i32, q_event_getFinalDamage_Is_0: i32) -> i32 {
+    gates_all(q_event_getDamage_EntityDamageEvent_DamageModifier_BASE_Is_0, q_event_getFinalDamage_Is_0)
+}
+
+priv fn gates_rule_BendingListener_observeBendingDamage_branch1(q_DamageHandler_isReceivingDamage_victim: i32, q_GeneralMethods_isFakeEvent_event: i32) -> i32 {
+    gates_all(q_DamageHandler_isReceivingDamage_victim, gates_not(q_GeneralMethods_isFakeEvent_event))
+}
+
+priv fn gates_rule_BendingListener_onEntityDeath_branch1(q_ability_instanceof_FireAbility: i32, q_FireDamageTimer_isEnflamed_entity: i32) -> i32 {
+    gates_any(q_ability_instanceof_FireAbility, q_FireDamageTimer_isEnflamed_entity)
+}
+
+priv fn gates_rule_BendingListener_onTemporarySpread_branch1(q_TempBlock_owns_event_getBlock: i32, q_TempBlock_owns_event_getSource: i32, q_PlantRegrowth_awaitingRegrowth_event_getBlock: i32) -> i32 {
+    gates_any(gates_any(q_TempBlock_owns_event_getBlock, q_TempBlock_owns_event_getSource), q_PlantRegrowth_awaitingRegrowth_event_getBlock)
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamage_branch1(q_profile_hasElement_Element_AIR: i32, q_landing_Is_4: i32) -> i32 {
+    gates_all(q_profile_hasElement_Element_AIR, q_landing_Is_4)
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamage_branch2(q_heat_Present: i32, q_profile_hasElement_Element_FIRE: i32, q_profile_canBendPassive_heat: i32, q_profile_canUsePassive_heat: i32, q_HeatControl_canBurn_player: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(q_heat_Present, q_profile_hasElement_Element_FIRE), q_profile_canBendPassive_heat), q_profile_canUsePassive_heat), gates_not(q_HeatControl_canBurn_player))
+}
+
+priv fn gates_rule_BendingListener_onPlayerDamageFinal_branch1(q_bPlayer_Present: i32, q_AvatarState_activateLowHealth_bPlayer_event_getFinalDamage_event: i32) -> i32 {
+    gates_all(q_bPlayer_Present, q_AvatarState_activateLowHealth_bPlayer_event_getFinalDamage_event)
+}
+
+priv fn gates_rule_BendingListener_onCommittedChiHit_branch1(q_profile_canCurrentlyBendWithWeapons: i32, q_profile_canBend_ability: i32) -> i32 {
+    gates_all(q_profile_canCurrentlyBendWithWeapons, q_profile_canBend_ability)
+}
+
+priv fn gates_rule_BendingListener_onPickupItem_branch1(q_entity_instanceof_Player: i32, q_TempArmor_covers_entity_GeneralMethods_getArmorIndex_item_getItem: i32) -> i32 {
+    gates_all(gates_not(q_entity_instanceof_Player), q_TempArmor_covers_entity_GeneralMethods_getArmorIndex_item_getItem)
+}
+
+priv fn gates_rule_BendingListener_onAttributeRecalc_branch1(q_celestial_Differs_0: i32, q_player_hasPermission_night_bending_water_nightfactor_bending_fire: i32) -> i32 {
+    gates_all(q_celestial_Differs_0, q_player_hasPermission_night_bending_water_nightfactor_bending_fire)
+}
+
+priv fn gates_rule_BendingManager_handleDayNight_branch1(q_transition_Is_0: i32, q_ConfigManager_ownerSettings_getStringList_Properties_DisabledWorl: i32) -> i32 {
+    gates_any(q_transition_Is_0, q_ConfigManager_ownerSettings_getStringList_Properties_DisabledWorl)
+}
+
+priv fn gates_rule_BendingManager_handleDayNight_branch2(q_bPlayer_hasElement_Element_WATER: i32, q_player_hasPermission_bending_message_nightmessage: i32, q_transition_32_Differs_0: i32) -> i32 {
+    gates_all(gates_all(q_bPlayer_hasElement_Element_WATER, q_player_hasPermission_bending_message_nightmessage), q_transition_32_Differs_0)
+}
+
+priv fn gates_rule_BendingManager_handleDayNight_branch3(q_bPlayer_hasElement_Element_FIRE: i32, q_player_hasPermission_bending_message_daymessage: i32, q_transition_128_Differs_0: i32) -> i32 {
+    gates_all(gates_all(q_bPlayer_hasElement_Element_FIRE, q_player_hasPermission_bending_message_daymessage), q_transition_128_Differs_0)
+}
+
+priv fn gates_rule_BendingPlayer_passiveAccess_branch1(q_ability_Absent: i32, q_isPassiveToggled_live_element_ability_getElement: i32, q_isToggledPassives: i32) -> i32 {
+    gates_any(gates_any(q_ability_Absent, gates_not(q_isPassiveToggled_live_element_ability_getElement)), gates_not(q_isToggledPassives))
+}
+
+priv fn gates_rule_BendingPlayer_removeOldCooldowns_branch1(q_due_Under_0: i32, q_due_Over_count: i32) -> i32 {
+    gates_any(q_due_Under_0, q_due_Over_count)
+}
+
+priv fn gates_rule_BendingPlayer_changeStance_branch1(q_player_isOnline: i32, q_player_isDead: i32) -> i32 {
+    gates_any(gates_not(q_player_isOnline), q_player_isDead)
+}
+
+priv fn gates_rule_BendingPlayer_changeStance_branch2(q_payment_isStarted: i32, q_payment_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_payment_isStarted), q_payment_isRemoved)
+}
+
+priv fn gates_rule_BendingPlayer_finishStance_branch1(q_ended_Absent: i32, q_stance_Differs_ended: i32) -> i32 {
+    gates_any(q_ended_Absent, q_stance_Differs_ended)
+}
+
+priv fn gates_rule_BendingPlayer_sendExpired_branch1(q_template_Absent: i32, q_template_isBlank: i32) -> i32 {
+    gates_any(q_template_Absent, q_template_isBlank)
+}
+
+priv fn gates_rule_BendingPlayer_removeUnusableAbilities_branch1(q_ownsProfile: i32, q_slots_equals_valid: i32, q_slots_equals_savedBinds: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_ownsProfile), q_slots_equals_valid), gates_not(q_slots_equals_savedBinds))
+}
+
+priv fn gates_rule_BendingPlayer_restoreSubelements_branch1(q_ownsProfile: i32, q_isPermaRemoved: i32) -> i32 {
+    gates_any(gates_not(q_ownsProfile), q_isPermaRemoved)
+}
+
+priv fn gates_rule_GeneralMethods_checkDiagonalWall_branch1(q_n_Under_0: i32, q_BlockSource_loaded_location: i32) -> i32 {
+    gates_any(q_n_Under_0, gates_not(q_BlockSource_loaded_location))
+}
+
+priv fn gates_rule_GeneralMethods_checkDiagonalWall_branch2(q_BlockSource_loaded_next: i32, q_crossesClosedCorner_previous_next: i32) -> i32 {
+    gates_any(gates_not(q_BlockSource_loaded_next), q_crossesClosedCorner_previous_next)
+}
+
+priv fn gates_rule_GeneralMethods_getBlocksWithinRegion_branch1(q_filter_Absent: i32, q_filter_test_block: i32) -> i32 {
+    gates_any(q_filter_Absent, q_filter_test_block)
+}
+
+priv fn gates_rule_GeneralMethods_getLastUsedAbility_branch1(q_ComboManager_checkForValidCombo_player_Present: i32, q_checkCombos: i32) -> i32 {
+    gates_all(q_ComboManager_checkForValidCombo_player_Present, q_checkCombos)
+}
+
+priv fn gates_rule_GeneralMethods_getOrthogonalVector_branch1(q_length_Is_0: i32, q_Double_isFinite_length: i32, q_Double_isFinite_degrees: i32) -> i32 {
+    gates_any(gates_any(q_length_Is_0, gates_not(q_Double_isFinite_length)), gates_not(q_Double_isFinite_degrees))
+}
+
+priv fn gates_rule_GeneralMethods_isAdjacentToThreeOrMoreSources_branch1(q_block_Absent: i32, q_tempBlock_Present: i32, q_lava: i32, q_WaterAbility_isBendableWaterTempBlock_tempBlock: i32) -> i32 {
+    gates_any(q_block_Absent, gates_all(q_tempBlock_Present, gates_all(gates_not(q_lava), gates_not(q_WaterAbility_isBendableWaterTempBlock_tempBlock))))
+}
+
+priv fn gates_rule_GeneralMethods_isAdjacentToThreeOrMoreSources_branch2(q_lava: i32, q_relative_getType_Differs_Material_LAVA: i32, q_EarthPassive_canPhysicsChange_relative: i32) -> i32 {
+    gates_all(q_lava, gates_any(q_relative_getType_Differs_Material_LAVA, gates_not(q_EarthPassive_canPhysicsChange_relative)))
+}
+
+priv fn gates_rule_GeneralMethods_isAdjacentToThreeOrMoreSources_branch3(q_ElementalAbility_isWater_relative: i32, q_ElementalAbility_isIce_relative: i32, q_WaterManipulation_canPhysicsChange_relative: i32) -> i32 {
+    gates_any(gates_not(gates_any(q_ElementalAbility_isWater_relative, q_ElementalAbility_isIce_relative)), gates_not(q_WaterManipulation_canPhysicsChange_relative))
+}
+
+priv fn gates_rule_GeneralMethods_projectileClear_branch1(q_block_getBoundingBox_overlaps_box: i32, q_ignored_Absent: i32, q_ignored_test_block: i32) -> i32 {
+    gates_all(q_block_getBoundingBox_overlaps_box, gates_any(q_ignored_Absent, gates_not(q_ignored_test_block)))
+}
+
+priv fn gates_rule_GeneralMethods_isObstructed_branch1(q_type_isAir: i32, q_ElementalAbility_getTransparentMaterialSet_contains_type: i32, q_ElementalAbility_isWater_block: i32) -> i32 {
+    gates_all(gates_not(q_type_isAir), gates_not(gates_any(q_ElementalAbility_getTransparentMaterialSet_contains_type, q_ElementalAbility_isWater_block)))
+}
+
+priv fn gates_rule_GeneralMethods_runDebug_branch1(q_papi_Present: i32, q_papi_isEnabled: i32) -> i32 {
+    gates_all(q_papi_Present, q_papi_isEnabled)
+}
+
+priv fn gates_rule_GeneralMethods_runDebug_branch2(q_info_getName_startsWith: i32, q_info_getName_contains_hooks: i32, q_info_getName_startsWith_region: i32, q_info_getName_equals_spirit_utilities_SpiritPlaceholder: i32, q_info_getName_startsWith_ProjectSevenHavens: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(q_info_getName_startsWith, gates_not(q_info_getName_contains_hooks)), gates_not(q_info_getName_startsWith_region)), gates_not(q_info_getName_equals_spirit_utilities_SpiritPlaceholder)), gates_not(q_info_getName_startsWith_ProjectSevenHavens))
+}
+
+priv fn gates_rule_GeneralMethods_runDebug_branch3(q_Modifier_isStatic_field_getModifiers: i32, q_Collection_class_isAssignableFrom_field_getType: i32, q_Map_class_isAssignableFrom_field_getType: i32, q_field_trySetAccessible: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_Modifier_isStatic_field_getModifiers), gates_not(gates_any(q_Collection_class_isAssignableFrom_field_getType, q_Map_class_isAssignableFrom_field_getType))), gates_not(q_field_trySetAccessible))
+}
+
+priv fn gates_rule_GeneralMethods_tryLiftGroup_branch1(q_next_Absent: i32, q_next_affected_Differs_occupant: i32, q_next_velocity_getY_AtMost_0: i32) -> i32 {
+    gates_any(gates_any(q_next_Absent, q_next_affected_Differs_occupant), q_next_velocity_getY_AtMost_0)
+}
+
+priv fn gates_rule_GeneralMethods_tryLiftGroup_branch2(q_canContact_ability_lift_affected: i32, q_allowed_test_lift_affected_lift_velocity: i32) -> i32 {
+    gates_any(gates_not(q_canContact_ability_lift_affected), gates_not(q_allowed_test_lift_affected_lift_velocity))
+}
+
+priv fn gates_rule_GeneralMethods_proposeVelocity_branch1(q_entity_instanceof_TNTPrimed: i32, q_entity_instanceof_FallingBlock: i32) -> i32 {
+    gates_any(q_entity_instanceof_TNTPrimed, q_entity_instanceof_FallingBlock)
+}

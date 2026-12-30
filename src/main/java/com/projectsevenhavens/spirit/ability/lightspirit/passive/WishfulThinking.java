@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.lightspirit.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -30,15 +33,20 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 	public WishfulThinking(Player player) {
 		super(player);
 		
-		if (bPlayer == null || !isEnabled() || !bPlayer.hasElement(SpiritElement.LIGHT)) {
+		var gate1954 = BloodGate.WishfulThinking_WishfulThinking_gate1.observe(bPlayer == null);
+		if (gate1954.probe == 2) gate1954 = gate1954.observe(isEnabled());
+		if (gate1954.probe == 3) gate1954 = gate1954.observe(bPlayer.hasElement(SpiritElement.LIGHT));
+		if (gate1954.accept()) {
 			return;
 		}
 		
-		regenPower = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 15);
-		effectDuration = config.getLong(path + "EffectDuration");
-		
-		regenDuration = (int) Math.clamp(effectDuration * 20.0, 1, 1200);
-		
+        int[] effect = new int[2];
+        int configuredPower = config.getInt(path + "EffectAmplifier");
+        effectDuration = config.getLong(path + "EffectDuration");
+        BloodRules.ray_regeneration(configuredPower, effectDuration, effect);
+        regenPower = effect[0];
+        regenDuration = effect[1];
+
 		triggerWorld = player.getWorld();
 		start(false);
 	}
@@ -50,7 +58,7 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
     
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.WishfulThinking.getCooldown;
 	}
 
 	@Override
@@ -65,13 +73,17 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WishfulThinking.isSneakAbility;
 	}
 
 	@Override
 	public void progress() {
-        if (!player.isOnline() || player.isDead() || player.getWorld() != triggerWorld
-                || !bPlayer.canBendPassive(this) || !bPlayer.canUsePassive(this)) {
+        var gate1955 = BloodGate.WishfulThinking_progress_gate1.observe(player.isOnline());
+        if (gate1955.probe == 2) gate1955 = gate1955.observe(player.isDead());
+        if (gate1955.probe == 3) gate1955 = gate1955.observe(player.getWorld() != triggerWorld);
+        if (gate1955.probe == 4) gate1955 = gate1955.observe(bPlayer.canBendPassive(this));
+        if (gate1955.probe == 5) gate1955 = gate1955.observe(bPlayer.canUsePassive(this));
+        if (gate1955.accept()) {
             remove();
             return;
         }
@@ -85,12 +97,12 @@ public class WishfulThinking extends LightAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WishfulThinking.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WishfulThinking.isProgressable;
 	}
 
 	@Override

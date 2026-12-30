@@ -1,0 +1,243 @@
+// Tether identity, charge and retarget timing are independent. In particular
+// a retargeted cast owes upkeep before its replacement tip has reached anyone.
+pub fn anchor_capacity(casts: i32, distinct: i32, existing: bool, cap: i32) -> bool {
+    casts < cap || existing || distinct < cap
+}
+
+// Health bonds carry the Spirit palette. The elemental shard count depends
+// on the actual element, independent of the cord selected by primal variants.
+pub fn anchor_palette(health: bool, light: bool, elemental: bool, mut shards: [i32]) -> i32 {
+    if shards.len() > 0 { shards[0] = if elemental { 6 } else { 0 } }
+    if health { return 0 }
+    if light { 1 } else { 2 }
+}
+
+pub fn anchor_roles(joined: i64, charged: bool, cleaned: bool, retargets: i32, slot: i32, held: i32) -> i32 {
+    if cleaned { return 0 }
+    let bits: i32 = 0
+    if joined > 0 { bits += 1 }
+    if charged || retargets > 0 { bits += 2 }
+    if !charged {
+        bits += 4
+        if slot != held { bits += 8 }
+    }
+    bits
+}
+
+// Broad phase precedes any creature callbacks. Single-target tethers use a
+// padded gaze segment. Area tethers search a cube centered on the owner.
+pub fn anchor_bounds(area: bool, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, dx: f64, dy: f64, dz: f64, plan: [f64], mut bounds: [f64]) -> bool {
+    if plan.len() < 5 || bounds.len() < 6 { return false }
+    let r = plan[1]
+    if area {
+        bounds[0] = x-r
+        bounds[1] = y-r
+        bounds[2] = z-r
+        bounds[3] = x+r
+        bounds[4] = y+r
+        bounds[5] = z+r
+    } else {
+        let tx = ex + dx*r
+        let ty = ey + dy*r
+        let tz = ez + dz*r
+        let padding = plan[4]
+        bounds[0] = std.num.min(ex, tx) - padding
+        bounds[1] = std.num.min(ey, ty) - padding
+        bounds[2] = std.num.min(ez, tz) - padding
+        bounds[3] = std.num.max(ex, tx) + padding
+        bounds[4] = std.num.max(ey, ty) + padding
+        bounds[5] = std.num.max(ez, tz) + padding
+    }
+    true
+}
+
+// Read centers only after all permission checks. Rank every candidate before
+// visibility, so an occluded near body never consumes a recipient slot.
+// Stable merges retain server encounter order at equal squared distance.
+pub fn anchor_rank(x: f64, y: f64, z: f64, mut centers: [f64], mut order: [i32]) -> i32 {
+    let count = centers.len()/3
+    if order.len() < count*2 { return -1 }
+    for i in 0..count {
+        let dx = centers[3*i]-x
+        let dy = centers[3*i+1]-y
+        let dz = centers[3*i+2]-z
+        centers[i] = dx*dx + dy*dy + dz*dz
+        order[i] = i.to_i32()
+    }
+    let width: u64 = 1
+    let src: u64 = 0
+    while width < count {
+        let dst = count-src
+        let start: u64 = 0
+        while start < count {
+            let mid = std.num.min(start+width, count)
+            let end = std.num.min(mid+width, count)
+            let left = start
+            let right = mid
+            for i in start..end {
+                let first = right == end
+                if !first && left < mid {
+                    let a = centers[order[src+left].to_u64()]
+                    let b = centers[order[src+right].to_u64()]
+                    first = a <= b || b != b
+                }
+                if first {
+                    order[dst+i] = order[src+left]
+                    left += 1
+                } else {
+                    order[dst+i] = order[src+right]
+                    right += 1
+                }
+            }
+            start = end
+        }
+        src = dst
+        width *= 2
+    }
+    src.to_i32()
+}
+
+// Each recipient has one presence flag per cord. A triple requires all
+// three independently validated connections to the same player.
+pub fn anchor_common(mut links: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..(links.len()/3) {
+        let p = i*3
+        if links[p] != 0 && links[p+1] != 0 && links[p+2] != 0 {
+            links[count] = i.to_i32()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+// Resolve direction only after the two protection probes. The caller still
+// verifies the actual live entity identities before requesting either side.
+pub fn anchor_partner(sender: bool, distance_sq: f64, limit_sq: f64, retired: bool, current: bool) -> i32 {
+    if distance_sq > limit_sq || retired || !current { return 0 }
+    if sender { 1 } else { 2 }
+}
+
+// Registry lookups stay on Spigot. Supply the entire allowlist once.
+pub fn anchor_benefits(mut names: [i32]) -> i32 {
+    let allowed: str = "speed,haste,strength,jump_boost,regeneration,resistance,fire_resistance,water_breathing,night_vision,luck,slow_falling,conduit_power,dolphins_grace,absorption,health_boost,invisibility,hero_of_the_village"
+    if names.len() < allowed.len() { return 0 }
+    for i in 0..allowed.len() { names[i] = allowed.byte(i).to_i32() }
+    allowed.len().to_i32()
+}
+
+// Name ends before trailing decimal digits. Normalize lower/upper boundaries
+// and legacy undelimited names without touching namespaced aliases. Report
+// overflow independently so unknown registry keys still take precedence.
+pub fn anchor_effect(text: [i32], mut name: [i32]) -> i32 {
+    if text.len() == 0 || name.len() < text.len()*2 + 1 { return 0 }
+    let pos: u64 = 0
+    let end: u64 = 1
+    let lower = false
+    while pos < text.len() {
+        let c = text[pos]
+        if c >= 48 && c <= 57 { break }
+        let upper = c >= 65 && c <= 90
+        if lower && upper {
+            name[end] = 95
+            end += 1
+        }
+        lower = c >= 97 && c <= 122
+        if !lower && !upper && c != 58 && c != 95 { return 0 }
+        name[end] = if upper { c+32 } else { c }
+        end += 1
+        pos += 1
+    }
+    if end == 1 { return 0 }
+    let split: u64 = 0
+    if end == 15 && tether_match(name, 1, end, "fireresistance") { split = 5 }
+    if end == 12 && tether_match(name, 1, end, "healthboost") { split = 7 }
+    if end == 12 && tether_match(name, 1, end, "nightvision") { split = 6 }
+    if end == 15 && tether_match(name, 1, end, "waterbreathing") { split = 6 }
+    if split != 0 {
+        let i = end
+        while i > split {
+            name[i] = name[i-1]
+            i -= 1
+        }
+        name[split] = 95
+        end += 1
+    }
+    let level: i32 = 0
+    let overflowed = false
+    while pos < text.len() {
+        let c = text[pos]
+        if c < 48 || c > 57 { return 0 }
+        let digit = c-48
+        if level > 214748364 || (level == 214748364 && digit > 7) { overflowed = true }
+        if !overflowed { level = level*10 + digit }
+        pos += 1
+    }
+    name[0] = if overflowed { -1 } else { std.num.clamp(level, 1, 256) - 1 }
+    (end-1).to_i32()
+}
+
+priv fn anchor_chest(y: f64, height: f64) -> f64 {
+    y + rock_min(1.0, height / 2.0)
+}
+
+// One endpoint batch. Rows 0..11 hold the two hoop positions plus an
+// exact crossing flag. The final three rows drive the rotating shards.
+pub fn anchor_hoop(x: f64, y: f64, z: f64, height: f64, owner: bool, radius: f64, frame: [f64], wave: [f64], mut rows: [f64]) -> bool {
+    if rows.len() < 102 || frame.len() < 43 || wave.len() < 12 { return false }
+    let cy = anchor_chest(y, height)
+    for i in 0..12 {
+        let p = i*7
+        let horizontal = frame[11+i]
+        let vertical = frame[23+i]
+        rows[p] = x + horizontal
+        rows[p+1] = cy + vertical
+        rows[p+2] = z + 0.0
+        rows[p+3] = x + 0.0
+        rows[p+4] = cy + vertical
+        rows[p+5] = z + horizontal
+        rows[p+6] = if rows[p] == x && rows[p+5] == z { 1.0 } else { 0.0 }
+    }
+    for i in 0..3 {
+        let p = 84+i*6
+        let slot = if owner { i } else { 3+i }
+        let side = radius * wave[2*slot]
+        rows[p] = x + (if owner { side } else { 0.0 })
+        rows[p+1] = cy + radius * wave[2*slot+1]
+        rows[p+2] = z + (if owner { 0.0 } else { side })
+        rows[p+3] = slot.to_f64()
+        rows[p+4] = if owner { 0.0 } else { -1.5707963267948966 }
+        rows[p+5] = frame[35+slot]
+    }
+    true
+}
+
+// Emit absolute coordinates in Bukkit addition order, retaining the exact
+// zero-progress flag for origin batching across multiple recipients.
+pub fn anchor_sparks(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, height: f64, batch: bool, frame: [f64], sines: [f64], mut points: [f64]) -> i32 {
+    if frame.len() < 11 || frame[1] < 0.0 || frame[1] > 9.0 { return 0 }
+    let count = frame[1].to_u64()
+    if points.len() < count*4 || sines.len() < count { return 0 }
+    let dx = tx-x
+    let dy = anchor_chest(ty, height)-y
+    let dz = tz-z
+    for i in 0..count {
+        let p = i*4
+        let along = frame[2+i]
+        points[p] = x + dx*along
+        points[p+1] = y + dy*along + sines[i]*0.22
+        points[p+2] = z + dz*along
+        points[p+3] = if batch && along == 0.0 { 1.0 } else { 0.0 }
+    }
+    (4*count).to_i32()
+}
+
+// Bind geometry and arrival to the same growth snapshot. Keep the existing
+// growth and material selectors, including the awakened palette reset.
+pub fn anchor_strand(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, height: f64, now: i64, cadence: i32, arrived: bool, health: bool, light: bool, reach: f64, area: bool, awakened: bool, mut growth: [i64], mut frame: [f64]) -> i32 {
+    if frame.len() < 79 { return 0 }
+    frame[0] = tx-x
+    frame[1] = anchor_chest(ty, height)-y
+    frame[2] = tz-z
+    summon_strand(now, cadence, arrived, health, light, reach, area, awakened, mut growth, mut frame)
+}

@@ -1,0 +1,10 @@
+// Both Spirit beams share a channel clock. The host samples the live
+// permission hook last, then reads elapsed ticks in case the hook ran a cast.
+pub fn beam_channel(online: bool, alive: bool, held: bool, anchored: bool, allowed: bool, elapsed: i64, duration: i64) -> bool {
+    online && alive && held && anchored && allowed && elapsed < combo_ticks(duration)
+}
+
+// Light retains a cooldown already paid at release. Dark replaces it at close.
+pub fn beam_charge_exit(started: bool, dark: bool, already_paid: bool) -> bool {
+    started && (dark || !already_paid)
+}

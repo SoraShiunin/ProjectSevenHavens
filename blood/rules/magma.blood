@@ -1,0 +1,285 @@
+// Molten terrain, disc flight and metalbending. Host callbacks run only on live Bukkit objects.
+priv fn magma_bound(value: f64, low: f64, high: f64) -> f64 {
+    if value < low { return low }
+    if value > high { return high }
+    value
+}
+
+// Flow scan in x/z order. Pack signed offsets (+20), squared distance and timing into 24 bits.
+// Keep the platform and lava/land mode live across protection and terrain callbacks.
+pub fn magma_flow(radial: bool, radius: f64, limit: f64, speed: f64, age: i64, delay: i64, mut scan: [i32], mut state: [f64]) -> i32 {
+    if state.len() < 2 { return -1 }
+    let cap = magma_bound(limit, 0.0, 20.0)
+    if radial && cap != cap { return -1 }
+    let r = if radial { magma_bound(radius + speed, 0.0, cap) } else { magma_bound(radius, 0.0, 20.0) }
+    state[0] = r
+    state[1] = if r >= cap { 1.0 } else { 0.0 }
+    let extent: i32 = 0
+    while extent.to_f64() < r { extent += 1 }
+    let elapsed: i64 = if age > delay { age - delay } else { 0 }
+    let front = 0.5 + elapsed.to_f64() * 0.5
+    let pos: u64 = 0
+    let x = -extent
+    while x <= extent {
+        let z = -extent
+        while z <= extent {
+            let square = x*x + z*z
+            if !(square.to_f64() >= r*r) {
+                if pos == scan.len() { return -1 }
+                let phase: i32 = if age < delay { 2 } else if !radial && square.to_f64() > front*front { 1 } else { 0 }
+                scan[pos] = x + 20 + 64*(z + 20) + 4096*square + 4194304*phase
+                pos += 1
+            }
+            z += 1
+        }
+        x += 1
+    }
+    pos.to_i32()
+}
+
+// Frame codes 0 wait, 1 advance, 2 widen, 3 cool.
+pub fn magma_front(closing: bool, formed: bool, movement: i32, delay: i32, mut clock: [i32]) -> i32 {
+    if clock.len() == 0 { return -1 }
+    if closing { return 3 }
+    if formed { return 2 }
+    let pending = movement + 3
+    if pending < delay * 4 {
+        clock[0] = pending
+        return 0
+    }
+    clock[0] = pending - delay * 4
+    1
+}
+
+pub fn magma_cooling(fissure: bool, pools: i32, rows: i32, cleanup: i32) -> i32 {
+    if fissure { return pools }
+    if cleanup < 1 { return 0 }
+    let budget = (rows * 3 + cleanup - 1) / cleanup
+    if budget < 2 { 2 } else { budget }
+}
+
+// Three independent quarter-block contact probes per tick, truncated at the range limit.
+pub fn magma_stream(distance: f64, reach: f64, x: f64, y: f64, z: f64, mut probes: [f64]) -> i32 {
+    if probes.len() < 12 { return 0 }
+    let walked = distance
+    for i in 0..3 {
+        let left = reach - walked
+        let step = if left > 0.25 { 0.25 } else { left }
+        if step <= 0.0 { return i.to_i32() }
+        let n = i*4
+        probes[n] = x*step
+        probes[n+1] = y*step
+        probes[n+2] = z*step
+        walked += step
+        probes[n+3] = walked
+    }
+    3
+}
+
+pub fn magma_disc_size(paid: bool, radius: f64, age: i32, formation: i32) -> f64 {
+    if paid { return radius }
+    let growth: f64 = if age >= formation { 1.0 } else { age.to_f64() / formation.to_f64() }
+    0.08 + (radius - 0.08) * growth * growth * (3.0 - 2.0 * growth)
+}
+
+// Reject blocks outside the flat cutting rim. The host supplies Bukkit's exact cell bounds.
+pub fn magma_disc_cells(px: f64, py: f64, pz: f64, r: f64, half: f64, start_x: i32, start_y: i32, start_z: i32, mut cells: [i32]) -> i32 {
+    let n: u64 = 0
+    let x = start_x
+    while x.to_f64() <= px + r {
+        let dx = px - magma_bound(px, x.to_f64(), x.to_f64()+1.0)
+        let z = start_z
+        while z.to_f64() <= pz + r {
+            let dz = pz - magma_bound(pz, z.to_f64(), z.to_f64()+1.0)
+            if dx*dx + dz*dz < r*r {
+                let y = start_y
+                while y.to_f64() <= py + half {
+                    if y.to_f64()+1.0 > py-half && y.to_f64() < py+half {
+                        if n + 3 > cells.len() { return -1 }
+                        cells[n] = x
+                        cells[n+1] = y
+                        cells[n+2] = z
+                        n += 3
+                    }
+                    y += 1
+                }
+            }
+            z += 1
+        }
+        x += 1
+    }
+    n.to_i32()
+}
+
+pub fn magma_surge_velocity(x: f64, y: f64, z: f64, rx: f64, rz: f64, flip_x: bool, flip_z: bool, main_shot: bool, mut out: [f64]) -> bool {
+    if out.len() < 3 { return false }
+    let spread: f64 = if main_shot { 5.0 } else { 10.0 }
+    let lift: f64 = if main_shot { 0.2 } else { 0.1 }
+    let sx = rx / spread
+    let sz = rz / spread
+    out[0] = (x + (if flip_x { -sx } else { sx })) * 1.2
+    out[1] = (y + lift) * 1.2
+    out[2] = (z + (if flip_z { -sz } else { sz })) * 1.2
+    true
+}
+
+// Signed capacities are a snapshot. Positive slots match the requested material,
+// zero is ineligible, -1 is an empty reward slot. Only commit complete plans.
+pub fn magma_plan(count: i32, stack_limit: i32, reward: bool, mut slots: [i32]) -> bool {
+    if count < 0 || stack_limit <= 0 { return false }
+    let left = count
+    for i in 0..slots.len() {
+        let amount = slots[i]
+        if amount > 0 {
+            let debit = if left < amount { left } else { amount }
+            slots[i] = debit
+            left -= debit
+        }
+    }
+    if reward {
+        for i in 0..slots.len() {
+            if slots[i] == -1 {
+                let add = if left < stack_limit { left } else { stack_limit }
+                slots[i] = add
+                left -= add
+            }
+        }
+    }
+    left == 0
+}
+
+pub fn magma_weld(damage: i32, reserve: i32, repair: i32, cap: i32, mut result: [i32]) -> bool {
+    if result.len() < 2 { return false }
+    let balance = damage - reserve
+    if balance <= -cap { return false }
+    let amount: i32 = if repair < 1 { 1 } else if repair > 1024 { 1024 } else { repair }
+    let repaired = balance - amount
+    result[0] = if repaired > 0 { repaired } else { 0 }
+    result[1] = if repaired < -cap { cap } else if repaired < 0 { -repaired } else { 0 }
+    true
+}
+
+pub fn magma_zone(height_delta: f64, body_height: f64) -> i32 {
+    let height = height_delta / (if body_height < 0.3 { 0.3 } else { body_height })
+    if height > 0.8 { return 3 }
+    if height > 0.45 { return 2 }
+    if height > 0.18 { return 1 }
+    0
+}
+
+pub fn magma_incoming(distance_sq: f64, approach: f64, alignment: f64, distance: f64, cutoff: f64) -> f64 {
+    if distance_sq < 0.00000001 || distance_sq > 64.0 || approach >= 0.0 { return -1.0 }
+    let cosine = alignment / distance
+    if cosine < cutoff { -1.0 } else { cosine }
+}
+
+// Preserve both normalization and stop-point rounding. End the last pull 1.5 blocks away.
+pub fn magma_retrieve(tick: i64, deadline: i64, distance: f64, speed: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 5 || tick >= deadline || distance <= 1.5 || distance > 6.5 { return false }
+    let cap = magma_bound(speed, 0.0, 2.0)
+    if cap <= 0.0 { return false }
+    let room = distance - 1.5
+    plan[0] = 1.0 / distance
+    plan[1] = room
+    plan[2] = if cap > room { room } else { cap }
+    plan[3] = if room <= cap + 0.001 { 1.0 } else { 0.0 }
+    plan[4] = if room < 1.25 { room } else { 1.25 }
+    true
+}
+
+// Golems allow grazing a bounding cylinder. Marked objects use a minimum radius and strict contact.
+pub fn magma_target(golem: bool, along: f64, distance_sq: f64, distance: f64, bound: f64, width: f64) -> bool {
+    let miss = distance_sq - along * along
+    if golem {
+        let radius = width / 2.0 + 0.2
+        return !(along <= 0.0 || distance > bound || miss > radius * radius)
+    }
+    let radius = if width / 2.0 < 0.7 { 0.7 } else { width / 2.0 }
+    !(along <= 0.0 || distance_sq > bound || miss >= radius * radius)
+}
+
+// Flight codes 0 discard, 1 hold a new stationary ingot, 2 sweep, 3 sweep and finish.
+pub fn magma_ingot(distance: f64, remaining: f64, age: i32, mut segment: [f64]) -> i32 {
+    if segment.len() < 3 || !(distance >= 0.0 && distance <= 4.1) { return 0 }
+    if distance < 0.00001 {
+        if age < 3 { return 1 }
+        return 0
+    }
+    let reach = if distance > remaining { remaining } else { distance }
+    segment[0] = reach
+    segment[1] = reach / distance
+    segment[2] = remaining - distance
+    if distance >= remaining { 3 } else { 2 }
+}
+
+// One batched golden-angle volley. Weights contain the Java trig/square root table.
+pub fn magma_shards(spread: f64, basis: [f64], mut rays: [f64]) -> bool {
+    if basis.len() != 9 || rays.len() % 3 != 0 { return false }
+    let width = magma_bound(spread, 0.0, 0.5)
+    for i in 0..(rays.len() / 3) {
+        let p = i * 3
+        let radius = width * rays[p]
+        let right = rays[p+1] * radius
+        let up = rays[p+2] * radius
+        for axis in 0..3 {
+            rays[p+axis] = basis[axis] + basis[axis+3]*right + basis[axis+6]*up
+        }
+    }
+    true
+}
+
+// Each head is independent. Plan the full step before the host resolves its first contact.
+pub fn magma_volley(speed: f64, reach: f64, walked: f64, radius: f64, x: f64, y: f64, z: f64, mut vector: [f64]) -> i32 {
+    if vector.len() < 5 || radius <= 0.0 { return 0 }
+    let room = reach - walked
+    let length = if speed > room { room } else { speed }
+    let spacing = if radius*2.0 < 0.14 { radius*2.0 } else { 0.14 }
+    let samples = length / spacing
+    let count: i32 = 1
+    if samples >= 2147483647.0 {
+        count = 2147483647
+    } else if samples > 1.0 {
+        count = samples.to_i32()
+        if count.to_f64() < samples { count += 1 }
+    }
+    let stride = length / count.to_f64()
+    vector[0] = x * stride
+    vector[1] = y * stride
+    vector[2] = z * stride
+    vector[3] = length
+    vector[4] = walked + length
+    count
+}
+
+// OrePull keeps a fixed deposit until draw. Positive output is the charging chip size.
+// -3 expire, -2 continue flight, -1 draw, 0 hold between visual pulses.
+pub fn magma_ore(tick: i64, charge: i32, returning: bool) -> f64 {
+    if tick > charge.to_i64() + 60 { return -3.0 }
+    if returning { return -2.0 }
+    if tick >= charge.to_i64() { return -1.0 }
+    if tick % 2 != 0 { return 0.0 }
+    0.07 + 0.13 * tick.to_f64() / charge.to_f64()
+}
+
+// A wall follows vertical then horizontal segments. Advance by one block at most.
+pub fn magma_wall(x: f64, y: f64, z: f64, length_sq: f64, length: f64, mut step: [f64]) -> bool {
+    if step.len() < 3 || length_sq == 0.0 { return false }
+    if length_sq > 1.0 {
+        step[0] = x / length
+        step[1] = y / length
+        step[2] = z / length
+    } else {
+        step[0] = x
+        step[1] = y
+        step[2] = z
+    }
+    true
+}
+
+pub fn magma_surge_push(x: f64, y: f64, z: f64, horizontal: f64, vertical: f64, vx: f64, vy: f64, vz: f64, mut push: [f64]) -> bool {
+    if push.len() < 3 { return false }
+    push[0] = vx + x * horizontal
+    push[1] = vy + (y * vertical) * horizontal
+    push[2] = vz + z * horizontal
+    true
+}

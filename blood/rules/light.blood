@@ -1,0 +1,298 @@
+// LightSpirit cast decisions and motion. The host resolves live targets, ownership and events.
+priv fn light_bound(value: f64, low: f64, high: f64) -> f64 {
+    if value < low { return low }
+    if value > high { return high }
+    value
+}
+
+// Allocate only after enough fragments are available. Hover and Float may reclaim
+// one another's fragments. A fired shot cannot be toggled off by punching again.
+// Result: -3 exit, -2 toggle off, -1 rejected, otherwise the number to assign.
+pub fn light_assign(mode: i32, mut jobs: [i32]) -> i32 {
+    if mode == 6 { return -3 }
+    if mode < 0 || mode > 5 || jobs.len() < 5 { return -1 }
+    let opposite: i32 = if mode == 4 { 3 } else if mode == 3 { 4 } else { -999 }
+    let cost: u64 = if mode == 0 || mode == 1 || mode == 4 { 2 } else { 1 }
+    let n: u64 = 0
+    for i in 0..4 {
+        let job = jobs[i]
+        if mode != 5 && job == mode { return -2 }
+        if n < cost && (job == -1 || job == opposite) {
+            jobs[n] = i.to_i32()
+            n += 1
+        }
+    }
+    if n < cost { return -1 }
+    jobs[4] = opposite
+    n.to_i32()
+}
+
+pub fn light_follow(job: i32, index: i32, px: f64, py: f64, pz: f64, ox: f64, oy: f64, oz: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    let x = ox
+    let y = oy
+    let z = oz
+    if job == 0 || job == 1 {
+        let side: f64 = if job == 0 { 0.5 } else { 0.4 }
+        x = px + (if index % 2 == 0 { -side } else { side })
+        y = py + (if job == 0 { 2.7 } else { 1.0 })
+        z = pz
+    } else if job == 4 {
+        y -= 1.0
+    }
+    let dx = x - point[0]
+    let dy = y - point[1]
+    let dz = z - point[2]
+    let length = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+    if length > 0.65 {
+        let ratio = 0.65 / length
+        point[0] += dx * ratio
+        point[1] += dy * ratio
+        point[2] += dz * ratio
+        return false
+    }
+    point[0] = x
+    point[1] = y
+    point[2] = z
+    true
+}
+
+// Both wishes pay at release. The original Wish requires strictly more time
+// than the configured duration, while Wish2 accepts equality.
+pub fn light_wish(age: i64, release_tick: i64, charging: bool, second: bool, charge_ms: i64, wait_ms: i64, mut progress: [f64]) -> i32 {
+    if progress.len() < 1 { return -1 }
+    let elapsed = age - release_tick
+    let flags: i32 = 0
+    if release_tick < 0 {
+        if age > 1200 { return -1 }
+        if charging {
+            let ratio = age.to_f64() * 50.0 / std.num.max(1, charge_ms).to_f64()
+            progress[0] = std.num.min(1.0, ratio)
+            return if ratio >= 1.0 && age % 5 == 0 { 2 } else { 1 }
+        }
+        let held = age * 50
+        if held < charge_ms || (!second && held == charge_ms) { return -1 }
+        flags = 4
+        elapsed = 0
+    }
+    if elapsed >= 6 { flags += 8 }
+    if elapsed * 50 >= std.num.clamp(wait_ms, 0, 60000) { flags += 16 }
+    flags
+}
+
+pub fn light_orb_charge(tick: i64, millis: i64) -> f64 {
+    if tick > std.num.max(200, (millis + 49) / 50) { return -1.0 }
+    if millis <= 0 { return 1.0 }
+    light_bound(tick.to_f64() * 50.0 / millis.to_f64(), 0.0, 1.0)
+}
+
+pub fn light_orb_armed(tick: i64, planted: i64, duration: i64, warm_up: i64) -> i32 {
+    let elapsed = (tick - planted) * 50
+    if elapsed > duration { return -1 }
+    if elapsed < warm_up { return 0 }
+    1
+}
+
+// An expanding orb deals damage only on expanding frames. Its shards finish
+// their flight even when the configured expansion completes early.
+pub fn light_orb_burst(age: i32, ticks: i32, reach: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 1 { return 0 }
+    let expansion = std.num.clamp(ticks, 1, 40)
+    let ratio = (age.to_f64() + 1.0) / expansion.to_f64()
+    frame[0] = light_bound(reach, 0.0, 16.0) * std.num.min(1.0, ratio)
+    let flags: i32 = if age < expansion { 1 } else { 0 }
+    if age + 1 >= std.num.max(16, expansion) { flags += 2 }
+    flags
+}
+
+// Split LightBlast and LightShot into identical swept motions. Only the shot
+// bursts at the range boundary. Obstacles and contacts resolve between samples.
+pub fn light_flight(shot: bool, range: f64, traveled: f64, speed: f64, dx: f64, dy: f64, dz: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 4 { return 0 }
+    let distance = std.num.min(64.0, speed)
+    motion[3] = 0.0
+    if shot {
+        let reach = if range.is_finite() { light_bound(range, 0.1, 64.0) } else { 28.0 }
+        let remaining = reach - traveled
+        if remaining <= 0.0 { return 0 }
+        distance = std.num.min(0.8, remaining)
+        if remaining <= 0.8 { motion[3] = 1.0 }
+    }
+    if !distance.is_finite() || distance <= 0.0 { return 0 }
+    let samples = distance / 0.2
+    let count = samples.to_i32()
+    if count.to_f64() < samples { count += 1 }
+    count = std.num.max(1, count)
+    let step = distance / count.to_f64()
+    motion[0] = dx * step
+    motion[1] = dy * step
+    motion[2] = dz * step
+    count
+}
+
+pub fn light_blast_valid(reach: f64, radius: f64, initial: f64, final_speed: f64, click: bool) -> bool {
+    reach.is_finite() && reach > 0.0 && radius.is_finite() && radius >= 0.0
+        && initial.is_finite() && initial > 0.0 && (click || (final_speed.is_finite() && final_speed > 0.0))
+}
+
+pub fn light_flash(frame: i32, frames: i32, reach: f64, mut shape: [f64]) -> f64 {
+    if shape.len() < 2 || frames < 1 { return 0.0 }
+    let left = 1.0 - frame.to_f64() / frames.to_f64()
+    let distance = reach * (1.0 - left * left)
+    shape[0] = 0.04 + 0.12 * left
+    shape[1] = std.num.min(distance, 0.1 + 0.68 * left)
+    distance
+}
+
+// A dome follows its caster while growing. It shrinks in place after release.
+// Positive return values encode fading opacity, zero is the active phase.
+pub fn light_dome(age: i32, released: i32, growth: i32, fade_ticks: i32, opacity: i32, base: f64, maximum: f64, release_radius: f64, mut shape: [f64]) -> i32 {
+    if shape.len() < 2 { return -1 }
+    let fade = age - released + 1
+    if released >= 0 && fade >= fade_ticks { return -1 }
+    let t = if released < 0 { age.to_f64() / growth.to_f64() } else { fade.to_f64() / fade_ticks.to_f64() }
+    let p = light_bound(t, 0.0, 1.0)
+    let smooth = p * p * (3.0 - 2.0 * p)
+    shape[1] = 0.0
+    if released >= 0 {
+        shape[0] = release_radius * (1.0 - smooth)
+        return std.num.max(1, opacity * (fade_ticks - fade) / fade_ticks)
+    }
+    shape[0] = base + (maximum - base) * smooth
+    if age % 5 == 0 { shape[1] = 1.0 }
+    0
+}
+
+// Squared distance from the finite swept segment to the target center.
+// The offset is measured from the start. Arrows must also be incoming.
+pub fn light_segment(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64) -> f64 {
+    let length = vx * vx + vy * vy + vz * vz
+    if length <= 0.0000000001 { return x * x + y * y + z * z }
+    let ratio = light_bound((x * vx + y * vy + z * vz) / length, 0.0, 1.0)
+    let dx = x - vx * ratio
+    let dy = y - vy * ratio
+    let dz = z - vz * ratio
+    dx * dx + dy * dy + dz * dz
+}
+
+pub fn light_incoming(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, radius: f64) -> bool {
+    vx * x + vy * y + vz * z > 0.0 && light_segment(x, y, z, vx, vy, vz) <= radius * radius
+}
+
+pub fn light_shelter_target(age: i64, retarget_at: i64, retargets: i32, duration: i64, pending: bool, personal: bool, committed: bool, knocked_out: bool) -> bool {
+    !pending && !personal && committed && !knocked_out && age >= retarget_at && retargets < 16
+        && age < std.num.clamp(duration, 50, 60000) / 50
+}
+
+pub fn light_barrier_levels(company: i32, cap: i32, effect: i32, resist: i32, mut levels: [i32]) -> bool {
+    if levels.len() < 3 { return false }
+    let bonus = std.num.min(std.num.clamp(cap, 0, 8), company)
+    let speed = std.num.clamp(effect.to_i64() + bonus.to_i64(), 0, 16).to_i32()
+    levels[0] = std.num.clamp(resist, 0, 16)
+    levels[1] = speed
+    levels[2] = std.num.max(1, speed)
+    true
+}
+
+pub fn light_barrier_bonus(previous: f64, multiplier: f64, cap: f64, company: i32, step: f64) -> f64 {
+    previous * (multiplier + std.num.min(cap, company.to_f64() * step))
+}
+
+pub fn light_blessing(duration: i32, power: i32, nearby: i32, mut levels: [i32]) -> i32 {
+    if levels.len() < 2 { return 0 }
+    let bonus: i64 = if nearby == 0 { 0 } else { 1 }
+    levels[0] = std.num.clamp(power.to_i64() + bonus, 0, 255).to_i32()
+    levels[1] = std.num.max(0, levels[0] - 2)
+    std.num.clamp(duration.to_i64() + std.num.min(2, nearby).to_i64() * 50, 1, 120000).to_i32()
+}
+
+// Alleviate delivers before charging, and pays for the first heal at commit.
+// A committed channel can owe a heal, cleanse and trail on the same tick.
+pub fn light_alleviate(tick: i64, begun: i64, charge: i32, duration: i32, personal: bool, next_heal: i64) -> i32 {
+    let flags: i32 = 0
+    if begun < 0 {
+        if tick > std.num.max(200, charge).to_i64() { return -1 }
+        if tick < charge.to_i64() { return 1 }
+        flags = 2
+    } else {
+        if tick - begun >= duration.to_i64() { return -1 }
+        if !personal && tick >= next_heal { flags += 4 }
+    }
+    if tick % 10 == 0 { flags += 8 }
+    if tick % 3 == 0 { flags += 16 }
+    flags
+}
+
+pub fn light_self_blessing(health: f64, duration: i32, amplifier: i32, mut bonus: [i32]) -> i32 {
+    if bonus.len() < 1 || !(health <= 30.0) { return -1 }
+    bonus[0] = 0
+    if health <= 10.0 {
+        bonus[0] = std.num.max(1, duration / 2)
+        return std.num.min(10, amplifier + 1)
+    }
+    amplifier
+}
+
+pub fn light_donation(tick: i64, rate: f64, maximum: f64, donated: f64) -> f64 {
+    if tick % 5 != 0 { return 0.0 }
+    let offer = std.num.min(rate / 4.0, maximum - donated)
+    if offer <= 0.0001 { return -1.0 }
+    offer
+}
+
+pub fn light_lumen(base: f64, saturation: f64, scale: f64) -> f64 {
+    let damage = if base.is_finite() { light_bound(base, 0.0, 200.0) } else { 3.0 }
+    let factor = if scale.is_finite() { light_bound(scale, 0.0, 2.0) } else { 0.5 }
+    damage + saturation * factor
+}
+
+// The two fields have different minimum lifetimes. Corruption grows its
+// outer limit only after a visible positive-radius pulse.
+pub fn light_ring(age: i64, duration: i64, limit: f64, corrupt: bool, mut radii: [f64]) -> bool {
+    if radii.len() < 2 { return false }
+    let lifetime = if corrupt { std.num.clamp(duration, 0, 60000) / 50 } else { std.num.clamp(duration / 50, 1, 1200) }
+    if age > lifetime { return false }
+    radii[0] = 0.0
+    radii[1] = limit
+    if age > 0 && limit.is_finite() {
+        radii[0] = std.num.max(0.0, std.num.min(limit, age.to_f64() * 0.8))
+        if corrupt && radii[0] > 0.0 { radii[1] = std.num.min(24.0, limit + 0.05) }
+    }
+    true
+}
+
+// Keep each original sample, including misses, so the 16-sample tick budget
+// and the 64-block limit still advance in lockstep with live block events.
+pub fn light_plants(radius: i32, sample: i32, mut cells: [i32]) -> i32 {
+    if radius < 1 || radius > 12 || cells.len() < 48 || sample < 0 { return 0 }
+    let width = 2 * radius + 1
+    let total = width * width * width
+    if sample >= total { return 0 }
+    let count = std.num.min(16, total - sample)
+    for n in 0..count.to_u64() {
+        let i = ((sample + n.to_i32()) * 127 + total / 2) % total
+        let x = i % width - radius
+        let y = i / width % width - radius
+        let z = i / (width * width) - radius
+        cells[3 * n] = if x * x + y * y + z * z > radius * radius { radius + 1 } else { x }
+        cells[3 * n + 1] = y
+        cells[3 * n + 2] = z
+    }
+    count
+}
+
+// A reset occupies one full tick, including the zero-radius case.
+pub fn light_sanctuary(age: i64, duration: i64, current: f64, radius: f64) -> f64 {
+    if age > duration { return -2.0 }
+    if current >= radius { return -1.0 }
+    std.f64.minimum(radius, current + 0.3)
+}
+
+pub fn light_agility(age: i64, duration: i64, speed: f64, mut vector: [f64]) -> i32 {
+    if vector.len() < 3 || age * 50 > duration { return -1 }
+    let scale = std.f64.maximum(0.0, std.f64.minimum(speed, 3.0))
+    for i in 0..3 {
+        vector[i] *= scale
+    }
+    if age % 5 == 0 { 1 } else { 0 }
+}

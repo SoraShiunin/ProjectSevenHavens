@@ -1,0 +1,360 @@
+// Spherical de Casteljau on five consecutive cast headings. Each reduction
+// prepares a batch of turns. Scratch rows contain the perpendicular vector,
+// sin and cos (then cos and sin of the partial turn), and its normalizer.
+pub fn react_bend(level: i32, repeats: i32, t: f64, mut work: [f64]) -> i32 {
+    if level < 1 || level > 5 || work.len() < 39 { return 0 }
+    if level == 5 {
+        if repeats < 0 {
+            work[0] = 0.0
+            work[1] = 0.0
+            work[2] = 1.0
+            return 0
+        }
+        if repeats == 4 || t <= 0.0 { return 0 }
+        if t >= 1.0 {
+            for axis in 0..3 {
+                work[axis] = work[12 + axis]
+            }
+            return 0
+        }
+    } else {
+        for row in 0..level.to_u64() {
+            let at = row * 3
+            let j = 15 + row * 6
+            if work[j+5] != 0.0 {
+                let along = work[j+3]
+                let across = work[j+4] / work[j+5]
+                let x = along * work[at] + across * work[j]
+                let y = along * work[at+1] + across * work[j+1]
+                let z = along * work[at+2] + across * work[j+2]
+                let size = std.f64.sqrt(contact_norm(x, y, z))
+                work[at] = x / size
+                work[at+1] = y / size
+                work[at+2] = z / size
+            }
+        }
+    }
+    let count = level - 1
+    for row in 0..count.to_u64() {
+        let at = row * 3
+        let j = 15 + row * 6
+        let ax = work[at]
+        let ay = work[at+1]
+        let az = work[at+2]
+        let bx = work[at+3]
+        let by = work[at+4]
+        let bz = work[at+5]
+        let cosine = std.f64.maximum(-1.0, std.f64.minimum(1.0, ax*bx + ay*by + az*bz))
+        let px = bx - cosine * ax
+        let py = by - cosine * ay
+        let pz = bz - cosine * az
+        let sine = std.f64.sqrt(contact_norm(px, py, pz))
+        work[j+3] = sine
+        work[j+4] = cosine
+        // At a half turn choose a stable plane, retaining the original angle.
+        if sine < 0.0000000001 {
+            if cosine > 0.0 {
+                sine = 0.0
+            } else {
+                let use_x = ax > -0.9 && ax < 0.9
+                let dot = if use_x { ax } else { az }
+                let unit_x: f64 = if use_x { 1.0 } else { 0.0 }
+                let unit_z: f64 = if use_x { 0.0 } else { 1.0 }
+                px = unit_x - dot * ax
+                py = -dot * ay
+                pz = unit_z - dot * az
+                sine = std.f64.sqrt(contact_norm(px, py, pz))
+            }
+        }
+        work[j] = px
+        work[j+1] = py
+        work[j+2] = pz
+        work[j+5] = sine
+    }
+    count
+}
+
+// Transport the strand frame and wind the two opposite strands around the
+// centerline. The starting offset narrows at the hand even for a wide beam.
+pub fn react_braid(dx: f64, dy: f64, dz: f64, length: f64, prior: bool, first: bool, width: f64, radius: f64, root_cos: f64, root_sin: f64, tip_cos: f64, tip_sin: f64, mut basis: [f64]) -> bool {
+    if basis.len() < 12 { return false }
+    if !contact_frame(dx, dy, dz, length, prior, mut basis) { return false }
+    let root = std.f64.minimum(radius, width * 0.28)
+    let rx = root_cos * root * 0.78
+    let ry = root_sin * root * 0.78
+    let tx = tip_cos * radius * 0.78
+    let ty = tip_sin * radius * 0.78
+    for axis in 0..3 {
+        if first { basis[6+axis] = basis[axis] * rx + basis[axis+3] * ry }
+        basis[9+axis] = basis[axis] * tx + basis[axis+3] * ty
+    }
+    true
+}
+
+priv fn react_floor(x: f64) -> i32 {
+    let truncated = x.to_i32()
+    if x < truncated.to_f64() { return truncated - 1 }
+    truncated
+}
+
+priv fn react_near(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64) -> bool {
+    contact_norm(x-cx, y-cy, z-cz) <= 0.25 && react_floor(x) == react_floor(cx) && react_floor(y) == react_floor(cy) && react_floor(z) == react_floor(cz)
+}
+
+// Keep the tracker in the rendered cell. Either hold its position and shift
+// the corner, or hold the translation when a move will actually be published.
+pub fn react_anchor(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, corner_x: f64, corner_y: f64, corner_z: f64, prev_x: f64, prev_y: f64, prev_z: f64, mut shifts: [f64]) -> i32 {
+    if shifts.len() < 3 { return 0 }
+    if react_near(x,y,z,cx,cy,cz) {
+        shifts[0] = corner_x + (cx-x)
+        shifts[1] = corner_y + (cy-y)
+        shifts[2] = corner_z + (cz-z)
+        return 1
+    }
+    shifts[0] = corner_x - prev_x
+    shifts[1] = corner_y - prev_y
+    shifts[2] = corner_z - prev_z
+    let nx = cx + shifts[0]
+    let ny = cy + shifts[1]
+    let nz = cz + shifts[2]
+    if react_near(nx,ny,nz,cx,cy,cz) && contact_norm(x-nx, y-ny, z-nz) > 0.000016 { return 2 }
+    0
+}
+
+// Preserve callback order (up, north, south, west, east, down). After a
+// successful exit, only a strictly better later face can replace it.
+priv fn react_outward(index: u64, x: f64, y: f64, z: f64) -> f64 {
+    // Preserve the dot product's NaN propagation for a malformed aim.
+    if !x.is_finite() || !y.is_finite() || !z.is_finite() { return x*0.0 + y*0.0 + z*0.0 }
+    if index == 0 { return y }
+    if index == 1 { return -z }
+    if index == 2 { return z }
+    if index == 3 { return -x }
+    if index == 4 { return x }
+    -y
+}
+
+pub fn react_faces(x: f64, y: f64, z: f64, radius: f64, lifting: bool, mut choices: [i32]) -> i32 {
+    if choices.len() < 6 { return 0 }
+    let threshold = 0.5 + radius
+    if !lifting { threshold += 0.012 }
+    let initial: i32 = 0
+    let bit: i32 = 1
+    let face: u64 = 0
+    while face < 6 {
+        let outward = react_outward(face, x, y, z)
+        if !(lifting && face == 0) && !(outward <= threshold) {
+            initial += bit
+            let later: i32 = 0
+            let flag: i32 = bit * 2
+            let i: u64 = face + 1
+            while i < 6 {
+                if !(react_outward(i,x,y,z) <= outward) { later += flag }
+                flag *= 2
+                i += 1
+            }
+            choices[face] = later
+        }
+        bit *= 2
+        face += 1
+    }
+    initial
+}
+
+// Widen to the real flight clearance only on the last emergence sample.
+pub fn react_sweep(x: f64, y: f64, z: f64, model: f64, clearance: f64, done: i32, mut sweep: [f64]) -> i32 {
+    let count = contact_samples(std.f64.sqrt(contact_norm(x,y,z)), 0.18)
+    if done < 0 || done >= count { return 0 }
+    let i: u64 = 0
+    let sample = done
+    while sample < count && i+3 < sweep.len() {
+        sample += 1
+        let ratio = sample.to_f64() / count.to_f64()
+        sweep[i] = x * ratio
+        sweep[i+1] = y * ratio
+        sweep[i+2] = z * ratio
+        sweep[i+3] = if sample == count { clearance } else { model }
+        i += 4
+    }
+    (i/4).to_i32()
+}
+
+// Flight commands 1/2 clone the target rotation, 3/4 retain the source.
+// Odd commands require only endpoint permission. Even commands sweep the ray.
+pub fn react_flight(arrived: bool, updated: i64, tick: i64, speed: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut delta: [f64]) -> i32 {
+    if arrived || updated == tick || delta.len() < 3 { return 0 }
+    delta[0] = tx - x
+    delta[1] = ty - y
+    delta[2] = tz - z
+    let command: i32 = 1
+    let square = contact_norm(delta[0], delta[1], delta[2])
+    if !contact_tip(speed, mut delta) {
+        command = 3
+        square = contact_norm(x - (x + delta[0]), y - (y + delta[1]), z - (z + delta[2]))
+    }
+    if square <= 0.012 * 0.012 { return command }
+    command + 1
+}
+
+// Expand in reverse so a hit may interrupt and commit any prefix of this tick.
+pub fn react_thermal(distance: f64, x: f64, y: f64, z: f64, mut steps: [f64]) -> i32 {
+    if steps.len() < 20 { return 0 }
+    let count = contact_pulse(distance, mut steps)
+    let i: u64 = count.to_u64()
+    while i > 0 {
+        i -= 1
+        let length = steps[i*2]
+        let remaining = steps[i*2+1]
+        steps[i*5] = x * length
+        steps[i*5+1] = y * length
+        steps[i*5+2] = z * length
+        steps[i*5+3] = length
+        steps[i*5+4] = remaining
+    }
+    count
+}
+
+// Chips ricochet flat or rising. Larger blocks first attempt to rise over the
+// crater lip, saving a reverse slide for the low-ceiling case.
+pub fn react_ricochet(chip: bool, x: f64, y: f64, z: f64, mut routes: [f64]) -> i32 {
+    if routes.len() < 6 || y < 0.0 || (!chip && y == 0.0) { return 0 }
+    let bounce: f64 = if chip { -0.65 } else { -0.78 }
+    routes[0] = bounce * x
+    routes[1] = y
+    routes[2] = bounce * z
+    if chip { return 1 }
+    routes[3] = x * -0.8
+    routes[4] = 0.0 * -0.8
+    routes[5] = z * -0.8
+    2
+}
+
+// Motion advances on quiet frames too. Compute scale and tumble in single
+// precision to match the display transformation and interpolation clock.
+pub fn react_fragment(chip: bool, kick: bool, age: i32, life: i32, period: i32, size: f32, spin: f32, x: f64, y: f64, z: f64, mut pose: [f64]) -> bool {
+    if pose.len() < 7 { return false }
+    pose[0] = x
+    pose[1] = y
+    pose[2] = z
+    if !contact_debris(chip, kick, age, period, mut pose) { return false }
+    let duration: f32 = if kick { 6.0 } else { 4.0 }
+    let fade = (life - age).to_f32() / duration
+    if fade > 1.0 { fade = 1.0 }
+    let turn: f32 = age.to_f32() * spin
+    let yaw: f32 = 0.7 * turn
+    let roll: f32 = -0.4 * turn
+    pose[3] = (size * fade).to_f64()
+    pose[4] = turn.to_f64()
+    pose[5] = yaw.to_f64()
+    pose[6] = roll.to_f64()
+    true
+}
+
+// Index the full contact radius on both sides of each chunk boundary.
+pub fn react_cells(radius: f64, points: [f64], mut bounds: [i32]) -> bool {
+    let count = points.len() / 3
+    if count == 0 || bounds.len() < count*4 { return false }
+    for i in 0..count {
+        let x = points[i*3]
+        let z = points[i*3+2]
+        bounds[i*4] = react_floor(x-radius) >> 4
+        bounds[i*4+1] = react_floor(x+radius) >> 4
+        bounds[i*4+2] = react_floor(z-radius) >> 4
+        bounds[i*4+3] = react_floor(z+radius) >> 4
+    }
+    true
+}
+
+// Deliberate contact starts at the eye after the held-material check. Never
+// append an extra point beyond the last unobstructed quarter-block step.
+pub fn react_aim(distance: f64, x: f64, y: f64, z: f64, mut path: [f64]) -> i32 {
+    let reach: f64 = 0.0
+    let i: u64 = 0
+    while reach <= distance && i+2 < path.len() {
+        path[i] = x * reach
+        path[i+1] = y * reach
+        path[i+2] = z * reach
+        reach += 0.25
+        i += 3
+    }
+    (i/3).to_i32()
+}
+
+// An event may elect to break an extra receiver but cannot rescue a fragile
+// receiver or reverse the source's consumption decision.
+pub fn react_collision(consumes: bool, breaks: bool, remove_source: bool, remove_field: bool) -> i32 {
+    if remove_source != consumes || (breaks && !remove_field) { return -1 }
+    if consumes { return 1 }
+    0
+}
+
+// Cast durations round upward to a whole tick after saturating in milliseconds.
+pub fn react_duration(millis: i64, cap: i32) -> i32 {
+    if millis <= 1 { return 1 }
+    if millis >= cap.to_i64() * 50 { return cap }
+    ((millis + 49) / 50).to_i32()
+}
+
+// A legal impulse has length at most five. Sample the swept body every fifth
+// of a block, including its endpoint even when the impulse is stationary.
+pub fn react_body(width: f64, depth: f64, height: f64, x: f64, y: f64, z: f64, mut shifts: [f64]) -> i32 {
+    let count = contact_body(width, depth, height, std.f64.sqrt(contact_norm(x, y, z)))
+    if count <= 0 || count.to_u64()*3 > shifts.len() { return 0 }
+    for i in 0..count.to_u64() {
+        let scale = (i+1).to_f64() / count.to_f64()
+        shifts[i*3] = x * scale
+        shifts[i*3+1] = y * scale
+        shifts[i*3+2] = z * scale
+    }
+    count
+}
+
+// A held or settled source is reusable, including lava. A mobile lava
+// component supplies heat instead. Low two bits encode earth/sand/metal/lava.
+pub fn react_earth(lava: bool, metal: bool, sand: bool, settled: bool, held: bool) -> i32 {
+    let matter: i32 = 0
+    if lava { matter = 3 } else if metal { matter = 2 } else if sand { matter = 1 }
+    if settled || held { return matter + 4 }
+    if lava { return matter + 8 }
+    matter
+}
+
+// Resolve a verified terrain reaction. Flowing water cannot freeze, and
+// thawing snow or ice in the Nether must leave a dry cell.
+pub fn react_phase(cooling: bool, thawing: bool, level: i32, snow: bool, nether: bool) -> i32 {
+    if cooling {
+        if level == 0 { return 4 }
+        return 5
+    }
+    if thawing {
+        if snow || nether { return 2 }
+        return 3
+    }
+    if level == 0 { return 1 }
+    0
+}
+
+// Settle independent pieces and connected paths with one native crossing per
+// sample. Keep the prior publication when a repeated sample is suppressed.
+pub fn react_publish(tick: i64, period: i32, idle: i32, small: bool, mut clock: [i64]) -> bool {
+    if clock.len() < 3 { return false }
+    let pace = contact_pace(tick, clock[0], clock[1], clock[2].to_i32(), small, period, idle)
+    clock[0] = tick
+    if pace < 0 {
+        clock[2] = 2
+        return false
+    }
+    clock[1] = tick
+    clock[2] = pace.to_i64()
+    true
+}
+
+pub fn react_path(tick: i64, period: i32, idle: i32, previous: [f64], current: [f64], old_count: i32, count: i32, force: bool, step_squared: f64, min_dot: f64, mut clock: [i64]) -> bool {
+    let small = !force && old_count == count && contact_path(previous, current, count, step_squared, min_dot)
+    react_publish(tick, period, idle, small, mut clock)
+}
+
+pub fn react_pose(tick: i64, period: i32, idle: i32, dx: f64, dy: f64, dz: f64, yaw: f64, pitch: f64, shaped: bool, dw: f64, dh: f64, dd: f64, dot: f64, diagonal: f64, step: f64, turn: f64, turn_squared: f64, mut clock: [i64]) -> bool {
+    let small = contact_pose(dx, dy, dz, yaw, pitch, shaped, dw, dh, dd, dot, diagonal, step, turn, turn_squared)
+    react_publish(tick, period, idle, small, mut clock)
+}

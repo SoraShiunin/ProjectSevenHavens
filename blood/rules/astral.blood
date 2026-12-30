@@ -1,0 +1,103 @@
+// Ordered Spirit combos. One byte per input, ability on the high side
+// and ClickType on the low side. The host resolves only the binding names.
+priv const astral_op_primal_link: i32 = 1
+priv const astral_op_primal_link2: i32 = 2
+priv const astral_op_infest: i32 = 3
+priv const astral_op_nightmare: i32 = 4
+priv const astral_op_overtake: i32 = 5
+priv const astral_op_pandemonium: i32 = 6
+priv const astral_op_awakening: i32 = 7
+priv const astral_op_radiant_corruption: i32 = 8
+priv const astral_op_rejuvenate: i32 = 9
+priv const astral_op_sanctuary: i32 = 10
+priv const astral_op_levitation: i32 = 11
+priv const astral_op_phase: i32 = 12
+priv const astral_op_skyrocket: i32 = 13
+priv const astral_op_true_connections: i32 = 14
+
+priv fn astral_inputs(a: i64, b: i64, c: i64, d: i64, e: i64) -> i64 {
+    a + 256*(b + 256*(c + 256*(d + 256*e)))
+}
+
+pub fn astral_sequence(combo: i32) -> i64 {
+    let punch: i64 = 1
+    let press: i64 = 6
+    let release: i64 = 7
+    let spirit: i64 = 16
+    let light: i64 = 32
+    let dark: i64 = 48
+    let intoxicate: i64 = 64
+    let onslaught: i64 = 80
+    let shackle: i64 = 96
+    let malice: i64 = 112
+    let alleviate: i64 = 128
+    let lumen: i64 = 144
+    let shelter: i64 = 160
+    let agility: i64 = 176
+    let vanish: i64 = 192
+    let possess: i64 = 208
+    let soar: i64 = 224
+    if combo == astral_op_primal_link || combo == astral_op_primal_link2 {
+        let click = if combo == astral_op_primal_link { press } else { punch }
+        return astral_inputs(spirit+click, light+click, dark+click, 0, 0)
+    }
+    if combo == astral_op_true_connections { return astral_inputs(light+press, dark+press, 0, 0, 0) }
+    if combo == astral_op_infest || combo == astral_op_radiant_corruption || combo == astral_op_rejuvenate {
+        let hand = if combo == astral_op_infest { intoxicate } else if combo == astral_op_rejuvenate { alleviate } else { lumen }
+        return astral_inputs(hand+punch, hand+punch, hand+press, hand+release, 0)
+    }
+    if combo == astral_op_nightmare { return astral_inputs(intoxicate+press, onslaught+release, onslaught+punch, shackle+press, 0) }
+    if combo == astral_op_overtake { return astral_inputs(malice+press, dark+punch, dark+punch, dark+release, 0) }
+    if combo == astral_op_pandemonium { return astral_inputs(intoxicate+press, intoxicate+release, intoxicate+press, shackle+release, 0) }
+    if combo == astral_op_sanctuary { return astral_inputs(alleviate+press, alleviate+release, alleviate+press, shelter+release, 0) }
+    if combo == astral_op_awakening || combo == astral_op_skyrocket {
+        let hand = if combo == astral_op_awakening { alleviate } else { soar }
+        return astral_inputs(hand+press, hand+release, hand+press, hand+release, hand+punch)
+    }
+    if combo == astral_op_levitation { return astral_inputs(agility+punch, agility+press, vanish+punch, 0, 0) }
+    if combo == astral_op_phase { return astral_inputs(vanish+punch, vanish+punch, possess+punch, 0, 0) }
+    0
+}
+
+// Gate the request before the synchronous access hooks. On a successful
+// dive request a prior dive remains latched, even if the clock rolled back.
+priv const astral_op_lift: i32 = 1
+priv const astral_op_dive: i32 = 2
+priv const astral_op_transit: i32 = 1
+priv const astral_op_slam: i32 = 2
+priv const astral_op_hit: i32 = 4
+
+pub fn astral_flight(age: i64, dive_request: bool, diving: bool, expired_at: i64, armed_at: i64, radius: f64, damage: f64) -> i32 {
+    if dive_request {
+        if diving || age >= armed_at { return astral_op_dive }
+        return astral_op_lift
+    }
+    if age > expired_at { return 0 }
+    let rules = astral_op_transit
+    if radius > 0.0 { rules |= astral_op_slam }
+    if damage > 0.0 { rules |= astral_op_hit }
+    rules
+}
+
+// Resolve lifetime and resource ownership before invoking open and feed
+// callbacks. Tick one transfers water. A refresh never bills a second time.
+pub fn astral_mist(tick: i32, lifetime: i32) -> i64 {
+    if tick > lifetime { return 0 }
+    if tick == 1 { intent_four(1,2,3,0) } else { intent_four(1,2,0,0) }
+}
+
+// Compute the delivery sequence after a valid Lumen lock. The travel
+// callback may wait. Only an arrival pays, commits and rechecks the target.
+priv const astral_op_beam: i32 = 1
+priv const astral_op_cost: i32 = 2
+priv const astral_op_lock: i32 = 3
+priv const astral_op_recheck: i32 = 4
+priv const astral_op_end: i32 = 5
+
+pub fn astral_delivery(explicit_hit: bool, player: bool, saturation: f32) -> i64 {
+    let stage = day_lumen_stage(explicit_hit, player, saturation)
+    if stage < 0 { return astral_op_end.to_i64() }
+    let steps = players_first(astral_op_cost, players_first(astral_op_lock, astral_op_recheck.to_i64()))
+    if stage == 0 { return players_first(astral_op_beam, steps) }
+    steps
+}

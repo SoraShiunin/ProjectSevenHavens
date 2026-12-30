@@ -1,0 +1,123 @@
+// Flame casts share the age gate, but only breath requires continuous
+// sneak and weapons. The age sample is taken after those live callbacks.
+pub fn finaljetstream_window(breath: bool, active: bool, held: bool, armed: bool, age: i64, duration: i64) -> bool {
+    if !active || age > duration { return false }
+    if breath { return held && armed }
+    true
+}
+
+// Preserve each successive addition, including the last accepted step
+// just inside the sphere. The host refreshes this horizon after redirection.
+pub fn finaljetstream_limit(count: i32, square: f64, ox: f64, oy: f64, oz: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64) -> i32 {
+    let cx = x
+    let cy = y
+    let cz = z
+    let inside: i32 = 0
+    while inside < count {
+        cx += dx
+        cy += dy
+        cz += dz
+        let rx = ox - cx
+        let ry = oy - cy
+        let rz = oz - cz
+        if rx*rx + ry*ry + rz*rz > square { break }
+        inside += 1
+    }
+    inside
+}
+
+// Per-victim timers use absolute ticks and expire inclusively. Replace the
+// input deadlines with flags in map order, leaving the map itself on Bukkit.
+pub fn finaljetstream_pulses(age: i64, interval: i32, burn: i32, mut deadlines: [i64]) -> i64 {
+    for i in 1..deadlines.len() {
+        deadlines[i] = if deadlines[i] <= age { 1 } else { 0 }
+    }
+    deadlines[0] = if burn > 0 { burn.to_i64() } else { 0 }
+    blazejet_next_hit(age, interval)
+}
+
+// Keep the original impulse for the obstruction check. Short displacements
+// have no ray. Bukkit Vector.multiply uses the reciprocal of the length.
+pub fn finaljetstream_ray(x: f64, y: f64, z: f64, mut direction: [f64]) -> f64 {
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    if length <= 0.000001 { return 0.0 }
+    let scale = 1.0 / length
+    direction[0] = x * scale
+    direction[1] = y * scale
+    direction[2] = z * scale
+    length
+}
+
+// The common PvP gate runs between the location hooks and the blocking
+// ray. Both game mode reads are live. A shot consumes itself even on veto.
+priv const finaljetstream_op_pvp: i32 = 1
+priv const finaljetstream_op_creative: i32 = 2
+priv const finaljetstream_op_spectator: i32 = 3
+priv const finaljetstream_op_ray: i32 = 4
+priv const finaljetstream_op_route: i32 = 5
+priv const finaljetstream_op_human: i32 = 6
+priv const finaljetstream_op_mob: i32 = 7
+priv const finaljetstream_op_field: i32 = 8
+priv const finaljetstream_op_damage: i32 = 9
+priv const finaljetstream_op_recheck: i32 = 10
+priv const finaljetstream_op_flare: i32 = 11
+priv const finaljetstream_op_ignite: i32 = 12
+
+priv fn finaljetstream_guard(human: bool, ray: bool, rest: i64) -> i64 {
+    let steps = rest
+    if ray { steps = players_first(finaljetstream_op_ray, steps) }
+    if !human { return steps }
+    steps = players_first(finaljetstream_op_spectator, steps)
+    steps = players_first(finaljetstream_op_creative, steps)
+    players_first(finaljetstream_op_pvp, steps)
+}
+
+pub fn finaljetstream_breath(square: f64, reach: f64, human: bool) -> i64 {
+    let kind = speed_breath_reach(square, reach, human)
+    if kind == 0 { return 0 }
+    let source = if kind == 2 { finaljetstream_op_human } else { finaljetstream_op_mob }
+    finaljetstream_guard(human, true, players_first(finaljetstream_op_route, source.to_i64()))
+}
+
+pub fn finaljetstream_shot(x: f64, y: f64, z: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, radius: f64, damage: f64, fire: i32, human: bool, mut point: [f64]) -> i64 {
+    let flags = airjet_contact(x,y,z,lx,ly,lz,hx,hy,hz,radius,damage,fire,mut point)
+    if flags < 0 { return 0 }
+    let steps = finaljetstream_op_flare.to_i64()
+    if (flags & 4) != 0 { steps = players_first(finaljetstream_op_flare, finaljetstream_op_ignite.to_i64()) }
+    steps = players_first(finaljetstream_op_recheck, steps)
+    if (flags & 2) != 0 { steps = players_first(finaljetstream_op_damage, steps) }
+    steps = players_first(finaljetstream_op_field, steps)
+    finaljetstream_guard(human, (flags & 1) != 0, steps)
+}
+
+// FireSki thaws the two cells before considering bodies in the lower
+// sphere. Burn duration is read live at contact after protection checks.
+pub fn finaljetstream_ski(ignite: bool, ticks: i32, mut area: [f64]) -> bool {
+    if !ignite || ticks <= 0 { return false }
+    area[0] = -1.0
+    area[1] = 2.0
+    area[2] = area[1] * area[1]
+    true
+}
+
+// Update altitude before any eye or particle hook. Keep cadence masks
+// for the later hand queries because those callbacks can advance the clock.
+pub fn finaljetstream_climb(peak: f64, feet: f64, mut frame: [f64]) -> f64 {
+    frame[0] = 3.0
+    frame[1] = 7.0
+    frame[2] = 4.0
+    frame[3] = 5.0
+    frame[4] = 0.1
+    frame[5] = 0.9
+    std.f64.maximum(peak, feet)
+}
+
+// An aura reserves its victim as soon as damage succeeds. Only an
+// unmoved victim may then be ignited and pushed, in that order.
+pub fn finaljetstream_impact(radius: f64, damage: f64, aura: bool, mut plan: [f64]) -> i32 {
+    let count = combojet_impact(radius, damage, aura, mut plan)
+    plan[3] = 0.000001
+    plan[4] = if aura { 1.0 } else { 0.0 }
+    plan[5] = 0.05
+    count
+}

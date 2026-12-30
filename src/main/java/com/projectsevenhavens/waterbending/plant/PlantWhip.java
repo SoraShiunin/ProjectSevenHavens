@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending.plant;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -40,7 +45,6 @@ import com.projectsevenhavens.util.DynamicSources;
 import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.SourceFocus;
 import com.projectsevenhavens.util.TempBlock;
-import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import com.projectsevenhavens.wilds.Wilds;
 
@@ -56,7 +60,7 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     private final ArrayDeque<Location> shell = new ArrayDeque<>();
     private final Set<UUID> hits = new HashSet<>();
     private final PlantVisuals visuals = new PlantVisuals(this, 7);
-    private final WaterPace.Cadence cadence = new WaterPace.Cadence();
+    private final long[] clocks = {19, -1, 0}; // attack credit, cadence tick, trap expiry
     @Attribute(Attribute.SELECT_RANGE) private double reach;
     @Attribute(Attribute.RANGE) private double range;
     @Attribute(Attribute.DAMAGE) private double damage;
@@ -64,7 +68,7 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     @Attribute(Attribute.RADIUS) private double radius;
     @Attribute(Attribute.COOLDOWN) private long cooldown;
     private int duration, domeRadius, domeDuration, slot;
-    private long trapUntil;
+    private final int[] limits = new int[8];
     private double distance;
     private boolean armed, paying, dirty;
     private Phase phase = Phase.SELECTING;
@@ -73,12 +77,17 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     private Location point, target, center;
     private long turnUntil;
     private Location turnOrigin;
-    private Vector turnDirection;
-    private double turnLength;
+    private double[] turnTrail;
+    private int turnPoints;
 
     static PlantWhip held(Player player) {
         for (var cast : getAbilities(player, PlantWhip.class))
-            if (cast.getPlayer() == player && !cast.isRemoved() && cast.phase != Phase.SETTLED) return cast;
+            {
+                var liveBranch782 = BloodGate.PlantWhip_held_branch1.observe(cast.getPlayer() == player);
+                if (liveBranch782.probe == 2) liveBranch782 = liveBranch782.observe(cast.isRemoved());
+                if (liveBranch782.probe == 3) liveBranch782 = liveBranch782.observe(cast.phase != Phase.SETTLED);
+                if (liveBranch782.accept()) return cast;
+            }
         return null;
     }
 
@@ -86,24 +95,32 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
         super(player);
         PlantInputs.open(this, () -> {
             if (held(player) != null) return;
-            cooldown = Wilds.cooldown(this, 3000);
-            reach = Math.clamp(Wilds.number(this, "select-range", 55), 1, 96);
-            range = Wilds.number(this, "range", 25);
-            speed = Wilds.number(this, "speed", .6);
-            damage = Wilds.number(this, "damage", 3);
-            radius = Wilds.number(this, "radius", .8);
-            duration = Math.clamp(Wilds.ticks(this, "duration", 200), 1, 2400);
-            domeRadius = Math.clamp((int) Wilds.number(this, "dome-radius", 2), 1, 3);
-            domeDuration = Math.clamp(Wilds.ticks(this, "dome-duration", 600), 1, 2400);
+            cooldown = Wilds.cooldown(this, BloodTuning.Wilds_PlantWhip_Cooldown);
+            double selectionRange = Wilds.number(this, "select-range", BloodTuning.Wilds_PlantWhip_SelectRange);
+            range = Wilds.number(this, "range", BloodTuning.Wilds_PlantWhip_Range);
+            speed = Wilds.number(this, "speed", BloodTuning.Wilds_PlantWhip_Speed);
+            damage = Wilds.number(this, "damage", BloodTuning.Wilds_PlantWhip_Damage);
+            radius = Wilds.number(this, "radius", BloodTuning.Wilds_PlantWhip_Radius);
+            limits[0] = Wilds.ticks(this, "duration", BloodTuning.Wilds_PlantWhip_Duration);
+            limits[1] = (int) Wilds.number(this, "dome-radius", BloodTuning.Wilds_PlantWhip_DomeRadius);
+            limits[2] = Wilds.ticks(this, "dome-duration", BloodTuning.Wilds_PlantWhip_DomeDuration);
+            reach = BloodRules.reeds_whip(selectionRange, limits);
+            duration = limits[0];
+            domeRadius = limits[1];
+            domeDuration = limits[2];
             slot = bPlayer.getCurrentSlot() + 1;
             Block block = getPlantSourceBlock(player, reach, false);
-            if (block == null && DynamicSources.armed(player, getName())) {
+            var gate3007 = BloodGate.PlantWhip_PlantWhip_gate1.observe(block == null);
+            if (gate3007.probe == 2) gate3007 = gate3007.observe(DynamicSources.armed(player, getName()));
+            if (gate3007.accept()) {
                 Location toward = aim();
-                block = DynamicSources.next(this, reach, 24, b -> isPlantSource(b.getType())
+                block = DynamicSources.next(this, reach, limits[7], b -> isPlantSource(b.getType())
                         && PlantInputs.natural(this, b) && WaterSourceVolume.canDraw(this, b, UNITS)
                         && exit(b, toward) != null);
             }
-            if (!PlantInputs.natural(this, block) || !WaterSourceVolume.canSelect(this, block, UNITS)) return;
+            var gate3008 = BloodGate.PlantWhip_PlantWhip_gate2.observe(PlantInputs.natural(this, block));
+            if (gate3008.probe == 2) gate3008 = gate3008.observe(WaterSourceVolume.canSelect(this, block, UNITS));
+            if (gate3008.accept()) return;
             root = WaterSourceVolume.Selection.capture(block);
             foliage = leavesFor(block.getType());
             point = middle(block);
@@ -115,44 +132,69 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
         });
     }
 
-    private static Location middle(Block cell) { return cell.getLocation().add(.5, .5, .5); }
+    // Publication and lookup share the same tip and face order. Keep the
+    // center offset separate to preserve world-coordinate rounding.
+    private static final int[] PROBES = new int[Phase.values().length];
+    private static final double[] SURFACE = new double[19];
+    private static final double FIELD_RADIUS = BloodRules.growvine_contacts(PROBES, SURFACE);
+
+    private static Location middle(Block cell) {
+        return cell.getLocation().add(SURFACE[18], SURFACE[18], SURFACE[18]);
+    }
 
     private static Material leavesFor(Material source) {
-        String name = source.name();
-        if (name.contains("AZALEA")) return Material.AZALEA_LEAVES;
-        if (name.contains("MANGROVE")) return Material.MANGROVE_LEAVES;
-        if (name.startsWith("BAMBOO") || source == Material.COCOA) return Material.JUNGLE_LEAVES;
-        if (source == Material.SWEET_BERRY_BUSH) return Material.SPRUCE_LEAVES;
-        for (String species : List.of("DARK_OAK", "PALE_OAK", "SPRUCE", "BIRCH", "ACACIA", "JUNGLE", "CHERRY"))
-            if (name.startsWith(species) || name.startsWith("STRIPPED_" + species)) return Material.valueOf(species + "_LEAVES");
-        return Material.OAK_LEAVES;
+        return switch (BloodRules.growvine_species(source.name().chars().toArray())) {
+            case 0 -> Material.OAK_LEAVES;
+            case 1 -> Material.AZALEA_LEAVES;
+            case 2 -> Material.MANGROVE_LEAVES;
+            case 3 -> Material.JUNGLE_LEAVES;
+            case 4 -> Material.SPRUCE_LEAVES;
+            case 5 -> Material.DARK_OAK_LEAVES;
+            case 6 -> Material.PALE_OAK_LEAVES;
+            case 7 -> Material.BIRCH_LEAVES;
+            case 8 -> Material.ACACIA_LEAVES;
+            case 9 -> Material.CHERRY_LEAVES;
+            default -> throw new IllegalStateException("Unknown vine foliage");
+        };
     }
 
     private boolean ready() {
-        return root != null && bPlayer.canPlantbend() && CastChecks.bound(this, slot)
-                && bPlayer.getCurrentSlot() + 1 == slot && root.matches(root.source())
-                && DynamicSources.visible(GeneralMethods.getBendingEye(player), root.source(), reach + .9)
-                && PlantInputs.natural(this, root.source()) && WaterSourceVolume.canDraw(this, root.source(), UNITS);
+        var decision1429 = BloodGate.PlantWhip_ready_decision1.observe(root != null);
+        if (decision1429.probe == 2) decision1429 = decision1429.observe(bPlayer.canPlantbend());
+        if (decision1429.probe == 3) decision1429 = decision1429.observe(CastChecks.bound(this, slot));
+        if (decision1429.probe == 4) decision1429 = decision1429.observe(bPlayer.getCurrentSlot() + 1 == slot);
+        if (decision1429.probe == 5) decision1429 = decision1429.observe(root.matches(root.source()));
+        if (decision1429.probe == 6) decision1429 = decision1429.observe(DynamicSources.visible(GeneralMethods.getBendingEye(player), root.source(), BloodRules.reeds_aim(reach, true)));
+        if (decision1429.probe == 7) decision1429 = decision1429.observe(PlantInputs.natural(this, root.source()));
+        if (decision1429.probe == 8) decision1429 = decision1429.observe(WaterSourceVolume.canDraw(this, root.source(), UNITS));
+        return decision1429.accept();
     }
 
     private Location aim() {
-        return BlockSource.projectileAim(player, Math.clamp(reach, 1, 96), .5,
+        return BlockSource.projectileAim(player, BloodRules.reeds_aim(reach, false), .5,
                 subject -> subject != player && Wilds.hostile(this, subject), this::owns);
     }
 
     /** A matching plant is reusable. Begin outside its exposed face, never inside a log. */
     private Location exit(Block cell, Location toward) {
-        if (toward == null || toward.getWorld() != cell.getWorld() || isRemoved()) return null;
+        var gate3009 = BloodGate.PlantWhip_exit_gate1.observe(toward == null);
+        if (gate3009.probe == 2) gate3009 = gate3009.observe(toward.getWorld() != cell.getWorld());
+        if (gate3009.probe == 3) gate3009 = gate3009.observe(isRemoved());
+        if (gate3009.accept()) return null;
         Vector direction = toward.toVector().subtract(middle(cell).toVector());
-        double best = 0;
+        int[] after = new int[FACES.size()];
+        int choices = BloodRules.ivy_exit(direction.getX(), direction.getY(), direction.getZ(), after);
         Location result = null;
-        for (BlockFace face : FACES) {
-            double score = direction.dot(face.getDirection());
-            if (score <= best) continue;
+        while (choices != 0) {
+            int i = Integer.numberOfTrailingZeros(choices);
+            choices &= choices - 1;
+            BlockFace face = FACES.get(i);
             Location candidate = SourceExit.outside(cell, face, 0);
-            if (CastChecks.permitted(this, candidate) && open(candidate.getBlock())
-                    && !AirShield.blocksAttack(this, candidate)) {
-                best = score;
+            var gate3010 = BloodGate.PlantWhip_exit_gate2.observe(CastChecks.permitted(this, candidate));
+            if (gate3010.probe == 2) gate3010 = gate3010.observe(open(candidate.getBlock()));
+            if (gate3010.probe == 3) gate3010 = gate3010.observe(AirShield.blocksAttack(this, candidate));
+            if (gate3010.accept()) {
+                choices = after[i];
                 result = candidate;
             }
         }
@@ -160,25 +202,39 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     }
 
     void punch() {
-        if (paying || phase == Phase.SETTLED || !player.isSneaking() || !CastChecks.maintain(this, true)
-                || !CastChecks.bound(this, slot) || bPlayer.getCurrentSlot() + 1 != slot) return;
-        if (phase == Phase.FLYING) {
-            if (armed) return;
+        var gate3011 = BloodGate.PlantWhip_punch_gate1.observe(paying);
+        if (gate3011.probe == 2) gate3011 = gate3011.observe(phase == Phase.SETTLED);
+        if (gate3011.probe == 3) gate3011 = gate3011.observe(player.isSneaking());
+        if (gate3011.probe == 4) gate3011 = gate3011.observe(CastChecks.maintain(this, true));
+        if (gate3011.probe == 5) gate3011 = gate3011.observe(CastChecks.bound(this, slot));
+        if (gate3011.accept()) return;
+        double[] input = new double[2];
+        int gesture = BloodRules.reeds_gesture(phase.ordinal(), bPlayer.getCurrentSlot() + 1,
+                slot, getRunningTicks(), armed, input);
+        if (gesture == 0) return;
+        if (gesture == 4) {
             Location toward = aim();
-            if (toward == null || !CastChecks.permitted(this, toward)) return;
+            var liveBranch783 = BloodGate.PlantWhip_punch_branch1.observe(toward == null);
+            if (liveBranch783.probe == 2) liveBranch783 = liveBranch783.observe(CastChecks.permitted(this, toward));
+            if (liveBranch783.accept()) return;
             Vector current = target.toVector().subtract(point.toVector());
             Vector next = toward.toVector().subtract(point.toVector());
-            if (current.lengthSquared() < .000001 || next.lengthSquared() < .000001) return;
-            double length = Math.min(Math.min(2, next.length()), Math.clamp(range, 1, 64) - distance);
-            if (length <= .001 || current.normalize().dot(next.normalize()) < .5 - .000001) return;
-            Location first = point.clone().add(next.clone().multiply(Math.min(.2, length)));
-            if (!route(point, first) || !open(first.getBlock())) return;
+            double[] trail = new double[18];
+            trail[0] = next.getX();
+            trail[1] = next.getY();
+            trail[2] = next.getZ();
+            int points = BloodRules.ivy_turn(current.getX(), current.getY(), current.getZ(), range, distance, trail);
+            if (points <= 0) return;
+            Location first = point.clone().add(trail[0], trail[1], trail[2]);
+            var gate3012 = BloodGate.PlantWhip_punch_gate2.observe(route(point, first));
+            if (gate3012.probe == 2) gate3012 = gate3012.observe(open(first.getBlock()));
+            if (gate3012.accept()) return;
             target = toward.clone();
             armed = true;
             turnOrigin = point.clone();
-            turnDirection = next;
-            turnLength = length;
-            turnUntil = getRunningTicks() + 4;
+            turnTrail = trail;
+            turnPoints = points;
+            turnUntil = getRunningTicks() + (long) input[0];
             showTurn();
             point.getWorld().playSound(point, Sound.BLOCK_VINE_PLACE, .85f, 1.45f);
             return;
@@ -188,56 +244,80 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
             if (!ready()) { remove(); return; }
             Location toward = aim();
             Location start = exit(root.source(), toward);
-            if (start == null || start.distanceSquared(toward) < .001) return;
-            if (!WaterSourceVolume.draw(this, root.source(), UNITS, () -> ready() && player.isSneaking()
-                    && open(start.getBlock()) && CastChecks.pay(this)) || !CastChecks.active(this)) {
-                remove();
-                return;
-            }
-            phase = Phase.FLYING;
-            point = start;
-            target = toward;
-            dirty = true;
-            bPlayer.addCooldown(this);
-            if (isCollidable()) {
-                showTip();
-                if (!isRemoved()) point.getWorld().playSound(point, Sound.BLOCK_VINE_PLACE, .8f, .8f);
+            var gate3013 = BloodGate.PlantWhip_punch_gate3.observe(start == null);
+            if (gate3013.probe == 2) gate3013 = gate3013.observe(start.distanceSquared(toward) < input[1]);
+            if (gate3013.accept()) return;
+            boolean paid = WaterSourceVolume.draw(this, root.source(), UNITS, () -> ready() && player.isSneaking()
+                    && open(start.getBlock()) && CastChecks.pay(this));
+            int action = BloodRules.reeds_launch(0, paid, paid && CastChecks.active(this), phase.ordinal(), isRemoved());
+            while (action != 0) {
+                switch (action) {
+                    case -1 -> { remove(); return; }
+                    case 1 -> {
+                        phase = Phase.values()[action];
+                        point = start;
+                        target = toward;
+                        dirty = true;
+                        bPlayer.addCooldown(this);
+                    }
+                    case 2 -> showTip();
+                    case 3 -> { point.getWorld().playSound(point, Sound.BLOCK_VINE_PLACE, .8f, .8f); return; }
+                    default -> throw new IllegalStateException("Unknown launch step");
+                }
+                action = BloodRules.reeds_launch(action, paid, true, phase.ordinal(), isRemoved());
             }
         } finally { paying = false; }
     }
 
     void release() {
-        if (phase == Phase.SETTLED) return;
-        phase = Phase.SETTLED;
+        int next = BloodRules.reeds_release(phase.ordinal(), false, leaves.size(), shell.size());
+        if (next == 0) return;
+        phase = Phase.values()[next];
         dirty = true;
         visuals.close();
-        if (leaves.isEmpty() && shell.isEmpty()) remove();
+        if (BloodRules.reeds_release(phase.ordinal(), true, leaves.size(), shell.size()) < 0) remove();
     }
 
     @Override public void progress() {
-        if (!CastChecks.maintain(this, false) || !bPlayer.canPlantbend() || !CastChecks.bound(this, slot)) {
+        var gate3014 = BloodGate.PlantWhip_progress_gate1.observe(CastChecks.maintain(this, false));
+        if (gate3014.probe == 2) gate3014 = gate3014.observe(bPlayer.canPlantbend());
+        if (gate3014.probe == 3) gate3014 = gate3014.observe(CastChecks.bound(this, slot));
+        if (gate3014.accept()) {
             remove();
             return;
         }
-        if (phase != Phase.SETTLED && (!player.isSneaking() || bPlayer.getCurrentSlot() + 1 != slot)) release();
-        if (isRemoved()) return;
-        if (phase == Phase.SELECTING) {
-            if (getRunningTicks() >= 240 || !ready()) remove();
-            else if (getRunningTicks() % 5 == 0) SourceFocus.water(player, root.source(), root.data().getMaterial());
-            return;
+        boolean sneak = player.isSneaking();
+        int slotNow = bPlayer.getCurrentSlot() + 1;
+        int stage = 0;
+        while (true) {
+            stage = BloodRules.finalpetals_whip(stage, phase.ordinal(), isRemoved(), sneak, slotNow, slot, getRunningTicks(),
+                    armed, turnUntil, leaves.size(), shell.size(), dirty, clocks[2]);
+            switch (stage) {
+                case 0 -> { return; }
+                case 1 -> { remove(); return; }
+                case 2 -> release();
+                case 3, 4 -> {
+                    if (!ready()) remove();
+                    else if (stage == 4) SourceFocus.water(player, root.source(), root.data().getMaterial());
+                    return;
+                }
+                case 5 -> retire();
+                case 6 -> travel();
+                case 7 -> { showTurn(); travel(); }
+                case 8 -> growDome();
+                case 10 -> { shell.clear(); stage = 8; }
+                case 9 -> { publish(); return; }
+                default -> throw new IllegalStateException("Unknown PlantWhip frame action");
+            }
         }
-        retire();
-        if (isRemoved()) return;
-        if (phase == Phase.FLYING) travel();
-        if (isRemoved()) return;
-        growDome();
-        if (phase == Phase.SETTLED && leaves.isEmpty() && shell.isEmpty()) { remove(); return; }
-        if (dirty) publish();
     }
 
     private boolean owns(TempBlock layer) {
         Leaf leaf = leaves.get(layer.getBlock());
-        return leaf != null && leaf.layer == layer && layer.isExposed();
+        var decision1430 = BloodGate.PlantWhip_owns_decision1.observe(leaf != null);
+        if (decision1430.probe == 2) decision1430 = decision1430.observe(leaf.layer == layer);
+        if (decision1430.probe == 3) decision1430 = decision1430.observe(layer.isExposed());
+        return decision1430.accept();
     }
 
     private boolean open(Block cell) {
@@ -245,62 +325,83 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
         if (leaf != null) return leaf.layer.isExposed();
         if (!PlantInputs.natural(this, cell)) return false;
         Material type = cell.getType();
-        return type.isAir() || type == Material.WATER || BlockSource.groundCover(type) && cell.isPassable();
+        var decision1431 = BloodGate.PlantWhip_open_decision1.observe(type.isAir());
+        if (decision1431.probe == 2) decision1431 = decision1431.observe(type == Material.WATER);
+        if (decision1431.probe == 3) decision1431 = decision1431.observe(BlockSource.groundCover(type));
+        if (decision1431.probe == 4) decision1431 = decision1431.observe(cell.isPassable());
+        return decision1431.accept();
     }
 
     private boolean route(Location from, Location to) {
-        if (!CastChecks.permitted(this, to) || !AirMovementRoute.permitted(this, from,
-                to.toVector().subtract(from.toVector())) || AirShield.blocksAttack(this, from, to)) return false;
-        Vector line = to.toVector().subtract(from.toVector());
-        double d = line.length();
-        return (d < .001 || BlockSource.clearAim(from, line.normalize(), d, this::owns))
-                && (d > .5 || !GeneralMethods.crossesClosedCorner(from, to)) && !isRemoved();
+        var gate3015 = BloodGate.PlantWhip_route_gate1.observe(CastChecks.permitted(this, to));
+        if (gate3015.probe == 2) gate3015 = gate3015.observe(AirMovementRoute.permitted(this, from, to.toVector().subtract(from.toVector())));
+        if (gate3015.probe == 3) gate3015 = gate3015.observe(AirShield.blocksAttack(this, from, to));
+        if (gate3015.accept()) return false;
+        double[] line = {to.getX()-from.getX(), to.getY()-from.getY(), to.getZ()-from.getZ(), 0};
+        int probes = BloodRules.reeds_route(line);
+        var decision1432 = BloodGate.PlantWhip_route_decision1.observe(probes == 0);
+        if (decision1432.probe == 2) decision1432 = decision1432.observe(BlockSource.clearAim(from, new Vector(line[0], line[1], line[2]), line[3], this::owns));
+        if (decision1432.probe == 3) decision1432 = decision1432.observe(probes == 2);
+        if (decision1432.probe == 4) decision1432 = decision1432.observe(GeneralMethods.crossesClosedCorner(from, to));
+        if (decision1432.probe == 5) decision1432 = decision1432.observe(isRemoved());
+        return decision1432.accept();
     }
 
     private void showTurn() {
         Location previous = turnOrigin;
-        for (double d = .35; d <= turnLength; d += .4) {
-            Location next = turnOrigin.clone().add(turnDirection.clone().multiply(d));
-            if (!route(previous, next) || !open(next.getBlock())) break;
+        for (int i = 3; i < turnPoints * 3; i += 3) {
+            Location next = turnOrigin.clone().add(turnTrail[i], turnTrail[i+1], turnTrail[i+2]);
+            var gate3016 = BloodGate.PlantWhip_showTurn_gate1.observe(route(previous, next));
+            if (gate3016.probe == 2) gate3016 = gate3016.observe(open(next.getBlock()));
+            if (gate3016.accept()) break;
             next.getWorld().spawnParticle(Particle.BLOCK, next, 1, .045, .045, .045, .005, foliage.createBlockData());
             previous = next;
         }
     }
 
     private void travel() {
-        if (armed && getRunningTicks() < turnUntil && getRunningTicks() > turnUntil - 4) showTurn();
-        if (!CastChecks.permitted(this, point) || !open(point.getBlock())) { release(); return; }
-        double limit = Math.clamp(range, 1, 64);
-        double step = Math.min(limit - distance, WaterPace.ATTACK.scale(Math.clamp(speed, .05, 3)));
+        var gate3017 = BloodGate.PlantWhip_travel_gate1.observe(CastChecks.permitted(this, point));
+        if (gate3017.probe == 2) gate3017 = gate3017.observe(open(point.getBlock()));
+        if (gate3017.accept()) { release(); return; }
         Vector direction = target.toVector().subtract(point.toVector());
-        step = Math.min(step, direction.length());
-        if (step < .001) { release(); return; }
-        int samples = Math.max(1, (int) Math.ceil(step / .2));
-        Vector delta = direction.normalize().multiply(step / samples);
+        double[] plan = new double[5];
+        int samples = BloodRules.ivy_flight(direction.getX(), direction.getY(), direction.getZ(), range, speed, distance, plan);
+        if (samples == 0) { release(); return; }
+        Vector delta = new Vector(plan[2], plan[3], plan[4]);
+        double[] accepted = new double[3];
         for (int i = 0; i < samples && phase == Phase.FLYING && !isRemoved(); i++) {
             Location at = point.clone().add(delta);
             if (!CastChecks.permitted(this, at)) { release(); return; }
-            if (!open(at.getBlock())) {
-                // A single rise can be climbed. A wall, overhang or protected turn cannot.
-                if (!at.getBlock().getType().isSolid() || at.getBlockY() != point.getBlockY()) { release(); return; }
-                Location corner = point.clone().add(0, 1, 0);
-                at.add(0, 1, 0);
-                if (!CastChecks.permitted(this, at) || !open(at.getBlock()) || !route(point, corner)
-                        || !route(corner, at)) { release(); return; }
+            boolean clear = open(at.getBlock());
+            if (!clear) {
+                int path = BloodRules.ivy_cross(at.getBlock().getType().isSolid(), point.getBlockY(), at.getBlockY(), accepted);
+                if (path < 0) { release(); return; }
+                Location corner = point.clone().add(accepted[0], accepted[1], accepted[2]);
+                at.add(accepted[0], accepted[1], accepted[2]);
+                var gate3018 = BloodGate.PlantWhip_travel_gate2.observe(CastChecks.permitted(this, at));
+                if (gate3018.probe == 2) gate3018 = gate3018.observe(open(at.getBlock()));
+                if (gate3018.probe == 3) gate3018 = gate3018.observe(route(point, corner));
+                if (gate3018.probe == 4) gate3018 = gate3018.observe(route(corner, at));
+                if (gate3018.accept()) { release(); return; }
             } else if (!route(point, at)) { release(); return; }
-            if (reactAt(at, TIP, delta) || !CastChecks.active(this)) { release(); return; }
+            var gate3019 = BloodGate.PlantWhip_travel_gate3.observe(reactAt(at, TIP, delta));
+            if (gate3019.probe == 2) gate3019 = gate3019.observe(CastChecks.active(this));
+            if (gate3019.accept()) { release(); return; }
             Block prior = point.getBlock();
             point = at;
-            distance += step / samples;
-            if (!prior.equals(at.getBlock())) {
+            int contact = BloodRules.ivy_contact(i, !prior.equals(at.getBlock()), distance, plan[1], plan[0], 0, accepted);
+            distance = accepted[0];
+            if (contact == 2) {
                 dirty = true;
                 if (!grow(prior, false)) { release(); return; }
             }
-            if (i == 0 || !prior.equals(at.getBlock())) contact(at.getBlock());
+            if (contact != 0) contact(at.getBlock());
         }
-        if (phase != Phase.FLYING || isRemoved()) return;
+        var gate3020 = BloodGate.PlantWhip_travel_gate4.observe(phase != Phase.FLYING);
+        if (gate3020.probe == 2) gate3020 = gate3020.observe(isRemoved());
+        if (gate3020.accept()) return;
         showTip();
-        if (distance + .001 >= limit || point.distanceSquared(target) < .001) {
+        if (BloodRules.ivy_contact(-1, false, distance, 0, plan[0], point.distanceSquared(target), accepted) == 3) {
             grow(point.getBlock(), false);
             release();
         }
@@ -308,41 +409,59 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
 
     private void contact(Block cell) {
         for (var entity : ProjectileContact.inBlock(this, cell, radius)) {
-            if (!(entity instanceof LivingEntity victim) || hits.contains(entity.getUniqueId())
-                    || !Wilds.hostile(this, victim)) continue;
-            if (!DamageHandler.damageEntityConfirmed(victim, Math.max(0, damage), this)) {
-                if (isRemoved() || phase != Phase.FLYING) return;
-                continue;
-            }
-            if (phase != Phase.FLYING || !CastChecks.active(this)) return;
+            if (!(entity instanceof LivingEntity victim)) continue;
+            var liveBranch784 = BloodGate.PlantWhip_contact_branch1.observe(hits.contains(entity.getUniqueId()));
+            if (liveBranch784.probe == 2) liveBranch784 = liveBranch784.observe(Wilds.hostile(this, victim));
+            if (liveBranch784.accept()) continue;
+            boolean confirmed = DamageHandler.damageEntityConfirmed(victim, Math.max(0, damage), this);
+            boolean flying = phase == Phase.FLYING;
+            int strike = BloodRules.reeds_strike(confirmed, flying, confirmed ? flying && CastChecks.active(this) : !isRemoved());
+            if (strike < 0) return;
+            if (strike == 0) continue;
             hits.add(victim.getUniqueId());
             Location impact = middle(cell);
             impact.getWorld().spawnParticle(Particle.BLOCK, impact, 9, .27, .27, .27, .02, foliage.createBlockData());
             impact.getWorld().playSound(impact, Sound.BLOCK_VINE_HIT, .85f, armed ? .75f : 1.15f);
-            if (armed && !victim.hasMetadata("BendingMovementImmunity") && Wilds.hostile(this, victim)
-                    && ProjectileContact.touches(impact, impact, getCollisionRadius(), victim.getBoundingBox())) {
-                planDome(victim.getLocation());
-                release();
-                return;
-            }
-            if (hits.size() >= 128) { release(); return; }
+            boolean trap = armed;
+            var decision1433 = BloodGate.PlantWhip_contact_decision1.observe(trap);
+            if (decision1433.probe == 2) decision1433 = decision1433.observe(victim.hasMetadata("BendingMovementImmunity"));
+            boolean immune = decision1433.accept();
+            var decision1434 = BloodGate.PlantWhip_contact_decision2.observe(trap);
+            if (decision1434.probe == 2) decision1434 = decision1434.observe(immune);
+            if (decision1434.probe == 3) decision1434 = decision1434.observe(Wilds.hostile(this, victim));
+            if (decision1434.probe == 4) decision1434 = decision1434.observe(ProjectileContact.touches(impact, impact, getCollisionRadius(), victim.getBoundingBox()));
+            boolean touches = decision1434.accept();
+            int hit = BloodRules.ivy_hit(trap, immune, touches, hits.size());
+            if (hit == 2) planDome(victim.getLocation());
+            if (hit != 0) { release(); return; }
         }
     }
 
     private void showTip() {
         Location tip = middle(point.getBlock());
-        if (!visuals.bud(tip, armed ? Material.FLOWERING_AZALEA_LEAVES : foliage, 1) && !isRemoved())
+        var liveBranch785 = BloodGate.PlantWhip_showTip_branch1.observe(visuals.bud(tip, armed ? Material.FLOWERING_AZALEA_LEAVES : foliage, 1));
+        if (liveBranch785.probe == 2) liveBranch785 = liveBranch785.observe(isRemoved());
+        if (liveBranch785.accept())
             tip.getWorld().spawnParticle(Particle.BLOCK, tip, 6, .32, .32, .32, .01, foliage.createBlockData());
-        Vector axis = target.toVector().subtract(point.toVector());
-        if (axis.lengthSquared() > .001) {
-            axis.normalize();
-            Vector side = axis.clone().crossProduct(Math.abs(axis.getY()) < .9 ? new Vector(0, 1, 0) : new Vector(1, 0, 0)).normalize();
-            for (int i = 0; i < 3; i++) {
-                Vector edge = side.clone().rotateAroundAxis(axis, getRunningTicks() * .18 + 2 * Math.PI * i / 3);
-                Location base = tip.clone().add(edge.clone().multiply(.47)).subtract(axis.clone().multiply(.35));
-                Location end = base.clone().add(axis.clone().multiply(.61)).add(edge.clone().multiply(.09));
-                visuals.stem(base, end, .095f);
-                visuals.leaf(end, axis.clone().add(edge.multiply(.4)), .36, .07, .5,
+        double[] geometry = new double[49];
+        int blades = BloodRules.reeds_tip(target.getX()-point.getX(), target.getY()-point.getY(),
+                target.getZ()-point.getZ(), getRunningTicks(), Math.PI, geometry);
+        if (blades > 0) {
+            Vector axis = new Vector(geometry[0], geometry[1], geometry[2]);
+            Vector side = new Vector(geometry[3], geometry[4], geometry[5]);
+            for (int i = 0; i < blades; i++) {
+                Vector edge = side.clone().rotateAroundAxis(axis, geometry[6+i]);
+                geometry[9+3*i] = edge.getX();
+                geometry[10+3*i] = edge.getY();
+                geometry[11+3*i] = edge.getZ();
+            }
+            int leaves = BloodRules.reeds_leaves(tip.getX(), tip.getY(), tip.getZ(), geometry);
+            for (int i = 0; i < leaves; i++) {
+                int k = 18 + 9*i;
+                Location base = new Location(tip.getWorld(), geometry[k], geometry[k+1], geometry[k+2]);
+                Location end = new Location(tip.getWorld(), geometry[k+3], geometry[k+4], geometry[k+5]);
+                visuals.stem(base, end, (float) geometry[45]);
+                visuals.leaf(end, new Vector(geometry[k+6], geometry[k+7], geometry[k+8]), geometry[46], geometry[47], geometry[48],
                         armed ? Material.FLOWERING_AZALEA_LEAVES : foliage);
             }
         }
@@ -351,22 +470,18 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
 
     private void planDome(Location feet) {
         center = middle(feet.getBlock());
-        trapUntil = getRunningTicks() + domeDuration;
-        for (int level = 0; level <= domeRadius; level++) {
-            for (int y : level == 0 ? new int[]{0} : new int[]{level, -level}) {
-                for (int x = -domeRadius; x <= domeRadius; x++) for (int z = -domeRadius; z <= domeRadius; z++) {
-                    int squared = x * x + y * y + z * z;
-                    if (squared >= domeRadius * domeRadius && squared < (domeRadius + 1) * (domeRadius + 1))
-                        shell.add(center.clone().add(x, y, z));
-                }
-            }
-        }
+        int[] cells = new int[limits[3]];
+        int used = BloodRules.ivy_trap(domeRadius, getRunningTicks(), domeDuration, cells, clocks);
+        if (used < 0) throw new IllegalStateException("Invalid PlantWhip shell");
+        for (int i = 0; i < used; i += 3)
+            shell.add(center.clone().add(cells[i], cells[i+1], cells[i+2]));
     }
 
     private void growDome() {
-        if (shell.isEmpty()) return;
-        if (getRunningTicks() >= trapUntil || !CastChecks.permitted(this, center)) { shell.clear(); return; }
-        int budget = cadence.budget(6, WaterPace.ATTACK);
+        long now = getRunningTicks();
+        boolean allowed = CastChecks.permitted(this, center);
+        int budget = BloodRules.ivy_dome(now, shell.size(), allowed, clocks);
+        if (budget < 0) { shell.clear(); return; }
         while (budget-- > 0 && !shell.isEmpty() && !isRemoved()) {
             Location at = shell.removeFirst();
             if (route(center, at)) grow(at.getBlock(), true);
@@ -374,37 +489,59 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     }
 
     private boolean grow(Block cell, boolean dome) {
-        if (leaves.size() >= 256 || !CastChecks.permitted(this, middle(cell)) || !open(cell)) return false;
+        var gate3021 = BloodGate.PlantWhip_grow_gate1.observe(leaves.size() >= limits[4]);
+        if (gate3021.probe == 2) gate3021 = gate3021.observe(CastChecks.permitted(this, middle(cell)));
+        if (gate3021.probe == 3) gate3021 = gate3021.observe(open(cell));
+        if (gate3021.accept()) return false;
         Leaf existing = leaves.get(cell);
-        if (existing != null) {
-            if (dome) leaves.put(cell, new Leaf(existing.layer, trapUntil, true));
+        long[] lease = new long[1];
+        int placement = BloodRules.ivy_leaf(dome, existing != null,
+                existing == null && cell.getBlockData() instanceof Bisected,
+                false, getRunningTicks(), clocks[2], duration, leaves.size(), lease);
+        if (placement == 0) return true;
+        if (placement == 1) {
+            leaves.put(cell, new Leaf(existing.layer, clocks[2], true));
             return true;
         }
-        // A double plant may be crossed, but leasing just one half would break its partner.
-        if (cell.getBlockData() instanceof Bisected) return true;
-        Material tree = foliage == Material.AZALEA_LEAVES && ThreadLocalRandom.current().nextInt(4) == 0
+        Material tree = foliage == Material.AZALEA_LEAVES && ThreadLocalRandom.current().nextInt(limits[6]) == 0
                 ? Material.FLOWERING_AZALEA_LEAVES : foliage;
         Leaves data = (Leaves) tree.createBlockData();
         data.setPersistent(true);
         if (TempBlock.occupied(cell, data)) return true;
         TempBlock layer = new TempBlock(cell, data, this).setCanSuffocate(false).surface(ElementalPart.VINE, null);
-        if (!layer.isExposed() || isRemoved()) { WaterSourceVolume.releaseLayer(layer); return false; }
-        leaves.put(cell, new Leaf(layer, dome ? trapUntil : getRunningTicks() + duration, dome));
+        var gate3022 = BloodGate.PlantWhip_grow_gate2.observe(layer.isExposed());
+        if (gate3022.probe == 2) gate3022 = gate3022.observe(isRemoved());
+        if (gate3022.accept()) { WaterSourceVolume.releaseLayer(layer); return false; }
+        int cue = BloodRules.ivy_leaf(dome, false, false, true, getRunningTicks(), clocks[2], duration, leaves.size(), lease);
+        leaves.put(cell, new Leaf(layer, lease[0], dome));
         dirty = true;
         Location at = middle(cell);
         at.getWorld().spawnParticle(Particle.BLOCK, at, 3, .24, .24, .24, .01, data);
-        if (!dome || getRunningTicks() % 3 == 0 && leaves.size() % 4 == 0)
+        if (cue == 3)
             at.getWorld().playSound(at, Sound.BLOCK_GRASS_PLACE, .38f, 1.05f);
         return true;
     }
 
     private void retire() {
+        if (leaves.isEmpty()) return;
+        var entries = List.copyOf(leaves.entrySet());
+        int[] flags = new int[entries.size()];
+        long[] due = new long[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            Leaf leaf = entries.get(i).getValue();
+            flags[i] = leaf.dome ? 1 : 0;
+            due[i] = leaf.until;
+        }
+        if (!BloodRules.ivy_retire(getRunningTicks(), due, flags)) throw new IllegalStateException("Incomplete leaf schedule");
         boolean broken = false;
-        for (var entry : List.copyOf(leaves.entrySet())) {
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
             Leaf leaf = entry.getValue();
-            if (getRunningTicks() < leaf.until && leaf.layer.isExposed()
-                    && CastChecks.permitted(this, entry.getKey().getLocation())) continue;
-            if (leaf.dome && getRunningTicks() < leaf.until) broken = true;
+            var gate3023 = BloodGate.PlantWhip_retire_gate1.observe(flags[i] != 0);
+            if (gate3023.probe == 2) gate3023 = gate3023.observe(leaf.layer.isExposed());
+            if (gate3023.probe == 3) gate3023 = gate3023.observe(CastChecks.permitted(this, entry.getKey().getLocation()));
+            if (gate3023.accept()) continue;
+            if (flags[i] == 2) broken = true;
             if (leaves.remove(entry.getKey(), leaf)) WaterSourceVolume.releaseLayer(leaf.layer);
             dirty = true;
         }
@@ -416,32 +553,48 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
         dirty = false;
         ContactFields.forget(this);
         var points = new ArrayList<Location>();
-        if (phase == Phase.FLYING) points.add(middle(point.getBlock()));
+        int probes = PROBES[phase.ordinal()];
+        if ((probes & 1) != 0) points.add(middle(point.getBlock()));
         for (var entry : leaves.entrySet()) {
             if (!entry.getValue().layer.isExposed()) continue;
-            // Samples just outside the leaves let a flame reach the surface without tracing through a solid.
-            for (BlockFace face : FACES) {
-                Location at = SourceExit.outside(entry.getKey(), face, 0);
+            // Keep each exposed face outside the solid leaf and suppress internal seams.
+            for (int faces = probes >>> 1; faces != 0; faces &= faces - 1) {
+                int i = 3 * Integer.numberOfTrailingZeros(faces);
+                Location at = middle(entry.getKey()).add(SURFACE[i], SURFACE[i+1], SURFACE[i+2]);
                 if (BlockSource.loaded(at) && !leaves.containsKey(at.getBlock())) points.add(at);
             }
-            if (points.size() >= 500) {
-                ContactFields.attach(this, this, points, .5);
+            if (points.size() >= limits[5]) {
+                ContactFields.attach(this, this, points, FIELD_RADIUS);
                 points.clear();
             }
         }
-        ContactFields.attach(this, this, points, .5);
+        ContactFields.attach(this, this, points, FIELD_RADIUS);
     }
 
     @Override public boolean accepts(Reaction reaction, CoreAbility source, Location where) {
-        return reaction == Reaction.HEAT_BURNS_PLANTS && !isRemoved();
+        var policy = BloodGate.PlantWhip_accepts;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> reaction == Reaction.HEAT_BURNS_PLANTS;
+                case 2 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override public ElementalPart material(CoreAbility cast, Location at) {
         if (!BlockSource.loaded(at)) return ElementalPart.NONE;
-        if (phase == Phase.FLYING && at.getBlock().equals(point.getBlock())) return TIP;
-        for (BlockFace face : FACES) {
+        int probes = PROBES[phase.ordinal()];
+        var gate3024 = BloodGate.PlantWhip_material_gate1.observe((probes & 1) != 0);
+        if (gate3024.probe == 2) gate3024 = gate3024.observe(at.getBlock().equals(point.getBlock()));
+        if (gate3024.accept()) return TIP;
+        for (int faces = probes >>> 1; faces != 0; faces &= faces - 1) {
+            BlockFace face = FACES.get(Integer.numberOfTrailingZeros(faces));
             Leaf leaf = leaves.get(at.getBlock().getRelative(face));
-            if (leaf != null && leaf.layer.isExposed()) return ElementalPart.VINE;
+            var liveBranch786 = BloodGate.PlantWhip_material_branch1.observe(leaf != null);
+            if (liveBranch786.probe == 2) liveBranch786 = liveBranch786.observe(leaf.layer.isExposed());
+            if (liveBranch786.accept()) return ElementalPart.VINE;
         }
         return ElementalPart.NONE;
     }
@@ -467,13 +620,23 @@ public final class PlantWhip extends PlantAbility implements ContactFields.Recei
     @Override public ElementalPart elementAt(Location at) {
         return phase == Phase.FLYING ? TIP : phase == Phase.SETTLED ? ElementalPart.VINE : ElementalPart.NONE;
     }
-    @Override public boolean isCollidable() { return phase == Phase.FLYING && !isRemoved(); }
+    @Override public boolean isCollidable() {
+        var policy = BloodGate.PlantWhip_isCollidable;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> phase == Phase.FLYING;
+                case 2 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
     @Override public double getCollisionRadius() { return ProjectileContact.radius(radius, .5); }
-    @Override public boolean consumesSustainedStamina() { return phase == Phase.FLYING; }
+    @Override public boolean consumesSustainedStamina() { return BloodGate.PlantWhip_consumesSustainedStamina.observe(phase == Phase.FLYING).accept(); }
     @Override public Block getSourceBlock() { return root == null ? null : root.source(); }
     @Override public Location getLocation() { return point == null ? null : middle(point.getBlock()); }
     @Override public long getCooldown() { return cooldown; }
     @Override public String getName() { return "PlantWhip"; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.PlantWhip.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.PlantWhip.isHarmlessAbility; }
 }

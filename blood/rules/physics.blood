@@ -1,0 +1,64 @@
+// The Bukkit event adapter supplies block handles and performs each map probe
+// lazily. Probe the destination before the origin, in category order. Stationary
+// updates have separate exceptions for temporary water and frozen neighbors.
+priv const physics_op_jet: i32 = 1
+priv const physics_op_spout: i32 = 2
+priv const physics_op_affected: i32 = 3
+priv const physics_op_wall: i32 = 4
+priv const physics_op_wave: i32 = 5
+priv const physics_op_frozen: i32 = 6
+priv const physics_op_temporary: i32 = 7
+priv const physics_op_origin: i32 = 8
+
+priv fn physics_probe(check: i32, flowing: bool, tail: i64) -> i64 {
+    let remaining = if flowing { players_first(check + physics_op_origin, tail) } else { tail }
+    players_first(check, remaining)
+}
+
+pub fn physics_flow(water: bool, flowing: bool) -> i64 {
+    let checks: i64 = 0
+    if !flowing {
+        checks = physics_op_temporary.to_i64()
+    } else if water {
+        checks = physics_probe(physics_op_frozen, true, checks)
+    }
+    checks = physics_probe(physics_op_wave, flowing, checks)
+    checks = physics_probe(physics_op_wall, flowing, checks)
+    checks = physics_probe(physics_op_affected, flowing, checks)
+    if water {
+        checks = physics_probe(physics_op_spout, flowing, checks)
+        checks = physics_probe(physics_op_jet, flowing, checks)
+    }
+    checks
+}
+
+pub fn physics_temporary(water: bool, can_bend: bool) -> bool {
+    !water || !can_bend
+}
+
+// Per-family service order. Compiled once when the scheduler attaches the
+// manager. Changes published by one service are visible to the next service.
+priv const physics_op_origins: i32 = 1
+priv const physics_op_mounts: i32 = 2
+priv const physics_op_burst: i32 = 3
+priv const physics_op_revert: i32 = 4
+priv const physics_op_shock: i32 = 5
+priv const physics_op_tremor: i32 = 6
+priv const physics_op_regrow: i32 = 7
+priv const physics_op_torrent: i32 = 8
+priv const physics_op_arms: i32 = 9
+priv const physics_op_spout_wave: i32 = 10
+
+pub fn physics_tasks(family: i32) -> i64 {
+    if family == 0 {
+        return players_first(physics_op_origins, players_first(physics_op_mounts, physics_op_burst.to_i64()))
+    }
+    if family == 1 {
+        return players_first(physics_op_revert, players_first(physics_op_shock, physics_op_tremor.to_i64()))
+    }
+    if family == 2 {
+        let cleanup = players_first(physics_op_arms, physics_op_spout_wave.to_i64())
+        return players_first(physics_op_regrow, players_first(physics_op_torrent, cleanup))
+    }
+    0
+}

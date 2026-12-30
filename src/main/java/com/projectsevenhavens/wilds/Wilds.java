@@ -1,5 +1,9 @@
 package com.projectsevenhavens.wilds;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.region.RegionProtection;
 import com.projectsevenhavens.ability.ComboAbility;
@@ -23,34 +27,42 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Wilds {
     private Wilds() {}
 
+    private static final Map<String, Integer> REQUIREMENTS = new ConcurrentHashMap<>();
     private static final Map<String, String> ATTRIBUTES = new ConcurrentHashMap<>();
-    private static final Map<String, String> ALIASES = Map.of(
-            "whirpool", "Whirlpool", "maelstrom", "Whirlpool", "wakefishing", "Fishing",
-            "waterflow", "WaterControl", "fireshivs", "FlameWelding", "meteordash", "JetsCombustion");
-
     public static String canonical(String name) {
-        return name == null ? null : ALIASES.getOrDefault(name.toLowerCase(Locale.ROOT), name);
+        if (name == null) return null;
+        return switch (BloodRules.hostile_alias(name.toLowerCase(Locale.ROOT).chars().toArray())) {
+            case 1 -> "Whirlpool";
+            case 2 -> "Fishing";
+            case 3 -> "WaterControl";
+            case 4 -> "FlameWelding";
+            case 5 -> "JetsCombustion";
+            default -> name;
+        };
     }
 
     /** These administrative powers stay restricted even when a grant hook lends another element. */
     public static boolean permits(Player player, CoreAbility ability) {
-        return switch (ability.getName()) {
-            case "LandPurity", "LandCorruption" -> player.isOp();
-            case "EnergySever" -> player.isOp() && player.hasPermission("bending.avatar");
-            case "EnergySeal", "ElementSphere", "EnergyBeam", "SpiritAvatar" -> player.hasPermission("bending.avatar");
-            default -> true;
-        };
+        String name = ability.getName();
+        if (name.length() > 14) return true;
+        if (REQUIREMENTS.size() > 512) REQUIREMENTS.clear();
+        int required = REQUIREMENTS.computeIfAbsent(name, n -> BloodRules.cosmic_permits(n.chars().toArray()));
+        var decision1483 = BloodGate.Wilds_permits_decision1.observe((required & 1) == 0);
+        if (decision1483.probe == 2) decision1483 = decision1483.observe(player.isOp());
+        if (decision1483.probe == 3) decision1483 = decision1483.observe((required & 2) == 0);
+        if (decision1483.probe == 4) decision1483 = decision1483.observe(player.hasPermission("bending.avatar"));
+        return decision1483.accept();
     }
 
     private static String key(CoreAbility ability, String attribute) {
         Element element = ability.getElement();
         if (element instanceof Element.SubElement sub) element = sub.getParentElement();
         String field = ATTRIBUTES.computeIfAbsent(attribute, code -> {
-            StringBuilder result = new StringBuilder();
-            for (String part : code.split("-")) {
-                if (!part.isEmpty()) result.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
-            }
-            return result.toString();
+            if (code.isEmpty()) return code;
+            int[] chars = code.chars().toArray();
+            int[] upper = code.chars().map(c -> Character.toUpperCase((char)c)).toArray();
+            int length = BloodRules.hostile_attribute(chars, upper);
+            return new String(chars, 0, length);
         });
         return "Abilities." + element.getName() + (ability instanceof PassiveAbility ? ".Passive." : ".")
                 + ability.getName() + "." + field;
@@ -61,21 +73,21 @@ public final class Wilds {
         Object raw = CoreAbility.getConfig().get(key(ability, attribute));
         double value = raw instanceof Number number ? number.doubleValue() : fallback;
         return com.projectsevenhavens.firebending.passive.FieryCalm.scale(ability, attribute,
-                Double.isFinite(value) ? value : fallback);
+                BloodRules.hostile_number(value, fallback));
     }
 
     public static int ticks(CoreAbility ability, String attribute, int fallback) {
-        return (int) Math.clamp(Math.round(number(ability, attribute, fallback)), 0L, Integer.MAX_VALUE);
+        return BloodRules.tuning_ticks(number(ability, attribute, fallback));
     }
 
     public static boolean flag(CoreAbility ability, String attribute, boolean fallback) {
         Object raw = CoreAbility.getConfig().get(key(ability, attribute));
         if (raw instanceof Boolean b) return b;
-        return raw instanceof Number n ? n.doubleValue() > 0 : fallback;
+        return BloodRules.tuning_flag(raw instanceof Number, raw instanceof Number n ? n.doubleValue() : 0, fallback);
     }
 
     public static long cooldown(CoreAbility ability, long fallbackMillis) {
-        return Math.max(0, Math.round(number(ability, "cooldown", fallbackMillis)));
+        return BloodRules.tuning_cooldown(number(ability, "cooldown", fallbackMillis));
     }
 
     public static ArrayList<AbilityInformation> recipe(CoreAbility ability) {
@@ -88,16 +100,36 @@ public final class Wilds {
         return hostile(ability, ability.getPlayer(), target);
     }
 
+    private static final class HitChecks {
+        static final long PLAYER = BloodRules.hostile_checks(true);
+        static final long MOB = BloodRules.hostile_checks(false);
+    }
+
     /** Passive listeners receive the registered ability and the real attacker separately. */
     public static boolean hostile(CoreAbility ability, Player player, LivingEntity target) {
-        if (player == null || !player.isOnline() || player.isDead() || target == null || target.equals(player)
-                || target.getWorld() != player.getWorld() || !target.isValid() || target.isDead()
-                || target.isInvulnerable() || target.hasMetadata("BendingImmunity")
-                || !BlockSource.loaded(target.getLocation()) || BendingBoardManager.isTeammate(player, target)) return false;
-        if (target instanceof Player other && (!other.isOnline() || !player.getWorld().getPVP() || !player.canSee(other)
-                || other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR
-                || Commands.invincible.contains(other.getName()))) return false;
-        return !RegionProtection.isRegionProtected(player, player.getLocation(), ability)
-                && !RegionProtection.isRegionProtected(player, target.getLocation(), ability);
+        long checks = target instanceof Player ? HitChecks.PLAYER : HitChecks.MOB;
+        while (checks != 0) {
+            boolean valid = switch ((int) checks & 15) {
+                case BloodRules.HOSTILE_OP_ATTACKER -> player != null && player.isOnline() && !player.isDead();
+                case BloodRules.HOSTILE_OP_DISTINCT -> target != null && !target.equals(player);
+                case BloodRules.HOSTILE_OP_WORLD -> target.getWorld() == player.getWorld();
+                case BloodRules.HOSTILE_OP_LIVING -> target.isValid() && !target.isDead();
+                case BloodRules.HOSTILE_OP_VULNERABLE -> !target.isInvulnerable() && !target.hasMetadata("BendingImmunity");
+                case BloodRules.HOSTILE_OP_LOADED -> BlockSource.loaded(target.getLocation());
+                case BloodRules.HOSTILE_OP_ENEMY -> !BendingBoardManager.isTeammate(player, target);
+                case BloodRules.HOSTILE_OP_OPPONENT -> {
+                    Player other = (Player) target;
+                    yield BloodRules.avatar_hostile(other.isOnline(), player.getWorld().getPVP(), player.canSee(other),
+                            other.getGameMode() == GameMode.CREATIVE, other.getGameMode() == GameMode.SPECTATOR,
+                            Commands.invincible.contains(other.getName()));
+                }
+                case BloodRules.HOSTILE_OP_ORIGIN -> !RegionProtection.isRegionProtected(player, player.getLocation(), ability);
+                case BloodRules.HOSTILE_OP_TARGET -> !RegionProtection.isRegionProtected(player, target.getLocation(), ability);
+                default -> throw new IllegalStateException("Unknown contact check");
+            };
+            if (!valid) return false;
+            checks >>>= 4;
+        }
+        return true;
     }
 }

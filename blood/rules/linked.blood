@@ -1,0 +1,300 @@
+// Team pairings and shared cast transactions. Extend the per-recipe limits
+// with element, trail participation, and hand-origin restrictions by role.
+pub fn linked_recipe(id: i32, mut rules: [f64]) -> bool {
+    if !team_recipe(id,mut rules) { return false }
+    let element: i32 = match id {
+        0 => 0,
+        15 => 2,
+        12 => 3,
+        13 => 3,
+        3 => 4,
+        6 => 4,
+        7 => 4,
+        8 => 4,
+        9 => 4,
+        4 => 5,
+        _ => 1,
+    }
+    rules[6] = element.to_f64()
+    rules[7] = if id == 15 { 0.0 } else { 1.0 }
+    rules[8] = if id == 0 || id == 4 { 1.44 } else { 0.0 }
+    rules[9] = if id == 0 || id == 2 || id == 3 || id == 4 { 1.44 } else { 0.0 }
+    true
+}
+
+// A component projectile can still be cooling down when it meets the other
+// cast. Only the combo's own cooldown gates a new link. A solo opener must
+// keep the right bind but can already be holding the finishing slot.
+priv const linked_op_present: i32 = 1
+priv const linked_op_session: i32 = 2
+priv const linked_op_permission: i32 = 3
+priv const linked_op_input: i32 = 4
+priv const linked_op_overlay: i32 = 5
+priv const linked_op_equipment: i32 = 6
+priv const linked_op_binding: i32 = 7
+priv const linked_op_selected: i32 = 8
+priv const linked_op_site: i32 = 9
+priv const linked_op_partner: i32 = 10
+priv const linked_op_component: i32 = 11
+priv const linked_op_cooldown: i32 = 12
+priv const linked_op_bend: i32 = 13
+
+pub fn linked_access(selected: bool, starting: bool) -> i64 {
+    let tail = linked_op_bend.to_i64()
+    if starting { tail = players_first(linked_op_cooldown, tail) }
+    tail = players_first(linked_op_component, tail)
+    tail = players_first(linked_op_partner, tail)
+    tail = players_first(linked_op_site, tail)
+    if selected { tail = players_first(linked_op_selected, tail) }
+    tail = players_first(linked_op_binding, tail)
+    if selected { tail = players_first(linked_op_equipment, tail) }
+    tail = players_first(linked_op_overlay, tail)
+    tail = players_first(linked_op_input, tail)
+    tail = players_first(linked_op_permission, tail)
+    tail = players_first(linked_op_session, tail)
+    players_first(linked_op_present, tail)
+}
+
+pub fn linked_reach(square: f64, opening: bool) -> bool {
+    if !opening { return !(square > 32.0 * 32.0) }
+    let limit = tuning_Constant_CooperativeMove_RANGE.to_f64()
+    square <= limit * limit
+}
+
+pub fn linked_cooldown(duration: i64) -> i64 {
+    if duration < 0 { 0 } else { duration }
+}
+
+// One plan per attempted fusion. Short circuit at every host veto. In
+// particular never reserve stamina before the post-start contact recheck.
+// 1 active, 2 link, 3 prepare, 4 activate, 5 maintain, 6 contact, 7 live
+// trace, 8 verify link, 9 range, 10 owner, 11 opener (raised cells survive
+// cast retirement), 12 finisher, 13-14 cooldowns, 15 payment and commit.
+// 16-21 clear both combo histories, grant cooldowns and notify the owners.
+pub fn linked_fusion(solo: bool, first: i32, second: i32, same_role: bool, raised: bool, finisher: bool, mut actions: [i32]) -> i32 {
+    if solo && first == second && !same_role { return 0 }
+    let used: u64 = 0
+    for op in 1..=21 {
+        if solo && (op == 9 || op == 11 || op == 17 || op == 19 || op == 21) { continue }
+        if !finisher && op == 12 { continue }
+        actions[used] = if op == 11 && raised { 22 } else { op.to_i32() }
+        used += 1
+        if op == 3 {
+            actions[used] = 1
+            used += 1
+        }
+    }
+    used.to_i32()
+}
+
+// Parse exactly two canonical UUIDs separated by a single tab. The four
+// signed words preserve the original bits, including the version and variant.
+pub fn linked_pair(row: [i32], mut bits: [i64]) -> bool {
+    if row.len() != 73 || row[36] != 9 { return false }
+    for side in 0..2 {
+        let digits: u64 = 0
+        let word: i64 = 0
+        for i in 0..36 {
+            let code = row[side*37+i]
+            if i == 8 || i == 13 || i == 18 || i == 23 {
+                if code != 45 { return false }
+                continue
+            }
+            let nibble = if code >= 48 && code <= 57 { code-48 }
+                else if code >= 65 && code <= 70 { code-55 }
+                else if code >= 97 && code <= 102 { code-87 }
+                else { return false }
+            word = word.wrapping_mul(16).wrapping_add(nibble.to_i64())
+            digits += 1
+            if digits == 16 || digits == 32 {
+                bits[2*side+digits/16-1] = word
+                word = 0
+            }
+        }
+    }
+    true
+}
+
+// UUID.compareTo orders both halves as signed longs. Keep map iteration
+// order and retain one row for a self link as well as a consenting pair.
+pub fn linked_rows(mut bits: [i64]) -> i32 {
+    let dst: u64 = 0
+    for i in 0..(bits.len()/4) {
+        let j = 4*i
+        if bits[j] > bits[j+2] || (bits[j] == bits[j+2] && bits[j+1] > bits[j+3]) { continue }
+        for k in 0..4 { bits[dst+k] = bits[j+k] }
+        dst += 4
+    }
+    dst.to_i32()
+}
+
+// The newest frame normally replaces a projectile's mark. Terrain and
+// solo wakes instead retain their own history, evicting the oldest cell
+// after replacement. Compute half-block keys with floor on both signs.
+pub fn linked_mark(x: f64, y: f64, z: f64, solo: bool, column: bool, terrain: bool, previous: i64, now: i64, mut key: [i32]) -> bool {
+    key[0] = std.f64.floor(2.0*x).to_i32()
+    key[1] = std.f64.floor(2.0*y).to_i32()
+    key[2] = std.f64.floor(2.0*z).to_i32()
+    !solo && previous != now && !column && !terrain
+}
+
+// Test same-world marks in insertion order. Do not rank them by distance,
+// since an earlier contact may fail a live protection or visibility check.
+// Each candidate contains index, distance squared, normalized ray, length
+// and occlusion policy (0 direct, 1 ray, 2 skip ray on a live stone face).
+pub fn linked_candidates(id: i32, radius2: f64, x: f64, y: f64, z: f64, mut data: [f64]) -> i32 {
+    let dst: u64 = 0
+    for i in 0..(data.len()/7) {
+        let b = i*7
+        if data[b+3] == 0.0 { continue }
+        let dx = data[b]-x
+        let dy = data[b+1]-y
+        let dz = data[b+2]-z
+        let d = team_square(dx,dy,dz)
+        if d > radius2 { continue }
+        data[dst] = i.to_f64()
+        data[dst+1] = d
+        data[dst+6] = 0.0
+        if alliance_aim(id,false,-dx,-dy,-dz,d) {
+            let length = std.f64.sqrt(d)
+            data[dst+2] = dx/length
+            data[dst+3] = dy/length
+            data[dst+4] = dz/length
+            data[dst+5] = length
+            data[dst+6] = if alliance_aim(id,true,-dx,-dy,-dz,d) { 1.0 } else { 2.0 }
+        }
+        dst += 7
+    }
+    dst.to_i32()
+}
+
+// For initial source selection the crossing is the only origin. When a
+// finite draw runs dry, prefer the old pool's six faces, then repeat the
+// normal shell order, including duplicates, to preserve live vetoes.
+pub fn linked_supply(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, range: i32, previous: bool, sx: f64, sy: f64, sz: f64, offsets: [i32], mut points: [f64]) -> i32 {
+    let end: u64 = 0
+    let extra: u64 = if previous { 6 } else { 0 }
+    let limit = (range*range).to_f64()
+    for i in 0..(offsets.len()/3+extra) {
+        let tx = sx
+        let ty = sy
+        let tz = sz
+        if i < extra {
+            if i == 0 { tz -= 1.0 }
+            if i == 1 { tx += 1.0 }
+            if i == 2 { tz += 1.0 }
+            if i == 3 { tx -= 1.0 }
+            if i == 4 { ty -= 1.0 }
+            if i == 5 { ty += 1.0 }
+        } else {
+            let j = (i-extra)*3
+            tx = (bx+offsets[j]).to_f64()+0.5
+            ty = (by+offsets[j+1]).to_f64()+0.5
+            tz = (bz+offsets[j+2]).to_f64()+0.5
+        }
+        let beyond = team_square(tx-x,ty-y,tz-z) > limit
+        points[end] = tx
+        points[end+1] = ty
+        points[end+2] = tz
+        points[end+3] = if beyond { -1.0 } else if i < extra { 1.0 } else { 0.0 }
+        end += 4
+    }
+    end.to_i32()
+}
+
+// Fill the intake as three moving sections. Preserve multiplication by
+// reciprocal before adding the individual offsets to the inlet position.
+pub fn linked_intake(distance: f64, primed: bool, speed: f64, tick: i32, sx: f64, sy: f64, sz: f64, dx: f64, dy: f64, dz: f64, mut line: [f64]) -> bool {
+    let full = alliance_intake(distance,primed,speed,tick,mut line)
+    let scale = 1.0/distance
+    line[6] = dx*scale
+    line[7] = dy*scale
+    line[8] = dz*scale
+    for i in 0..3 {
+        let j = 9+3*i
+        line[j] = sx+line[6]*line[i]
+        line[j+1] = sy+line[7]*line[i]
+        line[j+2] = sz+line[8]*line[i]
+    }
+    full
+}
+
+// Resolve flexible link ends and tangent angles, blade root, back edge,
+// and both endpoints of every moving tooth in nozzle space. Add offsets
+// in the original order at world scale to keep contact rounding intact.
+// Output rows are xyz and the two tangent inputs, then two back points,
+// then one pair of points per tooth.
+pub fn linked_blade(nx: f64, ny: f64, nz: f64, tx: f64, ty: f64, tz: f64, ax: f64, ay: f64, az: f64, horizontal: f64, sine: f64, cosine: f64, blade: [f64], mut line: [f64], mut points: [f64]) -> i32 {
+    let links = blade[0].to_i32()
+    let teeth = blade[1].to_i32()
+    let ux = -sine*ay
+    let uy = horizontal
+    let uz = -cosine*ay
+    let x = nx
+    let y = ny
+    let z = nz
+    let p: u64 = 0
+    if breach_links(links,blade[2],mut line) {
+        for i in 0..links.to_u64() {
+            let b = i*4
+            x = nx+ax*line[b]+ux*line[b+1]
+            y = ny+ay*line[b]+uy*line[b+1]
+            z = nz+az*line[b]+uz*line[b+1]
+            points[p] = x
+            points[p+1] = y
+            points[p+2] = z
+            points[p+3] = line[b+2]
+            points[p+4] = line[b+3]
+            p += 5
+        }
+    }
+    points[p] = x+ux*0.05
+    points[p+1] = y+uy*0.05
+    points[p+2] = z+uz*0.05
+    points[p+3] = tx+ux*0.05
+    points[p+4] = ty+uy*0.05
+    points[p+5] = tz+uz*0.05
+    p += 6
+    let hx = (ax-ux)*blade[28]
+    let hy = (ay-uy)*blade[28]
+    let hz = (az-uz)*blade[28]
+    if teeth > 0 {
+        for i in 0..teeth.to_u64() {
+            let along = blade[4+i]
+            let cx = x+ax*along-ux*blade[29]
+            let cy = y+ay*along-uy*blade[29]
+            let cz = z+az*along-uz*blade[29]
+            points[p] = cx-hx
+            points[p+1] = cy-hy
+            points[p+2] = cz-hz
+            points[p+3] = cx+hx
+            points[p+4] = cy+hy
+            points[p+5] = cz+hz
+            p += 6
+        }
+    }
+    p.to_i32()
+}
+
+// Each attempted substep has a separate guard probe just past its end.
+// Advance the tip only after the host confirms every preceding step.
+pub fn linked_jet(ax: f64, ay: f64, az: f64, px: f64, py: f64, pz: f64, nx: f64, ny: f64, nz: f64, speed: f64, mut jet: [f64], mut path: [f64]) -> i32 {
+    let count = breach_jet(ax,ay,az,px,py,pz,nx,ny,nz,speed,mut jet)
+    if count <= 0 { return count }
+    let x = nx
+    let y = ny
+    let z = nz
+    for i in 0..count.to_u64() {
+        let j = 6*i
+        x += jet[0]
+        y += jet[1]
+        z += jet[2]
+        path[j] = x
+        path[j+1] = y
+        path[j+2] = z
+        path[j+3] = x+jet[4]*jet[9]
+        path[j+4] = y+jet[5]*jet[9]
+        path[j+5] = z+jet[6]*jet[9]
+    }
+    count
+}

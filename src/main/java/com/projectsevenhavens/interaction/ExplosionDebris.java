@@ -1,5 +1,11 @@
 package com.projectsevenhavens.interaction;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,11 +35,27 @@ import com.projectsevenhavens.util.BlockSource;
  * Explosion debris lives up to 14 ticks. Released wall chips share the budget and finish a longer arc.
  */
 public final class ExplosionDebris {
-    private static final int MAX_CHUNKS = 20, CHIPS = 14, LIMIT = 320;
+    private static final int MAX_CHUNKS = BloodTuning.Constant_ExplosionDebris_MAX_CHUNKS, CHIPS = BloodTuning.Constant_ExplosionDebris_CHIPS, LIMIT = BloodTuning.Constant_ExplosionDebris_LIMIT;
     private static final Display.Brightness CHIP_LIGHT = new Display.Brightness(13, 15);
     private static final Set<Fragment> FLYING = new LinkedHashSet<>();
     private static final List<Detonation> PENDING = new ArrayList<>();
     private static long generation;
+    // Keep Bukkit's canonical scan order, including SELF for material selection.
+    private static final double[] SIDES = sides();
+    private static double[] sides() {
+        double[] sides = new double[7 * 3];
+        int i = 0;
+        for (var face : org.bukkit.block.BlockFace.values()) {
+            var gate1565 = BloodGate.ExplosionDebris_sides_gate1.observe(face.isCartesian());
+            if (gate1565.probe == 2) gate1565 = gate1565.observe(face != org.bukkit.block.BlockFace.SELF);
+            if (gate1565.accept()) continue;
+            Vector normal = face.getDirection();
+            sides[i++] = normal.getX();
+            sides[i++] = normal.getY();
+            sides[i++] = normal.getZ();
+        }
+        return sides;
+    }
 
     private record Piece(Location center, BlockData data) {}
     private record Detonation(EntityExplodeEvent event, ExplosionDebris burst, List<Piece> before) {}
@@ -44,6 +66,7 @@ public final class ExplosionDebris {
     private final List<Piece> pieces = new ArrayList<>();
     private final long created = generation;
     private int changed;
+    private int[] choice;
     private boolean emitted;
 
     public ExplosionDebris(CoreAbility cast, Location at, Material accent) {
@@ -55,13 +78,27 @@ public final class ExplosionDebris {
 
     /** Called after the normal protection, event and terrain ownership checks, never instead of them. */
     public void changed(Block cell, BlockData before) {
-        if (emitted || cell == null || before == null || !before.getMaterial().isSolid()
-                || cell.getWorld() != center.getWorld() || !BlockSource.loaded(cell.getLocation())
-                || !(cell.getType().isAir() || cell.isLiquid() || cell.getType() == Material.FIRE
-                || cell.getType() == Material.SOUL_FIRE)) return;
-        // Reservoir sampling avoids bias towards the first row of a large spherical crater.
-        int index = ++changed <= MAX_CHUNKS ? changed - 1 : ThreadLocalRandom.current().nextInt(changed);
-        if (index >= MAX_CHUNKS) return;
+        var gate1566 = BloodGate.ExplosionDebris_changed_gate1.observe(emitted);
+        if (gate1566.probe == 2) gate1566 = gate1566.observe(cell == null);
+        if (gate1566.probe == 3) gate1566 = gate1566.observe(before == null);
+        if (gate1566.probe == 4) gate1566 = gate1566.observe(before.getMaterial().isSolid());
+        if (gate1566.probe == 5) gate1566 = gate1566.observe(cell.getWorld() != center.getWorld());
+        if (gate1566.probe == 6) gate1566 = gate1566.observe(BlockSource.loaded(cell.getLocation()));
+        if (gate1566.accept()) return;
+        boolean air = cell.getType().isAir();
+        var decision804 = BloodGate.ExplosionDebris_changed_decision1.observe(air);
+        if (decision804.probe == 2) decision804 = decision804.observe(cell.isLiquid());
+        boolean liquid = decision804.accept();
+        var decision805 = BloodGate.ExplosionDebris_changed_decision2.observe(air);
+        if (decision805.probe == 2) decision805 = decision805.observe(liquid);
+        if (decision805.probe == 3) decision805 = decision805.observe(cell.getType() == Material.FIRE);
+        if (decision805.probe == 4) decision805 = decision805.observe(cell.getType() == Material.SOUL_FIRE);
+        boolean flame = decision805.accept();
+        if (choice == null) choice = new int[4];
+        if (!BloodRules.debrisfall_reservoir(air, liquid, flame, changed, MAX_CHUNKS, choice)) return;
+        changed = choice[0];
+        int index = choice[2] == 0 ? choice[1] : ThreadLocalRandom.current().nextInt(choice[2]);
+        if (index >= choice[3]) return;
         Piece piece = new Piece(cell.getLocation().add(.5, .5, .5), before.clone());
         if (index == pieces.size()) pieces.add(piece);
         else pieces.set(index, piece);
@@ -73,28 +110,44 @@ public final class ExplosionDebris {
 
     /** Only for native explosions attributed to an ability. The event precedes the terrain change. */
     public static void afterExplosion(CoreAbility cast, EntityExplodeEvent event) {
-        if (event.isCancelled() || PENDING.size() >= 16) return;
+        var decision806 = BloodGate.ExplosionDebris_afterExplosion_decision1.observe(event.isCancelled());
+        if (decision806.probe == 2) decision806 = decision806.observe(BloodTuning.Quota_ExplosionDebris_PENDING.admit(PENDING.size()));
+        if (decision806.accept()) return;
         var burst = new ExplosionDebris(cast, event.getLocation(), Material.OCHRE_FROGLIGHT);
         if (!burst.permitted(burst.center)) return;
         List<Piece> snapshots = new ArrayList<>();
         for (Block block : event.blockList()) {
-            if (snapshots.size() >= 512) break;
-            if (BlockSource.loaded(block.getLocation()) && block.getType().isSolid()
-                    && !(block.getState() instanceof TileState))
+            if (!BloodTuning.Quota_ExplosionDebris_snapshots.admit(snapshots.size())) break;
+            var liveBranch519 = BloodGate.ExplosionDebris_afterExplosion_branch1.observe(BlockSource.loaded(block.getLocation()));
+            if (liveBranch519.probe == 2) liveBranch519 = liveBranch519.observe(block.getType().isSolid());
+            if (liveBranch519.probe == 3) liveBranch519 = liveBranch519.observe(block.getState() instanceof TileState);
+            if (liveBranch519.accept())
                 snapshots.add(new Piece(block.getLocation(), block.getBlockData()));
         }
+        // A region hook can synchronously queue another detonation during the permission check.
+        if (event.isCancelled() || !BloodTuning.Quota_ExplosionDebris_PENDING.admit(PENDING.size())) return;
         PENDING.add(new Detonation(event, burst, snapshots));
     }
 
     private boolean permitted(Location at) {
         var player = cast.getPlayer();
-        return created == generation && player != null && player.isOnline() && !player.isDead()
-                && at.isWorldLoaded() && at.getWorld() == player.getWorld() && BlockSource.loaded(at)
-                && !RegionProtection.isRegionProtected(cast, at) && created == generation;
+        var decision807 = BloodGate.ExplosionDebris_permitted_decision1.observe(created == generation);
+        if (decision807.probe == 2) decision807 = decision807.observe(player != null);
+        if (decision807.probe == 3) decision807 = decision807.observe(player.isOnline());
+        if (decision807.probe == 4) decision807 = decision807.observe(player.isDead());
+        if (decision807.probe == 5) decision807 = decision807.observe(at.isWorldLoaded());
+        if (decision807.probe == 6) decision807 = decision807.observe(at.getWorld() == player.getWorld());
+        if (decision807.probe == 7) decision807 = decision807.observe(BlockSource.loaded(at));
+        if (decision807.probe == 8) decision807 = decision807.observe(RegionProtection.isRegionProtected(cast, at));
+        if (decision807.probe == 9) decision807 = decision807.observe(created == generation);
+        return decision807.accept();
     }
 
     public void emit() {
-        if (emitted || FLYING.size() >= LIMIT || !permitted(center)) return;
+        var gate1567 = BloodGate.ExplosionDebris_emit_gate1.observe(emitted);
+        if (gate1567.probe == 2) gate1567 = gate1567.observe(FLYING.size() >= LIMIT);
+        if (gate1567.probe == 3) gate1567 = gate1567.observe(permitted(center));
+        if (gate1567.accept()) return;
         emitted = true;
         if (!pieces.isEmpty()) {
             for (Piece piece : pieces) {
@@ -104,96 +157,111 @@ public final class ExplosionDebris {
             }
             return;
         }
-        // Keep rapid pulses on one face from producing a new cloud on every damage sample.
+        double[] recent = new double[Math.max(2, 2 * FLYING.size())];
+        int samples = 0;
         for (Fragment fragment : FLYING) {
             ExplosionDebris prior = fragment.source;
-            if (cast == prior.cast && prior.center.getWorld() == center.getWorld() && prior.pieces.isEmpty()
-                    && prior.center.distanceSquared(center) < 1 && fragment.age < 6) return;
+            var gate1568 = BloodGate.ExplosionDebris_emit_gate2.observe(cast == prior.cast);
+            if (gate1568.probe == 2) gate1568 = gate1568.observe(prior.center.isWorldLoaded()
+                    && prior.center.getWorld() == center.getWorld());
+            if (gate1568.probe == 3) gate1568 = gate1568.observe(prior.pieces.isEmpty());
+            if (gate1568.accept()) {
+                recent[samples++] = prior.center.distanceSquared(center);
+                recent[samples++] = fragment.age;
+            }
         }
+        double[] probes = new double[7 * 8 + 1];
+        int[] materials = new int[CHIPS];
+        int count = BloodRules.boom_burst(center.getX(), center.getY(), center.getZ(), SIDES,
+                recent, samples, probes, materials);
+        if (count == 0) return;
         BlockData theme = accent.createBlockData();
-        BlockData face = nearbySurface();
-        Location origin = exposedOrigin();
-        if (origin == null || !permitted(origin)) return;
-        for (int i = 0; i < CHIPS && FLYING.size() < LIMIT && created == generation; i++)
-            launch(origin, face != null && i % 3 != 0 ? face : theme, true);
+        BlockData face = nearbySurface(probes);
+        Location origin = exposedOrigin(probes);
+        var liveBranch520 = BloodGate.ExplosionDebris_emit_branch1.observe(origin == null);
+        if (liveBranch520.probe == 2) liveBranch520 = liveBranch520.observe(permitted(origin));
+        if (liveBranch520.accept()) return;
+        for (int i = 0; i < count && FLYING.size() < LIMIT && created == generation; i++)
+            launch(origin, face != null && materials[i] != 0 ? face : theme, true);
     }
 
     /** A chip starts on the open side of a struck face, never buried inside the wall. */
-    private Location exposedOrigin() {
+    private Location exposedOrigin(double[] probes) {
         Block solid = center.getBlock();
         if (solid.isPassable()) return center;
         Location best = null;
-        double closest = Double.POSITIVE_INFINITY;
-        var cell = solid.getLocation().add(.5, .5, .5);
-        for (var face : org.bukkit.block.BlockFace.values()) {
-            if (!face.isCartesian()) continue;
-            Vector normal = face.getDirection();
-            double gap = .57 - center.toVector().subtract(cell.toVector()).dot(normal);
-            if (gap >= closest) continue;
-            Location point = center.clone().add(normal.multiply(gap));
-            if (permitted(point) && point.getBlock().isPassable()) {
+        int[] rows = new int[8];
+        int eligible = BloodRules.debrisfall_faces(false, Double.POSITIVE_INFINITY, probes, rows);
+        for (int face = 0, i = 0; face < 7; face++, i += 8) {
+            if ((eligible & (1 << face)) == 0) continue;
+            Location point = center.clone().add(probes[i], probes[i+1], probes[i+2]);
+            var gate1569 = BloodGate.ExplosionDebris_exposedOrigin_gate1.observe(permitted(point));
+            if (gate1569.probe == 2) gate1569 = gate1569.observe(point.getBlock().isPassable());
+            if (gate1569.accept()) {
                 best = point;
-                closest = gap;
+                eligible = rows[face];
             }
         }
         return best;
     }
 
     /** Sample the struck face rather than an arbitrary distant floor. Never load a neighboring chunk. */
-    private BlockData nearbySurface() {
+    private BlockData nearbySurface(double[] probes) {
         BlockData closest = null;
-        double best = .83;
-        for (var side : org.bukkit.block.BlockFace.values()) {
-            if (!side.isCartesian() && side != org.bukkit.block.BlockFace.SELF) continue;
-            Location sample = center.clone().add(side.getDirection().multiply(.55));
+        int[] rows = new int[8];
+        int eligible = BloodRules.debrisfall_faces(true, Double.POSITIVE_INFINITY, probes, rows);
+        for (int face = 0, i = 0; face < 7; face++, i += 8) {
+            Location sample = center.clone().add(probes[i+4], probes[i+5], probes[i+6]);
             if (!BlockSource.loaded(sample)) continue;
             Block block = sample.getBlock();
             if (!block.getType().isSolid()) continue;
-            double distance = block.getLocation().add(.5, .5, .5).distanceSquared(center);
-            if (distance < best && permitted(sample) && !(block.getState() instanceof TileState)) {
-                best = distance;
+            var gate1570 = BloodGate.ExplosionDebris_nearbySurface_gate1.observe((eligible & (1 << face)) != 0);
+            if (gate1570.probe == 2) gate1570 = gate1570.observe(permitted(sample));
+            if (gate1570.probe == 3) gate1570 = gate1570.observe(block.getState() instanceof TileState);
+            if (gate1570.accept()) {
+                eligible = rows[face];
                 closest = block.getBlockData();
             }
         }
         return closest;
     }
 
-    private static Vector chipMotion(ThreadLocalRandom random) {
-        double angle = random.nextDouble(2 * Math.PI);
-        return new Vector(Math.cos(angle), 0, Math.sin(angle)).multiply(random.nextDouble(.13, .39))
-                .setY(random.nextDouble(.16, .38));
-    }
-
-    private Vector chunkMotion(Location point, ThreadLocalRandom random) {
-        // The middle of a crater kicks harder. Pieces on its rim fan out at a lower angle.
+    private Vector motion(Location point, boolean chip, ThreadLocalRandom random) {
         Vector offset = point.toVector().subtract(center.toVector());
-        double distance = offset.length();
-        double horizontal = Math.hypot(offset.getX(), offset.getZ());
-        double pressure = 1 / (1 + .16 * distance);
-        double elevation = offset.getY() / Math.max(1, distance);
-        double spread = horizontal / Math.max(1, distance);
-        double angle = horizontal < .1 ? random.nextDouble(2 * Math.PI)
-                : Math.atan2(offset.getZ(), offset.getX()) + random.nextDouble(-.37, .37);
-        // Vary the two impulses independently so the debris doesn't form a uniform shell.
-        double speed = .275 + .34 * pressure + .10 * spread + random.nextDouble(-.135, .135);
-        double lift = .48 + .39 * pressure + .10 * elevation + random.nextDouble(-.12, .12);
-        return new Vector(speed * Math.cos(angle), lift, speed * Math.sin(angle));
+        double[] profile = (chip ? FragmentKind.CHIP : FragmentKind.CHUNK).profile;
+        double horizontal = chip ? 0 : Math.hypot(offset.getX(), offset.getZ());
+        double angle = chip || horizontal < profile[10] ? random.nextDouble(2 * Math.PI)
+                : Math.atan2(offset.getZ(), offset.getX()) + random.nextDouble(-profile[11], profile[11]);
+        double lateral = random.nextDouble(profile[2], profile[3]);
+        double vertical = random.nextDouble(profile[4], profile[5]);
+        double[] impulse = new double[3];
+        BloodRules.boom_eject(chip, offset.getX(), offset.getY(), offset.getZ(), horizontal,
+                lateral, vertical, Math.cos(angle), Math.sin(angle), impulse);
+        return new Vector(impulse[0], impulse[1], impulse[2]);
     }
 
     /** Take over an existing chip after a brief movement burst, without spawning another entity. */
     public static boolean releaseChip(CoreAbility cast, BlockDisplay chip, Vector impulse) {
-        if (!chip.isValid() || FLYING.size() >= LIMIT) return false;
+        var gate1571 = BloodGate.ExplosionDebris_releaseChip_gate1.observe(chip.isValid());
+        if (gate1571.probe == 2) gate1571 = gate1571.observe(FLYING.size() >= LIMIT);
+        if (gate1571.accept()) return false;
         Location point = chip.getLocation();
         var debris = new ExplosionDebris(cast, point, chip.getBlock().getMaterial());
-        if (!debris.permitted(point) || !point.getBlock().isPassable()) return false;
+        var gate1572 = BloodGate.ExplosionDebris_releaseChip_gate2.observe(debris.permitted(point));
+        if (gate1572.probe == 2) gate1572 = gate1572.observe(point.isWorldLoaded() && point.getBlock().isPassable());
+        if (gate1572.accept()) return false;
+        // Keep ownership with WallRun if the callback removed, moved or crowded out this chip.
+        if (!chip.isValid() || FLYING.size() >= LIMIT || chip.getWorld() != point.getWorld()
+                || chip.getLocation().distanceSquared(point) > FragmentKind.WALL_KICK.profile[13]) return false;
         FLYING.add(new Fragment(debris, chip, impulse, chip.getTransformation().getScale().x(), FragmentKind.WALL_KICK));
         return true;
     }
 
     private void launch(Location point, BlockData data, boolean chip) {
         var random = ThreadLocalRandom.current();
-        float size = (float) (chip ? random.nextDouble(.07, .16) : random.nextDouble(.72, .94));
-        Vector motion = chip ? chipMotion(random) : chunkMotion(point, random);
+        FragmentKind kind = chip ? FragmentKind.CHIP : FragmentKind.CHUNK;
+        float size = (float) random.nextDouble(kind.profile[0], kind.profile[1]);
+        Vector motion = motion(point, chip, random);
         Location at = new Location(point.getWorld(), point.getX(), point.getY(), point.getZ());
         BlockDisplay display;
         try {
@@ -211,26 +279,41 @@ public final class ExplosionDebris {
         } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException unavailable) {
             return; // A world that refuses displays must not abort the underlying ability.
         }
-        if (!display.isValid() || created != generation || FLYING.size() >= LIMIT
-                || display.getWorld() != at.getWorld() || display.getLocation().distanceSquared(at) > .001) {
+        var gate1573 = BloodGate.ExplosionDebris_launch_gate1.observe(display.isValid());
+        if (gate1573.probe == 2) gate1573 = gate1573.observe(created != generation);
+        if (gate1573.probe == 3) gate1573 = gate1573.observe(FLYING.size() >= LIMIT);
+        if (gate1573.probe == 4) gate1573 = gate1573.observe(display.getWorld() != at.getWorld());
+        if (gate1573.probe == 5) gate1573 = gate1573.observe(display.getLocation().distanceSquared(at) > kind.profile[13]);
+        if (gate1573.accept()) {
             display.remove();
             return;
         }
-        FLYING.add(new Fragment(this, display, motion, size, chip ? FragmentKind.CHIP : FragmentKind.CHUNK));
+        FLYING.add(new Fragment(this, display, motion, size, kind));
     }
 
-    private enum FragmentKind { CHUNK, CHIP, WALL_KICK }
+    private enum FragmentKind {
+        CHUNK, CHIP, WALL_KICK;
+
+        final double[] profile = new double[15];
+        FragmentKind() {
+            if (!BloodRules.finalimpactfields_profile(ordinal(), profile))
+                throw new IllegalStateException("Missing debris profile");
+        }
+    }
 
     private static final class Fragment {
         private final ExplosionDebris source;
         private final BlockDisplay display;
         private final Vector motion;
+        private final double[] velocity = new double[7];
+        private final double[] sweep = new double[3];
         private final DisplayMotion tumble = new DisplayMotion();
         private Location position;
         private final float size, spin;
         private final boolean chip, wallKick;
         private final Vector3f tumbleAxis;
         private final int life;
+        private final double tolerance;
         private int age;
 
         Fragment(ExplosionDebris source, BlockDisplay display, Vector motion, float size, FragmentKind kind) {
@@ -242,84 +325,100 @@ public final class ExplosionDebris {
             this.chip = kind != FragmentKind.CHUNK;
             this.wallKick = kind == FragmentKind.WALL_KICK;
             var random = ThreadLocalRandom.current();
-            life = wallKick ? 24 : chip ? random.nextInt(8, 12) : random.nextInt(12, 15);
-            spin = (float) (chip ? random.nextDouble(.14, .42)
-                    : random.nextDouble(.29, .59) * (random.nextBoolean() ? 1 : -1));
+            double[] profile = kind.profile;
+            tolerance = profile[13];
+            int minLife = (int) profile[6], maxLife = (int) profile[7];
+            life = minLife == maxLife ? minLife : random.nextInt(minLife, maxLife);
+            double turn = random.nextDouble(profile[8], profile[9]);
+            spin = (float) (profile[14] == 0 || random.nextBoolean() ? turn : -turn);
             // Each chunk rolls about its own fixed axis, roughly across its direction of travel.
-            tumbleAxis = chip ? null : new Vector3f((float) motion.getZ(), (float) random.nextDouble(-.3, .3),
+            tumbleAxis = chip ? null : new Vector3f((float) motion.getZ(), (float) random.nextDouble(-profile[12], profile[12]),
                     (float) -motion.getX()).normalize();
         }
 
         /** Check the swept path, including the lip of a crater and the far side of a chunk edge. */
         private boolean clear(Location here, Vector step) {
-            int samples = Math.max(1, (int) Math.ceil(step.length() / .2));
+            int samples = BloodRules.boom_probe(step.getX(), step.getY(), step.getZ(), sweep);
             Location probe = here.clone();
-            Vector delta = step.clone().multiply(1.0 / samples);
             for (int i = 0; i < samples; i++) {
-                Location next = probe.clone().add(delta);
-                if (!BlockSource.loaded(next) || GeneralMethods.crossesClosedCorner(probe, next)) return false;
-                if (!probe.getBlock().equals(next.getBlock())
-                        && (!source.permitted(next) || !next.getBlock().isPassable())) return false;
+                Location next = probe.clone().add(sweep[0], sweep[1], sweep[2]);
+                var gate1574 = BloodGate.ExplosionDebris_clear_gate1.observe(BlockSource.loaded(next));
+                if (gate1574.probe == 2) gate1574 = gate1574.observe(GeneralMethods.crossesClosedCorner(probe, next));
+                if (gate1574.accept()) return false;
+                var gate1575 = BloodGate.ExplosionDebris_clear_gate2.observe(probe.getBlock().equals(next.getBlock()));
+                if (gate1575.probe == 2) gate1575 = gate1575.observe(source.permitted(next));
+                if (gate1575.probe == 3) gate1575 = gate1575.observe(next.getBlock().isPassable());
+                if (gate1575.accept()) return false;
                 probe = next;
             }
             return true;
         }
 
         private Vector redirect(Location here) {
-            if (chip) {
-                if (motion.getY() < 0) return null;
-                motion.setX(-.65 * motion.getX()).setZ(-.65 * motion.getZ());
-                return clear(here, motion) ? motion : null;
+            // Blood chooses each alternate path. Feed back only the live result of a sweep.
+            int phase = 0;
+            Vector lift = null;
+            boolean open = false;
+            while (true) {
+                phase = BloodRules.boom_redirect(phase, open, chip, motion.getX(), motion.getY(), motion.getZ(), velocity);
+                switch (phase) {
+                    case 0 -> { return null; }
+                    case 1 -> { return motion; }
+                    case 2 -> {
+                        lift = new Vector(0, velocity[1], 0);
+                        open = clear(here, lift);
+                    }
+                    case 3 -> open = clear(here.clone().add(lift), motion);
+                    case 4 -> {
+                        motion.setX(velocity[0]).setZ(velocity[2]);
+                        return lift;
+                    }
+                    case 5, 6 -> {
+                        motion.setX(velocity[0]).setY(velocity[1]).setZ(velocity[2]);
+                        open = clear(here, motion);
+                    }
+                    case 7 -> { return lift; }
+                    default -> throw new IllegalStateException("Unknown fragment route " + phase);
+                }
             }
-            // A block ejected from the floor often has solid neighbors at its own height.
-            // Let it rise past the lip before applying the rest of the sideways impulse.
-            if (motion.getY() <= 0) return null;
-            Vector lift = new Vector(0, motion.getY(), 0);
-            if (clear(here, lift)) {
-                Location above = here.clone().add(lift);
-                if (!clear(above, motion))
-                    motion.setX(-.78 * motion.getX()).setZ(-.78 * motion.getZ());
-                return lift;
-            }
-            // Low ceilings eject pieces along the surface instead.
-            motion.setY(0);
-            if (clear(here, motion)) return motion;
-            motion.multiply(-.8);
-            return clear(here, motion) ? motion : null;
         }
 
         boolean advance() {
             // Fragments can be created during ability progress or by a later input event.
             // Count real renderer steps so both retire on the same schedule.
-            if (++age >= life || !display.isValid() || display.getWorld() != source.center.getWorld()) return false;
+            var liveBranch521 = BloodGate.ExplosionDebris_advance_branch1.observe(++age >= life);
+            if (liveBranch521.probe == 2) liveBranch521 = liveBranch521.observe(display.isValid());
+            if (liveBranch521.probe == 3) liveBranch521 = liveBranch521.observe(display.getWorld() != source.center.getWorld());
+            if (liveBranch521.accept()) return false;
             // Physics always advances from the last simulated position, even on quiet frames.
             Location here = position;
-            if (!source.permitted(here) || !here.getBlock().isPassable()) return false;
+            var gate1576 = BloodGate.ExplosionDebris_advance_gate1.observe(source.permitted(here));
+            if (gate1576.probe == 2) gate1576 = gate1576.observe(here.getBlock().isPassable());
+            if (gate1576.accept()) return false;
             Vector step = clear(here, motion) ? motion : redirect(here);
             if (step == null) return false;
             Location next = here.clone().add(step);
-            if (!source.permitted(next) || !next.getBlock().isPassable()) return false;
+            var gate1577 = BloodGate.ExplosionDebris_advance_gate2.observe(source.permitted(next));
+            if (gate1577.probe == 2) gate1577 = gate1577.observe(next.getBlock().isPassable());
+            if (gate1577.accept()) return false;
             position = next;
-            if (source.created != generation || !display.isValid()) return false;
-            if (wallKick) {
-                // A gentler arc keeps the kick in view for about a second without extending the boost.
-                motion.setX(motion.getX() * .91).setZ(motion.getZ() * .91);
-                motion.setY(motion.getY() * .96 - .017);
-            } else if (chip) {
-                motion.multiply(.95);
-                motion.setY(motion.getY() - .057);
-            } else {
-                motion.setX(motion.getX() * .90).setZ(motion.getZ() * .90);
-                motion.setY(motion.getY() * .97 - .116);
-            }
-            if (age % DisplayMotion.TICKS != 0) return true;
-            float scale = size * Math.min(1, (life - age) / (wallKick ? 6f : 4f));
-            float turn = age * spin;
-            Quaternionf rotation = chip ? new Quaternionf().rotateXYZ(turn, .7f * turn, -.4f * turn)
+            var gate1578 = BloodGate.ExplosionDebris_advance_gate3.observe(source.created != generation);
+            if (gate1578.probe == 2) gate1578 = gate1578.observe(display.isValid());
+            if (gate1578.accept()) return false;
+            boolean draw = BloodRules.react_fragment(chip, wallKick, age, life, DisplayMotion.TICKS,
+                    size, spin, motion.getX(), motion.getY(), motion.getZ(), velocity);
+            motion.setX(velocity[0]).setY(velocity[1]).setZ(velocity[2]);
+            if (!draw) return true;
+            float scale = (float) velocity[3], turn = (float) velocity[4];
+            Quaternionf rotation = chip ? new Quaternionf().rotateXYZ(turn, (float) velocity[5], (float) velocity[6])
                     : new Quaternionf().rotationAxis(turn, tumbleAxis);
             if (!tumble.pose(0, display, next, scale, scale, scale, rotation)) return true;
-            if (!display.teleport(next) || !display.isValid() || source.created != generation
-                    || display.getWorld() != next.getWorld() || display.getLocation().distanceSquared(next) > .001)
+            var effectGate277 = BloodGate.ExplosionDebris_advance_effect1.observe(display.teleport(next));
+            if (effectGate277.probe == 2) effectGate277 = effectGate277.observe(display.isValid());
+            if (effectGate277.probe == 3) effectGate277 = effectGate277.observe(source.created != generation);
+            if (effectGate277.probe == 4) effectGate277 = effectGate277.observe(display.getWorld() != next.getWorld());
+            if (effectGate277.probe == 5) effectGate277 = effectGate277.observe(display.getLocation().distanceSquared(next) > tolerance);
+            if (effectGate277.accept())
                 return false;
             MovingBlock.pose(display, scale, scale, scale, rotation);
             return true;
@@ -328,24 +427,47 @@ public final class ExplosionDebris {
 
     public static void tick() {
         if (FLYING.isEmpty() && PENDING.isEmpty()) return;
+        int frame = BloodRules.debrisfall_tick(FLYING.size(), PENDING.size());
+        if (frame == 0) return;
         var queue = List.copyOf(PENDING);
         PENDING.clear();
-        for (var part : List.copyOf(FLYING)) {
-            try {
-                if (part.advance()) continue;
-            } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException unavailable) {
-                // The world can be unloaded or refuse a teleport mid-flight.
+        flight: for (var part : List.copyOf(FLYING)) {
+            for (int actions = frame & 255; actions != 0; actions >>>= 4) {
+                switch (actions & 15) {
+                    case BloodRules.DEBRISFALL_OP_ADVANCE -> {
+                        try {
+                            if (part.advance()) continue flight;
+                        } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException unavailable) {
+                            // A world unload or rejected teleport follows the failed-flight route.
+                        }
+                    }
+                    case BloodRules.DEBRISFALL_OP_RETIRE -> {
+                        if (FLYING.remove(part)) part.display.remove();
+                    }
+                    default -> throw new IllegalStateException("Unknown debris flight action");
+                }
             }
-            if (FLYING.remove(part)) part.display.remove();
         }
-        // Newly confirmed native fragments appear at the exact original block positions.
-        for (var detonation : queue) {
-            if (detonation.event().isCancelled() || !detonation.burst().center.isWorldLoaded()) continue;
-            var burst = detonation.burst();
-            for (var old : detonation.before()) {
-                if (BlockSource.loaded(old.center())) burst.changed(old.center().getBlock(), old.data());
+        // Never apply a cancellation or block snapshot from an earlier event phase.
+        pending: for (var detonation : queue) {
+            for (int actions = frame >>> 8; actions != 0; actions >>>= 4) {
+                switch (actions & 15) {
+                    case BloodRules.DEBRISFALL_OP_EVENT -> {
+                        if (detonation.event().isCancelled()) continue pending;
+                    }
+                    case BloodRules.DEBRISFALL_OP_WORLD -> {
+                        if (!detonation.burst().center.isWorldLoaded()) continue pending;
+                    }
+                    case BloodRules.DEBRISFALL_OP_DIFF -> {
+                        for (var old : detonation.before()) {
+                            if (BlockSource.loaded(old.center()))
+                                detonation.burst().changed(old.center().getBlock(), old.data());
+                        }
+                    }
+                    case BloodRules.DEBRISFALL_OP_EMIT -> detonation.burst().emit();
+                    default -> throw new IllegalStateException("Unknown detonation action");
+                }
             }
-            burst.emit();
         }
     }
 

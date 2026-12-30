@@ -1,0 +1,162 @@
+// Push and Pull share the lease handoff. A fresh excavation can shed a
+// blocked stone before payment. A held patch remains intact until paid.
+priv const ferry_op_extract: i32 = 1
+priv const ferry_op_pick: i32 = 2
+priv const ferry_op_reuse: i32 = 3
+priv const ferry_op_show: i32 = 4
+priv const ferry_op_pay: i32 = 5
+priv const ferry_op_transfer: i32 = 6
+priv const ferry_op_remember: i32 = 7
+priv const ferry_op_cool: i32 = 8
+priv const ferry_op_sound: i32 = 9
+priv const ferry_op_retrieve: i32 = 10
+priv const ferry_op_hold: i32 = 11
+priv const ferry_op_filter: i32 = 12
+
+priv fn ferry_paid() -> i64 {
+    let tail = players_first(ferry_op_cool,ferry_op_sound.to_i64())
+    players_first(ferry_op_remember,tail)
+}
+
+pub fn ferry_launch(held: bool, speed: f64, range: f64, damage: f64, push: f64, mut limits: [f64]) -> i64 {
+    let route = flyrock_launch(held,speed,range,damage,push,mut limits)
+    if route == 0 { return 0 }
+    let plan = ferry_paid()
+    if route == 2 { plan = players_first(ferry_op_transfer,plan) }
+    plan = players_first(ferry_op_pay,plan)
+    if route == 2 { return players_first(ferry_op_pick,players_first(ferry_op_reuse,plan)) }
+    plan = players_first(ferry_op_show,plan)
+    players_first(ferry_op_extract,players_first(ferry_op_filter,plan))
+}
+
+pub fn ferry_pull() -> i64 {
+    let plan = players_first(ferry_op_pay,ferry_paid())
+    plan = players_first(ferry_op_hold,plan)
+    plan = players_first(ferry_op_show,plan)
+    players_first(ferry_op_extract,players_first(ferry_op_retrieve,plan))
+}
+
+// A failed center aborts. A refused outer stone returns without spending
+// its lane, so the next stone can use the same hand position.
+pub fn ferry_lane(placed: i32, arrived: bool) -> i32 {
+    if arrived { return placed + 1 }
+    if placed == 0 { return -1 }
+    placed
+}
+
+pub fn ferry_tick(active: bool, count: i32, lift: f64, traveled: f64, speed: f64, range: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 6 { return -1 }
+    let phase = flyrock_push(active,count,lift,traveled,speed,range,mut plan)
+    if phase < 0 { return -1 }
+    if phase == 1 {
+        plan[3] = 0.0
+        plan[4] = 1.0
+        plan[5] = 0.0
+    }
+    phase
+}
+
+// Only the valid prefix of a sweep can hit a body. Rising never attacks,
+// and a waypoint handoff needs the same precision as retrieval.
+pub fn ferry_path(step: f64, x: f64, y: f64, z: f64, rising: bool, mut path: [f64]) -> i32 {
+    if path.len() < 61 { return 0 }
+    path[60] = if rising { 0.0 } else { 1.0 }
+    cliffs_push_path(step,x,y,z,mut path)
+}
+
+// Re-read movement state after world hooks, including nested advances.
+pub fn ferry_arrived(waypoint: bool, distance: f64, range: f64, count: i32) -> bool {
+    if waypoint { return distance < 0.000001 }
+    count == 0 || distance >= range
+}
+
+priv const ferry_op_other: i32 = 1
+priv const ferry_op_world: i32 = 2
+priv const ferry_op_alive: i32 = 3
+priv const ferry_op_vulnerable: i32 = 4
+priv const ferry_op_immunity: i32 = 5
+priv const ferry_op_protection: i32 = 6
+priv const ferry_op_online: i32 = 7
+priv const ferry_op_pvp: i32 = 8
+priv const ferry_op_visible: i32 = 9
+priv const ferry_op_mode: i32 = 10
+priv const ferry_op_invincible: i32 = 11
+priv const ferry_op_team: i32 = 12
+
+// Repeated after damage hooks before applying an impulse.
+pub fn ferry_target(player: bool) -> i64 {
+    let plan = ferry_op_team.to_i64()
+    if player {
+        plan = players_first(ferry_op_invincible,plan)
+        plan = players_first(ferry_op_mode,plan)
+        plan = players_first(ferry_op_visible,plan)
+        plan = players_first(ferry_op_pvp,plan)
+        plan = players_first(ferry_op_online,plan)
+    }
+    plan = players_first(ferry_op_protection,plan)
+    plan = players_first(ferry_op_immunity,plan)
+    plan = players_first(ferry_op_vulnerable,plan)
+    plan = players_first(ferry_op_alive,plan)
+    plan = players_first(ferry_op_world,plan)
+    players_first(ferry_op_other,plan)
+}
+
+// Preserve callback order per sample. A rapid veto skips just that target
+// for this fragment. A normal impact stops even when the hit is vetoed.
+priv const ferry_op_route: i32 = 1
+priv const ferry_op_shield: i32 = 2
+priv const ferry_op_react: i32 = 3
+priv const ferry_op_contact: i32 = 4
+priv const ferry_op_stop: i32 = 5
+priv const ferry_op_skip: i32 = 6
+
+pub fn ferry_volley(x: f64, y: f64, z: f64, damage: f64, rapid: bool, mut frame: [f64]) -> i64 {
+    if frame.len() < 7 { return 0 }
+    let count = flyrock_sweep(x,y,z,damage,rapid,mut frame)
+    frame[5] = count.to_f64()
+    let plan: i64 = 0
+    if count > 0 && frame[3] != 0.0 { plan = ferry_op_contact.to_i64() }
+    frame[6] = if frame[4] != 0.0 { ferry_op_skip.to_f64() } else { ferry_op_stop.to_f64() }
+    plan = players_first(ferry_op_react,plan)
+    plan = players_first(ferry_op_shield,plan)
+    players_first(ferry_op_route,plan)
+}
+
+@overflow(wrap)
+pub fn ferry_fall(x: f64, y: f64, z: f64, age: i32, pace: f64, drag: f64, damage: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 8 { return age }
+    let alive = flyrock_fall(x,y,z,age,pace,drag,damage,mut frame)
+    frame[7] = if alive { 1.0 } else { 0.0 }
+    age + 1
+}
+
+// Floor patches only search the four horizontal neighbors. Record the
+// exact count with the offsets, independent of how many probes succeed.
+pub fn ferry_patch(anchor: i32, feet: i32, eye: f64, top: bool, cover: bool, x: f64, z: f64, mut offsets: [i32]) -> f64 {
+    if offsets.len() < 25 { return 0.0 }
+    let lift = ground_patch(anchor,feet,eye,top,cover,x,z,mut offsets)
+    offsets[24] = if lift > 0.0 { 12 } else { 24 }
+    lift
+}
+
+// Keep the vertical clearance separate from the forward probe. A veto
+// on the vertical leg prevents any attempt to graze through a side wall.
+pub fn ferry_exit(lift: f64, radius: f64, x: f64, y: f64, z: f64, mut probe: [f64]) -> bool {
+    if probe.len() < 4 { return false }
+    let distance = 0.5 + radius
+    probe[0] = x*distance
+    probe[1] = y*distance
+    probe[2] = z*distance
+    probe[3] = lift
+    lift > 0.0
+}
+
+priv const ferry_op_above: i32 = 1
+priv const ferry_op_toward: i32 = 2
+priv const ferry_op_direct: i32 = 3
+
+pub fn ferry_retrieval(lift: f64) -> i64 {
+    let path = players_first(ferry_op_toward,ferry_op_direct.to_i64())
+    if lift > 0.0 { return players_first(ferry_op_above,path) }
+    path
+}

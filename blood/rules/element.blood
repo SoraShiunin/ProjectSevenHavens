@@ -1,0 +1,193 @@
+// Shared time, source, terrain and contact rules. The host samples only loaded
+// cells and retains the actual region, lease and player objects.
+pub fn element_phase(ticks: i64, fixed_day: bool) -> i32 {
+    if fixed_day || ticks >= 23750 || ticks <= 12250 { return 0 }
+    if ticks < 12750 { return 1 }
+    if ticks <= 23250 { return 2 }
+    3
+}
+
+pub fn element_full_moon(ticks: i64) -> bool {
+    (ticks / 24000) % 8 == 0
+}
+
+// Source checks and passage checks differ. A waterlogged cell can supply its
+// water independently of its host. Grass and logs are draw-only plants.
+// Return 0 to reject, 1 to borrow a layer, 2 to ask for ordinary passage.
+pub fn element_water_draw(waterlogged: bool, plant: bool, ice: bool, snow: bool, powder_pot: bool, plant_skill: bool, ice_skill: bool) -> i32 {
+    if waterlogged { return 1 }
+    if plant { return if plant_skill { 1 } else { 0 } }
+    if ice || snow || powder_pot { return if ice_skill { 1 } else { 0 } }
+    2
+}
+
+pub fn element_water_passage(full_water: bool, ice: bool, plant: bool, ice_skill: bool, plant_skill: bool) -> bool {
+    full_water || ((!ice || ice_skill) && (!plant || plant_skill))
+}
+
+pub fn element_water_plant(leaf_only: bool, grass: bool, log: bool, leaves: bool, plant_skill: bool) -> bool {
+    plant_skill && (!leaf_only || (!grass && !log && leaves))
+}
+
+// Return the cauldron or transform action. The live transform map may include
+// other blocks with no mud or sponge sound.
+pub fn element_drain(cauldron: bool, transform: bool, mud: bool, sponge: bool) -> i32 {
+    if cauldron { return 1 }
+    if !transform { return 0 }
+    if mud { return 2 }
+    if sponge { return 3 }
+    4
+}
+
+// Optional family filters are inclusive when searching by material. When
+// testing a specific player, every overlapping special tag must be permitted.
+pub fn element_earth(earth: bool, metal: bool, sand: bool, lava: bool, mud: bool, use_metal: bool, use_sand: bool, use_lava: bool, use_mud: bool) -> bool {
+    earth || (metal && use_metal) || (sand && use_sand) || (lava && use_lava) || (mud && use_mud)
+}
+
+pub fn element_earth_skills(metal: bool, sand: bool, lava: bool, metal_skill: bool, sand_skill: bool, lava_skill: bool) -> bool {
+    (!metal || metal_skill) && (!sand || sand_skill) && (!lava || lava_skill)
+}
+
+pub fn element_restore_due(elapsed: i64, delay_ms: i64, tick_clock: bool) -> bool {
+    if !tick_clock { return elapsed >= delay_ms }
+    let delay = delay_ms / 50
+    if delay_ms % 50 > 0 { delay += 1 }
+    elapsed >= delay
+}
+
+// 0 forget a displaced shift, 1 restore in place, 2 already claimed in place,
+// 3 defer through temporary air, 4 restore and clear, 5 clear destination only.
+pub fn element_restore(present: bool, same: bool, claimed: bool, shifted: bool, air: bool, liquid: bool) -> i32 {
+    if !present { return 0 }
+    if same { return if claimed { 2 } else { 1 } }
+    if claimed { return 5 }
+    if shifted { return 3 }
+    if air || liquid { return 4 }
+    5
+}
+
+// Twelve samples at 30 degree increments. Preserve the incremental rotation,
+// including the tiny rounding offsets that affect the visited block.
+pub fn element_ring(radius: f64, cosine: f64, sine: f64, mut points: [f64]) -> i32 {
+    if points.len() < 24 { return 0 }
+    let x = radius
+    let z: f64 = 0.0
+    for i in 0..12 {
+        points[i * 2] = x
+        points[i * 2 + 1] = z
+        let next_x = x * cosine - z * sine
+        z = x * sine + z * cosine
+        x = next_x
+    }
+    24
+}
+
+// 0 leave cell, 1 break obstruction, 2 move the transparent cover upward.
+pub fn element_cover(up: bool, open_above: bool, liquid: bool, air: bool) -> i32 {
+    if !up || !open_above { return 1 }
+    if liquid || air { return 0 }
+    2
+}
+
+// An unsupported flame needs a flammable neighbour. Query neighbours only
+// after ruling out water and testing the actual shape of the block below.
+pub fn element_ignite(water: bool, liquid: bool, transparent: bool, supports: bool, solid: bool) -> i32 {
+    if water || liquid || !transparent { return 0 }
+    if supports && solid { return 1 }
+    2
+}
+
+// Projectiles can dry snow and sponge, direct contact also thaws ice.
+pub fn element_dry(projectile: bool, count: i32, snow: bool, frozen: bool, sponge: bool) -> i32 {
+    if projectile && count >= 128 { return 0 }
+    if (projectile && snow) || (!projectile && frozen) { return 1 }
+    if sponge { return 2 }
+    0
+}
+
+pub fn element_pvp(online: bool, visible: bool, pvp: bool, teammate: bool, spectator: bool, creative: bool, invincible: bool) -> bool {
+    online && visible && pvp && !teammate && !spectator && !creative && !invincible
+}
+
+priv fn element_axis_distance(point: f64, low: f64, high: f64) -> f64 {
+    let a = low - point
+    let b = point - high
+    if a != a || b != b { return a + b }
+    if a > b && a > 0.0 { return a }
+    if b > 0.0 { return b }
+    0.0
+}
+
+pub fn element_reach(x: f64, y: f64, z: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, distance: f64) -> bool {
+    let dx = element_axis_distance(x, x0, x1)
+    let dy = element_axis_distance(y, y0, y1)
+    let dz = element_axis_distance(z, z0, z1)
+    dx * dx + dy * dy + dz * dz <= distance * distance
+}
+
+priv fn element_limit(v: f64, low: f64, high: f64) -> f64 {
+    if v < low { low } else if v > high { high } else { v }
+}
+
+// WallRun's first step is free. Later steps start recovery before motion is
+// attempted. Both the proposed and listener-modified motion are revalidated.
+pub fn element_wall_step(age: i64, duration: i32) -> i32 {
+    if age <= 0 { return 0 }
+    let ticks = std.num.clamp(duration, 1, 40)
+    if age > ticks.to_i64() { return 1 }
+    if age == 1 { return 2 }
+    3
+}
+
+pub fn element_wall_motion(configured: f64, finite: bool, x: f64, y: f64, z: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let speed = if finite { element_limit(configured, 0.0, 4.0) } else { 1.15 }
+    motion[0] = x * speed
+    motion[1] = y * speed
+    motion[2] = z * speed
+    true
+}
+
+pub fn element_wall_eligible(grounded: bool, sprinting: bool, riding: bool, swimming: bool, gliding: bool, flying: bool, chi: bool, paralyzed: bool, controlled: bool, stopped: bool, breathheld: bool) -> bool {
+    !grounded && sprinting && !riding && !swimming && !gliding && !flying && !chi && !paralyzed && !controlled && !stopped && !breathheld
+}
+
+pub fn element_wall_recovery(ticks: i64) -> i64 {
+    std.num.clamp(ticks, 0, 1200) * 50
+}
+
+// Three rows of xyz, roll, size, release velocity xyz. The last three
+// coordinates are the forward candidate for the third chip. The host checks
+// its route and the border before allowing it to replace the default pose.
+pub fn element_wall_chips(age: i64, x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, nx: f64, nz: f64, vx: f64, vz: f64, lx: f64, ly: f64, lz: f64, eye_height: f64, mut poses: [f64]) -> bool {
+    if poses.len() < 27 { return false }
+    let tangent = element_limit(vx * nz - vz * nx, -1.0, 1.0)
+    let px = if nx == 0.0 { element_limit(x, cx + 0.32, cx + 0.68) } else { cx + 0.5 }
+    let pz = if nz == 0.0 { element_limit(z, cz + 0.32, cz + 0.68) } else { cz + 0.5 }
+    let py = element_limit(y + 0.48, cy + 0.34, cy + 0.74)
+    let kick: f64 = if age % 2 == 0 { 0.035 } else { 0.0 }
+    for i in 0..3 {
+        let p = i * 8
+        let offset = i.to_f64() - 1.0
+        let side = offset * (0.27 + kick)
+        let outward = 0.73 + kick + (if i == 1 { 0.07 } else { 0.0 })
+        poses[p] = px + nx * outward + nz * side
+        poses[p + 1] = py + (if i == 1 { 0.17 } else { -0.09 }) - kick
+        poses[p + 2] = pz + nz * outward - nx * side
+        poses[p + 3] = side * 3.0 + age.to_f64() * 0.28
+        poses[p + 4] = if i == 1 { 0.32 } else { 0.23 }
+        let along = 0.38 * tangent + 0.14 * offset
+        let away: f64 = if i == 1 { 0.085 } else { 0.05 }
+        poses[p + 5] = nx * away + nz * along
+        poses[p + 6] = if i == 1 { 0.28 } else { 0.21 }
+        poses[p + 7] = nz * away - nx * along
+        if i == 2 {
+            let lead = (lx * nz - lz * nx) * 1.75 + 0.38 * (if ly < 0.0 { -ly } else { ly })
+            poses[24] = px + nx * outward + nz * lead
+            poses[25] = y + eye_height + 1.75 * ly - 0.56
+            poses[26] = pz + nz * outward - nx * lead
+        }
+    }
+    true
+}

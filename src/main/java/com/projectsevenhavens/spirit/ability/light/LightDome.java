@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.GeneralMethods;
@@ -17,15 +22,18 @@ public final class LightDome extends LightAbility {
     private final DisplayMotion displayMotion = new DisplayMotion();
     private final DisplayMotion.Path corners = new DisplayMotion.Path(2);
     private static final String PATH = "Abilities.Spirits.LightSpirit.LightDome.";
-    private static final int RELEASE_TICKS = 12;
-    private static final double BASE_RADIUS = .12;
+    private static final int RELEASE_TICKS = BloodTuning.Constant_LightDome_RELEASE_TICKS;
+    private static final double BASE_RADIUS = BloodTuning.Constant_LightDome_BASE_RADIUS;
+    private static final double[] METRICS = new double[7];
+    private static final long LIFETIME = BloodRules.lantern_limits(METRICS);
     private final int castSlot;
     private Location center;
     private final TextDisplay[] faces = new TextDisplay[6];
-    private static final int OPACITY = 36;
+    private static final int OPACITY = BloodTuning.Constant_LightDome_OPACITY;
     private boolean closing;
     private double radius = BASE_RADIUS;
-    private double releaseRadius;
+    // Release radius and fading flag.
+    private final double[] fade = new double[2];
     private double maximum;
     private int growth;
     private int released = -1;
@@ -36,23 +44,35 @@ public final class LightDome extends LightAbility {
     public LightDome(Player player) {
         super(player);
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
-        if (bPlayer == null || getAbilities(LightDome.class).size() >= 256 || !bPlayer.canBend(this) || hasAbility(player, LightDome.class)) return;
+        var decision890 = BloodGate.LightDome_LightDome_decision1.observe(bPlayer == null);
+        if (decision890.probe == 2) decision890 = decision890.observe(BloodTuning.Quota_LightDomeCasts.admit(getAbilities(LightDome.class).size()));
+        if (decision890.probe == 3) decision890 = decision890.observe(bPlayer.canBend(this));
+        if (decision890.probe == 4) decision890 = decision890.observe(hasAbility(player, LightDome.class));
+        if (decision890.accept()) return;
         var cfg = SpiritModule.getConfig();
-        maximum = Math.clamp(cfg.getDouble(PATH + "Radius", 9), BASE_RADIUS, 16);
-        if (!Double.isFinite(maximum)) maximum = 9;
-        growth = Math.clamp(cfg.getInt(PATH + "GrowthTicks", 60), 1, 2400);
-        cooldown = Math.clamp(cfg.getLong(PATH + "Cooldown", 4000), 0L, 60000L);
+        double[] params = new double[2];
+        cooldown = BloodRules.day_dome_settings(cfg.getDouble(PATH + "Radius", BloodTuning.Read_LightDome_Radius),
+                BASE_RADIUS, cfg.getInt(PATH + "GrowthTicks", BloodTuning.Read_LightDome_GrowthTicks),
+                cfg.getLong(PATH + "Cooldown", BloodTuning.Read_LightDome_Cooldown), params);
+        maximum = params[0];
+        growth = (int) params[1];
         center = domeCenter();
         if (!allowed(center)) return;
         var id = player.getUniqueId();
-        if (getAbilities(LightDome.class).size() + opening.size() >= 256 || !opening.add(id)) return;
+        var decision891 = BloodGate.LightDome_LightDome_decision2.observe(BloodTuning.Quota_LightDomeCasts.admit(getAbilities(LightDome.class).size() + opening.size()));
+        if (decision891.probe == 2) decision891 = decision891.observe(opening.add(id));
+        if (decision891.accept()) return;
         try {
             start();
         } finally {
             opening.remove(id);
         }
-        if (!isStarted() || isRemoved()) return;
-        if (!ownsDome() || !allowed(center)) { remove(); return; }
+        var gate1833 = BloodGate.LightDome_LightDome_gate1.observe(isStarted());
+        if (gate1833.probe == 2) gate1833 = gate1833.observe(isRemoved());
+        if (gate1833.accept()) return;
+        var gate1834 = BloodGate.LightDome_LightDome_gate2.observe(ownsDome());
+        if (gate1834.probe == 2) gate1834 = gate1834.observe(allowed(center));
+        if (gate1834.accept()) { remove(); return; }
         // A BlockDisplay has no alpha channel. Six blank, fixed text backgrounds
         // tint the actual cleanse boundary without a glass texture or an opaque wall.
         for (int i = 0; i < faces.length; i++) {
@@ -68,7 +88,9 @@ public final class LightDome extends LightAbility {
                 entity.setBrightness(SpiritPalette.LIGHT.brightness);
                 DisplayMotion.smooth(entity);
             });
-            if (isRemoved() || !face.isValid()) { face.remove(); remove(); return; }
+            var gate1835 = BloodGate.LightDome_LightDome_gate3.observe(isRemoved());
+            if (gate1835.probe == 2) gate1835 = gate1835.observe(face.isValid());
+            if (gate1835.accept()) { face.remove(); remove(); return; }
             faces[i] = face;
         }
         draw();
@@ -76,7 +98,7 @@ public final class LightDome extends LightAbility {
 
     // Keep the visual axis-aligned with the cubic cleanse volume as the caster looks around.
     private Location domeCenter() {
-        Location point = player.getLocation().add(0, .9, 0);
+        Location point = player.getLocation().add(0, METRICS[0], 0);
         point.setYaw(0);
         point.setPitch(0);
         return point;
@@ -90,96 +112,119 @@ public final class LightDome extends LightAbility {
 
     private boolean allowed(Location at) {
         var world = at.getWorld();
-        return world == player.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
-                && world.getWorldBorder().isInside(at) && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        var decision892 = BloodGate.LightDome_allowed_decision1.observe(world == player.getWorld());
+        if (decision892.probe == 2) decision892 = decision892.observe(at.getBlockY() >= world.getMinHeight());
+        if (decision892.probe == 3) decision892 = decision892.observe(at.getBlockY() < world.getMaxHeight());
+        if (decision892.probe == 4) decision892 = decision892.observe(world.getWorldBorder().isInside(at));
+        if (decision892.probe == 5) decision892 = decision892.observe(world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4));
+        if (decision892.probe == 6) decision892 = decision892.observe(GeneralMethods.isRegionProtectedFromBuild(this, at));
+        return decision892.accept();
     }
 
     public static void bindingChanged(Player player, int slotOneBased, String replacement) {
         LightDome cast = getAbility(player, LightDome.class);
-        if (cast != null && !cast.isRemoved() && cast.castSlot == slotOneBased
-                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+        var effectGate327 = BloodGate.LightDome_bindingChanged_effect1.observe(cast != null);
+        if (effectGate327.probe == 2) effectGate327 = effectGate327.observe(cast.isRemoved());
+        if (effectGate327.probe == 3) effectGate327 = effectGate327.observe(cast.castSlot == slotOneBased);
+        if (effectGate327.probe == 4) effectGate327 = effectGate327.observe(cast.getName().equalsIgnoreCase(replacement));
+        if (effectGate327.accept()) cast.remove();
     }
 
     public static void release(Player player) {
         LightDome dome = getAbility(player, LightDome.class);
-        if (dome != null && !dome.isRemoved()) dome.beginFade();
+        var liveBranch566 = BloodGate.LightDome_release_branch1.observe(dome != null);
+        if (liveBranch566.probe == 2) liveBranch566 = liveBranch566.observe(dome.isRemoved());
+        if (liveBranch566.accept()) dome.beginFade();
     }
 
     private void beginFade() {
-        if (closing || released >= 0) return;
-        released = (int) getRunningTicks();
-        releaseRadius = radius;
+        int tick = BloodRules.finalcoronas_fade(closing || fade[1] != 0 ? 0 : getRunningTicks(),
+                released, radius, closing, fade);
+        if (tick < 0) return;
+        released = tick;
         bPlayer.addCooldown(this);
     }
 
     @Override public void progress() {
-        if (closing || !player.isOnline() || player.isDead()
-                || !ownsDome() || !allowed(center) || getRunningTicks() >= 2400
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+        var gate1836 = BloodGate.LightDome_progress_gate1.observe(closing);
+        if (gate1836.probe == 2) gate1836 = gate1836.observe(player.isOnline());
+        if (gate1836.probe == 3) gate1836 = gate1836.observe(player.isDead());
+        if (gate1836.probe == 4) gate1836 = gate1836.observe(ownsDome());
+        if (gate1836.probe == 5) gate1836 = gate1836.observe(allowed(center));
+        if (gate1836.probe == 6) gate1836 = gate1836.observe(getRunningTicks() >= LIFETIME);
+        if (gate1836.probe == 7) gate1836 = gate1836.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (gate1836.accept()) {
             remove();
             return;
         }
         int age = (int) getRunningTicks();
-        if (released < 0 && !player.isSneaking()) beginFade();
+        var effectGate328 = BloodGate.LightDome_progress_effect1.observe(fade[1] == 0);
+        if (effectGate328.probe == 2) effectGate328 = effectGate328.observe(player.isSneaking());
+        if (effectGate328.accept()) beginFade();
         if (closing) return;
-        if (released >= 0) {
-            int fade = age - released + 1;
-            if (fade >= RELEASE_TICKS) {
-                if (allowed(center)) LightMotes.glow(center, age, 12, .5);
-                remove();
-                return;
-            }
-            radius = releaseRadius * (1 - smooth(fade / (double) RELEASE_TICKS));
-            Color tint = tint(Math.max(1, OPACITY * (RELEASE_TICKS - fade) / RELEASE_TICKS));
-            for (TextDisplay face : faces) if (face != null) face.setBackgroundColor(tint);
-        } else {
-            center = domeCenter();
-            radius = BASE_RADIUS + (maximum - BASE_RADIUS) * smooth(age / (double) growth);
-            if (!allowed(center)) {
-                remove();
-                return;
-            }
-            if (age % 5 == 0) {
-                cleanse(player);
-                for (LivingEntity living : center.getWorld().getNearbyEntities(center, radius, radius, radius, e -> e instanceof LivingEntity)
-                        .stream().map(LivingEntity.class::cast).toList()) {
-                    if (living != player) cleanse(living);
+        double[] shape = new double[3];
+        int[] actions = new int[4];
+        int count = BloodRules.lantern_dome(age, released, growth, RELEASE_TICKS, OPACITY, BASE_RADIUS,
+                maximum, fade[0], shape, actions);
+        for (int step = 0; step < count; step++) {
+            switch (actions[step]) {
+                case 1 -> {
+                    if (allowed(center)) LightMotes.glow(center, age, (int) METRICS[2], METRICS[3]);
+                }
+                case 2 -> { remove(); return; }
+                case 3 -> radius = shape[0];
+                case 4 -> {
+                    Color tint = tint((int) shape[2]);
+                    for (TextDisplay face : faces) if (face != null) face.setBackgroundColor(tint);
+                }
+                case 5 -> {
+                    center = domeCenter();
+                    if (!allowed(center)) { remove(); return; }
+                }
+                case 6 -> cleanse(player);
+                case 7 -> {
+                    for (LivingEntity living : center.getWorld().getNearbyEntities(center, radius, radius, radius, e -> e instanceof LivingEntity)
+                            .stream().map(LivingEntity.class::cast).toList()) {
+                        if (living != player) cleanse(living);
+                    }
                 }
             }
         }
-        if (isRemoved() || closing) return;
+        var gate1837 = BloodGate.LightDome_progress_gate2.observe(isRemoved());
+        if (gate1837.probe == 2) gate1837 = gate1837.observe(closing);
+        if (gate1837.accept()) return;
         draw();
-        if (!closing && radius >= .5 && (released < 0 ? age % 8 == 0 : (age - released + 1) % 4 == 0)) {
-            double edge = Math.max(0, radius - .12);
-            for (double y : new double[] { Math.min(.6, edge * .5), -edge * .65 }) {
-                for (int i = -1; i <= 1; i++) {
-                    double along = i * .7 * edge;
-                    glow(center.clone().add(edge, y, along));
-                    glow(center.clone().add(-edge, y, along));
-                    glow(center.clone().add(along, y, edge));
-                    glow(center.clone().add(along, y, -edge));
-                }
-            }
-            glow(center.clone().add(0, edge, 0));
-            glow(center.clone().add(0, -edge, 0));
+        if (!closing) {
+            double[] points = new double[78];
+            int end = BloodRules.day_outline(age, released, radius, new double[6], points);
+            for (int i = 0; i < end; i += 3) glow(center.clone().add(points[i], points[i + 1], points[i + 2]));
         }
     }
 
     private void glow(Location at) {
-        if (allowed(at)) LightMotes.glow(at, getRunningTicks(), 1, 0);
+        if (allowed(at)) LightMotes.glow(at, getRunningTicks(), (int) METRICS[4], METRICS[5]);
     }
 
     private boolean inside(LivingEntity target) {
-        if (isRemoved() || released >= 0 || !LightRecipients.eligible(player, target) || !allowed(target.getLocation())) return false;
+        var gate1838 = BloodGate.LightDome_inside_gate1.observe(isRemoved());
+        if (gate1838.probe == 2) gate1838 = gate1838.observe(fade[1] != 0);
+        if (gate1838.probe == 3) gate1838 = gate1838.observe(LightRecipients.eligible(player, target));
+        if (gate1838.probe == 4) gate1838 = gate1838.observe(allowed(target.getLocation()));
+        if (gate1838.accept()) return false;
         var p = target.getBoundingBox().getCenter();
-        return allowed(p.toLocation(target.getWorld())) && Math.max(Math.abs(p.getX() - center.getX()),
-                Math.max(Math.abs(p.getY() - center.getY()), Math.abs(p.getZ() - center.getZ()))) <= radius;
+        var decision893 = BloodGate.LightDome_inside_decision1.observe(allowed(p.toLocation(target.getWorld())));
+        if (decision893.probe == 2) decision893 = decision893.observe(BloodRules.lantern_contains( p.getX(), p.getY(), p.getZ(), center.getX(), center.getY(), center.getZ(), radius));
+        return decision893.accept();
     }
 
     private void cleanse(LivingEntity target) {
-        for (var effect : java.util.List.copyOf(target.getActivePotionEffects())) {
-            if (effect.getType().getCategory() != PotionEffectTypeCategory.HARMFUL) continue;
+        var effects = java.util.List.copyOf(target.getActivePotionEffects());
+        if (effects.isEmpty()) return;
+        int[] categories = new int[effects.size()];
+        for (int i = 0; i < categories.length; i++) categories[i] = effects.get(i).getType().getCategory() == PotionEffectTypeCategory.HARMFUL ? 1 : 0;
+        int count = BloodRules.lantern_cleanse(categories);
+        for (int i = 0; i < count; i++) {
+            var effect = effects.get(categories[i]);
             if (!inside(target)) return;
             if (effect.equals(target.getPotionEffect(effect.getType()))) target.removePotionEffect(effect.getType());
         }
@@ -192,37 +237,45 @@ public final class LightDome extends LightAbility {
 
     private void draw() {
         boolean draw = displayMotion.due();
-        float r = (float) Math.max(.001, radius);
+        double[] planes = new double[8];
+        float r = BloodRules.day_faces(radius, Math.PI, planes);
         if (draw) {
             // The six planes share a center. Opposite corners capture growth as well as travel.
             corners.put(0, center.clone().add(r, r, r));
             corners.put(1, center.clone().subtract(r, r, r));
-            draw = corners.draw(2) || released >= 0;
+            var decision894 = BloodGate.LightDome_draw_decision1.observe(corners.draw(2));
+            if (decision894.probe == 2) decision894 = decision894.observe(fade[1] != 0);
+            draw = decision894.accept();
         }
         // A space plus the background border occupies 6 x 10 font pixels at 40 px/block.
         // Anchor all six planes at the center, so drawing never loads a neighboring chunk.
         for (int i = 0; i < faces.length; i++) {
             TextDisplay face = faces[i];
-            if (!draw && face != null && face.isValid() && face.getWorld() == center.getWorld()) continue;
-            if (face == null || !face.isValid() || !face.teleport(center) || closing || !face.isValid()
-                    || face.getWorld() != center.getWorld() || face.getLocation().distanceSquared(center) > .01) {
+            var gate1839 = BloodGate.LightDome_draw_gate1.observe(draw);
+            if (gate1839.probe == 2) gate1839 = gate1839.observe(face != null);
+            if (gate1839.probe == 3) gate1839 = gate1839.observe(face.isValid());
+            if (gate1839.probe == 4) gate1839 = gate1839.observe(face.getWorld() == center.getWorld());
+            if (gate1839.accept()) continue;
+            var gate1840 = BloodGate.LightDome_draw_gate2.observe(face == null);
+            if (gate1840.probe == 2) gate1840 = gate1840.observe(face.isValid());
+            if (gate1840.probe == 3) gate1840 = gate1840.observe(face.teleport(center));
+            if (gate1840.probe == 4) gate1840 = gate1840.observe(closing);
+            if (gate1840.probe == 5) gate1840 = gate1840.observe(face.isValid());
+            if (gate1840.probe == 6) gate1840 = gate1840.observe(face.getWorld() != center.getWorld());
+            if (gate1840.probe == 7) gate1840 = gate1840.observe(face.getLocation().distanceSquared(center) > METRICS[1]);
+            if (gate1840.accept()) {
                 remove();
                 return;
             }
             corners.interpolate(face);
             var transform = face.getTransformation();
             var rotation = transform.getLeftRotation();
-            if (i < 4) rotation.rotationY((float) (Math.PI * .5 * i));
-            else rotation.rotationX((float) (i == 4 ? Math.PI * .5 : -Math.PI * .5));
+            if (i < (int) METRICS[6]) rotation.rotationY((float) planes[i + 2]);
+            else rotation.rotationX((float) planes[i + 2]);
             rotation.transform(transform.getTranslation().set(0, -r, r));
-            transform.getScale().set(80 * r / 6, 8 * r, 1);
+            transform.getScale().set((float) planes[0], (float) planes[1], 1);
             DisplayMotion.transform(face, transform);
         }
-    }
-
-    private static double smooth(double value) {
-        double p = Math.clamp(value, 0, 1);
-        return p * p * (3 - 2 * p);
     }
 
     @Override public void remove() {
@@ -233,7 +286,10 @@ public final class LightDome extends LightAbility {
                 if (faces[i] != null) faces[i].remove();
                 faces[i] = null;
             }
-            if (isStarted() && released < 0 && bPlayer != null) bPlayer.addCooldown(this);
+            var effectGate329 = BloodGate.LightDome_remove_effect1.observe(isStarted());
+            if (effectGate329.probe == 2) effectGate329 = effectGate329.observe(fade[1] == 0);
+            if (effectGate329.probe == 3) effectGate329 = effectGate329.observe(bPlayer != null);
+            if (effectGate329.accept()) bPlayer.addCooldown(this);
         } finally {
             super.remove();
         }
@@ -242,12 +298,23 @@ public final class LightDome extends LightAbility {
     @Override public String getAbilityType() { return UTILITY; }
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return center == null && player != null ? player.getLocation() : center; }
-    @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean consumesSustainedStamina() { return released < 0 && player.isSneaking(); }
-    @Override public boolean isHarmlessAbility() { return true; }
-    @Override public boolean isExplosiveAbility() { return false; }
-    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", BloodTuning.Read_LightDome_Enabled); }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.LightDome.isSneakAbility; }
+    @Override public boolean consumesSustainedStamina() {
+        if (fade == null) return false; // Registry prototypes skip field initialization.
+        var policy = BloodGate.LightDome_consumesSustainedStamina;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> fade[1] == 0;
+                case 2 -> player.isSneaking();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.LightDome.isHarmlessAbility; }
+    @Override public boolean isExplosiveAbility() { return com.projectsevenhavens.util.BloodCatalog.LightDome.isExplosiveAbility; }
+    @Override public boolean isIgniteAbility() { return com.projectsevenhavens.util.BloodCatalog.LightDome.isIgniteAbility; }
     @Override public String getDescription() { return "Expand a dome of light that clears harmful effects from everyone inside. It shrinks after release."; }
     @Override public String getInstructions() { return "Hold sneak to expand and cleanse. Release sneak to dissolve."; }
 }

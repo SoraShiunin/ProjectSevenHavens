@@ -1,5 +1,8 @@
 package com.projectsevenhavens.waterbending.util;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.function.BooleanSupplier;
 
 import com.projectsevenhavens.attribute.Attribute;
@@ -16,6 +19,7 @@ import org.bukkit.potion.PotionType;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.TempBlock;
 
 public class WaterReturn extends WaterAbility {
@@ -30,29 +34,49 @@ public class WaterReturn extends WaterAbility {
 
 	public WaterReturn(final Player player, final Block block) {
 		super(player);
-		if (this.bPlayer == null || hasAbility(player, WaterReturn.class) || block == null) {
+		var gate3073 = BloodGate.WaterReturn_WaterReturn_gate1.observe(this.bPlayer == null);
+		if (gate3073.probe == 2) gate3073 = gate3073.observe(hasAbility(player, WaterReturn.class));
+		if (gate3073.probe == 3) gate3073 = gate3073.observe(block == null);
+		if (gate3073.accept()) {
 			return;
 		}
 
 		this.origin = block;
 		this.location = block.getLocation().add(.5, .5, .5);
-		if (!allowed(location) || block.getState() instanceof org.bukkit.block.TileState) return;
+		var gate3074 = BloodGate.WaterReturn_WaterReturn_gate2.observe(allowed(location));
+		if (gate3074.probe == 2) gate3074 = gate3074.observe(block.getState() instanceof org.bukkit.block.TileState);
+		if (gate3074.accept()) return;
 		this.range = 30;
 		this.interval = 50;
 
 		if (this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			if (isTransparent(player, block) && (!block.isLiquid() || isWater(block) && TempBlock.isTempBlock(block))
-					&& this.hasEmptyWaterBottle()) {
+			var gate3075 = BloodGate.WaterReturn_WaterReturn_gate3.observe(isTransparent(player, block));
+			if (gate3075.probe == 2) gate3075 = gate3075.observe(block.isLiquid());
+			if (gate3075.probe == 3) gate3075 = gate3075.observe(isWater(block));
+			if (gate3075.probe == 4) gate3075 = gate3075.observe(TempBlock.isTempBlock(block));
+			if (gate3075.probe == 5) gate3075 = gate3075.observe(this.hasEmptyWaterBottle());
+			if (gate3075.accept()) {
 				var selected = WaterSourceVolume.Selection.capture(block);
-				if (selected.layer() != null && selected.layer().surface() == ElementalPart.WATER_SCREEN) return;
+				var gate3076 = BloodGate.WaterReturn_WaterReturn_gate4.observe(selected.layer() != null);
+				if (gate3076.probe == 2) gate3076 = gate3076.observe(selected.layer().surface() == ElementalPart.WATER_SCREEN);
+				if (gate3076.accept()) return;
 				this.start(false);
-				if (!isStarted() || isRemoved()) return;
-				if (!allowed(location) || !selected.matches(block) || !hasEmptyWaterBottle()
-						|| selected.layer() != null && !isWater(block)) {
+				var gate3077 = BloodGate.WaterReturn_WaterReturn_gate5.observe(isStarted());
+				if (gate3077.probe == 2) gate3077 = gate3077.observe(isRemoved());
+				if (gate3077.accept()) return;
+				var gate3078 = BloodGate.WaterReturn_WaterReturn_gate6.observe(allowed(location));
+				if (gate3078.probe == 2) gate3078 = gate3078.observe(selected.matches(block));
+				if (gate3078.probe == 3) gate3078 = gate3078.observe(hasEmptyWaterBottle());
+				if (gate3078.probe == 4) gate3078 = gate3078.observe(selected.layer() != null);
+				if (gate3078.probe == 5) gate3078 = gate3078.observe(isWater(block));
+				if (gate3078.accept()) {
 					remove();
 					return;
 				}
-				if (!contactWater(block) || !allowed(location) || !selected.matches(block)) { remove(); return; }
+				var gate3079 = BloodGate.WaterReturn_WaterReturn_gate7.observe(contactWater(block));
+				if (gate3079.probe == 2) gate3079 = gate3079.observe(allowed(location));
+				if (gate3079.probe == 3) gate3079 = gate3079.observe(selected.matches(block));
+				if (gate3079.accept()) { remove(); return; }
 				this.block = new TempBlock(block, Material.WATER.createBlockData(), this);
 				if (!WaterIntake.returnFrom(this, this.block)) remove();
 			}
@@ -60,26 +84,49 @@ public class WaterReturn extends WaterAbility {
 	}
 
 	private boolean allowed(Location point) {
-		return player.isOnline() && !player.isDead() && point.getWorld() == player.getWorld()
-				&& point.getBlockY() >= player.getWorld().getMinHeight() && point.getBlockY() < player.getWorld().getMaxHeight()
-				&& point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, point);
+		if (point == null || !point.isWorldLoaded()) return false;
+		var policy = BloodGate.WaterReturn_allowed;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> player.isOnline();
+		        case 2 -> player.isDead();
+		        case 3 -> point.getWorld() == player.getWorld();
+		        case 4 -> point.getBlockY() >= player.getWorld().getMinHeight();
+		        case 5 -> point.getBlockY() < player.getWorld().getMaxHeight();
+		        case 6 -> point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+		        case 7 -> GeneralMethods.isRegionProtectedFromBuild(this, point.clone());
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		// Protection hooks can move the player or unload the destination.
+		return policy.accept() && !isRemoved() && player.isOnline() && !player.isDead()
+				&& point.isWorldLoaded() && point.getWorld() == player.getWorld() && BlockSource.loaded(point);
 	}
 
-	@Override public boolean consumesSustainedStamina() { return false; }
+	@Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.WaterReturn.consumesSustainedStamina; }
 
 	@Override
 	public void progress() {
-		Location eye = player.getEyeLocation();
-		if (!allowed(location) || !bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| !hasEmptyWaterBottle() || location.distanceSquared(eye) > range * range
-				|| WaterIntake.head(this) == null || block != null && !block.isExposed()) {
+		var gate3080 = BloodGate.WaterReturn_progress_gate1.observe(allowed(location));
+		if (gate3080.probe == 2) gate3080 = gate3080.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate3080.probe == 3) gate3080 = gate3080.observe(hasEmptyWaterBottle());
+		if (gate3080.accept()) {
 			remove();
 			return;
 		}
-		if (location.distanceSquared(eye) <= 2.25) { fillBottle(); return; }
+		Location eye = player.getEyeLocation();
+		if (!location.isWorldLoaded() || location.getWorld() != eye.getWorld()) { remove(); return; }
+		double distance = location.distanceSquared(eye);
+		var decision1459 = BloodGate.WaterReturn_progress_decision1.observe(WaterIntake.head(this) != null);
+		if (decision1459.probe == 2) decision1459 = decision1459.observe(block == null);
+		if (decision1459.probe == 3) decision1459 = decision1459.observe(block.isExposed());
+		boolean alive = decision1459.accept();
 		long now = System.currentTimeMillis();
-		if (interval > 50 && now < time + interval) return;
+		switch (BloodRules.aqua_return(distance, range, now, time, interval, alive, false)) {
+			case -1 -> { remove(); return; }
+			case 0 -> { return; }
+			case 2 -> { fillBottle(); return; }
+		}
 		time = now;
 		if (WaterIntake.step(this, origin, eye, false) == WaterIntake.Status.BLOCKED) {
 			remove();
@@ -87,13 +134,14 @@ public class WaterReturn extends WaterAbility {
 		}
 		location = WaterIntake.head(this);
 		block = WaterIntake.headLayer(this);
-		if (location.distanceSquared(eye) <= 2.25) fillBottle();
+		if (BloodRules.aqua_return(location.distanceSquared(eye), range, now, time, interval, true, true) == 2) fillBottle();
 	}
 
 	@Override
 	public void remove() {
 		super.remove();
-		WaterSourceVolume.releaseLayer(this.block);
+		if (this.block != null && this.block.getAbility().orElse(null) == this)
+			WaterSourceVolume.releaseLayer(this.block);
 		this.block = null;
 	}
 
@@ -106,50 +154,79 @@ public class WaterReturn extends WaterAbility {
     }
 
     public static boolean canRefill(Player player) {
-        return !hasAbility(player, WaterReturn.class) && refillPlan(player.getInventory()) != null;
+        var policy = BloodGate.WaterReturn_canRefill;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> hasAbility(player, WaterReturn.class);
+                case 2 -> refillPlan(player.getInventory()) != null;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean filling;
 
     private void fillBottle() {
-        if (filling || isRemoved()) return;
+        var gate3081 = BloodGate.WaterReturn_fillBottle_gate1.observe(filling);
+        if (gate3081.probe == 2) gate3081 = gate3081.observe(isRemoved());
+        if (gate3081.accept()) return;
         filling = true;
         try {
-            WaterSourceVolume.recover(this, () -> !isRemoved() && allowed(location)
-					&& WaterIntake.head(this) != null && (block != null ? block.isExposed()
-					: location.getBlock().getType() == Material.WATER && !TempBlock.isTempBlock(location.getBlock())));
+            WaterSourceVolume.recover(this, this::canCollect);
         } finally {
             remove();
         }
     }
 
+    // Permission and inventory callbacks can move the player after the initial arrival check.
+    private boolean canCollect() {
+        if (isRemoved() || !allowed(location)) return false;
+        Location head = WaterIntake.head(this);
+        if (head == null || !head.equals(location) || block != WaterIntake.headLayer(this)) return false;
+        if (BloodRules.aqua_return(head.distanceSquared(player.getEyeLocation()), range,
+                System.currentTimeMillis(), time, interval, true, true) != 2) return false;
+        if (block != null) return block.isExposed();
+        Block cell = head.getBlock();
+        return cell.getType() == Material.WATER && !TempBlock.isTempBlock(cell) && !TempBlock.hasRecoveryRecord(cell);
+    }
+
     private record Refill(int container, int output, ItemStack glass) {}
 
     // Bukkit storage is 0..35. Offhand is 40, never scan armour slots.
+    private static final int[] SEARCH = new int[37];
+    private static final int[] SNAPSHOT = new int[37];
+    private static final int[] VERIFY = new int[SNAPSHOT.length + 1];
+    private static final int VIEW_SIZE = BloodRules.feeding_layout(SEARCH, SNAPSHOT, VERIFY);
+    static {
+        if (VIEW_SIZE == 0) throw new IllegalStateException("Inventory layout mismatch");
+    }
+
     private static int candidate(PlayerInventory inventory, int i) {
-        return i == -2 ? 40 : i == -1 ? inventory.getHeldItemSlot() : i;
+        return i == -2 ? SEARCH[0] : i == -1 ? inventory.getHeldItemSlot() : i;
     }
 
     private static Refill refillPlan(PlayerInventory inventory) {
         int free = inventory.firstEmpty();
         ItemStack ordinary = new ItemStack(Material.GLASS_BOTTLE);
-        for (int i = -2; i < 36; i++) {
-            int slot = candidate(inventory, i);
+        int[] amounts = new int[41];
+        for (int slot : SEARCH) {
             ItemStack glass = inventory.getItem(slot);
-            if (glass == null || !glass.isSimilar(ordinary) || glass.getAmount() < 1
-                    || glass.getAmount() > glass.getMaxStackSize()) continue;
-            if (glass.getAmount() == 1) return new Refill(slot, slot, glass.clone());
-            if (free >= 0 && free < 36) return new Refill(slot, free, glass.clone());
+            var effectGate578 = BloodGate.WaterReturn_refillPlan_effect1.observe(glass != null);
+            if (effectGate578.probe == 2) effectGate578 = effectGate578.observe(glass.isSimilar(ordinary));
+            if (effectGate578.probe == 3) effectGate578 = effectGate578.observe(glass.getAmount() <= glass.getMaxStackSize());
+            if (effectGate578.accept())
+                amounts[slot] = glass.getAmount();
         }
-        return null;
+        int slot = BloodRules.plant_bottle(inventory.getHeldItemSlot(), free, true, amounts);
+        return slot < 0 ? null : new Refill(slot, amounts[0], inventory.getItem(slot).clone());
     }
 
 	/** Hold a copy of every spendable slot across permission, stamina and surrender callbacks. */
 	private record InventoryView(int selected, ItemStack[] items) {
 		static InventoryView capture(PlayerInventory inventory) {
-			ItemStack[] items = new ItemStack[41];
-			for (int i = 0; i < items.length; i++) {
-				if (i >= 36 && i != 40) continue;
+			ItemStack[] items = new ItemStack[VIEW_SIZE];
+			for (int i : SNAPSHOT) {
 				ItemStack item = inventory.getItem(i);
 				items[i] = item == null ? null : item.clone();
 			}
@@ -157,27 +234,30 @@ public class WaterReturn extends WaterAbility {
 		}
 
 		boolean matches(PlayerInventory inventory) {
-			if (selected != inventory.getHeldItemSlot()) return false;
-			for (int i = 0; i < items.length; i++) {
-				if (i >= 36 && i != 40) continue;
-				if (!java.util.Objects.equals(items[i], inventory.getItem(i))) return false;
+			for (int i : VERIFY) {
+				if (i < 0) {
+					if (selected != inventory.getHeldItemSlot()) return false;
+				} else if (!java.util.Objects.equals(items[i], inventory.getItem(i))) return false;
 			}
 			return true;
 		}
 
 		void replace(PlayerInventory inventory, java.util.Map<Integer, ItemStack> changes) {
-			var written = new java.util.ArrayList<Integer>();
+			int[] written = new int[changes.size()];
+			int count = 0;
 			try {
 				for (var change : changes.entrySet()) {
 					int slot = change.getKey();
 					if (!java.util.Objects.equals(items[slot], inventory.getItem(slot))) {
 						throw new IllegalStateException("Inventory changed during water transfer");
 					}
-					written.add(slot);
+					written[count++] = slot;
 					inventory.setItem(slot, change.getValue().clone());
 				}
 			} catch (RuntimeException failure) {
-				for (int slot : written.reversed()) {
+				int restoreCount = BloodRules.feeding_rollback(count, written);
+				for (int i = 0; i < restoreCount; i++) {
+					int slot = written[i];
 					try {
 						if (changes.get(slot).equals(inventory.getItem(slot)))
 							inventory.setItem(slot, items[slot] == null ? null : items[slot].clone());
@@ -194,15 +274,20 @@ public class WaterReturn extends WaterAbility {
 		PlayerInventory inventory = player.getInventory();
 		var before = InventoryView.capture(inventory);
 		var plan = refillPlan(inventory);
-		if (plan == null || !before.matches(inventory) || !surrender.getAsBoolean()) return false;
+		int request = BloodRules.liquid_transfer(true, plan != null, plan != null && before.matches(inventory), false);
+		var decision1460 = BloodGate.WaterReturn_refill_decision1.observe(request != BloodRules.LIQUID_OP_SURRENDER);
+		if (decision1460.probe == 2) decision1460 = decision1460.observe(surrender.getAsBoolean());
+		if (decision1460.accept()) return false;
 		// Ownership is already surrendered. A changed inventory cannot receive a second portion.
-		if (!before.matches(inventory)) return true;
+		boolean same = before.matches(inventory);
+		ItemStack output = before.items()[plan.output()];
+		int remainder = BloodRules.liquid_refill(plan.container(), plan.output(), plan.glass().getAmount(),
+				same, same && plan.container() != plan.output() && (output == null || output.getType().isAir()));
+		if (remainder < 0) return true;
 		var changes = new java.util.LinkedHashMap<Integer, ItemStack>();
-		if (plan.container() != plan.output()) {
-			ItemStack output = before.items()[plan.output()];
-			if (output != null && !output.getType().isAir()) return true;
+		if (remainder > 0) {
 			var rest = plan.glass().clone();
-			rest.setAmount(rest.getAmount() - 1);
+			rest.setAmount(remainder);
 			changes.put(plan.container(), rest);
 		}
 		changes.put(plan.output(), waterBottleItem());
@@ -212,18 +297,22 @@ public class WaterReturn extends WaterAbility {
 
 	public static int firstWaterBottle(final PlayerInventory inventory) {
         ItemStack ordinary = waterBottleItem();
-        for (int i = -2; i < 36; i++) {
-            int slot = candidate(inventory, i);
-            if (ordinary.equals(inventory.getItem(slot))) return slot;
+        int[] amounts = new int[41];
+        for (int slot : SEARCH) {
+            if (ordinary.equals(inventory.getItem(slot))) amounts[slot] = 1;
         }
-        return -1;
+        return BloodRules.plant_bottle(inventory.getHeldItemSlot(), -1, false, amounts);
     }
 
     static boolean drawBottle(Player player, BooleanSupplier payment) {
         PlayerInventory inventory = player.getInventory();
 		var before = InventoryView.capture(inventory);
 		int slot = firstWaterBottle(inventory);
-		if (slot < 0 || !before.matches(inventory) || !payment.getAsBoolean() || !before.matches(inventory)) return false;
+		int request = BloodRules.liquid_transfer(false, slot >= 0, slot >= 0 && before.matches(inventory), false);
+		var decision1461 = BloodGate.WaterReturn_drawBottle_decision1.observe(request != BloodRules.LIQUID_OP_PAYMENT);
+		if (decision1461.probe == 2) decision1461 = decision1461.observe(payment.getAsBoolean());
+		if (decision1461.probe == 3) decision1461 = decision1461.observe(BloodRules.liquid_transfer(false, true, before.matches(inventory), true) != BloodRules.LIQUID_OP_BOTTLE);
+		if (decision1461.accept()) return false;
 		before.replace(inventory, java.util.Map.of(slot, new ItemStack(Material.GLASS_BOTTLE)));
         return true;
     }
@@ -240,7 +329,15 @@ public class WaterReturn extends WaterAbility {
         WaterSourceVolume.discardRecovered(player);
     }
 	public static boolean hasPortableWater(Player player) {
-		return hasWaterBottle(player) || hasRecoveredWater(player);
+		var policy = BloodGate.WaterReturn_hasPortableWater;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> hasWaterBottle(player);
+		        case 2 -> hasRecoveredWater(player);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public static boolean consumePortableWater(Player player) {
@@ -298,12 +395,12 @@ public class WaterReturn extends WaterAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WaterReturn.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WaterReturn.isHarmlessAbility;
 	}
 
 	public void setLocation(final Location location) {
@@ -325,12 +422,12 @@ public class WaterReturn extends WaterAbility {
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.WaterReturn.getCooldown;
 	}
 
 	@Override
 	public boolean isHiddenAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WaterReturn.isHiddenAbility;
 	}
 
 

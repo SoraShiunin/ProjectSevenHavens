@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -28,12 +31,18 @@ public class DarkDash extends DarkAbility {
     public DarkDash(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown("DarkDash") || CoreAbility.hasAbility(player, Levitation.class)) {
+        var gate1682 = BloodGate.DarkDash_DarkDash_gate1.observe(bPlayer == null);
+        if (gate1682.probe == 2) gate1682 = gate1682.observe(bPlayer.canBend(this));
+        if (gate1682.probe == 3) gate1682 = gate1682.observe(bPlayer.isOnCooldown("DarkDash"));
+        if (gate1682.probe == 4) gate1682 = gate1682.observe(CoreAbility.hasAbility(player, Levitation.class));
+        if (gate1682.accept()) {
             return;
         }
 
         setFields();
-        if (Dash.clearRoute(this, player, velocity()) && Methods.startAgility(this)) progress();
+        var effectGate292 = BloodGate.DarkDash_DarkDash_effect1.observe(Dash.clearRoute(this, player, velocity()));
+        if (effectGate292.probe == 2) effectGate292 = effectGate292.observe(Methods.startAgility(this));
+        if (effectGate292.accept()) progress();
     }
 
     @Override
@@ -47,23 +56,42 @@ public class DarkDash extends DarkAbility {
         this.location = player.getLocation();
     }
 
+    private final double[] frame = new double[7];
+
     private Vector velocity() {
-        return GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(distance, 0, 3));
+        Vector aim = GeneralMethods.getBendingEye(player).getDirection();
+        BloodRules.demon_flight(aim.getX(), aim.getY(), aim.getZ(), distance, 0, 0, false, false, frame);
+        return new Vector(frame[0], frame[1], frame[2]);
     }
 
     @Override
     public void progress() {
         if (isRemoved()) return;
         try {
-            if (!player.isOnline() || player.isDead() || location.getWorld() != player.getWorld() || !bPlayer.canBend(this)) return;
-            Vector motion = velocity();
-            if (!Dash.clearRoute(this, player, motion)) return;
-            bPlayer.addCooldown("DarkDash", cooldown);
-            if (isRemoved() || !GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) ->
-                    affected == player && selectedAtOrigin(location.getWorld()) && bPlayer.canBendIgnoreBindsCooldowns(this)
-                            && Dash.clearRoute(this, player, actual) && !isRemoved())) return;
-            location.getWorld().playSound(location, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1.5F, 0.5F);
-            location.getWorld().playSound(location, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 0.3F, 0.5F);
+            var gate1683 = BloodGate.DarkDash_progress_gate1.observe(player.isOnline());
+            if (gate1683.probe == 2) gate1683 = gate1683.observe(player.isDead());
+            if (gate1683.probe == 3) gate1683 = gate1683.observe(location.getWorld() != player.getWorld());
+            if (gate1683.probe == 4) gate1683 = gate1683.observe(bPlayer.canBend(this));
+            if (gate1683.accept()) return;
+            Vector aim = GeneralMethods.getBendingEye(player).getDirection();
+            long plan = BloodRules.darkdrive_dash(aim.getX(), aim.getY(), aim.getZ(), distance, frame);
+            Vector motion = new Vector(frame[0], frame[1], frame[2]);
+            for (; plan != 0; plan >>>= 4) {
+                switch ((int) (plan & 15)) {
+                    case BloodRules.DARKDRIVE_OP_ROUTE -> { if (!Dash.clearRoute(this, player, motion)) return; }
+                    case BloodRules.DARKDRIVE_OP_COOLDOWN -> bPlayer.addCooldown("DarkDash", cooldown);
+                    case BloodRules.DARKDRIVE_OP_MOTION -> {
+                        if (isRemoved() || !GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) ->
+                                affected == player && selectedAtOrigin(location.getWorld()) && bPlayer.canBendIgnoreBindsCooldowns(this)
+                                        && Dash.clearRoute(this, player, actual) && !isRemoved())) return;
+                    }
+                    case BloodRules.DARKDRIVE_OP_HURT -> location.getWorld().playSound(location,
+                            Sound.ENTITY_ELDER_GUARDIAN_HURT, (float) frame[3], (float) frame[4]);
+                    case BloodRules.DARKDRIVE_OP_SWEEP -> location.getWorld().playSound(location,
+                            Sound.ENTITY_PLAYER_ATTACK_SWEEP, (float) frame[5], (float) frame[6]);
+                    default -> throw new IllegalStateException("Unknown DarkDash action");
+                }
+            }
         } finally {
             remove();
         }
@@ -86,21 +114,21 @@ public class DarkDash extends DarkAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.DarkDash.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.DarkDash.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.DarkDash.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.DarkDash.isSneakAbility;
     }
 }

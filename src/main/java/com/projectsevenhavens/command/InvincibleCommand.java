@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.List;
@@ -21,17 +24,20 @@ public class InvincibleCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.hasPermission(sender) || !this.isPlayer(sender) || !this.correctLength(sender, args.size(), 0, 0)) {
+		var liveBranch215 = BloodGate.InvincibleCommand_execute_branch1.observe(this.hasPermission(sender));
+		if (liveBranch215.probe == 2) liveBranch215 = liveBranch215.observe(this.isPlayer(sender));
+		if (liveBranch215.accept()) return;
+		int action = BloodRules.admin_personal(2, args.size(), new int[0],
+				args.isEmpty() && Commands.invincible.contains(sender.getName()));
+		if (action < 0) {
+			help(sender, false);
 			return;
 		}
-
-		if (!Commands.invincible.contains(sender.getName())) {
-			Commands.invincible.add(sender.getName());
-			ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + ConfigManager.languageConfig.get().getString("Commands.Invincible.ToggledOn"));
-		} else {
-			Commands.invincible.remove(sender.getName());
-			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Invincible.ToggledOff"));
-		}
+		boolean enabled = action == 1;
+		if (enabled) Commands.invincible.add(sender.getName());
+		else Commands.invincible.remove(sender.getName());
+		ChatUtil.sendBrandingMessage(sender, UiColors.state(enabled) + ConfigManager.languageConfig.get()
+				.getString(enabled ? "Commands.Invincible.ToggledOn" : "Commands.Invincible.ToggledOff"));
 	}
 
 }

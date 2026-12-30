@@ -1,0 +1,355 @@
+// Fire Shield. Preserve traversal order since the host interleaves sound and visibility rolls.
+pub fn torch_dome(radius: f64, increment: i32, table: [f64], mut points: [f64]) -> i32 {
+    if table.len() < 36 || points.len() < 487 || increment < 20 { return 0 }
+    let ring = fire_bound(radius, 0.1, 9.0) / 1.5
+    let stride = (increment / 20).to_u64() * 2
+    let polar: u64 = 0
+    let k: u64 = 1
+    while polar < 18 {
+        let azimuth: u64 = 0
+        while azimuth < 36 {
+            points[k] = ring * table[azimuth] * table[polar+1]
+            points[k+1] = ring * table[polar]
+            points[k+2] = ring * table[azimuth+1] * table[polar+1]
+            azimuth += stride
+            k += 3
+        }
+        polar += stride
+    }
+    points[0] = if increment >= 50 { 20.0 } else { increment.to_f64() + 20.0 }
+    k.to_i32()
+}
+
+// Keep the two offsets separate to preserve the addition order at block boundaries.
+pub fn torch_disc(x: f64, y: f64, z: f64, radius: f64, table: [f64], mut points: [f64]) -> i32 {
+    if table.len() < 36 || points.len() < 108 { return 0 }
+    let a = y
+    let b = -x
+    if a*a + b*b < 0.01 {
+        a = 1.0
+        b = 0.0
+    }
+    let side = std.f64.sqrt(a*a + b*b)
+    a /= side
+    b /= side
+    let ux = y * 0.0 - z*b
+    let uy = z*a - x * 0.0
+    let uz = x*b - y*a
+    let up = std.f64.sqrt(ux*ux + uy*uy + uz*uz)
+    let ring = fire_bound(radius, 0.1, 9.0) / 1.5
+    for i in 0..18 {
+        let lateral = table[2*i] * ring
+        let lift = table[2*i+1] * ring
+        let k = 6*i
+        points[k] = a*lateral
+        points[k+1] = b*lateral
+        points[k+2] = 0.0*lateral
+        points[k+3] = ux/up*lift
+        points[k+4] = uy/up*lift
+        points[k+5] = uz/up*lift
+    }
+    108
+}
+
+pub fn torch_boundary(radius: f64, seconds: f64, cosine: f64, sine: f64, mut sparks: [f64]) -> i32 {
+    if sparks.len() < 20 { return 0 }
+    let reach = fire_bound(radius, 0.1, 10.0)
+    sparks[0] = reach
+    sparks[1] = reach + 0.0000001
+    for i in 0..2 {
+        let sign: f64 = if i == 0 { -1.0 } else { 1.0 }
+        let a = sign * (reach * cosine)
+        let b = sign * (reach * sine)
+        let k = 2 + i*9
+        sparks[k] = a
+        sparks[k+1] = b
+        sparks[k+2] = 0.0
+        sparks[k+3] = 0.0
+        sparks[k+4] = a
+        sparks[k+5] = b
+        sparks[k+6] = b
+        sparks[k+7] = 0.0
+        sparks[k+8] = a
+    }
+    fire_burn_ticks(seconds)
+}
+
+// Fire Burst. Each latitude has its own longitude spacing. Ask for the next
+// row only if launch hooks have left room for more rays.
+pub fn torch_rows(theta: f64, phi: f64, pi: f64, mut angles: [f64]) -> i32 {
+    if !fire_burst_spacing(theta, phi, pi, mut angles) { return 0 }
+    let step = angles[0]
+    angles[0] = angles[1]
+    let latitude: f64 = 0.0
+    let k: u64 = 1
+    while latitude <= 180.0 && k < angles.len() {
+        angles[k] = latitude
+        latitude += step
+        k += 1
+    }
+    k.to_i32()
+}
+
+pub fn torch_longitudes(spacing: f64, sine: f64, mut rays: [f64]) -> i32 {
+    let step = spacing / std.f64.maximum(0.00000001, sine)
+    let angle: f64 = 0.0
+    let k: u64 = 0
+    while angle < 360.0 && k + 2 < rays.len() {
+        rays[k] = angle
+        k += 3
+        angle += step
+    }
+    k.to_i32()
+}
+
+// Compute positive floating remainders by exact power-of-two subtraction.
+// A non-integral visible percentage need not give an integral period.
+pub fn torch_show(percentage: f64, mut delays: [i64]) -> bool {
+    let visible = fire_bound(percentage, 0.0, 100.0)
+    if visible <= 0.0 { return false }
+    let period = 100.0 / visible
+    for i in 0..delays.len() {
+        let residue = i.to_f64()
+        if visible != visible { residue = 0.0 }
+        let divisor = period
+        while divisor <= residue { divisor *= 2.0 }
+        while residue >= period {
+            divisor *= 0.5
+            if divisor <= residue { residue -= divisor }
+        }
+        delays[i] = residue.to_i64()
+    }
+    true
+}
+
+// Fire Shots. A paid shot consumes ammunition even if the configured range
+// gives it no flight distance. Retirement applies to the hand, not live bolts.
+pub fn torch_launch(remaining: i32, reach: f64, mut next: [f64]) -> i32 {
+    if next.len() < 2 { return 0 }
+    let limit = std.f64.floor(fire_bound(reach, 1.0, 128.0)) - 1.0
+    next[0] = (remaining - 1).to_f64()
+    next[1] = limit
+    let action: i32 = if remaining <= 1 { 2 } else { 0 }
+    if limit > 0.0 { action += 1 }
+    action
+}
+
+// Expand the scalar samples from the tail so the same buffer can hold
+// distances, the ordered swept path, and the final displacement.
+pub fn torch_shot(speed: f64, spacing: f64, limit: f64, traveled: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 6 { return 0 }
+    let n = fire_sweep(speed, limit - traveled, spacing, mut plan).to_u64()
+    let stride = plan[0]
+    let end = 6 + n*3
+    if end > plan.len() { return 0 }
+    let remaining = n
+    while remaining > 0 {
+        remaining -= 1
+        let d = plan[remaining + 2]
+        let k = 6 + remaining*3
+        plan[k] = dx*d
+        plan[k+1] = dy*d
+        plan[k+2] = dz*d
+    }
+    plan[0] = dx*stride
+    plan[1] = dy*stride
+    plan[2] = dz*stride
+    plan[3] = traveled + stride
+    plan[4] = if plan[3] >= limit { 1.0 } else { 0.0 }
+    plan[5] = std.f64.floor(stride + 0.000000001)
+    end.to_i32()
+}
+
+// A collision retires the first bolt at the reported location. A volley
+// survives if a shot is still in hand or another bolt remains in flight.
+pub fn torch_collision(x: f64, y: f64, z: f64, shots: [f64]) -> i32 {
+    let k: u64 = 0
+    while k + 2 < shots.len() {
+        let dx = shots[k] - x
+        let dy = shots[k+1] - y
+        let dz = shots[k+2] - z
+        if !(dx*dx + dy*dy + dz*dz > 0.00000001) { return (k/3).to_i32() }
+        k += 3
+    }
+    -1
+}
+
+// Fire Breath. Expiry precedes all effects. The cadence remains anchored
+// to the start tick even after focus is lost.
+pub fn torch_cadence(age: i64, duration: i64, interval: i64) -> i32 {
+    if age > duration { return -1 }
+    let flags: i32 = 0
+    if age % 8 == 0 { flags += 1 }
+    if age % interval == 0 { flags += 2 }
+    if age % 2 == 0 { flags += 4 }
+    if age % 4 == 0 { flags += 8 }
+    flags
+}
+
+pub fn torch_focus(age: i64, stable: bool, moved: f64, alignment: f64, threshold: f64, x: f64, y: f64, z: f64, cosine: f64, sine: f64, mut spark: [f64]) -> i32 {
+    if !stable || spark.len() < 9 { return -1 }
+    let radius = fire_brace(age, moved, alignment, threshold)
+    if radius < 0.0 { return -1 }
+    if radius == 0.0 { return 0 }
+    let sx = -z
+    let sz = x
+    let d2 = sx*sx + sz*sz
+    if d2 < 0.000001 {
+        sx = 1.0
+        sz = 0.0
+    } else {
+        let d = std.f64.sqrt(d2)
+        sx /= d
+        sz /= d
+    }
+    let side = cosine * radius
+    let up = sine * radius
+    spark[0] = x*0.5
+    spark[1] = y*0.5
+    spark[2] = z*0.5
+    spark[3] = sx*side
+    spark[4] = 0.0*side
+    spark[5] = sz*side
+    spark[6] = (0.0*z - sz*y)*up
+    spark[7] = (sz*x - sx*z)*up
+    spark[8] = (sx*y - 0.0*x)*up
+    1
+}
+
+pub fn torch_cone(age: i64, focused: bool, reach: f64, step: f64, dx: f64, dy: f64, dz: f64, mut cone: [f64]) -> i32 {
+    let distance = if focused { reach*1.2 } else { reach }
+    let maximum = fire_bound(distance, 0.0, 20.0)
+    let front = contact_reach(age, 1.15, maximum)
+    let count = fire_breath_profile(focused, front, step, mut cone).to_u64()
+    let end = count/5 * 7
+    if end > cone.len() { return 0 }
+    let i = count
+    while i >= 5 {
+        i -= 5
+        let k = i/5 * 7
+        let d = cone[i]
+        cone[k+6] = cone[i+4]
+        cone[k+5] = cone[i+3]
+        cone[k+4] = cone[i+2]
+        cone[k+3] = cone[i+1]
+        cone[k+2] = dz*d
+        cone[k+1] = dy*d
+        cone[k] = dx*d
+    }
+    end.to_i32()
+}
+
+pub fn torch_corridor(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, bottom: i32, top: i32, mut chunks: [i32]) -> bool {
+    if chunks.len() < 4 { return false }
+    if std.f64.minimum(ay, by) - 0.1 < bottom.to_f64() || std.f64.maximum(ay, by) + 0.1 >= top.to_f64() { return false }
+    chunks[0] = std.f64.floor(std.f64.minimum(ax, bx) - 0.1).to_i32() >> 4
+    chunks[1] = std.f64.floor(std.f64.maximum(ax, bx) + 0.1).to_i32() >> 4
+    chunks[2] = std.f64.floor(std.f64.minimum(az, bz) - 0.1).to_i32() >> 4
+    chunks[3] = std.f64.floor(std.f64.maximum(az, bz) + 0.1).to_i32() >> 4
+    true
+}
+
+// Fire Manipulation. Input actions distinguish an uncommitted drawing,
+// a shield being gathered, a steered jet, and the short released stream.
+pub fn torch_aim(committed: bool, firing: bool, charging: bool, count: i32, age: i64, formation: i32, reach: f64) -> f64 {
+    if !committed || firing || charging || count == 0 || age <= formation.to_i64() { return -1.0 }
+    fire_bound(reach, 1.0, 8.0) * 2.0
+}
+
+pub fn torch_drawing(age: i64, duration: i64, reach: f64) -> f64 {
+    if age * 50 > duration { return -1.0 }
+    fire_bound(reach, 1.0, 8.0)
+}
+
+// Exclude stale strands before the host tests protection in insertion order.
+// World mismatches are encoded by the host as an out-of-range distance.
+pub fn torch_strands(now: i64, born: [i64], mut distances: [f64]) -> i32 {
+    let count: i32 = 0
+    for i in 0..born.len() {
+        if i >= distances.len() { break }
+        if now - born[i] > 30 || distances[i] > 400.0 {
+            distances[i] = -1.0
+        } else {
+            count += 1
+        }
+    }
+    count
+}
+
+// A renewed strand returns to the tail. A new one at capacity displaces
+// the oldest strand, but updating an existing inner point never evicts it.
+pub fn torch_renew(count: i32, nearest: f64, known: bool) -> i32 {
+    if count > 0 && nearest < 0.000000000001 { return 1 }
+    if count >= 30 && !known { return 2 }
+    0
+}
+
+pub fn torch_release(firing: bool, same_world: bool, steering: bool, age: i64, mut clock: [i64]) -> i32 {
+    if !firing || !same_world || clock.len() == 0 { return -1 }
+    if !steering { return 0 }
+    clock[0] = age
+    1
+}
+
+// Freeze the direction once per tick but re-read origin, position and range
+// between samples. A region or reaction callback may have changed them.
+pub fn torch_stream(x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, reach: f64, mut cursor: [f64]) -> i32 {
+    if cursor.len() < 9 { return -1 }
+    if cursor[8] != 0.0 {
+        let stride = cursor[3]
+        cursor[0] *= stride
+        cursor[1] *= stride
+        cursor[2] *= stride
+        cursor[8] = 0.0
+    }
+    flare_step(x, y, z, ox, oy, oz, reach, mut cursor)
+}
+
+pub fn torch_recovery(charging: bool, firing: bool, shield: i64, stream: i64) -> i64 {
+    if (charging || firing) && stream > shield { stream } else { shield }
+}
+
+// Fire Ski. Entry needs either a yielding jet or a free shared flight slot.
+pub fn torch_entry(jet: bool, yielding: bool, jets: i32, skis: i32) -> bool {
+    if jet { yielding } else { jets + skis < 256 }
+}
+
+// A clearance test starts a hundredth above the feet. Its lower endpoint
+// stays at the requested height even when the owner setting is clamped.
+pub fn torch_clearance(height: f64) -> f64 {
+    let clearance = fire_bound(height, 0.0, 8.0)
+    if clearance > 0.0 { clearance + 0.01 } else { 0.0 }
+}
+
+pub fn torch_ski(x: f64, z: f64, height: f64, target: f64, speed: f64, mut motion: [f64]) -> bool {
+    let strength = if speed.is_finite() { speed } else { 1.0 }
+    fire_ski(x, z, height, target, strength, mut motion)
+}
+
+// Decide continuation before moving. Recheck the caster after displacement
+// hooks and before committing stamina, flight transfer or ignition.
+pub fn torch_flight(flying: bool, permitted: bool, age: i64, duration: i64) -> bool {
+    flying && permitted && age <= combo_ticks(duration)
+}
+
+pub fn torch_motion(entering: bool, flying: bool, valid: bool, sneaking: bool, movement: f64) -> bool {
+    if !valid || !(movement < 0.000001) { return false }
+    if entering { sneaking } else { flying }
+}
+
+// Evaluate the hand only after all bolt contacts have been dispatched.
+// Positive requests a held flame, zero leaves flight alone, negative ends the cast.
+pub fn torch_hand(removed: bool, remaining: i32, flying: i32) -> i32 {
+    if removed { return 0 }
+    if remaining > 0 { return 1 }
+    if flying == 0 { -1 } else { 0 }
+}
+
+pub fn torch_payment(allowed: bool, committed: bool) -> i32 {
+    if !allowed { return 0 }
+    if committed { 2 } else { 1 }
+}
+
+pub fn torch_recover(started: bool, committed: bool, recovered: bool) -> bool {
+    started && committed && !recovered
+}

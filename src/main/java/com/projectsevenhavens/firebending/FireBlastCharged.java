@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.util.ProjectileContact;
 
 import java.util.List;
@@ -40,9 +46,7 @@ public class FireBlastCharged extends FireAbility {
 
 	private boolean charged;
 	private boolean launched;
-	private long kickReservationUntil = -1;
-	private boolean deferredKickRelease;
-	private boolean deferredKickReleaseReady;
+	private final long[] kick = {-1, 0, 0};
 	private int preparedSlot;
 	private World preparedWorld;
 	private boolean canDamageBlocks;
@@ -54,6 +58,7 @@ public class FireBlastCharged extends FireAbility {
 	private long cooldown;
 	private long interval;
 	private long lastStep;
+	private final long[] chargeClock = new long[1];
 	@Attribute("Min" + Attribute.DAMAGE) @DayNightFactor
 	private double minDamage;
 	@Attribute("Max" + Attribute.DAMAGE) @DayNightFactor
@@ -79,8 +84,11 @@ public class FireBlastCharged extends FireAbility {
 	public FireBlastCharged(final Player player) {
 		super(player);
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this) || isCharging(player)
-				|| FireBlast.blastCapacityUsed() >= 256) {
+		var gate1191 = BloodGate.FireBlastCharged_FireBlastCharged_gate1.observe(this.bPlayer == null);
+		if (gate1191.probe == 2) gate1191 = gate1191.observe(this.bPlayer.canBend(this));
+		if (gate1191.probe == 3) gate1191 = gate1191.observe(isCharging(player));
+		if (gate1191.probe == 4) gate1191 = gate1191.observe(FireBlast.blastCapacityUsed() >= 256);
+		if (gate1191.accept()) {
 			return;
 		}
 
@@ -94,18 +102,19 @@ public class FireBlastCharged extends FireAbility {
 		this.cooldown = getConfig().getLong("Abilities.Fire.FireBlast.Charged.Cooldown");
 		this.time = System.currentTimeMillis();
 		this.interval = 25;
-		this.collisionRadius = Math.clamp(getConfig().getDouble("Abilities.Fire.FireBlast.Charged.CollisionRadius"), .1, 6);
-        this.chargedSpeed = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.Speed", 2);
+		double collision = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.CollisionRadius");
+        this.chargedSpeed = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.Speed", BloodTuning.Read_Fire_FireBlast_Charged_Speed);
 		this.minDamage = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.MinimumDamage");
 		this.maxDamage = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.MaximumDamage");
 		this.range = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.Range");
-		this.damageRadius = Math.clamp(getConfig().getDouble("Abilities.Fire.FireBlast.Charged.DamageRadius"), .1, 8);
+		double damage = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.DamageRadius");
 		this.explosionRadius = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.ExplosionRadius");
 		this.fireTicks = getConfig().getDouble("Abilities.Fire.FireBlast.Charged.FireTicks");
-		this.innerRadius = this.damageRadius / 2;
-
-
-		//this.applyModifiers();
+		double[] radii = new double[3];
+		BloodRules.flare_charge_radius(collision, damage, radii);
+		collisionRadius = radii[0];
+		damageRadius = radii[1];
+		innerRadius = radii[2];
 
 		if (hasLaunchClearance(player.getEyeLocation())) {
 			this.start(false);
@@ -113,17 +122,29 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	public static boolean annihilateBlasts(final Location location, final double radius, final Player source) {
-		boolean broke = false;
-		for (final FireBlastCharged chargedBlast : getAbilities(FireBlastCharged.class)) {
-			if (!chargedBlast.launched) {
-				continue;
-			}
+		return resolveNearby(location, radius, source, true);
+	}
 
-			final Location fireBlastLocation = chargedBlast.location;
-			if (location.getWorld().equals(fireBlastLocation.getWorld()) && !source.equals(chargedBlast.player)) {
-				if (location.distanceSquared(fireBlastLocation) <= radius * radius) {
-					chargedBlast.explode();
-					broke = true;
+	private static boolean resolveNearby(Location location, double radius, Player source, boolean annihilate) {
+		final int checks = BloodRules.firecharge_search(true, annihilate);
+		boolean broke = false;
+		shots: for (final FireBlastCharged blast : getAbilities(FireBlastCharged.class)) {
+			Location shot = null;
+			for (int plan = checks; plan != 0; plan >>>= 4) {
+				switch (plan & 15) {
+					case BloodRules.FIRECHARGE_OP_LAUNCHED -> { if (!blast.launched) continue shots; }
+					case BloodRules.FIRECHARGE_OP_WORLD -> {
+						shot = blast.location;
+						if (!location.getWorld().equals(shot.getWorld())) continue shots;
+					}
+					case BloodRules.FIRECHARGE_OP_FOREIGN -> { if (source.equals(blast.player)) continue shots; }
+					case BloodRules.FIRECHARGE_OP_NEAR -> { if (!FireBlast.withinRadius(location, shot, radius)) continue shots; }
+					case BloodRules.FIRECHARGE_OP_REMOVE -> blast.remove();
+					case BloodRules.FIRECHARGE_OP_DETONATE -> {
+						blast.explode();
+						broke = true;
+					}
+					default -> throw new IllegalStateException("Unknown charged blast scan operation");
 				}
 			}
 		}
@@ -141,28 +162,37 @@ public class FireBlastCharged extends FireAbility {
 
 	public static void clearExplosions() {
 		EXPLOSIONS.forEach((entity, cast) -> {
-			if (EXPLOSIONS.remove(entity, cast) && entity.isValid()) entity.remove();
+			var effectGate207 = BloodGate.FireBlastCharged_clearExplosions_effect1.observe(EXPLOSIONS.remove(entity, cast));
+			if (effectGate207.probe == 2) effectGate207 = effectGate207.observe(entity.isValid());
+			if (effectGate207.accept()) entity.remove();
 		});
 	}
 
 	/** A second slot bound to FireBlast is still a different preparation owner. */
 	public static void slotChanged(final Player player, final int newSlot) {
 		for (final FireBlastCharged charge : getAbilities(player, FireBlastCharged.class)) {
-			if (!charge.launched && charge.preparedSlot != newSlot) charge.remove();
+			if (charge.acceptsInput(0, newSlot)) charge.remove();
 		}
+	}
+
+	private boolean acceptsInput(int event, int slot) {
+		return BloodRules.combustionflight_input(event, launched, event != 0 && !launched && isRemoved(),
+				preparedSlot, slot, kick[0]);
 	}
 
 	public static void release(final Player player) {
 		for (final FireBlastCharged charge : getAbilities(player, FireBlastCharged.class)) {
-			if (!charge.launched && !charge.isRemoved()) charge.releaseCharge();
+			if (charge.acceptsInput(1, 0)) charge.releaseCharge();
 		}
 	}
 
 	/** Keep this exact preparation pending for the already-matched FireKick combo task. */
 	public static FireBlastCharged reserveForKick(final Player player) {
 		for (FireBlastCharged charge : getAbilities(player, FireBlastCharged.class)) {
-			if (!charge.launched && !charge.isRemoved() && charge.kickReservationUntil < 0 && charge.preparedEligible()) {
-				charge.kickReservationUntil = getCurrentTick() + 2;
+			var gate1192 = BloodGate.FireBlastCharged_reserveForKick_gate1.observe(charge.acceptsInput(2, 0));
+			if (gate1192.probe == 2) gate1192 = gate1192.observe(charge.preparedEligible());
+			if (gate1192.accept()) {
+				BloodRules.flare_kick(0, getCurrentTick(), false, false, charge.kick);
 				return charge;
 			}
 		}
@@ -170,24 +200,21 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	public void completeKickReservation(final boolean kickStarted) {
-		if (this.kickReservationUntil < 0) return;
-		this.kickReservationUntil = -1;
-		boolean resume = this.deferredKickRelease;
-		boolean wasReady = this.deferredKickReleaseReady;
-		this.deferredKickRelease = false;
-		this.deferredKickReleaseReady = false;
-		if (this.launched || this.isRemoved()) return;
-		if (kickStarted || (resume && !wasReady)) {
+		resolveKick(BloodRules.flare_kick(2, 0, kickStarted, launched || isRemoved(), kick));
+	}
+
+	private void resolveKick(int resolution) {
+		if (resolution < 0) {
 			this.charged = false;
 			this.remove();
-		} else if (resume) {
+		} else if (resolution > 0) {
 			this.releaseCharge();
 		}
 	}
 
 	public static boolean isCharging(final Player player) {
 		for (final FireBlastCharged chargedBlast : getAbilities(player, FireBlastCharged.class)) {
-			if (!chargedBlast.launched && !chargedBlast.isRemoved()) {
+			if (chargedBlast.acceptsInput(1, 0)) {
 				return true;
 			}
 		}
@@ -195,48 +222,29 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	public static void removeFireballsAroundPoint(final Location location, final double radius) {
-		for (final FireBlastCharged fireball : getAbilities(FireBlastCharged.class)) {
-			if (!fireball.launched) {
-				continue;
-			}
-			final Location fireblastlocation = fireball.location;
-			if (location.getWorld().equals(fireblastlocation.getWorld())) {
-				if (location.distanceSquared(fireblastlocation) <= radius * radius) {
-					fireball.remove();
-				}
-			}
-		}
+		resolveNearby(location, radius, null, false);
 	}
 
 	// Splash from a real detonation is separate from selecting a body during flight.
-	private void splashDamage(Entity target, double amount) {
-		if (target.equals(player)) DamageHandler.damageSelf(this, amount, false);
-		else DamageHandler.damageEntity(target, amount, this);
+	private boolean splashDamage(Entity target, double amount) {
+		if (target.equals(player)) return DamageHandler.damageSelf(this, amount, false);
+		if (target instanceof LivingEntity living) return DamageHandler.damageEntityConfirmed(living, amount, this);
+		DamageHandler.damageEntity(target, amount, this);
+		return false;
 	}
 
 	public void dealDamage(final Entity entity) {
-		if (this.explosion == null) {
+		// Earlier explosion listeners may have moved the victim out of this world.
+		final TNTPrimed blast = this.explosion;
+		if (blast == null || entity.getWorld() != blast.getWorld()) {
 			return;
 		}
 
-		double distance = 0;
-		if (entity.getWorld().equals(this.explosion.getWorld())) {
-			distance = entity.getLocation().distance(this.explosion.getLocation());
-		}
-		if (distance > this.damageRadius) {
-			return;
-		} else if (distance < this.innerRadius) {
-			splashDamage(entity, this.maxDamage);
-			return;
-		}
-
-		final double slope = -(this.maxDamage * .5) / (this.damageRadius - this.innerRadius);
-		double damage = slope * (distance - this.innerRadius) + this.maxDamage;
-		if (damage < this.minDamage) {
-			damage = this.minDamage;
-		}
-
-		splashDamage(entity, damage);
+		double distance = entity.getLocation().distance(blast.getLocation());
+		double[] amount = new double[1];
+		int zone = BloodRules.blaze_detonation(distance, innerRadius, damageRadius, maxDamage, minDamage, amount);
+		if (zone == 0) return;
+		if (!splashDamage(entity, amount[0]) || zone == 1 || entity.getWorld() != blast.getWorld()) return;
 		AirAbility.breakBreathbendingHold(entity);
 	}
 
@@ -245,32 +253,48 @@ public class FireBlastCharged extends FireAbility {
 	}
 
 	private void explode(java.util.Set<LivingEntity> touching) {
-		if (isRemoved() || player.getWorld() != preparedWorld || location.getWorld() != preparedWorld) return;
-		double bounds = Math.max(3, Math.max(damageRadius, Math.max(collisionRadius + 1, explosionRadius)));
-		if (!Double.isFinite(bounds) || bounds > 128 || !FireBlast.hasLoadedPath(
-				location.clone().subtract(bounds, bounds, bounds), location.clone().add(bounds, bounds, bounds))) {
+		var gate1193 = BloodGate.FireBlastCharged_explode_gate1.observe(isRemoved());
+		if (gate1193.probe == 2) gate1193 = gate1193.observe(player.getWorld() != preparedWorld);
+		if (gate1193.probe == 3) gate1193 = gate1193.observe(location.getWorld() != preparedWorld);
+		if (gate1193.accept()) return;
+		double[] radii = new double[2];
+		var decision652 = BloodGate.FireBlastCharged_explode_decision1.observe(BloodRules.blaze_bounds(damageRadius, collisionRadius, explosionRadius, radii));
+		if (decision652.probe == 2) decision652 = decision652.observe(FireBlast.hasLoadedPath(location.clone().subtract(radii[1], radii[1], radii[1]), location.clone().add(radii[1], radii[1], radii[1])));
+		if (decision652.accept()) {
 			remove();
 			return;
 		}
 		boolean explode = true;
-		for (final Block block : GeneralMethods.getBlocksAroundPoint(this.location, Math.max(3, this.damageRadius))) {
+		for (final Block block : GeneralMethods.getBlocksAroundPoint(this.location, radii[0])) {
 			if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
 				explode = false;
 				break;
 			}
 		}
 
-		if (explode) {
-			if (this.canDamageBlocks && this.explosionRadius > 0 && canFireGrief()) {
+		int mode = BloodRules.flare_explosion(!explode, canDamageBlocks, explosionRadius);
+		int[] effects = new int[5];
+		int action = BloodRules.combustionflight_detonate(mode, mode == 2 && canFireGrief(), effects);
+		if (action != 0) {
+			if (action == 2) {
 				this.explosion = preparedWorld.spawn(this.location, TNTPrimed.class, tnt -> {
 					tnt.setPersistent(false);
-					tnt.setFuseTicks(0);
+					tnt.setFuseTicks(effects[0]);
 					tnt.setYield((float) explosionRadius);
 				});
-				if (isRemoved() || !explosion.isValid() || explosion.getWorld() != preparedWorld
-						|| player.getWorld() != preparedWorld) {
+				boolean removed = isRemoved();
+				var decision653 = BloodGate.FireBlastCharged_explode_decision2.observe(removed);
+				if (decision653.probe == 2) decision653 = decision653.observe(explosion.isValid());
+				boolean valid = decision653.accept();
+				var decision654 = BloodGate.FireBlastCharged_explode_decision3.observe(valid);
+				if (decision654.probe == 2) decision654 = decision654.observe(explosion.getWorld() == preparedWorld);
+				boolean inside = decision654.accept();
+				int spawn = BloodRules.combustionflight_spawn(removed, valid, inside, inside && player.getWorld() == preparedWorld);
+				if (spawn <= 0) {
 					explosion.remove();
-					if (!isRemoved()) remove();
+					var effectGate208 = BloodGate.FireBlastCharged_explode_effect1.observe(spawn < 0);
+					if (effectGate208.probe == 2) effectGate208 = effectGate208.observe(isRemoved());
+					if (effectGate208.accept()) remove();
 					return;
 				}
 				EXPLOSIONS.put(this.explosion, this);
@@ -278,40 +302,51 @@ public class FireBlastCharged extends FireAbility {
 				final var entities = preparedWorld.getNearbyEntities(location, damageRadius, damageRadius, damageRadius, LivingEntity.class::isInstance);
 				int seen = 0;
 				for (final Entity entity : entities) {
-					if (isRemoved() || player.getWorld() != preparedWorld || ++seen > 512) break;
-					if (entity instanceof LivingEntity living
-							&& ProjectileContact.overlapsSphere(location, damageRadius, living.getBoundingBox())
-							&& (living.equals(player) || canAffectTarget(this, living))) {
-						final double slope = -(this.maxDamage * .5) / (this.damageRadius - this.innerRadius);
-						double damage = 0;
-						if (entity.getWorld().equals(this.location.getWorld())) {
-							damage = slope * (entity.getLocation().distance(this.location) - this.innerRadius) + this.maxDamage;
-						}
-						if (damage < this.minDamage) {
-							damage = this.minDamage;
-						}
+					var liveBranch430 = BloodGate.FireBlastCharged_explode_branch1.observe(isRemoved());
+					if (liveBranch430.probe == 2) liveBranch430 = liveBranch430.observe(player.getWorld() != preparedWorld);
+					if (liveBranch430.probe == 3) liveBranch430 = liveBranch430.observe(++seen > effects[0]);
+					if (liveBranch430.accept()) break;
+					if (entity instanceof LivingEntity living) {
+						var liveBranch431 = BloodGate.FireBlastCharged_explode_branch2.observe(ProjectileContact.overlapsSphere(location, damageRadius, living.getBoundingBox()));
+						if (liveBranch431.probe == 2) liveBranch431 = liveBranch431.observe(living.equals(player));
+						if (liveBranch431.probe == 3) liveBranch431 = liveBranch431.observe(canAffectTarget(this, living));
+						if (liveBranch431.accept()) {
+						boolean sameWorld = entity.getWorld().equals(location.getWorld());
+						double distance = sameWorld ? entity.getLocation().distance(location) : 0;
+						double damage = BloodRules.fire_splash(distance, sameWorld, false, innerRadius, damageRadius, maxDamage, minDamage);
 
 						double before = living.getHealth() + living.getAbsorptionAmount();
-						splashDamage(living, damage);
-						if (isRemoved() || player.getWorld() != preparedWorld) return;
-						if (living.getWorld() != preparedWorld || !living.equals(player) && !canAffectTarget(this, living)
-								|| !ProjectileContact.overlapsSphere(location, damageRadius, living.getBoundingBox())) continue;
-						if (living.getHealth() + living.getAbsorptionAmount() < before) {
+						boolean hit = sameWorld && splashDamage(living, damage);
+						var gate1194 = BloodGate.FireBlastCharged_explode_gate2.observe(isRemoved());
+						if (gate1194.probe == 2) gate1194 = gate1194.observe(player.getWorld() != preparedWorld);
+						if (gate1194.accept()) return;
+						var gate1195 = BloodGate.FireBlastCharged_explode_gate3.observe(living.getWorld() != preparedWorld);
+						if (gate1195.probe == 2) gate1195 = gate1195.observe(living.equals(player));
+						if (gate1195.probe == 3) gate1195 = gate1195.observe(canAffectTarget(this, living));
+						if (gate1195.probe == 4) gate1195 = gate1195.observe(ProjectileContact.overlapsSphere(location, damageRadius, living.getBoundingBox()));
+						if (gate1195.accept()) continue;
+						if (hit && BloodRules.flare_hit(true, before, living.getHealth() + living.getAbsorptionAmount()) > 0) {
 							AirAbility.breakBreathbendingHold(living);
-							if (touching.contains(living) && fireTicks > 0) {
+							var gate1196 = BloodGate.FireBlastCharged_explode_gate4.observe(touching.contains(living));
+							if (gate1196.probe == 2) gate1196 = gate1196.observe(fireTicks > 0);
+							if (gate1196.accept()) {
 								com.projectsevenhavens.firebending.util.FireDamageTimer.ignite(this, living,
-										Math.clamp((int) (fireTicks * 20), 1, 1200));
+										BloodRules.fire_burn_ticks(fireTicks));
 							}
 						}
 					}
+					}
 				}
-				this.location.getWorld().playSound(this.location, Sound.ENTITY_GENERIC_EXPLODE, 5, 1);
-				this.location.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, this.location, 1, 0, 0, 0, 0, null, true);
+				this.location.getWorld().playSound(this.location, Sound.ENTITY_GENERIC_EXPLODE, effects[1], effects[2]);
+				this.location.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, this.location, effects[3], 0, 0, 0, 0, null, effects[4] != 0);
 				com.projectsevenhavens.interaction.ExplosionDebris.burst(this, this.location, org.bukkit.Material.OCHRE_FROGLIGHT);
 			}
 		}
 
-		if (explode && !isRemoved() && player.getWorld() == preparedWorld) this.ignite(this.location);
+		var effectGate209 = BloodGate.FireBlastCharged_explode_effect2.observe(action != 0);
+		if (effectGate209.probe == 2) effectGate209 = effectGate209.observe(isRemoved());
+		if (effectGate209.probe == 3) effectGate209 = effectGate209.observe(player.getWorld() == preparedWorld);
+		if (effectGate209.accept()) this.ignite(this.location);
 		if (!isRemoved()) this.remove();
 	}
 
@@ -320,117 +355,154 @@ public class FireBlastCharged extends FireAbility {
 		return isCanDamageBlocks();
 	}
 
+	private static final class HeatPulse {
+		static final int[] NODES = new int[12];
+		static final double[] SETTINGS = new double[4];
+		static final int FIRST = BloodRules.firecharge_cells(false, NODES, SETTINGS);
+	}
+
 	private void executeFireball() {
 		for (final Block block : GeneralMethods.getBlocksAroundPoint(this.location, this.collisionRadius)) {
-			if (!FireBlast.hasLoadedPath(location, block.getLocation())
-					|| GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
-			playFirebendingParticles(block.getLocation(), 5, 0.5, 0.5, 0.5);
-			emitFirebendingLight(block.getLocation());
-
-			if (java.util.concurrent.ThreadLocalRandom.current().nextInt(4) == 0) playFirebendingSound(block.getLocation());
-			dryProjectileBlock(block, location, drying);
-			for (var face : java.util.List.of(org.bukkit.block.BlockFace.UP, org.bukkit.block.BlockFace.DOWN,
-					org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH,
-					org.bukkit.block.BlockFace.EAST, org.bukkit.block.BlockFace.WEST)) {
-				Block neighbor = block.getRelative(face);
-				if (FireBlast.hasLoadedPath(location, neighbor.getLocation().add(.5, .5, .5))
-						&& TerrainReactions.snow(neighbor.getType())) dryProjectileBlock(neighbor, location, drying);
+			int cursor = HeatPulse.FIRST;
+			double[] settings = HeatPulse.SETTINGS;
+			while (cursor != 0) {
+				int node = HeatPulse.NODES[cursor];
+				boolean ok = true;
+				switch (node & 15) {
+					case BloodRules.FIRECHARGE_OP_PATH -> ok = FireBlast.hasLoadedPath(location, block.getLocation());
+					case BloodRules.FIRECHARGE_OP_PROTECTION -> ok = !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation());
+					case BloodRules.FIRECHARGE_OP_PARTICLES -> playFirebendingParticles(block.getLocation(),
+							(int) settings[1], settings[2], settings[2], settings[2]);
+					case BloodRules.FIRECHARGE_OP_LIGHT -> emitFirebendingLight(block.getLocation());
+					case BloodRules.FIRECHARGE_OP_ROLL -> ok = java.util.concurrent.ThreadLocalRandom.current().nextInt((int) settings[3]) == 0;
+					case BloodRules.FIRECHARGE_OP_SOUND -> playFirebendingSound(block.getLocation());
+					case BloodRules.FIRECHARGE_OP_DRY -> dryProjectileBlock(block, location, drying);
+					case BloodRules.FIRECHARGE_OP_NEIGHBORS -> {
+						for (var face : FireBlast.HeatTrail.CHARGED) {
+							Block neighbor = block.getRelative(face);
+							var liveBranch432 = BloodGate.FireBlastCharged_executeFireball_branch1.observe(FireBlast.hasLoadedPath(location, neighbor.getLocation().add(settings[0], settings[0], settings[0])));
+							if (liveBranch432.probe == 2) liveBranch432 = liveBranch432.observe(TerrainReactions.snow(neighbor.getType()));
+							if (liveBranch432.accept())
+								dryProjectileBlock(neighbor, location, drying);
+						}
+					}
+					default -> throw new IllegalStateException("Unknown charged fire trail operation");
+				}
+				cursor = (node >>> (ok ? 4 : 8)) & 15;
 			}
 		}
 	}
+
 	private void ignite(final Location location) {
 		for (final Block block : GeneralMethods.getBlocksAroundPoint(location, this.collisionRadius)) {
-			if (FireBlast.safeToInspectFire(block.getLocation()) && isIgnitable(block) && !com.projectsevenhavens.util.TempBlock.isTempBlock(block)
-                    && !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) {
+			var gate1197 = BloodGate.FireBlastCharged_ignite_gate1.observe(FireBlast.safeToInspectFire(block.getLocation()));
+			if (gate1197.probe == 2) gate1197 = gate1197.observe(isIgnitable(block));
+			if (gate1197.probe == 3) gate1197 = gate1197.observe(com.projectsevenhavens.util.TempBlock.isTempBlock(block));
+			if (gate1197.probe == 4) gate1197 = gate1197.observe(GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()));
+			if (gate1197.accept()) {
 				createTempFire(block.getLocation());
 			}
 		}
 	}
 
 	private boolean preparedEligible() {
-		return getRunningTicks() <= Math.max(1200L, chargeTime / 50 + 20L)
-				&& player.isOnline() && !player.isDead() && player.getWorld() == this.preparedWorld
-				&& player.getInventory().getHeldItemSlot() == this.preparedSlot
-				&& bPlayer != null && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())
-				&& bPlayer.canBendIgnoreBinds(this);
+		var decision655 = BloodGate.FireBlastCharged_preparedEligible_decision1.observe(BloodRules.fire_charge_valid(getRunningTicks(), chargeTime));
+		if (decision655.probe == 2) decision655 = decision655.observe(player.isOnline());
+		if (decision655.probe == 3) decision655 = decision655.observe(player.isDead());
+		if (decision655.probe == 4) decision655 = decision655.observe(player.getWorld() == this.preparedWorld);
+		if (decision655.probe == 5) decision655 = decision655.observe(player.getInventory().getHeldItemSlot() == this.preparedSlot);
+		if (decision655.probe == 6) decision655 = decision655.observe(bPlayer != null);
+		if (decision655.probe == 7) decision655 = decision655.observe(getName().equalsIgnoreCase(bPlayer.getBoundAbilityName()));
+		if (decision655.probe == 8) decision655 = decision655.observe(bPlayer.canBendIgnoreBinds(this));
+		return decision655.accept();
 	}
 
-	private boolean hasReachedCharge() {
-		// The existing milliseconds use a strict elapsed > charge comparison.
-		return this.charged || getRunningTicks() >= Math.max(1L, this.chargeTime / 50 + 1);
+	private int releaseMode(boolean deferred) {
+		boolean owner = preparedEligible();
+		return BloodRules.flare_release(owner, charged, getRunningTicks(), chargeTime, deferred);
 	}
 
 	private boolean hasLaunchClearance(Location eye) {
 		final World world = eye.getWorld();
-		if (world != this.preparedWorld || eye.getBlockY() < world.getMinHeight() || eye.getBlockY() >= world.getMaxHeight()
-				|| !world.isChunkLoaded(eye.getBlockX() >> 4, eye.getBlockZ() >> 4)) return false;
+		var gate1198 = BloodGate.FireBlastCharged_hasLaunchClearance_gate1.observe(world != this.preparedWorld);
+		if (gate1198.probe == 2) gate1198 = gate1198.observe(eye.getBlockY() < world.getMinHeight());
+		if (gate1198.probe == 3) gate1198 = gate1198.observe(eye.getBlockY() >= world.getMaxHeight());
+		if (gate1198.probe == 4) gate1198 = gate1198.observe(!world.isChunkLoaded(eye.getBlockX() >> 4, eye.getBlockZ() >> 4));
+		if (gate1198.accept()) return false;
 		final Block cell = eye.getBlock();
-		return !cell.isLiquid() && !isWater(cell.getBlockData()) && !GeneralMethods.isRegionProtectedFromBuild(this, eye);
+		var decision656 = BloodGate.FireBlastCharged_hasLaunchClearance_decision1.observe(cell.isLiquid());
+		if (decision656.probe == 2) decision656 = decision656.observe(isWater(cell.getBlockData()));
+		if (decision656.probe == 3) decision656 = decision656.observe(GeneralMethods.isRegionProtectedFromBuild(this, eye));
+		return decision656.accept();
 	}
 
 	private void releaseCharge() {
-		if (this.kickReservationUntil >= getCurrentTick()) {
-			if (!this.deferredKickRelease) {
-				this.deferredKickRelease = true;
-				this.deferredKickReleaseReady = this.preparedEligible() && this.hasReachedCharge()
-						&& this.hasLaunchClearance(player.getEyeLocation());
-			}
+		int edge = BloodRules.flare_kick(1, getCurrentTick(), false, false, kick);
+		if (edge == 0) return;
+		if (edge == 1) {
+			int mode = releaseMode(true);
+			var decision657 = BloodGate.FireBlastCharged_releaseCharge_decision1.observe(mode == 1);
+			if (decision657.probe == 2) decision657 = decision657.observe(hasLaunchClearance(player.getEyeLocation()));
+			boolean clear = decision657.accept();
+			BloodRules.combustionflight_commit(true, mode, clear, false, false, kick);
 			return;
 		}
-		if (this.kickReservationUntil >= 0 && this.deferredKickRelease) {
-			this.completeKickReservation(false);
+		if (edge == 2) {
+			completeKickReservation(false);
 			return;
 		}
-		this.kickReservationUntil = -1;
-		this.deferredKickRelease = false;
-		this.deferredKickReleaseReady = false;
 		final Location eye = GeneralMethods.getBendingEye(player);
-		if (!preparedEligible() || !hasReachedCharge() || !hasLaunchClearance(eye)
-				|| !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+		int mode = releaseMode(false);
+		var decision658 = BloodGate.FireBlastCharged_releaseCharge_decision2.observe(mode == 2);
+		if (decision658.probe == 2) decision658 = decision658.observe(hasLaunchClearance(eye));
+		boolean clear = decision658.accept();
+		var decision659 = BloodGate.FireBlastCharged_releaseCharge_decision3.observe(clear);
+		if (decision659.probe == 2) decision659 = decision659.observe(com.projectsevenhavens.ability.util.Stamina.spend(this, false));
+		boolean paid = decision659.accept();
+		int commit = BloodRules.combustionflight_commit(false, mode, clear, paid, paid && isRemoved(), kick);
+		if (commit < 0) {
 			this.charged = false;
 			remove();
 			return;
 		}
-		if (isRemoved()) return;
+		if (commit == 0) return;
 		this.charged = true;
 		this.launched = true;
 		this.location = eye;
 		this.origin = eye.clone();
-		this.direction = eye.getDirection().normalize();
+		Vector muzzle = eye.getDirection();
+		double[] heading = new double[3];
+		BloodRules.combustionflight_muzzle(false, range, muzzle.getX(), muzzle.getY(), muzzle.getZ(), heading);
+		this.direction = muzzle.setX(heading[0]).setY(heading[1]).setZ(heading[2]);
 		steering = new FireBlast.Steering();
 		this.bPlayer.addCooldown(this);
 	}
 
 	@Override
 	public void progress() {
-		if (this.kickReservationUntil >= 0 && getCurrentTick() > this.kickReservationUntil) {
-			this.completeKickReservation(false);
-			if (this.isRemoved()) return;
+		if (BloodRules.combustionflight_input(3, launched, false, preparedSlot, 0, kick[0])) {
+			resolveKick(BloodRules.flare_kick(3, getCurrentTick(), false, launched || isRemoved(), kick));
+			if (isRemoved()) return;
 		}
-		if (!this.launched) {
-			if (!preparedEligible()) {
-				remove();
-				return;
-			}
-			if (!this.player.isSneaking()) {
-				// Only the accepted release event may launch or reserve a charged shot.
-				if (!deferredKickRelease) remove();
-				return;
-			} else if (hasReachedCharge()) {
-				this.charged = true;
-			}
+		boolean eligible = launched ? player.getWorld() == preparedWorld && bPlayer.canBendIgnoreBindsCooldowns(this)
+				: preparedEligible();
+		int phase = BloodRules.blaze_charge(launched, eligible, eligible && !launched && player.isSneaking(),
+				kick[1] != 0, charged, getRunningTicks(), chargeTime, lastStep, interval, chargeClock);
+		if (phase < 0) { remove(); return; }
+		if (phase == 0) return;
+		if ((phase & 3) != 3) {
+			charged = (phase & 3) == 2;
 			ChargeParticles.gather(GeneralMethods.pointAhead(player, 1).subtract(0, .35, 0), getRunningTicks(),
-					Math.max(1L, chargeTime / 50 + 1), charged, 5,
-					at -> playFirebendingParticles(at, 1, .01, .01, .01));
-		} else if (player.getWorld() != this.preparedWorld || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
-			remove();
-			return;
+					chargeClock[0], charged, 5, at -> playFirebendingParticles(at, 1, .01, .01, .01));
 		}
 
-		if (getRunningTicks() - lastStep > Math.max(0L, interval) / 50) {
-			lastStep = getRunningTicks();
-			if (this.launched) {
-				if (!FireBlast.hasLoadedPath(this.location, this.location) || GeneralMethods.isRegionProtectedFromBuild(this, this.location)) {
+		int pulse = BloodRules.combustionflight_pulse(phase, launched, charged, (phase & 4) != 0 ? getRunningTicks() : 0, chargeClock);
+		if (pulse != 0) {
+			lastStep = chargeClock[0];
+			if (pulse == 3) {
+				var gate1199 = BloodGate.FireBlastCharged_progress_gate1.observe(FireBlast.hasLoadedPath(this.location, this.location));
+				if (gate1199.probe == 2) gate1199 = gate1199.observe(GeneralMethods.isRegionProtectedFromBuild(this, this.location));
+				if (gate1199.accept()) {
 					this.remove();
 					return;
 				}
@@ -439,43 +511,70 @@ public class FireBlastCharged extends FireAbility {
 			this.time = System.currentTimeMillis();
 
 			if (!this.launched) {
-				if (charged) emitFirebendingLight(GeneralMethods.pointAhead(player, 1));
+				var effectGate210 = BloodGate.FireBlastCharged_progress_effect1.observe(pulse == 2);
+				if (effectGate210.probe == 2) effectGate210 = effectGate210.observe(pulse == 3);
+				if (effectGate210.probe == 3) effectGate210 = effectGate210.observe(charged);
+				if (effectGate210.accept()) emitFirebendingLight(GeneralMethods.pointAhead(player, 1));
 				return;
 			}
 
-			if (steering != null && getName().equalsIgnoreCase(bPlayer.getBoundAbilityName()))
+			var effectGate211 = BloodGate.FireBlastCharged_progress_effect2.observe(steering != null);
+			if (effectGate211.probe == 2) effectGate211 = effectGate211.observe(getName().equalsIgnoreCase(bPlayer.getBoundAbilityName()));
+			if (effectGate211.accept())
 				direction = steering.step(player, direction);
-			double speed = Math.clamp(chargedSpeed, .1, 6);
-			int steps = (int) Math.ceil(speed / .2);
-			Vector step = direction.clone().multiply(speed / steps);
-			for (int i = 0; i < steps; i++) {
-				Location next = location.clone().add(step);
-				if (!FireBlast.hasLoadedPath(location, next) || next.distanceSquared(origin) > range * range || GeneralMethods.isRegionProtectedFromBuild(this, next)
-						|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player) || BlockSource.liquidStopsFire(next.getBlock())) {
-					remove();
-					return;
+			double[] stride = new double[8];
+			stride[4] = BloodRules.blaze_stride(chargedSpeed, true, direction.getX(), direction.getY(), direction.getZ(), stride);
+			while (stride[4] > 0) {
+				Location next = FireBlast.advanceSample(location, origin, range, stride);
+				var decision660 = BloodGate.FireBlastCharged_progress_decision1.observe(next == null);
+				if (decision660.probe == 2) decision660 = decision660.observe(GeneralMethods.isRegionProtectedFromBuild(this, next));
+				if (decision660.probe == 3) decision660 = decision660.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next));
+				if (decision660.probe == 4) decision660 = decision660.observe(FireShield.isWithinShield(next, player));
+				if (decision660.probe == 5) decision660 = decision660.observe(BlockSource.liquidStopsFire(next.getBlock()));
+				boolean blocked = decision660.accept();
+				Block obstacle = blocked ? null : BlockSource.fireObstacle(location, direction, stride[3]);
+				boolean intercepted = false;
+				java.util.Set<LivingEntity> touching = java.util.Set.of();
+				int probe = BloodRules.combustionflight_probe(blocked, obstacle != null, false);
+				if (probe == 1) {
+					var decision661 = BloodGate.FireBlastCharged_progress_decision2.observe(FireBlast.touchesEarthBlast(this, obstacle, location, direction, stride[3]));
+					if (decision661.probe == 2) decision661 = decision661.observe(isRemoved());
+					if (decision661.probe == 3) decision661 = decision661.observe(obstacle.isLiquid());
+					if (decision661.probe == 4) decision661 = decision661.observe(TerrainReactions.thaw(this, obstacle));
+					intercepted = decision661.accept();
+				} else if (probe == 2) {
+					var decision662 = BloodGate.FireBlastCharged_progress_decision3.observe(TeamContact.sample(this, next));
+					if (decision662.probe == 2) decision662 = decision662.observe(reactAt(next, direction));
+					intercepted = decision662.accept();
+					if (!intercepted) {
+						location = next;
+						touching = contacts();
+					}
 				}
-				var obstacle = BlockSource.fireObstacle(location, direction, step.length());
-				if (obstacle != null) {
-					if (FireBlast.touchesEarthBlast(this, obstacle, location, direction, step.length())
-							|| isRemoved() || obstacle.isLiquid() || TerrainReactions.thaw(this, obstacle)) remove();
-					else explode();
-					return;
-				}
-				if (TeamContact.sample(this, next) || reactAt(next, direction)) { remove(); return; }
-				location = next;
-				java.util.Set<LivingEntity> touching = new java.util.HashSet<>();
-				for (Entity entity : location.getWorld().getNearbyEntities(location, collisionRadius, collisionRadius, collisionRadius)) {
-					if (entity instanceof LivingEntity living && ProjectileContact.overlapsSphere(location, collisionRadius, living.getBoundingBox())
-							&& canAffectTarget(this, living)) touching.add(living);
-				}
-				if (!touching.isEmpty()) {
-					explode(touching);
-					return;
+				switch (BloodRules.flare_impact(blocked, obstacle != null, intercepted, touching.size(), stride[4])) {
+					case -1 -> { remove(); return; }
+					case 2 -> {
+						if (obstacle != null) explode();
+						else explode(touching);
+						return;
+					}
+					case 1 -> { executeFireball(); return; }
 				}
 			}
 			this.executeFireball();
 		}
+	}
+
+	private java.util.Set<LivingEntity> contacts() {
+		var touching = new java.util.HashSet<LivingEntity>();
+		for (Entity entity : location.getWorld().getNearbyEntities(location, collisionRadius, collisionRadius, collisionRadius)) {
+			if (entity instanceof LivingEntity living) {
+				var liveBranch433 = BloodGate.FireBlastCharged_contacts_branch1.observe(ProjectileContact.overlapsSphere(location, collisionRadius, living.getBoundingBox()));
+				if (liveBranch433.probe == 2) liveBranch433 = liveBranch433.observe(canAffectTarget(this, living));
+				if (liveBranch433.accept()) touching.add(living);
+			}
+		}
+		return touching;
 	}
 
 	@Override
@@ -501,12 +600,12 @@ public class FireBlastCharged extends FireAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.FireBlastCharged.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireBlastCharged.isHarmlessAbility;
 	}
 
 	@Override
@@ -557,7 +656,7 @@ public class FireBlastCharged extends FireAbility {
 
 	public void setTime(final long time) {
 		this.time = time;
-		lastStep = getRunningTicks() - (System.currentTimeMillis() - Math.max(0L, time)) / 50;
+		lastStep = BloodRules.flare_clock(System.currentTimeMillis(), time, getRunningTicks());
 	}
 
 	public long getChargeTime() {

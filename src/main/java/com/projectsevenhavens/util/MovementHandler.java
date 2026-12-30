@@ -12,7 +12,6 @@ import org.bukkit.scheduler.BukkitRunnable;
 
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
-import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.earthbending.EarthGrab;
 
 /**
@@ -30,7 +29,7 @@ public class MovementHandler {
 	private final World world;
 	private BukkitRunnable ticker;
 	private ResetTask reset = null;
-	private boolean disabledAI;
+	private boolean disabledAI, blocksPunch;
 	private final CoreAbility ability;
 
 	public MovementHandler(final LivingEntity entity, final CoreAbility ability) {
@@ -51,7 +50,7 @@ public class MovementHandler {
 	 *            player
 	 */
 	public void stopWithDuration(final long duration, final String message) {
-		begin(Math.max(1, duration), message);
+		begin(duration, message);
 	}
 
 	/**
@@ -62,34 +61,33 @@ public class MovementHandler {
 	 *            player
 	 */
 	public void stop(final String message) {
-		begin(0, message);
+		begin(0, message, false);
 	}
 
 	private void begin(long duration, String message) {
-		if (!handlers.contains(this) || ticker != null) return;
-		ticker = new BukkitRunnable() {
-			private long remaining = duration;
-			private boolean landed;
+		begin(duration, message, true);
+	}
 
+	private void begin(long duration, String message, boolean timed) {
+		long[] restraint = new long[2];
+		int policy = BloodRules.motion_stop(handlers.contains(this), ticker != null, timed, duration,
+				ability instanceof EarthGrab, restraint);
+		if (policy == 0) return;
+		blocksPunch = policy == 2;
+		ticker = new BukkitRunnable() {
 			@Override
 			public void run() {
-				if (!canMaintain()) {
-					reset();
-					return;
-				}
-				if (entity instanceof Player player) {
-					ChatUtil.sendActionBar(message, player);
-				} else if (!landed) {
-					if (entity.isOnGround()) {
-						landed = true;
-						if (entity.hasAI()) {
-							entity.setAI(false);
-							disabledAI = true;
-						}
-					}
-					return;
-				}
-				if (remaining > 0 && --remaining == 0) reset();
+				boolean allowed = canMaintain();
+				boolean playerTarget = entity instanceof Player;
+				if (allowed && entity instanceof Player player) ChatUtil.sendActionBar(message, player);
+				int action = BloodRules.vest_tick(allowed, playerTarget,
+						allowed && !playerTarget && restraint[1] == 0 && entity.isOnGround(), restraint);
+				var gate2340 = BloodGate.MovementHandler_run_gate1.observe(action == 1);
+				if (gate2340.probe == 2) gate2340 = gate2340.observe(entity.hasAI());
+				if (gate2340.accept()) {
+					entity.setAI(false);
+					disabledAI = true;
+				} else if (action == 2) reset();
 			}
 		};
 		ticker.runTaskTimer(ProjectSevenHavens.plugin, 1, 1);
@@ -97,13 +95,11 @@ public class MovementHandler {
 	}
 
 	private boolean canMaintain() {
-		if (world != entity.getWorld() || !FootRestraint.valid(entity)) return false;
+		var gate2341 = BloodGate.MovementHandler_canMaintain_gate1.observe(world != entity.getWorld());
+		if (gate2341.probe == 2) gate2341 = gate2341.observe(FootRestraint.valid(entity));
+		if (gate2341.accept()) return false;
 		// The optional EarthGrab trap also checks the floor and region in its own progress method.
-		if (!(ability instanceof EarthGrab)) return true;
-		Player source = ability.getPlayer();
-		return !ability.isRemoved() && source != null && source.isOnline() && !source.isDead()
-				&& source.getWorld() == world && !BendingBoardManager.isTeammate(source, entity)
-				&& (!(entity instanceof Player target) || world.getPVP() && source.canSee(target));
+		return !(ability instanceof EarthGrab) || FootRestraint.ownerAllowed(ability, ability.getPlayer(), entity, world, true);
 	}
 
 	/**
@@ -116,17 +112,22 @@ public class MovementHandler {
 			ticker = null;
 			MovementHandler remaining = null;
 			for (MovementHandler handler : handlers) {
-				if (handler.entity.equals(entity) && handler.ticker != null) {
+				var gate2342 = BloodGate.MovementHandler_reset_gate1.observe(handler.entity.equals(entity));
+				if (gate2342.probe == 2) gate2342 = gate2342.observe(handler.ticker != null);
+				if (gate2342.accept()) {
 					remaining = handler;
 					break;
 				}
 			}
 			// A second restraint may have landed while this one already owned the AI suspension.
-			if (remaining == null) {
+			int handoff = BloodRules.vest_detach(remaining != null, disabledAI, remaining != null && remaining.disabledAI);
+			if ((handoff & 1) != 0) {
 				entity.removeMetadata("movement:stop", ProjectSevenHavens.plugin);
-				if (disabledAI && entity.isValid()) entity.setAI(true);
+				var effectGate448 = BloodGate.MovementHandler_reset_effect1.observe((handoff & 2) != 0);
+				if (effectGate448.probe == 2) effectGate448 = effectGate448.observe(entity.isValid());
+				if (effectGate448.accept()) entity.setAI(true);
 			} else {
-				remaining.disabledAI |= disabledAI;
+				remaining.disabledAI = (handoff & 4) != 0;
 				entity.setMetadata("movement:stop", new FixedMetadataValue(ProjectSevenHavens.plugin, remaining.ability));
 			}
 		}
@@ -171,7 +172,10 @@ public class MovementHandler {
 	public static boolean blocksAttacks(Entity entity) {
 		if (!isStopped(entity)) return false;
 		for (MovementHandler handler : handlers) {
-			if (handler.ticker != null && handler.entity.equals(entity) && !(handler.ability instanceof EarthGrab)) return true;
+			var gate2343 = BloodGate.MovementHandler_blocksAttacks_gate1.observe(handler.ticker != null);
+			if (gate2343.probe == 2) gate2343 = gate2343.observe(handler.entity.equals(entity));
+			if (gate2343.probe == 3) gate2343 = gate2343.observe(handler.blocksPunch);
+			if (gate2343.accept()) return true;
 		}
 		return false;
 	}
@@ -203,7 +207,9 @@ public class MovementHandler {
 	 */
 	public static MovementHandler getFromEntityAndAbility(final Entity entity, final CoreAbility ability) {
 		for (final MovementHandler handler : handlers) {
-			if (handler.getEntity().getEntityId() == entity.getEntityId() && handler.getAbility().equals(ability)) {
+			var gate2344 = BloodGate.MovementHandler_getFromEntityAndAbility_gate1.observe(handler.getEntity().getEntityId() == entity.getEntityId());
+			if (gate2344.probe == 2) gate2344 = gate2344.observe(handler.getAbility().equals(ability));
+			if (gate2344.accept()) {
 				return handler;
 			}
 		}

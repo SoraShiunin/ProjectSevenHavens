@@ -1,0 +1,98 @@
+// A crouched punch always releases IceWalk before dispatching the current bind.
+// Otherwise, releasing sneak before the claws form abandons their charge.
+pub fn freeze_gesture(punch: bool, down: bool, up: bool, walk: bool, wall: bool, claws: bool, held: bool, fired: bool, formed: bool) -> i32 {
+    if punch && walk { return 1 }
+    if down && wall { return 2 }
+    if !claws { return 0 }
+    if down { return 3 }
+    if !held || fired { return 0 }
+    if punch { return 4 }
+    if up && !formed { return 5 }
+    0
+}
+
+// Alternate packed and ordinary ice around the ankle. Keep the final
+// float conversions at the display boundary, after computing the angles.
+pub fn freeze_shards(width: f64, pi: f64, mut ring: [f64]) -> f64 {
+    let radius = std.num.clamp(width * 0.5 + 0.045, 0.28, 0.74)
+    let i: u64 = 0
+    while i < 6 {
+        ring[i * 2] = i.to_f64() * pi / 3.0
+        ring[i * 2 + 1] = if i % 2 == 0 { 0.43 } else { 0.30 }
+        i += 1
+    }
+    radius
+}
+
+// Order each impact sphere from its center outwards. A stable merge keeps
+// the original traversal order when a paid draw runs out partway through
+// an equidistant shell. Use the already-read coordinates as distance storage.
+// The result is the start of the sorted index list in the two work buffers.
+pub fn freeze_impact(x: f64, y: f64, z: f64, mut cells: [f64], mut order: [i32]) -> i32 {
+    let count = cells.len() / 3
+    if order.len() < count * 2 { return -1 }
+    let i: u64 = 0
+    while i < count {
+        let dx = cells[i * 3] + 0.5 - x
+        let dy = cells[i * 3 + 1] + 0.5 - y
+        let dz = cells[i * 3 + 2] + 0.5 - z
+        cells[i] = dx * dx + dy * dy + dz * dz
+        order[i] = i.to_i32()
+        i += 1
+    }
+    let width: u64 = 1
+    let src: u64 = 0
+    while width < count {
+        let dst = count - src
+        let start: u64 = 0
+        while start < count {
+            let mid = std.num.min(start + width, count)
+            let end = std.num.min(mid + width, count)
+            let left = start
+            let right = mid
+            let out_pos = start
+            while out_pos < end {
+                let take_left = right >= end
+                if !take_left && left < mid {
+                    let a = cells[order[src + left].to_u64()]
+                    let b = cells[order[src + right].to_u64()]
+                    take_left = a <= b || b != b
+                }
+                if take_left {
+                    let index = order[src + left]
+                    order[dst + out_pos] = index
+                    left += 1
+                } else {
+                    let index = order[src + right]
+                    order[dst + out_pos] = index
+                    right += 1
+                }
+                out_pos += 1
+            }
+            start = end
+        }
+        src = dst
+        width *= 2
+    }
+    src.to_i32()
+}
+
+// Permanent shifts can replace ice with ice. A same-material placement,
+// must preserve the marker of the existing block.
+// Negative clears the marker, positive sets it and zero leaves it alone.
+pub fn freeze_origin(shift: bool, restored: bool, same: bool, before: bool, after: bool, temporary: bool) -> i32 {
+    if !shift && same { return 0 }
+    if after {
+        if shift && restored { return -1 }
+        return 1
+    }
+    if before || (!shift && temporary) { return -1 }
+    0
+}
+
+// A draw cannot mix terrain with bent surfaces or mix frosted ice with
+// other ice. Recheck the origin and live surface after each permission event.
+pub fn freeze_supply(origin_layer: bool, origin_frost: bool, layered: bool, frosted: bool, natural: bool, ice_surface: bool) -> bool {
+    if origin_layer != layered || origin_frost != frosted { return false }
+    if layered { ice_surface } else { !natural }
+}

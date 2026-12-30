@@ -87,7 +87,17 @@ public final class OwnerSettingsCheck extends JavaPlugin {
                 controls, 31.36, restarting ? "upgraded" : "fresh");
         require(!values.contains("Properties.UpdateChecker") && !values.contains("ServerOverrides.Properties.UpdateChecker")
                 && !text.contains("Commands.Check"), "retired settings in " + (restarting ? "upgraded" : "new") + " files");
+        String hydro = "Abilities.Water.Passive.HydroSink.Enabled";
+        String legacyHydro = "Abilities.Water.Passive.Hydrosink.Enabled";
+        String plantSound = "Properties.Water.PlantSound.";
         if (!restarting) {
+            require(values.getBoolean(hydro) && !values.contains(legacyHydro)
+                    && CoreAbility.getAbility("HydroSink") != null && CoreAbility.getAbility("HydroSink").isEnabled(),
+                    "fresh HydroSink is enabled under its registered name");
+            require(values.getDouble(plantSound + "Volume") == 1 && values.getDouble(plantSound + "Pitch") == 1
+                    && values.getDouble("Properties.Water.IceSound.Volume") == 1
+                    && values.getDouble("Properties.Water.IceSound.Pitch") == 1,
+                    "fresh plant and ice sounds have independent volume and pitch");
             require(GeneralMethods.getMaxPresets(op) == values.getInt(SETTING), "fresh runtime cap agrees with generated config");
             require(values.getInt(SETTING) != CUSTOM, "sentinel override differs from generated value");
             require(values.getInt("ConfigVersion.StaminaDefaults") == 1, "stamina schema generated");
@@ -179,6 +189,10 @@ public final class OwnerSettingsCheck extends JavaPlugin {
             verifyTuning(main);
             // /b reload re-reads owner edits. Schema upgrades run only at plugin startup.
             var prior = YamlConfiguration.loadConfiguration(main);
+            prior.set(hydro, null);
+            prior.set(legacyHydro, false);
+            prior.set(plantSound + "Volume", 0.0);
+            prior.set(plantSound + "Pitch", 0.75);
             prior.set(plantVersion, null);
             prior.set(SPHERE_VERSION, null);
             prior.set(SPHERE, OLD_SPHERE);
@@ -226,6 +240,12 @@ public final class OwnerSettingsCheck extends JavaPlugin {
             Files.writeString(phase, "restart");
             getLogger().info("OWNER_SETTINGS GENERATION_AND_RELOAD_PASS");
         } else {
+            var sink = CoreAbility.getAbility("HydroSink");
+            require(Boolean.FALSE.equals(values.get(hydro)) && !values.contains(legacyHydro)
+                    && (sink == null || !sink.isEnabled()), "legacy HydroSink off switch was lost");
+            require(values.getDouble(plantSound + "Volume", -1) == 0 && values.getDouble(plantSound + "Pitch") == .75,
+                    "owner mute and custom plant pitch were lost");
+            values.set(legacyHydro, true);
             require(text.getInt("ConfigVersion.TextColors") == 1
                     && "#70ED99".equals(text.getString("Chat.Colors.Plant"))
                     && "#ABCDEF".equals(text.getString("Chat.Colors.Water"))
@@ -263,6 +283,9 @@ public final class OwnerSettingsCheck extends JavaPlugin {
             require(GeneralMethods.getMaxPresets(op) == CUSTOM, "restart loads the custom runtime preset cap");
             verifyReactions();
             require(Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "b reload"), "console dispatched /b reload after restart");
+            require(Boolean.FALSE.equals(ConfigManager.getConfig().get(hydro)),
+                    "a legacy override took priority over the canonical HydroSink switch");
+            getLogger().info("OWNER_SETTINGS HYDROSINK_AND_PLANT_SOUND_PASS");
             verifyPresets(presets, true);
             require(GeneralMethods.getMaxPresets(op) == CUSTOM, "override remains effective after restart and reload");
             verifyTuning(main);

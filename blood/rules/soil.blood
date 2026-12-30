@@ -1,0 +1,295 @@
+// Terrain sensor clocks and contour pulse sampling.
+priv fn soil_abs(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+priv fn soil_ceil(x: f64) -> i32 {
+    let n = x.to_i32()
+    if n < 2147483647 && n.to_f64() < x { n + 1 } else { n }
+}
+
+priv fn soil_floor(x: f64) -> i32 {
+    let n = x.to_i32()
+    if n > -2147483647 - 1 && n.to_f64() > x { n - 1 } else { n }
+}
+
+@overflow(wrap)
+pub fn soil_sense(now: i64, blind: bool, ground: bool, delay: i32, duration: i32, radius: f64, mut clock: [i64]) -> bool {
+    if clock.len() < 2 { return false }
+    if blind || !ground {
+        clock[0] = -1
+    } else if clock[0] < 0 {
+        clock[0] = now
+    }
+    if ground && (blind || now - clock[0] >= delay.to_i64()) {
+        clock[1] = now + duration.to_i64()
+    }
+    now <= clock[1] && !(radius <= 0.0)
+}
+
+pub fn soil_pulse(movement: bool, fall: bool, improved: bool, shock: f64, valid_shock: bool, mut plan: [f64]) -> bool {
+    if plan.len() < 3 { return false }
+    let duration: f64 = if movement { if improved { 20.0 } else { 10.0 } } else if fall { 14.0 } else { 6.0 }
+    let radius: f64 = if movement { if improved { 15.0 } else { 7.0 } } else if fall { if improved { shock } else { 10.0 } } else { 2.0 }
+    plan[0] = duration
+    plan[1] = std.num.clamp(radius, 0.1, 115.0) / duration
+    plan[2] = if movement || fall { if improved { 10.0 } else { 15.0 } } else { 20.0 }
+    !fall || !improved || valid_shock
+}
+
+// Return one inclusive half-width per crop row. Preserve scan order under
+// the sixteen-success harvest limit without generating thousands of offsets.
+pub fn soil_harvest(radius: i32, mut rows: [i32]) -> i32 {
+    if rows.len() < 49 { return 0 }
+    let r = std.num.clamp(radius, 1, 24)
+    let x = -r
+    while x <= r {
+        let z = r
+        while x * x + z * z > r * r { z -= 1 }
+        rows[(x + r).to_u64()] = z
+        x += 1
+    }
+    r
+}
+
+// All lattice generators preserve the ordering of the world's protection probes.
+pub fn soil_shell(radius: f64, roots: [f64], mut cells: [i32]) -> i32 {
+    let r = soil_ceil(radius)
+    if r < 0 || r > 8 || roots.len() < 193 { return 0 }
+    let p: u64 = 0
+    let y: i32 = 0
+    while y <= r {
+        let x = -r
+        while x <= r {
+            let z = -r
+            while z <= r {
+                let d = roots[(x * x + y * y + z * z).to_u64()]
+                if !(soil_abs(d - radius) > 0.45) {
+                    if p + 3 > cells.len() { return 0 }
+                    cells[p] = x
+                    cells[p + 1] = y
+                    cells[p + 2] = z
+                    p += 3
+                }
+                z += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+    p.to_i32()
+}
+
+pub fn soil_touches(mx: f64, mz: f64, above: f64, width: f64, depth: f64, radius: f64) -> bool {
+    let x = soil_abs(mx) + width * 0.5
+    let y = std.num.max(0.0, above)
+    let z = soil_abs(mz) + depth * 0.5
+    x * x + y * y + z * z >= (radius - 0.2) * (radius - 0.2)
+}
+
+// Both projected domes and self domes need a full source and enough room above.
+@overflow(wrap)
+pub fn soil_dome(height: i32, ring: i32, ground: i32, bottom: i32, top: i32) -> i32 {
+    let goal = std.num.clamp(height - ring, 1, 12)
+    std.num.min(goal, std.num.min(ground - bottom + 1, top - ground - 1))
+}
+
+pub fn soil_patch(erosion: bool, mut cells: [i32]) -> i32 {
+    let extent: i32 = if erosion { 1 } else { 2 }
+    let vertical: i32 = if erosion { 0 } else { 2 }
+    let x = -extent
+    let p: u64 = 0
+    while x <= extent {
+        let y = -vertical
+        while y <= vertical {
+            let z = -extent
+            while z <= extent {
+                let include_cell = if erosion { x != 0 || z != 0 } else { x * x + y * y + z * z <= 4 }
+                if include_cell {
+                    if p + 3 > cells.len() { return 0 }
+                    cells[p] = x
+                    cells[p + 1] = y
+                    cells[p + 2] = z
+                    p += 3
+                }
+                z += 1
+            }
+            y += 1
+        }
+        x += 1
+    }
+    p.to_i32()
+}
+
+// Catapult's first stage starts immediately. Letting go ends charge for
+// this frame, with the launch occurring on the following progress tick.
+@overflow(wrap)
+pub fn soil_charge(stage: i32, sneaking: bool, elapsed: i64, base_ticks: f64) -> i32 {
+    if stage == 4 || !sneaking { return -1 }
+    if elapsed.to_f64() >= base_ticks * (stage - 1).to_f64() { return 1 }
+    0
+}
+
+pub fn soil_catapult(aim: f64, angle: f64, cancel: bool, stage: i32, speed: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 2 || (aim > angle && cancel) { return false }
+    plan[0] = if aim > angle { 1.0 } else { 0.0 }
+    let reach = (stage.to_f64() + 0.5) * speed
+    plan[1] = if reach > 5.0 { 5.0 } else { reach }
+    true
+}
+
+// Burst cuts the horizontal surface when vertical aim dominates. Otherwise
+// orient its four cells across the face normal of the dominant horizontal axis.
+pub fn soil_burst(x: f64, y: f64, z: f64, mut cells: [i32]) -> i32 {
+    if cells.len() < 12 { return 0 }
+    let horizontal = soil_abs(y) > 0.75
+    let across_x = soil_abs(z) >= soil_abs(x)
+    let i: i32 = 0
+    while i < 4 {
+        let p = i.to_u64() * 3
+        let a = i / 2
+        let b = i % 2
+        cells[p] = if horizontal || across_x { a } else { 0 }
+        cells[p + 1] = if horizontal { 0 } else { b }
+        cells[p + 2] = if horizontal { b } else if across_x { 0 } else { a }
+        i += 1
+    }
+    12
+}
+
+// No bore step may skip a thin wall. Split the configured movement before
+// any host callback and let each accepted excavation advance the cursor.
+pub fn soil_bore(length: f64, travelled: f64, speed: f64, mut steps: [f64]) -> i32 {
+    let remaining = std.num.min(length - travelled, speed)
+    let i: u64 = 0
+    while remaining > 0.000001 && i < steps.len() {
+        let stride = std.num.min(0.8, remaining)
+        steps[i] = stride
+        remaining -= stride
+        i += 1
+    }
+    i.to_i32()
+}
+
+// Walk to the next grid column, allowing a second diagonal step if the
+// first stayed within the starting cell.
+@overflow(wrap)
+pub fn soil_line(x: f64, z: f64, dx: f64, dz: f64, traveled: i32, radius: f64) -> i32 {
+    let stride: i32 = if soil_floor(x + dx) == soil_floor(x) && soil_floor(z + dz) == soil_floor(z) { 2 } else { 1 }
+    if (traveled + stride).to_f64() > std.num.clamp(radius, 1.0, 128.0) { return 0 }
+    stride
+}
+
+pub fn soil_stride(x: f64, y: f64, z: f64, speed: f64, diving: bool, mut travel: [f64]) -> bool {
+    if travel.len() < 3 { return false }
+    let ceiling: f64 = if diving { 3.0 } else { 2.0 }
+    let pace = std.num.clamp(speed, 0.05, ceiling)
+    travel[0] = x * pace
+    travel[1] = y * pace
+    travel[2] = z * pace
+    true
+}
+
+pub fn soil_mole(length: f64, mut probes: [f64]) -> i32 {
+    let reach = std.num.max(1.0, length)
+    let count = soil_ceil(reach / 0.2)
+    if count <= 0 || count.to_u64() > probes.len() { return 0 }
+    let i: i32 = 0
+    while i < count {
+        probes[i.to_u64()] = reach * (i + 1).to_f64() / count.to_f64()
+        i += 1
+    }
+    count
+}
+
+// Arc direction, minimum lift and threshold for the velocity cap.
+pub fn soil_toss(dx: f64, dy: f64, dz: f64, mut velocity: [f64]) -> bool {
+    if velocity.len() < 3 { return false }
+    let x = dx * 0.175
+    let y = (if dy < 4.0 { 4.0 } else { dy + 1.5 }) * 0.175
+    let z = dz * 0.175
+    velocity[0] = x
+    velocity[1] = y
+    velocity[2] = z
+    x * x + y * y + z * z > 6.5 * 6.5
+}
+
+pub fn soil_fragment(fx: f64, fz: f64, rx: f64, rz: f64, cosine: f64, sine: f64, draw: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let along = cosine / 1.2
+    let side = sine / 1.2
+    motion[0] = fx * along + rx * side
+    motion[1] = std.num.max(0.3, draw / 2.0)
+    motion[2] = fz * along + rz * side
+    true
+}
+
+// Hinged strips occupy nine cells before and after the fold. Each row has
+// a different lever arm. Resolve the whole placement before claiming ground.
+pub fn soil_fold(x: f64, z: f64, mut offsets: [f64]) -> i32 {
+    if offsets.len() < 54 { return 0 }
+    let p: u64 = 0
+    let w: i32 = -1
+    while w <= 1 {
+        let row: i32 = 0
+        while row < 3 {
+            let side_x = -z * w.to_f64()
+            let side_z = x * w.to_f64()
+            offsets[p] = side_x + x * row.to_f64()
+            offsets[p + 1] = side_z + z * row.to_f64()
+            offsets[p + 2] = side_x + x * 2.0
+            offsets[p + 3] = 3.0 - row.to_f64()
+            offsets[p + 4] = side_z + z * 2.0
+            offsets[p + 5] = 2.5 - row.to_f64()
+            p += 6
+            row += 1
+        }
+        w += 1
+    }
+    p.to_i32()
+}
+
+// A shallow crack spreads along the perpendicular cardinal axis. Keep the
+// center first so the side lanes consume only the remaining cut budget.
+pub fn soil_crack(x: f64, z: f64, mut lanes: [i32]) -> i32 {
+    if lanes.len() < 9 { return 0 }
+    let side_x = soil_abs(z) >= soil_abs(x)
+    let i: i32 = 0
+    while i < 3 {
+        let p = i.to_u64() * 3
+        let lane: i32 = if i == 0 { 0 } else if i == 1 { -1 } else { 1 }
+        lanes[p] = if side_x { lane } else { 0 }
+        lanes[p + 1] = if side_x { 0 } else { lane }
+        lanes[p + 2] = if lane == 0 { 3 } else { 1 }
+        i += 1
+    }
+    9
+}
+
+pub fn soil_surge(x: i64, z: i64, width: i32, mut coords: [f64]) -> i32 {
+    if width <= 0 || width > 8 || coords.len() < 16 { return 0 }
+    let across_x = x.to_f64() / 4.0
+    let across_z = z.to_f64() / 4.0
+    let i: i32 = 0
+    while i < width {
+        let distance = (i - width / 2).to_f64()
+        coords[i.to_u64() * 2] = across_x * distance
+        coords[i.to_u64() * 2 + 1] = across_z * distance
+        i += 1
+    }
+    width
+}
+
+// The actual cast must still originate from the ground under the caster.
+// Chunk, world border, protection and material checks are host queries.
+pub fn soil_projection(x: i32, y: i32, z: i32, floor_x: i32, floor_y: i32, floor_z: i32, bottom: i32, top: i32) -> bool {
+    x == floor_x && y.to_i64() - 1 == floor_y.to_i64() && z == floor_z && floor_y >= bottom && floor_y < top
+}
+
+// A mismatched door partner refuses the whole write. Both halves must
+// converge on the same resulting state even if their original state differed.
+pub fn soil_door(iron: bool, matching_half: bool, facing: bool, hinge: bool, opened: bool) -> i32 {
+    if !iron || matching_half || !facing || !hinge { return -1 }
+    if opened { 0 } else { 1 }
+}
+

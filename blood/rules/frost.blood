@@ -1,0 +1,312 @@
+// Ice, WaterArms and healing channel rules. Geometry is planned before Bukkit
+// queries so each world read, permission check and block mutation stays live.
+
+// Radius is bounded by the adapter. Keep the two original traversal orders:
+// stable tie order matters for the freeze queue and the shuffled thaw shell.
+pub fn frost_phase_cells(radius: i32, thaw: bool, mut cells: [i32]) -> i32 {
+    if radius < 1 || radius > 16 { return 0 }
+    let outer = radius * radius
+    let inner = (radius - 1) * (radius - 1)
+    let cursor: u64 = 0
+    let x = -radius
+    while x <= radius {
+        let a = -radius
+        while a < radius {
+            let b = -radius
+            while b < radius {
+                let d = x * x + a * a + b * b
+                if d < outer && (!thaw || d >= inner) {
+                    if cursor + 3 > cells.len() { return -1 }
+                    cells[cursor] = x
+                    cells[cursor + 1] = if thaw { a } else { b }
+                    cells[cursor + 2] = if thaw { b } else { a }
+                    cursor += 3
+                }
+                b += 1
+            }
+            a += 1
+        }
+        x += 1
+    }
+    cursor.to_i32()
+}
+
+priv fn frost_axis_sign(value: f64) -> i32 {
+    if value > 0.0 { return 1 }
+    if value < 0.0 { return -1 }
+    0
+}
+
+priv fn frost_abs(value: f64) -> f64 {
+    if value < 0.0 { -value } else { value }
+}
+
+// The bridge may reconnect before laying either row. Commit vertical state
+// now but let the host commit the horizontal cell only after reservation.
+// State: x, z, previous x/z, previous heading x/z, height, surface.
+// Result: heading x/z, height, climbed, descending, moved, turned, lower, rise.
+pub fn frost_tread(state: [i32], fx: f64, fz: f64, feet: f64, walking: bool, crouched: bool, had_climbed: bool, was_descending: bool, mut plan: [i32]) -> bool {
+    if state.len() < 8 || plan.len() < 9 { return false }
+    let dx = if frost_abs(fx) >= frost_abs(fz) { frost_axis_sign(fx) } else { 0 }
+    let dz = if dx != 0 { 0 } else { frost_axis_sign(fz) }
+    let moved = !walking || state[0] != state[2] || state[1] != state[3]
+    let turned = dx != state[4] || dz != state[5]
+    let advancing = walking && (state[0] - state[2]) * dx + (state[1] - state[3]) * dz > 0
+    let height = state[6]
+    let high = feet >= height.to_f64() + 1.99 && height < state[7] + 1
+    let climbed = had_climbed
+    if feet <= height.to_f64() + 1.05 { climbed = false }
+    if moved && walking && high && !climbed {
+        height += 1
+        climbed = true
+    }
+    if moved && walking && feet <= height.to_f64() + 0.16 { height -= 1 }
+    let descending = crouched && (if moved { advancing } else { was_descending })
+    let lower = descending && feet >= height.to_f64() + 0.95 && feet < height.to_f64() + 1.25
+    let rise = high && !climbed && !crouched
+    plan[0] = dx
+    plan[1] = dz
+    plan[2] = height
+    plan[3] = if climbed { 1 } else { 0 }
+    plan[4] = if descending { 1 } else { 0 }
+    plan[5] = if moved { 1 } else { 0 }
+    plan[6] = if turned { 1 } else { 0 }
+    plan[7] = if lower { 1 } else { 0 }
+    plan[8] = if rise { 1 } else { 0 }
+    moved || turned || lower || rise
+}
+
+// Select a lift above the bank or a crossing on the side nearest the source.
+pub fn frost_inlet(x: f64, y: f64, z: f64, inlet: f64, below: bool, unstarted: bool, mut offset: [f64]) -> i32 {
+    let distance = if frost_abs(x) > frost_abs(z) { frost_abs(x) } else { frost_abs(z) }
+    if distance <= inlet && frost_abs(y) < 0.25 { return 0 }
+    if below && unstarted { return 1 }
+    if distance < 0.001 {
+        offset[0] = 0.0
+        offset[1] = inlet
+    } else {
+        offset[0] = x * inlet / distance
+        offset[1] = z * inlet / distance
+    }
+    2
+}
+
+// Ignore a blocked grapple after eight ticks without a meaningful gain.
+// Return -1 to detach, 0 to continue and 1 for the final pull.
+pub fn frost_grapple(distance: f64, best: f64, stalled: i32, feet_y: f64, height: f64, point_y: f64, pull: f64, mut motion: [f64]) -> i32 {
+    motion[3] = best
+    motion[4] = stalled.to_f64()
+    if distance < 0.1 { return -1 }
+    if distance < best - 0.05 {
+        motion[3] = distance
+        motion[4] = 0.0
+    } else {
+        motion[4] = (stalled + 1).to_f64()
+        if stalled >= 7 { return -1 }
+    }
+    let body = if motion[1] < 0.0 { 0.0 } else if motion[1] > height { height } else { motion[1] }
+    let gap = feet_y + body - point_y
+    let reached = motion[0] * motion[0] + gap * gap + motion[2] * motion[2] <= 2.25
+    if distance > pull {
+        let scale = pull / distance
+        motion[0] *= scale
+        motion[1] *= scale
+        motion[2] *= scale
+    }
+    if reached { 1 } else { 0 }
+}
+
+// Cling projects movement onto the wall after applying jump. The stored
+// holding position is allowed to slide but cannot drift beyond the anchor.
+pub fn frost_cling(nx: f64, ny: f64, nz: f64, speed: f64, anchor: [f64], mut hold: [f64]) -> bool {
+    let dot = hold[3] * nx + hold[4] * ny + hold[5] * nz
+    let x = hold[0] + (hold[3] - nx * dot) * speed
+    let y = hold[1] + (hold[4] - ny * dot) * speed
+    let z = hold[2] + (hold[5] - nz * dot) * speed
+    let dx = x - anchor[0]
+    let dy = y + 1.2 - anchor[1]
+    let dz = z - anchor[2]
+    if dx * dx + dy * dy + dz * dz <= anchor[3] * anchor[3] {
+        hold[0] = x
+        hold[1] = y
+        hold[2] = z
+        return true
+    }
+    false
+}
+
+pub fn frost_whip(length: i32, initial: i32, limit: i32, step: i32, retract: bool, grab: bool, mut result: [i32]) -> bool {
+    let next = length
+    if !retract && (length < limit || grab) {
+        next = std.num.min(limit, length + step)
+    } else if length > initial {
+        next = std.num.max(initial, length - step)
+    } else {
+        return false
+    }
+    result[0] = next
+    result[1] = if retract || next >= limit { 1 } else { 0 }
+    true
+}
+
+// Pulses are gated by initial contact. During a break in contact they advance
+// on the same clock, without granting missed heals when the stream reconnects.
+// 0 wait, 1 skip a pulse, 2 heal.
+pub fn frost_heal(tick: i64, previous: i64, interval: i64, paused: bool, targeted: bool, reached: bool, returning: bool) -> i32 {
+    if !paused && targeted && !reached && !returning { return 0 }
+    if tick - previous < interval { return 0 }
+    if paused || returning { 1 } else { 2 }
+}
+
+// Compute the stream's contact position and the need to release its old
+// recipient. Leave the final contact test until after the release callback.
+pub fn frost_stream(distance: f64, speed: f64, targeted: bool, reached: bool, mut delta: [f64]) -> bool {
+    if distance > 0.001 {
+        let factor = if speed < distance { speed / distance } else { 1.0 }
+        delta[0] *= factor
+        delta[1] *= factor
+        delta[2] *= factor
+    } else {
+        delta[0] = 0.0
+        delta[1] = 0.0
+        delta[2] = 0.0
+    }
+    targeted && distance > speed + 0.5 && reached
+}
+
+// Near the surface allow full pitch. A swimmer already moving horizontally
+// has a wider band before leaving the level state. Return 2 for a wake tick.
+pub fn frost_swim(tick: i64, pitch: f64, level: bool, submerged: bool, speed: f64, mut direction: [f64]) -> i32 {
+    let band: f64 = if level { 10.0 } else { 6.0 }
+    let flat = submerged && frost_abs(pitch) <= band
+    direction[0] *= speed
+    direction[1] = if flat { 0.0 } else { direction[1] * speed }
+    direction[2] *= speed
+    if !flat { return 0 }
+    if tick % 4 == 0 { 2 } else { 1 }
+}
+
+pub fn frost_whirlpool(x: f64, z: f64, distance: f64, feet: f64, bottom: f64, pace: f64, mut motion: [f64]) -> bool {
+    let tangent: f64 = 1.0
+    if distance > 0.0 {
+        tangent = 0.12 / distance
+        if tangent > 0.1 { tangent = 0.1 }
+    }
+    let inward: f64 = if distance > 0.22 { 0.22 / distance } else { 1.0 }
+    motion[0] = (x * inward + (-z) * tangent) * pace
+    motion[1] = if feet > bottom + 0.3 { -0.24 * pace } else { 0.0 }
+    motion[2] = (z * inward + x * tangent) * pace
+    !(motion[0] * motion[0] + motion[1] * motion[1] + motion[2] * motion[2] < 0.00000001)
+}
+
+// IceBullet alternates hands at the shot interval. Repeating the same button
+// takes two intervals. A shot cannot extend the cavern deadline.
+pub fn frost_fire(now: i64, ready: i64, previous: i64, window: i64, delay: i64, same_hand: bool, shots: f64, maximum: f64) -> bool {
+    if ready < 0 || window <= 0 || shots >= maximum || now - ready >= window { return false }
+    if previous < 0 { return true }
+    let period: i64 = if delay < 1 { 1 } else { delay }
+    now - previous >= (if same_hand { period * 2 } else { period })
+}
+
+// Pillars pause a step at the top even if the configured dwell has elapsed.
+// 0 wait, 1 rise, 2 enter retraction, 3 sink.
+pub fn frost_pillar(now: i64, last_rise: i64, dwell: i64, progress: i32, height: i32, retracting: bool) -> i32 {
+    if !retracting && progress < height { return 1 }
+    if !retracting { return 2 }
+    if now - last_rise >= dwell { 3 } else { 0 }
+}
+
+pub fn frost_pillar_aim(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, reach: f64, best: f64, width: f64) -> bool {
+    let along = dx * x + dy * y + dz * z
+    if along <= 0.0 || along > reach || dx * dx + dy * dy + dz * dz > best { return false }
+    let radius = if width / 2.0 > 0.8 { width / 2.0 } else { 0.8 }
+    let rx = dx - x * along
+    let ry = dy - y * along
+    let rz = dz - z * along
+    !(rx * rx + ry * ry + rz * rz > radius * radius)
+}
+
+// Sweep a full shaft on launch and only its newly visited tip thereafter.
+// With a zero shaft this is also the subdivision used by IceBlast and ArmShot.
+pub fn frost_sweep(speed: f64, remaining: f64, shaft: f64, spacing: f64, mut plan: [f64]) -> i32 {
+    let distance = if remaining < speed || remaining != remaining { remaining } else { speed }
+    let sweep = distance + shaft
+    let count = sweep / spacing
+    let steps = count.to_i32()
+    if steps < 2147483647 && count > steps.to_f64() { steps += 1 }
+    plan[0] = distance
+    plan[1] = if steps > 0 { sweep / steps.to_f64() } else { 0.0 }
+    steps
+}
+
+// Keep x-major insertion order and exclude the caster's central clearing.
+pub fn frost_field(cx: f64, cz: f64, base_x: i32, base_z: i32, extent: i32, radius: f64, mut columns: [i32]) -> i32 {
+    if extent < 0 || extent > 63 { return 0 }
+    let count: u64 = 0
+    let x = base_x - extent
+    while x <= base_x + extent {
+        let dx = x.to_f64() + 0.5 - cx
+        let z = base_z - extent
+        while z <= base_z + extent {
+            let dz = z.to_f64() + 0.5 - cz
+            let d = dx * dx + dz * dz
+            if d > 2.25 && d <= radius * radius {
+                if count + 2 > columns.len() { return -1 }
+                columns[count] = x
+                columns[count + 1] = z
+                count += 2
+            }
+            z += 1
+        }
+        x += 1
+    }
+    count.to_i32()
+}
+
+// Bounded offsets use round-to-nearest with ties toward positive infinity.
+priv fn frost_nearest(v: f64) -> i32 {
+    let n = v.to_i32()
+    let fraction = v - n.to_f64()
+    if fraction >= 0.5 { return n + 1 }
+    if fraction < -0.5 { return n - 1 }
+    n
+}
+
+// A column carries its lateral x/z offset and maximum rise. Receive the
+// unscaled cosine profile from the JVM to preserve the original trig.
+pub fn frost_wall(nx: f64, nz: f64, minimum: i32, height: i32, profile: [f64], mut layout: [i32]) -> bool {
+    if profile.len() < 2 || profile.len() > 24 || layout.len() < 3 * profile.len() { return false }
+    let stride = if frost_abs(nx) > frost_abs(nz) { frost_abs(nx) } else { frost_abs(nz) }
+    for i in 0..profile.len() {
+        let offset = (i.to_i32() - profile.len().to_i32() / 2).to_f64()
+        layout[i * 3] = if stride > 0.0 { frost_nearest(-nz * offset / stride) } else { 0 }
+        layout[i * 3 + 1] = if stride > 0.0 { frost_nearest(nx * offset / stride) } else { 0 }
+        layout[i * 3 + 2] = minimum + frost_nearest((height - minimum).to_f64() * profile[i])
+    }
+    true
+}
+
+// Plan two orbit points. Java publishes each angle only as its effects run.
+pub fn frost_mend(tick: i64, charge: i64, radius: f64, angle: f64, contraction: f64, rotation: f64, mut orbit: [f64]) -> bool {
+    if tick > 2400 && tick > charge + 20 { return false }
+    orbit[0] = if radius >= 0.1 { radius - contraction } else { radius }
+    let next = angle
+    let i: u64 = 1
+    while i <= 2 {
+        next += rotation
+        if next > 360.0 { next = 0.0 }
+        orbit[i] = next
+        i += 1
+    }
+    true
+}
+
+// A consumed pair of arms must relinquish the overlay immediately. Freeze
+// shots and spears can still finish after a loadout runs out of uses.
+pub fn frost_arms(uses: i32, punches: i32, blasts: i32, left: bool, right: bool, anchored: bool, busy: bool) -> i32 {
+    let spent = left && right
+    let exhausted = spent || uses <= 0 || punches <= 0 || blasts <= 0
+    // Bit 0 detaches input. Bit 1 retires the ability when no projectiles remain.
+    let action: i32 = if spent { 1 } else { 0 }
+    if exhausted && !anchored && !busy { action + 2 } else { action }
+}

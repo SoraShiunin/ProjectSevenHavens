@@ -1,5 +1,7 @@
 package com.projectsevenhavens.airbending.passive;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
@@ -14,7 +16,7 @@ public class AirSaturation extends AirAbility implements PassiveAbility {
 
 	public static double getExhaustionFactor() {
 		double value = ConfigManager.getConfig().getDouble("Abilities.Air.Passive.Factor");
-		return Double.isFinite(value) ? Math.clamp(value, 0, 1) : 1;
+		return BloodRules.wind_saturation(value);
 	}
 
 	@Override
@@ -22,17 +24,17 @@ public class AirSaturation extends AirAbility implements PassiveAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.AirSaturation.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.AirSaturation.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.AirSaturation.getCooldown;
 	}
 
 	@Override
@@ -47,11 +49,11 @@ public class AirSaturation extends AirAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.AirSaturation.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.AirSaturation.isProgressable;
 	}
 }

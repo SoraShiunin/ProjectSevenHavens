@@ -1,0 +1,76 @@
+// IceBlast terminates after the last unobstructed sweep and its display
+// callbacks. A nested sweep or a range edit can invalidate that decision.
+// Recalculate only the distance ledger in that case, never the contacts.
+pub fn finalchilling_distance(previous: f64, step: f64, reach: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 73 { return false }
+    let distance = previous + step
+    plan[8] = distance
+    plan[72] = if distance >= reach { 1.0 } else { 0.0 }
+    true
+}
+
+pub fn finalchilling_flight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, reach: f64, traveled: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 73 { return -1 }
+    let steps = waterfall_flight(x, y, z, tx, ty, tz, speed, reach, traveled, mut plan)
+    if steps < 0 { return -1 }
+    let step = plan[0]
+    finalchilling_distance(traveled, step, reach, mut plan)
+    steps
+}
+
+// A claw and a wall fragment have different swept models. A harmless
+// fragment still spends its one contact, but never applies a slow.
+pub fn finalchilling_volley(claws: bool, damage: f64, slow: i32, claw_radius: f64, wall_radius: f64, wall_limit: i32, rate: i32, mut model: [f64]) -> i32 {
+    if model.len() < 5 { return 0 }
+    let radius = if claws { claw_radius } else { wall_radius }
+    let shaft = if claws { 0.275 } else { 0.25 }
+    let pace = if claws { 1.2 } else { 0.8 }
+    let power = if damage <= 0.0 { 0.0 } else if damage > 100.0 { 100.0 } else { damage }
+    model[0] = radius
+    model[1] = shaft - radius
+    model[2] = wave_pace(pace, rate, false)
+    model[3] = power
+    model[4] = if power > 0.0 { if slow > 0 { 2.0 } else { 1.0 } } else { 0.0 }
+    if claws { 3 } else { wall_limit }
+}
+
+// Range includes the leading half shaft on the very first frame.
+pub fn finalchilling_tip(dx: f64, dy: f64, dz: f64, shaft: f64, reach: f64, mut offset: [f64]) -> f64 {
+    offset[0] = dx * shaft
+    offset[1] = dy * shaft
+    offset[2] = dz * shaft
+    reach - shaft
+}
+
+pub fn finalchilling_shard(first: bool, speed: f64, remaining: f64, shaft: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 13 { return 0 }
+    let steps = winter_shard(first, speed, remaining, shaft, dx, dy, dz, mut plan)
+    plan[12] = if plan[11] <= 0.0 { 0.0 } else { 1.0 }
+    steps
+}
+
+// The first four cells carry the FlashFreeze contact cue. Breath shares
+// the same absolute deadline and maximum movement between hold updates.
+pub fn finalchilling_cuff(tick: i64, duration: i32, mut effect: [f64]) -> i64 {
+    if effect.len() < 6 { return tick }
+    effect[4] = 2.0 * 2.0
+    effect[5] = 0.0001
+    spear_flash(2, true, false, false, tick, duration, mut effect)
+}
+
+// A charge cue and the exact firing frame both require the original
+// slot. Once paid, phase zero is an idle firing frame, not a charge.
+pub fn finalchilling_breath(tick: i64, fired: i64, charge: i32, millis: i64) -> i32 {
+    let ticks = seed_round(millis.to_f64() / 50.0)
+    let phase = glacier_breath(tick, fired, charge, ticks)
+    if fired < 0 { return phase + 10 }
+    phase
+}
+
+// Keep snow age independent of charge duration and of skipped pulses.
+pub fn finalchilling_fire(phase: i32, holds: bool, paid: bool, tick: i64, rate: i32, mut cadence: [i64]) -> i32 {
+    if cadence.len() < 3 { return -2 }
+    let action = waterfall_fire(phase, holds, paid, tick, rate, mut cadence)
+    if action == 2 { cadence[2] = cadence[2].to_i32().wrapping_add(1).to_i64() }
+    action
+}

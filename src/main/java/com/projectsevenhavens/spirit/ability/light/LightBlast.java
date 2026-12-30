@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
 import org.bukkit.GameMode;
@@ -29,9 +34,10 @@ public class LightBlast extends LightAbility {
 
     private LivingEntity target;
     private LightBlastType type;
+    private final int[] recipientPolicy = new int[21];
     private Location location, origin;
     // The core particles spread by .2 on each axis, with lighter motes beyond.
-    private static final double CORE_RADIUS = .4;
+    private static final double CORE_RADIUS = BloodTuning.Constant_LightBlast_CORE_RADIUS;
     private Vector direction;
     private boolean burst = true, canHeal, controllable;
     @Attribute(Attribute.DAMAGE)
@@ -56,20 +62,35 @@ public class LightBlast extends LightAbility {
     public LightBlast(Player player, LightBlastType type) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBend(this) || type == null) return;
+        var gate1825 = BloodGate.LightBlast_LightBlast_gate1.observe(bPlayer == null);
+        if (gate1825.probe == 2) gate1825 = gate1825.observe(bPlayer.canBend(this));
+        if (gate1825.probe == 3) gate1825 = gate1825.observe(type == null);
+        if (gate1825.accept()) return;
         this.type = type;
         LightBlast active = getAbility(player, LightBlast.class);
-        if (active != null && type == LightBlastType.SHIFT) {
-            if (active.type != type || active.target == null || active.canHeal || !active.selected()
-                    || !active.target.equals(GeneralMethods.getTargetedEntity(player, active.range))) return;
+        var liveBranch564 = BloodGate.LightBlast_open_branch1.observe(active != null);
+        if (liveBranch564.probe == 2) liveBranch564 = liveBranch564.observe(type == LightBlastType.SHIFT);
+        if (liveBranch564.accept()) {
+            var gate1826 = BloodGate.LightBlast_LightBlast_gate2.observe(active.type != type);
+            if (gate1826.probe == 2) gate1826 = gate1826.observe(active.target == null);
+            if (gate1826.probe == 3) gate1826 = gate1826.observe(active.canHeal);
+            if (gate1826.probe == 4) gate1826 = gate1826.observe(active.selected());
+            if (gate1826.probe == 5) gate1826 = gate1826.observe(active.target.equals(GeneralMethods.getTargetedEntity(player, active.range)));
+            if (gate1826.accept()) return;
             active.location = player.getLocation().add(0, 1, 0);
             active.canHeal = true;
             return;
         }
         setFields();
-        if (!validFlight() || !AirMovementRoute.permitted(this, location, new Vector())) return;
+        var decision887 = BloodGate.LightBlast_LightBlast_decision1.observe(!BloodRules.lightdrive_blast(range, blastRadius, initialBlastSpeed, finalBlastSpeed, type == LightBlastType.CLICK, recipientPolicy));
+        if (decision887.probe == 2) decision887 = decision887.observe(AirMovementRoute.permitted(this, location, new Vector()));
+        if (decision887.accept()) return;
         start();
-        if (isStarted() && !isRemoved() && type == LightBlastType.CLICK && cooldown > 0) bPlayer.addCooldown(this);
+        var effectGate323 = BloodGate.LightBlast_LightBlast_effect1.observe(isStarted());
+        if (effectGate323.probe == 2) effectGate323 = effectGate323.observe(isRemoved());
+        if (effectGate323.probe == 3) effectGate323 = effectGate323.observe(type == LightBlastType.CLICK);
+        if (effectGate323.probe == 4) effectGate323 = effectGate323.observe(cooldown > 0);
+        if (effectGate323.accept()) bPlayer.addCooldown(this);
     }
 
     private void setFields() {
@@ -91,60 +112,96 @@ public class LightBlast extends LightAbility {
     }
 
     private boolean validFlight() {
-        return Double.isFinite(range) && range > 0 && Double.isFinite(blastRadius) && blastRadius >= 0
-                && Double.isFinite(initialBlastSpeed) && initialBlastSpeed > 0
-                && (type == LightBlastType.CLICK || Double.isFinite(finalBlastSpeed) && finalBlastSpeed > 0);
+        return BloodRules.light_blast_valid(range, blastRadius, initialBlastSpeed, finalBlastSpeed, type == LightBlastType.CLICK);
     }
 
     private boolean validTarget(LivingEntity victim) {
-        if (victim == player || victim instanceof ArmorStand || !victim.isValid() || victim.isDead()
-                || victim.getWorld() != origin.getWorld() || player.getWorld() != origin.getWorld()
-                || GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation())) return false;
-        if (victim instanceof Player other && (!other.isOnline() || !player.canSee(other)
-                || other.getGameMode() == GameMode.SPECTATOR
-                || type == LightBlastType.CLICK && other.getGameMode() == GameMode.CREATIVE)) return false;
-        return type == LightBlastType.SHIFT || !victim.isInvulnerable() && !victim.hasMetadata("BendingImmunity")
-                && Methods.canTargetOpponent(player, victim, this);
+        Player other = victim instanceof Player p ? p : null;
+        for (int i = 3; i < 17; i++) {
+            var effectGate324 = BloodGate.LightBlast_validTarget_effect1.observe(i == 10);
+            if (effectGate324.probe == 2) effectGate324 = effectGate324.observe(other == null);
+            if (effectGate324.accept()) i = 14;
+            int check = recipientPolicy[i];
+            if (check == 0) continue;
+            boolean result = switch (Math.abs(check)) {
+                case 1 -> victim == player;
+                case 2 -> victim instanceof ArmorStand;
+                case 3 -> victim.isValid();
+                case 4 -> victim.isDead();
+                case 5 -> victim.getWorld() == origin.getWorld();
+                case 6 -> player.getWorld() == origin.getWorld();
+                case 7 -> GeneralMethods.isRegionProtectedFromBuild(this, victim.getLocation());
+                case 8 -> other.isOnline();
+                case 9 -> player.canSee(other);
+                case 10 -> other.getGameMode() == GameMode.SPECTATOR;
+                case 11 -> other.getGameMode() == GameMode.CREATIVE;
+                case 12 -> victim.isInvulnerable();
+                case 13 -> victim.hasMetadata("BendingImmunity");
+                case 14 -> Methods.canTargetOpponent(player, victim, this);
+                default -> throw new IllegalStateException("Unknown LightBlast recipient check");
+            };
+            if (result != (check > 0)) return false;
+        }
+        return recipientPolicy[0] != 0;
     }
 
     private boolean selected() {
-        return validTarget(target) && player.getLocation().distanceSquared(target.getLocation()) <= range * range
-                && origin.distanceSquared(target.getLocation()) <= range * range
-                && (canHeal || getRunningTicks() * 50L <= selectionDuration);
+        var decision888 = BloodGate.LightBlast_selected_decision1.observe(validTarget(target));
+        if (decision888.probe == 2) decision888 = decision888.observe(BloodRules.halo_blast_target( player.getLocation().distanceSquared(target.getLocation()), origin.distanceSquared(target.getLocation()), range, canHeal, getRunningTicks(), selectionDuration));
+        return decision888.accept();
     }
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || origin.getWorld() != player.getWorld() || !validFlight()
-                || !bPlayer.canBendIgnoreCooldowns(this)) {
+        var gate1827 = BloodGate.LightBlast_progress_gate1.observe(player.isOnline());
+        if (gate1827.probe == 2) gate1827 = gate1827.observe(player.isDead());
+        if (gate1827.probe == 3) gate1827 = gate1827.observe(origin.getWorld() != player.getWorld());
+        if (gate1827.probe == 4) gate1827 = gate1827.observe(validFlight());
+        if (gate1827.probe == 5) gate1827 = gate1827.observe(bPlayer.canBendIgnoreCooldowns(this));
+        if (gate1827.accept()) {
             remove();
             return;
         }
-        if (target != null) {
-            if (!selected() || canHeal && !player.isSneaking()) { remove(); return; }
+        boolean acquired = target != null;
+        var decision889 = BloodGate.LightBlast_progress_decision1.observe(acquired);
+        if (decision889.probe == 2) decision889 = decision889.observe(selected());
+        boolean inRange = decision889.accept();
+        int phase = BloodRules.day_blast_mode(acquired, inRange, canHeal,
+                acquired && inRange && canHeal && player.isSneaking(), controllable);
+        if (phase < 0) { remove(); return; }
+        if (phase >= 2) {
             showSelectedTarget();
-            if (!canHeal) return;
+            if (phase == 2) return;
             Vector offset = target.getBoundingBox().getCenter().subtract(location.toVector());
-            if (offset.lengthSquared() <= .000001) {
-                healEntity();
-                return;
-            }
-            double distance = Math.min(finalBlastSpeed, offset.length());
-            advance(offset.normalize(), distance);
+            double[] aim = new double[3];
+            double distance = BloodRules.halo_blast_seek(offset.getX(), offset.getY(), offset.getZ(), finalBlastSpeed, aim);
+            if (distance < 0) healEntity();
+            else advance(new Vector(aim[0], aim[1], aim[2]), distance);
             return;
         }
-        if (controllable) direction = player.getLocation().getDirection();
+        if (phase == 1) direction = player.getLocation().getDirection();
         advance(direction, initialBlastSpeed);
     }
 
     private void advance(Vector aim, double speed) {
-        double distance = Math.min(64, speed);
-        int steps = Math.max(1, (int) Math.ceil(distance / .2));
-        Vector motion = aim.clone().multiply(distance / steps);
+        double[] flight = new double[5];
+        double reach = range;
+        int steps = BloodRules.finalribbon_flight(location.getX(), location.getY(), location.getZ(),
+                origin.getX(), origin.getY(), origin.getZ(), reach, speed, aim.getX(), aim.getY(), aim.getZ(), flight);
+        Vector motion = new Vector(flight[0], flight[1], flight[2]);
+        int stop = (int) flight[3];
         for (int step = 0; step < steps; step++) {
+            if (range != reach) {
+                reach = range;
+                stop = step + BloodRules.day_blast_window(location.getX(), location.getY(), location.getZ(),
+                        origin.getX(), origin.getY(), origin.getZ(), reach, steps - step, flight);
+            }
             Location next = location.clone().add(motion);
-            if (origin.distanceSquared(next) > range * range || !AirMovementRoute.clear(this, location, motion, .04)
-                    || next.getBlock().isLiquid() || AirShield.blocksAttack(this, location, next)) { remove(); return; }
+            var gate1828 = BloodGate.LightBlast_advance_gate1.observe(step >= stop);
+            if (gate1828.probe == 2) gate1828 = gate1828.observe(AirMovementRoute.clear(this, location, motion, flight[4]));
+            if (gate1828.probe == 3) gate1828 = gate1828.observe(next.getBlock().isLiquid());
+            if (gate1828.probe == 4) gate1828 = gate1828.observe(AirShield.blocksAttack(this, location, next));
+            if (gate1828.accept()) { remove(); return; }
             Location previous = location;
             location = next;
             if (canHeal) {
@@ -156,8 +213,9 @@ public class LightBlast extends LightAbility {
     }
 
     private boolean contact(Location previous, LivingEntity victim) {
-        if (!validTarget(victim) || !ProjectileContact.touches(previous, location,
-                ProjectileContact.radius(blastRadius, CORE_RADIUS), victim.getBoundingBox())) return false;
+        var gate1829 = BloodGate.LightBlast_contact_gate1.observe(validTarget(victim));
+        if (gate1829.probe == 2) gate1829 = gate1829.observe(ProjectileContact.touches(previous, location, ProjectileContact.radius(blastRadius, CORE_RADIUS), victim.getBoundingBox()));
+        if (gate1829.accept()) return false;
         Vector delta = victim.getBoundingBox().getCenter().subtract(location.toVector());
         return AirMovementRoute.clear(this, location, delta, .04);
     }
@@ -167,23 +225,31 @@ public class LightBlast extends LightAbility {
         double radius = ProjectileContact.radius(blastRadius, CORE_RADIUS);
         for (Entity entity : ProjectileContact.between(this, previous, location, radius)) {
             if (!(entity instanceof LivingEntity living) || !contact(previous, living)) continue;
-            if (type == LightBlastType.SHIFT) {
-                target = living;
-                return true;
+            for (int i = 17; i < 20; i++) {
+                switch (recipientPolicy[i]) {
+                    case 1 -> { target = living; return true; }
+                    case 2 -> {
+                        hit = true;
+                        player.getWorld().spawnParticle(Particle.FIREWORK, living.getLocation().add(0, 1, 0), 10, 0, 0, 0, .2);
+                    }
+                    case 3 -> DamageHandler.damageEntity(living, damage, this);
+                    case 4 -> { if (isRemoved()) return true; }
+                }
             }
-            hit = true;
-            player.getWorld().spawnParticle(Particle.FIREWORK, living.getLocation().add(0, 1, 0), 10, 0, 0, 0, .2);
-            DamageHandler.damageEntity(living, damage, this);
-            if (isRemoved()) return true;
         }
-        if (hit) remove();
+        var effectGate325 = BloodGate.LightBlast_contactNearby_effect1.observe(hit);
+        if (effectGate325.probe == 2) effectGate325 = effectGate325.observe(recipientPolicy[20] == 5);
+        if (effectGate325.accept()) remove();
         return hit;
     }
 
     private void healEntity() {
-        if (selected() && contact(location, target)) {
-            target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
-                    20 * Math.clamp(potionDuration, 1, 3600), Math.clamp(potionPower, 0, 254), false, true, false));
+        var gate1830 = BloodGate.LightBlast_healEntity_gate1.observe(selected());
+        if (gate1830.probe == 2) gate1830 = gate1830.observe(contact(location, target));
+        if (gate1830.accept()) {
+            int[] effect = new int[2];
+            BloodRules.day_blast_heal(potionDuration, potionPower, effect);
+            target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, effect[0], effect[1], false, true, false));
             if (cooldown > 0) bPlayer.addCooldown(this);
         }
         if (!isRemoved()) remove();
@@ -209,22 +275,22 @@ public class LightBlast extends LightAbility {
 
     @Override
     public boolean isSneakAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.LightBlast.isSneakAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightBlast.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightBlast.isIgniteAbility;
     }
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightBlast.isExplosiveAbility;
     }
 
     @Override
@@ -249,9 +315,23 @@ public class LightBlast extends LightAbility {
 
     @Override
     public boolean isCollidable() {
-        return type == LightBlastType.CLICK && isStarted() && !isRemoved() && location != null
-                && target == null && !canHeal && player.isOnline() && !player.isDead()
-                && location.getWorld() == player.getWorld() && validFlight();
+        var policy = BloodGate.LightBlast_isCollidable;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> type == LightBlastType.CLICK;
+                case 2 -> isStarted();
+                case 3 -> isRemoved();
+                case 4 -> location != null;
+                case 5 -> target == null;
+                case 6 -> canHeal;
+                case 7 -> player.isOnline();
+                case 8 -> player.isDead();
+                case 9 -> location.getWorld() == player.getWorld();
+                case 10 -> validFlight();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override

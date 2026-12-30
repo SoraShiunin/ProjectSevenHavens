@@ -1,0 +1,263 @@
+// Spiritual techniques share a charge clock. Animal control is acquired only
+// after the corresponding events, ownership checks and stamina payment.
+priv const animal_op_scout: i32 = 1
+priv const animal_op_tame: i32 = 2
+priv const animal_op_call: i32 = 3
+priv const animal_op_abort: i32 = 1
+priv const animal_op_charge: i32 = 2
+priv const animal_op_activate: i32 = 4
+priv const animal_op_mark: i32 = 8
+priv const animal_op_wait: i32 = 8
+priv const animal_op_quiet: i32 = 3
+priv const animal_op_event: i32 = 9
+priv const animal_op_pay: i32 = 5
+priv const animal_op_adopt: i32 = 6
+priv const animal_op_calm: i32 = 7
+priv const animal_op_release: i32 = 1
+priv const animal_op_travel: i32 = 2
+priv const animal_op_wake: i32 = 3
+priv const animal_op_heard: i32 = 4
+priv const animal_op_walk: i32 = 5
+priv const animal_op_rest: i32 = 6
+
+// A profile is read once on opening, before any lookups or ability hooks.
+// WhistleCall reads arrival after range and pack size after duration.
+pub fn animal_profile(kind: i32, mut profile: [f64]) -> bool {
+    if kind == animal_op_call {
+        profile[0] = gust_limit(profile[0], 0.0, 48.0)
+        profile[1] = gust_limit(profile[1], 1.0, 8.0)
+        profile[2] = gust_limit(profile[2], 1.0, 200.0)
+        profile[3] = gust_limit(profile[3], 1.0, 1200.0)
+        profile[4] = gust_limit(profile[4], 0.0, 24.0)
+        return profile[4] > 0.0 && profile[0] > 0.0
+    }
+    profile[1] = gust_limit(profile[1], 1.0, 200.0)
+    if kind == animal_op_scout {
+        profile[0] = gust_limit(profile[0], 4.0, 128.0)
+        profile[2] = gust_limit(profile[2], 20.0, 6000.0)
+        return true
+    }
+    profile[0] = gust_limit(profile[0], 0.0, 24.0)
+    profile[2] = gust_limit(profile[2], 1.0, 1200.0)
+    true
+}
+
+pub fn animal_focus(kind: i32, held: bool, eligible: bool, age: i64, charge: i32, height: f64, width: f64, mut pose: [f64]) -> i32 {
+    if !held || !eligible { return animal_op_abort }
+    let stage = gusts_focus(kind - 1, age, charge, height, width, mut pose)
+    let action = if (stage & 1) != 0 { animal_op_charge } else { animal_op_activate }
+    if (stage & 4) != 0 { action += animal_op_mark }
+    action
+}
+
+// Keep ties inclusive. Even an ineligible living entity may occlude a mob.
+pub fn animal_aim(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64, nearest: f64) -> f64 {
+    let squared = wind_size(x, y, z)
+    if squared > nearest || !wind_aim(x, y, z, ax, ay, az, reach, width) { return -1.0 }
+    squared
+}
+
+pub fn animal_target(hidden: bool, busy: bool, called: bool, distance: f64, reach: f64) -> bool {
+    !hidden && !busy && !called && !(distance > reach * reach)
+}
+
+pub fn animal_truce_tick(age: i64, since: i64, duration: i32, maintained: bool) -> i32 {
+    if !maintained { return animal_op_abort }
+    if since < 0 { return animal_op_charge }
+    let phase = gusts_calm(age, since, duration)
+    if phase < 0 { return animal_op_abort }
+    if phase == 1 { animal_op_quiet } else { animal_op_wait }
+}
+
+// The tame event precedes payment. Neither the event nor payment can
+// silently turn the selected tame into a truce or vice versa.
+pub fn animal_commit(step: i32, tame: bool, valid: bool, wild: bool, removed: bool) -> i32 {
+    if !valid || tame != wild || removed { return animal_op_abort }
+    if step == animal_op_pay {
+        if tame { return animal_op_adopt }
+        return animal_op_calm
+    }
+    if step == animal_op_activate && tame { return animal_op_event }
+    animal_op_pay
+}
+
+pub fn animal_revert(released: bool, valid: bool, dead: bool, claimed: bool, pet: bool, owned: bool, angry: bool) -> i32 {
+    if !released || !valid || dead || claimed || (pet && !owned) { return animal_op_abort }
+    if angry { animal_op_restore_anger } else { animal_op_restore_target }
+}
+
+priv const animal_op_restore_anger: i32 = 2
+priv const animal_op_restore_target: i32 = 3
+
+pub fn animal_slots(requested: i32, occupied: i32) -> i32 {
+    std.num.max(0, std.num.min(requested, 256 - occupied))
+}
+
+pub fn animal_candidate(focused: bool, distance: f64, reach: f64, arrival: f64) -> bool {
+    if focused { return !(distance <= arrival * arrival) }
+    distance <= reach * reach
+}
+
+pub fn animal_call_ring(mut angles: [f64]) -> i32 {
+    for i in 0..12 { angles[i] = i.to_f64() * std.f64.PI / 6.0 }
+    12
+}
+
+// Only the first pulse uses the fixed origin. A moving caster can lead
+// companions after the sound front has reached their ears.
+pub fn animal_hearing(age: i64, reach: f64, seated: bool, mut delta: [f64]) -> i32 {
+    let result = gusts_hear(age, reach, mut delta)
+    if result < 0 { return animal_op_release }
+    if result == 0 {
+        if age > 0 { return animal_op_travel }
+        return animal_op_wait_pulse
+    }
+    if seated { animal_op_wake } else { animal_op_heard }
+}
+
+priv const animal_op_wait_pulse: i32 = 7
+
+pub fn animal_following(age: i64, duration: i32) -> bool {
+    age < duration.to_i64()
+}
+
+pub fn animal_follow(age: i64, distance: f64, arrival: f64) -> i32 {
+    let next = gusts_whistle(age, distance, arrival)
+    if next < 0 { return animal_op_release }
+    if next == 1 { animal_op_walk } else { animal_op_rest }
+}
+
+pub fn animal_path_size(steps: i32) -> i32 {
+    if steps < 1 || steps > 256 { return 0 }
+    steps * 6
+}
+
+// Check the lease again after all route protection callbacks. A target
+// acquired during those checks must keep its own navigator.
+pub fn animal_speed(owned: bool, targeting: bool, same_world: bool) -> f64 {
+    if owned && !targeting && same_world { 1.0 } else { 0.0 }
+}
+
+pub fn animal_release(charging: bool, valid: bool, dead: bool, seated: bool) -> i32 {
+    if charging || !valid || dead { return animal_op_abort }
+    if seated { animal_op_rest } else { animal_op_release_path }
+}
+
+priv const animal_op_release_path: i32 = 2
+
+// A live shell can hold a projection while the mode event is in progress.
+// Exploring and charging are separate from restrictions during recovery.
+priv const animal_op_projecting: i32 = 1
+priv const animal_op_exploring: i32 = 2
+priv const animal_op_restricted: i32 = 4
+priv const animal_op_maintain: i32 = 8
+
+pub fn animal_scout_state(saved: bool, removed: bool, projected: i64, ending: bool, pending: bool) -> i32 {
+    let mask: i32 = if pending { animal_op_restricted } else { 0 }
+    if saved && !removed {
+        mask = animal_op_projecting + animal_op_restricted
+        if projected >= 0 && !ending {
+            mask += animal_op_exploring
+            if !pending { mask += animal_op_maintain }
+        }
+    }
+    mask
+}
+
+pub fn animal_held(scout: bool, projecting: bool, tame: bool, whistle: bool) -> bool {
+    (scout && !projecting) || tame || whistle
+}
+
+pub fn animal_movement(pending: bool, projected: bool) -> i32 {
+    if pending { return animal_op_abort }
+    if projected { return animal_op_travel_scout }
+    animal_op_pass
+}
+
+priv const animal_op_travel_scout: i32 = 2
+priv const animal_op_pass: i32 = 3
+
+pub fn animal_injury(damage: f64, synthetic: bool) -> bool {
+    damage > 0.0 && !synthetic
+}
+
+pub fn animal_recovery_tick(clock: i64) -> bool {
+    clock % 5 == 0
+}
+
+// A live mannequin tolerates a small drift during exploration. Entering
+// spectator is stricter, as the player's saved home must match the shell.
+pub fn animal_body(valid: bool, dead: bool, same_world: bool, displacement: f64) -> bool {
+    valid && !dead && same_world && displacement < 0.01
+}
+
+priv const animal_op_exhaust: i32 = 2
+priv const animal_op_capture: i32 = 3
+priv const animal_op_enter: i32 = 7
+priv const animal_op_start: i32 = 6
+
+pub fn animal_project(step: i32, accepted: bool, removed: bool) -> i32 {
+    if step == animal_op_activate {
+        if accepted { return animal_op_capture }
+        return animal_op_exhaust
+    }
+    if !accepted { return animal_op_abort }
+    if step == animal_op_capture { return animal_op_enter }
+    if step == animal_op_enter { return animal_op_pay }
+    if step == animal_op_pay && !removed { return animal_op_start }
+    animal_op_abort
+}
+
+pub fn animal_travel(exploring: bool, distance: f64, reach: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut motion: [f64]) -> bool {
+    if !exploring || distance > reach*reach { return false }
+    motion[0] = tx - x
+    motion[1] = ty - y
+    motion[2] = tz - z
+    true
+}
+
+pub fn animal_compass(home_x: f64, home_y: f64, home_z: f64, x: f64, y: f64, z: f64, mut v: [f64]) -> f64 {
+    v[0] *= 0.7
+    v[1] = v[1] * 0.7 - 0.12
+    v[2] *= 0.7
+    let a = home_x - (x + v[0])
+    let b = home_y - (y + v[1])
+    let c = home_z - (z + v[2])
+    let size = std.f64.sqrt(wind_size(a,b,c))
+    v[3] = a / size
+    v[4] = b / size
+    v[5] = c / size
+    0.02
+}
+
+pub fn animal_home_height(y: f64, low: i32, high: i32) -> bool {
+    !(y < low.to_f64() || y >= high.to_f64())
+}
+
+pub fn animal_home(same_world: bool, distance: f64, teleport: bool) -> bool {
+    if teleport { return same_world && distance <= 0.000001 }
+    same_world && !(distance > 0.000001)
+}
+
+// Resume the persistent return journal only after each actual host result.
+// On a fresh login a stale normal-mode record cannot restore old privileges.
+priv const animal_op_home: i32 = 2
+priv const animal_op_mode: i32 = 3
+priv const animal_op_flight: i32 = 4
+priv const animal_op_clear: i32 = 5
+
+pub fn animal_restore(step: i32, accepted: bool, spectator: bool, first: bool, matching: bool) -> i32 {
+    if !accepted { return animal_op_abort }
+    if step == animal_op_start && spectator { return animal_op_home }
+    if step == animal_op_home { return animal_op_mode }
+    if step != animal_op_flight && (spectator || !first) && matching { return animal_op_flight }
+    animal_op_clear
+}
+
+pub fn animal_flight(granted: bool, flying: bool, speed: f32, saved_allow: bool, saved_flying: bool, saved_speed: f32) -> bool {
+    granted == saved_allow && flying == saved_flying && speed == saved_speed
+}
+
+pub fn animal_disconnect(stopping: bool, pending: bool, spectator: bool) -> bool {
+    stopping && pending && spectator
+}

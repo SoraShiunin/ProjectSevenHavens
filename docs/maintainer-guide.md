@@ -6,17 +6,21 @@ ProjectSevenHavens is a standalone Minecraft Java server plugin for elemental be
 
 ## Build
 
-From the repository root, use JDK 25 and Maven 3.9.9, the versions used for the Spigot 26.3 validation. Check your environment before building:
+Use an x64 JDK 25, Maven 3.9.9, Python 3.10+ and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). The compiler version matters. Install the matching Blood toolchain for each host and follow its [Windows](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md) or [Linux](https://github.com/anomalyco/blood/blob/v0.0.25/README.md#get-started) setup. Have `blood`, Python and Maven on PATH.
 
-```sh
-java -version
-mvn -version
-mvn -B -ntp clean package
-```
+1. Check out the **same revision** on Windows x64 and Linux x64 with glibc. Run `python build.py native` from the repository root on each. Use `python3` if that is the Python 3 command on Linux. Blood emits `target/native/havens.dll` on Windows and `target/native/libhavens.so` on Linux. The build defaults to generic x86-64.
+2. Collect both files in the same `target/native/` directory on the packaging host. Only use libraries built from this checkout. Repeat both native builds if the rules or exported calls change.
+3. Run `python build.py package`. Install only the shaded `target/ProjectSevenHavens-2.0.0.jar`. The [release page](https://github.com/SoraShiunin/ProjectSevenHavens/releases) also has ready-to-install builds.
 
-Install the shaded `target/ProjectSevenHavens-<version>.jar` on a test server. Do not install `original-*.jar`. The POM pins a Spigot API snapshot and declares optional integration APIs as provided dependencies. The [latest release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/latest) includes the ready-to-install JAR.
+[build.py](../build.py) stages the Java sources and runs [bindings.py](../blood/bindings.py) to generate the native package, rule tables and Java foreign function bindings. The [core](../blood/core), [rules](../blood/rules) and [decision tables](../blood/decisions) are the editable Blood source. Calling Maven alone skips generation. To pass Maven options, put them after `--` and use absolute paths for local settings or repositories. For [cross-compilation](https://github.com/anomalyco/blood/blob/v0.0.25/docs/targets.md), supply the target toolchain and use `python build.py native --target linux-x64` or `--target windows-x64`.
 
-### Building 1.2.x with a new Maven cache
+### Runtime
+
+Servers need an x64 Java 25 process on Windows or glibc Linux and permission to load native libraries. Put `--enable-native-access=ALL-UNNAMED` before `-jar` in the Java launch command. The plugin extracts only the matching library into its own data directory. That location must allow writing and loading native code. A missing, incompatible or altered file blocks startup. The plugin has no Java fallback for Blood calls. Players can use a vanilla client.
+
+Operators can use `/hb` and `/hb details` with the `havensblood.status` permission. Counts show calls since startup. They do not measure speed.
+
+### Building with a new Maven cache
 
 The repositories in `pom.xml` did not supply two historical integration APIs during release verification. A fresh build succeeded after adding **LWC 2.2.5** (`com.griefcraft:lwc:2.2.5`) and **Residence 5.0.1.0** (`com.bekvon.bukkit:residence:5.0.1.0`) to the local Maven cache. Both are compile-time dependencies. Neither is bundled in the release or required for normal play.
 
@@ -25,12 +29,12 @@ If Maven reports those two artifacts missing, use copies you have permission to 
 ```sh
 mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.3:install-file "-Dfile=/path/to/lwc-2.2.5.jar" -DgroupId=com.griefcraft -DartifactId=lwc -Dversion=2.2.5 -Dpackaging=jar -DgeneratePom=true
 mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.3:install-file "-Dfile=/path/to/residence-5.0.1.0.jar" -DgroupId=com.bekvon.bukkit -DartifactId=residence -Dversion=5.0.1.0 -Dpackaging=jar -DgeneratePom=true
-mvn -B -ntp clean package
+python build.py package
 ```
 
 ### Release verification
 
-Before a release, build the exact commit from a fresh checkout with an empty Maven repository (set `-Dmaven.repo.local` to an empty directory) and no inherited `localrepo/`. If resolution fails, report the exact missing artifact and repository; do not commit private jars. Record the commit SHA, build JDK, runtime JDK, Spigot build and JAR checksum. The Java 21 compiler target and `plugin.yml` API version are not promises of runtime compatibility. The tested server was Spigot 26.3 (`4665-Spigot-bed90fc-227878d`) on Temurin 25.0.5.1+2.
+Before a release, build the exact commit from a fresh checkout with an empty Maven repository (set `-Dmaven.repo.local` to an empty directory) and no inherited `localrepo/`. If resolution fails, report the exact missing artifact and repository; do not commit private jars. Record the commit SHA, build JDK, runtime JDK, Spigot build and JAR checksum. Check the Spigot builds and supported native platforms for each release separately. A plugin descriptor alone does not establish runtime compatibility.
 
 ## Tests
 
@@ -85,6 +89,15 @@ Old `avatarstate.yml`, `stamina.yml`, `spirits.yml`, and `server-owner.yml` file
 See [November 18 settings and costs](november18-parity.md#server-settings) before upgrading. The first run refreshes matching old stock stamina costs, selected Spirit defaults and the stock duplicate Twister recipe. Existing custom values that differ from those defaults stay in place. To retain an exact old stock value, set it again after the first migration. Keep the migration versions in `config.yml`.
 
 ### New ability settings
+
+- `Abilities.Water.Passive.HydroSink.Enabled` takes precedence over the earlier `Hydrosink.Enabled` spelling in the same section.
+- `Properties.Water.PlantSound.Volume` and `Properties.Water.PlantSound.Pitch` adjust plant sourcing independently.
+
+The default Jets burst lasts 24 server ticks (1.2 seconds). `Abilities.Fire.Jets.Duration` counts the first paid thrust as tick one and has a minimum of one tick. Releasing Sneak ends the burst early.
+
+`Abilities.Earth.LavaThrow.SalvoWindowTicks` gives the caster 25 ticks by default to take the next shot. Each successful draw renews that window up to a total of 100 ticks from launch. Switching slots ends the salvo. Shots already airborne continue on their own.
+
+`Abilities.Air.AirSlam.CollisionTolerance` adds 0.1 blocks on each side of the thrown body for secondary impacts. The allowed range is 0 to 0.25 blocks. Set it to zero for exact body contact.
 
 The [ability guide](ability-guide.md) covers move controls and the Sound, Daggers and Energy branches. Each help card reads the server's base settings. Change `Abilities.Air.AirBlade.Cooldown` in milliseconds and `Stamina.Abilities.AirBlade.Activation` in stamina points. Changes to ordinary costs leave saved hotbars intact.
 

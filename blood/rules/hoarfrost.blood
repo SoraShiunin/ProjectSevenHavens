@@ -1,0 +1,151 @@
+// Count opening casts while callbacks are still able to start a new one.
+// Only the custom terrain entry skips the initial binding check. The same
+// lifetime bound follows every edit until the session closes.
+pub fn hoarfrost_admit(registered: i32, opening: i32, custom: bool, mut session: [i32]) -> i32 {
+    if registered + opening >= 256 { return 0 }
+    session[0] = 2400
+    if custom { 2 } else { 1 }
+}
+
+// Run frost first. After a host action only the continuation is retained.
+// Recheck the lanes before asking for sneak and bind status, since the
+// frost callback may have released or added a lane.
+pub fn hoarfrost_tick(stage: i32, pulse: bool, queued: bool, melting: bool, held: bool, thaw: bool, radius: i32, maximum: f64, mut next: [i32]) -> i32 {
+    let step = sleet_phase(stage, pulse, queued, melting, held, thaw, radius, maximum, mut next)
+    next[1] = if step == 6 { 6 } else if step == 1 || step == 2 { 1 } else { 0 }
+    step
+}
+
+// 0 retarget, 1 begin with a contact result, 2 release. First acquisition
+// keeps the current radius. Crossing a full block restarts only the shell,
+// even when the previous successful edit left fractional credit behind.
+// Actions: 0 retain, 1 set point, 2 reset shell, 3 reset lane, 4 add cooldown.
+pub fn hoarfrost_lane(event: i32, marked: bool, same_world: bool, square: f64, changed: bool, mut plan: [i32]) -> i32 {
+    plan[2] = 1
+    if event == 0 {
+        if !marked { return 1 }
+        if same_world && std.f64.sqrt(square) < 1.0 { return 0 }
+        return 2
+    }
+    plan[0] = if event == 1 && changed { 1 } else { 0 }
+    plan[1] = if event == 1 { 1 } else { 0 }
+    if event == 2 && changed { 4 } else { 3 }
+}
+
+// Map the nonzero axes in X, Y, Z order, in one call per look vector.
+pub fn hoarfrost_faces(x: f64, y: f64, z: f64, mut origin: [f64], mut faces: [i32]) -> i32 {
+    hostile_vector(0, x, y, z, 0.0, mut origin)
+    let count: u64 = 0
+    for i in 0..3 {
+        let face = hostile_face(i.to_i32(), origin[i])
+        if face == 0 { continue }
+        faces[count] = face
+        count += 1
+    }
+    count.to_i32()
+}
+
+// The first forty slots are the existing relative offsets, depth and two
+// priority cells. Append a pair of cursors for each possible probe. A
+// solid or unloaded cell skips the rest of its ray. Traversable water
+// advances within that ray, never further than the configured depth.
+pub fn hoarfrost_survey(radius: i32, depth: i32, mut probes: [i32]) -> i32 {
+    let r = sleet_probes(radius, depth, mut probes)
+    probes[40] = 2
+    for face in 0..6 {
+        let start: u64 = 2 + face * 6
+        let after: i32 = if face == 5 { -1 } else { start.to_i32() + 6 }
+        for step in 0..2 {
+            let at: u64 = start + step * 3
+            probes[40 + at] = after
+            probes[41 + at] = if step == 0 && probes[1] > 1 { at.to_i32() + 3 } else { after }
+        }
+    }
+    r
+}
+
+// Custom operations apply immediately. Only the normal freeze lane may
+// queue a frontier, and a pending frontier keeps its original destination.
+pub fn hoarfrost_area(freeze: bool, queued: bool, mut state: [i32]) -> i32 {
+    if !freeze { return 1 }
+    if queued { return 0 }
+    state[0] = 0
+    2
+}
+
+pub fn hoarfrost_order(x: f64, y: f64, z: f64, limit: i32, held: i32, mut cells: [f64], mut order: [i32], mut distances: [f64]) -> i32 {
+    sleet_freezes(x, y, z, limit - held, mut cells, mut order, mut distances)
+}
+
+// Return the reachable prefix of this ordered frontier, charging inspection
+// credit even when the first target is too far. Keep the remaining budget
+// and squared radius for a replacement queue installed by an edit hook.
+pub fn hoarfrost_front(tick: i64, started: i64, first: bool, inspected: i32, mut cadence: [i64], distances: [f64], available: i32, mut reach: [f64]) -> i32 {
+    if first {
+        let budget = sleet_frontier(tick - started, mut cadence, mut reach)
+        reach[1] = budget.to_f64()
+    }
+    reach[1] -= inspected.to_f64()
+    let count = std.num.min(available, reach[1].to_i32())
+    let i: i32 = 0
+    while i < count {
+        if distances[i.to_u64()] > reach[0] { break }
+        i += 1
+    }
+    i
+}
+
+// A failed exposure never registers ownership or changes the paid flag.
+// The first successful edit of a wave also starts the freeze cooldown.
+// Bit 0 registers the lane, bit 1 commits a wave.
+pub fn hoarfrost_frozen(exposed: bool, active: bool, wave: bool, committed: bool) -> i32 {
+    if !exposed { return -1 }
+    let action: i32 = if active { 0 } else { 1 }
+    if wave && !committed { action += 2 }
+    action
+}
+
+// Distinguish the strict retirement test from the inclusive edit test.
+// They intentionally have different behavior when the configured radius
+// or a coordinate is NaN. The host checks Location world identity first.
+pub fn hoarfrost_control(square: f64, radius: f64, retained: bool) -> bool {
+    let bound = radius * radius
+    if retained { return !(square > bound) }
+    square <= bound
+}
+
+// A contact can start a cooldown, a miss just ends the pulse. Snapshot
+// the thaw lane's prior edit flag, since cancellation after this callback
+// must still charge a cooldown for earlier changes.
+pub fn hoarfrost_pulse(moving: bool, contact: bool, surface: bool, changed: bool, mut next: [i32]) -> i32 {
+    let action = sleet_pulse(moving, contact, surface, changed, mut next)
+    next[1] = if action == 1 { 0 } else { 1 }
+    next[2] = if action == 2 || action == 3 { 1 } else { 0 }
+    action
+}
+
+// Empty shells are populated even when credit is insufficient for the
+// first edit. A scan consumes up to 32 inspections, but only successful
+// edits debit the fractional budget. Keep the cap independent of speed.
+pub fn hoarfrost_shell(radius: i32, maximum: f64, speed: f64, credit: f64, empty: bool, changed: bool, mut plan: [f64]) -> i32 {
+    let r = winter_melt(radius, speed, credit, mut plan)
+    let available = plan[0]
+    let funded = sleet_shell(r, maximum, available, false, changed, false, false, mut plan)
+    plan[3] = if funded { 32.0 } else { 0.0 }
+    plan[4] = if empty { 1.0 } else { 0.0 }
+    r
+}
+
+// Output the replacement material, snow depth and recovery owner before
+// payment. Flow eligibility of the original ice is probed after the debit,
+// when a listener may have replaced it. 0 refuse, 1 air, 2 snow, 3 water.
+pub fn hoarfrost_thaw(snow: bool, depth: i32, minimum: i32, convertible: bool, nether: bool, flow: bool, existing: bool, owned: i32, limit: i32, mut plan: [i32]) -> i32 {
+    let step = winter_thaw(snow, depth, minimum, convertible, nether, flow, existing, owned >= limit)
+    if step == 0 { return 0 }
+    plan[0] = if step == 2 { depth - 1 } else { 0 }
+    plan[1] = if step >= 5 { 1 } else { 0 }
+    plan[2] = if step == 5 { 1 } else { 0 }
+    if step == 2 { return 2 }
+    if step == 3 || step == 5 { return 3 }
+    1
+}

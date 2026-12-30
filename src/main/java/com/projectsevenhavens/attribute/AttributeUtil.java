@@ -1,80 +1,46 @@
 package com.projectsevenhavens.attribute;
 
-import com.projectsevenhavens.ProjectSevenHavens;
+import com.projectsevenhavens.util.BloodRules;
 import org.apache.commons.lang3.tuple.Pair;
 
 public class AttributeUtil {
 
     public static Pair<AttributeModifier, Number> getModification(String modification) {
-        //modification = modification.replaceAll("[ A-Za-z]", "");
-        if (isValidValue(modification)) {
-            AttributeModifier modifier = AttributeModifier.SET;
-            double value;
-            String parsingValue = modification;
-
-            if (modification.startsWith("+")) {
-                parsingValue = parsingValue.substring(1); //Get rid of the plus
-                modifier = AttributeModifier.ADDITION;
-            } else if (modification.startsWith("x") || modification.startsWith("*")) {
-                parsingValue = parsingValue.substring(1);
-                modifier = AttributeModifier.MULTIPLICATION;
-            } else if (modification.startsWith("/")) {
-                parsingValue = parsingValue.substring(1);
-                modifier = AttributeModifier.DIVISION;
-            } else if (modification.startsWith("-")) {
-                parsingValue = parsingValue.substring(1);
-                modifier = AttributeModifier.SUBTRACTION;
-            }
-
-            if (modification.endsWith("%")) {
-                parsingValue = parsingValue.substring(0, parsingValue.length() - 1);
+        if (!isValidValue(modification)) return null;
+        modification = modification.replace(" ", "");
+        int syntax = syntax(modification, false);
+        AttributeModifier modifier = AttributeModifier.values()[syntax & 7];
+        try {
+            double value = Double.parseDouble(operand(modification, syntax));
+            if ((syntax & 8) != 0) {
+                value = BloodRules.general_percent(modifier.ordinal(), value);
                 modifier = AttributeModifier.MULTIPLICATION;
             }
-
-            try {
-                value = Double.parseDouble(parsingValue);
-
-                if (modification.endsWith("%")) {
-                    value /= 100;
-
-                    if (modification.startsWith("+")) {
-                        value += 1;
-                    } else if (modification.startsWith("-")) {
-                        value = 1 - value;
-                    }
-                }
-
-                return Pair.of(modifier, value);
-
-            } catch (NumberFormatException ignored) {}
+            return Pair.of(modifier, value);
+        } catch (NumberFormatException ignored) {
+            return null;
         }
-        return null;
     }
 
     public static boolean isValidValue(String modification) {
-        modification = modification.replaceAll(" ", "");
-        if (modification.endsWith("%")) {
-            String percent = modification.substring(0, modification.length() - 1); //Cut off the %
-            if (percent.startsWith("+") || percent.startsWith("-")) percent = percent.substring(1);
-            try {
-                Double.parseDouble(percent);
-                return true;
-            } catch (NumberFormatException e) { return false; }
-        } else if (modification.startsWith("x") || modification.startsWith("*") || modification.startsWith("/")) {
-            try {
-                Double.parseDouble(modification.substring(1));
-                return true;
-            } catch (NumberFormatException e) { return false; }
-        } else if (modification.startsWith("+") || modification.startsWith("-")) {
-            try {
-                Double.parseDouble(modification.substring(1));
-                return true;
-            } catch (NumberFormatException e) { return false; }
-        } else {
-            try {
-                Double.parseDouble(modification);
-                return true;
-            } catch (NumberFormatException e) { return false; }
+        if (modification == null) return false;
+        String compact = modification.replace(" ", "");
+        try {
+            int syntax = syntax(compact, true);
+            double value = Double.parseDouble(operand(compact, syntax));
+            return Double.isFinite(value) && ((syntax & 7) != AttributeModifier.DIVISION.ordinal() || value != 0);
+        } catch (NumberFormatException ignored) {
+            return false;
         }
+    }
+
+    private static int syntax(String text, boolean validating) {
+        return BloodRules.shared_modifier(text.isEmpty() ? -1 : text.charAt(0),
+                text.isEmpty() ? -1 : text.charAt(text.length() - 1), validating);
+    }
+
+    private static String operand(String text, int syntax) {
+        int start = (syntax & 7) == AttributeModifier.SET.ordinal() ? 0 : 1;
+        return text.substring(start, text.length() - ((syntax & 8) != 0 ? 1 : 0));
     }
 }

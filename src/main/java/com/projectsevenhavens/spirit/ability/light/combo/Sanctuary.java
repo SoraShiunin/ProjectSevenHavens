@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.light.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Random;
@@ -50,6 +55,7 @@ public class Sanctuary extends LightAbility implements ComboAbility {
 	
 	private double size;
 	private int rotation;
+    private final double[] wave = new double[32];
 	private long durationTicks;
 	
 	private Location origin;
@@ -60,7 +66,9 @@ public class Sanctuary extends LightAbility implements ComboAbility {
 	public Sanctuary(Player player) {
 		super(player);
 
-		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)) {
+		var gate1944 = BloodGate.Sanctuary_Sanctuary_gate1.observe(bPlayer == null);
+		if (gate1944.probe == 2) gate1944 = gate1944.observe(bPlayer.canBendIgnoreBinds(this));
+		if (gate1944.accept()) {
 			return;
 		}
 
@@ -69,19 +77,22 @@ public class Sanctuary extends LightAbility implements ComboAbility {
 		}
 		
 		cooldown = config.getLong(path + "Cooldown");
-		radius = Math.clamp(config.getDouble(path + "Radius"), 0, 24);
+		radius = config.getDouble(path + "Radius");
 		duration = config.getLong(path + "Duration");
 		effectDuration = config.getDouble(path + "EffectDuration");
-		resistancePower = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 10);
+		resistancePower = config.getInt(path + "EffectAmplifier");
 		damage = config.getDouble(path + "Damage");
-		repel = Math.clamp(config.getDouble(path + "Repel"), 0, 3);
-		
-		if (!Double.isFinite(radius) || !Double.isFinite(repel) || !Double.isFinite(damage)) return;
-        durationTicks = Math.clamp(Math.round(duration / 50.0), 0, 1200);
-		origin = player.getLocation();
-		
-		resistanceDuration = (int) Math.clamp(Math.round(effectDuration * 20), 1, 12000);
-		
+		repel = config.getDouble(path + "Repel");
+        double[] setup = {radius, repel, 0, 0, 0};
+        if (!BloodRules.healers_barrier(Math.round(duration / 50.0), Math.round(effectDuration * 20),
+                resistancePower, damage, setup)) return;
+        radius = setup[0];
+        repel = setup[1];
+        durationTicks = (long) setup[2];
+        origin = player.getLocation();
+        resistanceDuration = (int) setup[3];
+        resistancePower = (int) setup[4];
+
         if (SpiritFieldTargets.begin(this)) bPlayer.addCooldown(this);
     }
 
@@ -102,72 +113,80 @@ public class Sanctuary extends LightAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Sanctuary.isSneakAbility;
 	}
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld()
-                || !bPlayer.canBendIgnoreBindsCooldowns(this) || !SpiritFieldTargets.allowed(this, origin)) {
+		var gate1945 = BloodGate.Sanctuary_progress_gate1.observe(player.isOnline());
+		if (gate1945.probe == 2) gate1945 = gate1945.observe(player.isDead());
+		if (gate1945.probe == 3) gate1945 = gate1945.observe(player.getWorld() != origin.getWorld());
+		if (gate1945.probe == 4) gate1945 = gate1945.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate1945.probe == 5) gate1945 = gate1945.observe(SpiritFieldTargets.allowed(this, origin));
+		if (gate1945.accept()) {
 			remove();
 			return;
 		}
-		if (getRunningTicks() > durationTicks) {
-			remove();
-			return;
-		} else {
-			sanctuary();
-		}
-	}
-	
-	private void sanctuary() {
-		rotation++;
-		if (size >= radius) {
-			size = 0;
-			origin.getWorld().playSound(origin, Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 1F, 1F);
-			if (rand.nextInt(2) == 0) {
-				origin.getWorld().playSound(origin, Sound.BLOCK_PORTAL_AMBIENT, 1F, 1F);
-			}
-			repelled.clear();
-		} else {
-			size = Math.min(radius, size + .3);
-			for (int i = -180; i < 180; i += 90) {
-		        double angle = i * 3.141592653589793D / 180.0D;
-		        double x = size * Math.cos(angle + rotation);
-		        double z = size * Math.sin(angle + rotation);
-		        Location loc = origin.clone();
-		        loc.add(x, 0, z);
-		        if (!SpiritFieldTargets.allowed(this, loc)) continue;
-                Methods.displaySpellInstantParticle(loc, 3, 0F, 0F, 0F, 0F);
-		        Methods.spawnParticle(Particle.ENCHANT, loc, 3);
-	    	}
-			expandBarriers(size);
-		}		
-	}
-	
-	private void expandBarriers(double size) {
+        sanctuary();
+    }
+
+    private void sanctuary() {
+        int action = BloodRules.healers_sanctuary(getRunningTicks(), durationTicks, size, radius, rotation, wave);
+        if (action < 0) { remove(); return; }
+        rotation = (int) wave[0];
+        size = wave[1];
+        if (action == 0) {
+            origin.getWorld().playSound(origin, Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 1F, 1F);
+            if (rand.nextInt((int) wave[2]) == 0)
+                origin.getWorld().playSound(origin, Sound.BLOCK_PORTAL_AMBIENT, 1F, 1F);
+            repelled.clear();
+            return;
+        }
+        for (int i = 0; i < (int) wave[30]; i++) {
+            double angle = wave[3+i];
+            Location loc = origin.clone().add(size * Math.cos(angle), 0, size * Math.sin(angle));
+            if (!SpiritFieldTargets.allowed(this, loc)) continue;
+            Methods.displaySpellInstantParticle(loc, 3, 0F, 0F, 0F, 0F);
+            Methods.spawnParticle(Particle.ENCHANT, loc, 3);
+        }
+        expandBarriers(size);
+    }
+
+    private void expandBarriers(double size) {
         var contacts = new ArrayList<Location>(54);
-        for (int degrees = -180; degrees < 180; degrees += 20) {
-            double angle = Math.toRadians(degrees) + rotation;
-            for (int layer = 1; layer <= 3; layer++) {
+        for (int i = 0; i < (int) wave[31]; i++) {
+            double angle = wave[7+i];
+            for (int layer = 1; layer <= (int) wave[25]; layer++) {
                 Location at = origin.clone().add(size * Math.cos(angle), layer, size * Math.sin(angle));
                 if (!SpiritFieldTargets.allowed(this, at)) continue;
                 contacts.add(at);
                 Methods.spawnParticle(Particle.ENCHANTED_HIT, at, 3, .1F, .1F, .1F, 0F);
             }
         }
+        double[] points = new double[3 * 54];
+        int[] indices = new int[54];
+        for (int i = 0; i < contacts.size(); i++) {
+            var at = contacts.get(i);
+            points[i * 3] = at.getX();
+            points[i * 3 + 1] = at.getY();
+            points[i * 3 + 2] = at.getZ();
+        }
         int applied = 0;
-        var center = origin.clone().add(0, 2, 0);
-        for (Entity entity : origin.getWorld().getNearbyEntities(center, size, 3.5, size)) {
-            if (isRemoved() || applied >= 128) return;
+        var center = origin.clone().add(0, wave[26], 0);
+        for (Entity entity : origin.getWorld().getNearbyEntities(center, size, wave[27], size)) {
+            var gate1946 = BloodGate.Sanctuary_expandBarriers_gate1.observe(isRemoved());
+            if (gate1946.probe == 2) gate1946 = gate1946.observe(applied >= (int) wave[28]);
+            if (gate1946.accept()) return;
             if (!(entity instanceof LivingEntity living) || !eligible(living)) continue;
             var body = living.getBoundingBox();
             // The samples overlap to cover the gaps between spokes. Never reach ahead of the visible wave.
-            if (!SpiritFieldTargets.overlapsCircle(origin, size, body)) continue;
-            for (var at : contacts) {
-                if (!body.overlaps(org.bukkit.util.BoundingBox.of(at, 2.5, 2.5, 2.5))) continue;
+            int matches = BloodRules.halo_contacts(origin.getX(), origin.getY(), origin.getZ(), size,
+                    body.getMinX(), body.getMinY(), body.getMinZ(), body.getMaxX(), body.getMaxY(), body.getMaxZ(),
+                    points, contacts.size(), indices);
+            for (int i = 0; i < matches; i++) {
+                Location at = contacts.get(indices[i]);
                 Vector ray = body.getCenter().subtract(at.toVector());
-                if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(this, at, ray, .05)) continue;
+                if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(this, at, ray, wave[29])) continue;
                 applyWave(living, at);
                 applied++;
                 break;
@@ -186,31 +205,42 @@ public class Sanctuary extends LightAbility implements ComboAbility {
     }
 
     private void applyWave(LivingEntity target, Location contact) {
-        boolean harmful = SpiritFieldTargets.monster(target);
-        if (target instanceof Player recipient) {
-            BendingPlayer bender = BendingPlayer.getBendingPlayer(recipient);
-            if (bender != null && bender.hasElement(SpiritElement.LIGHT)) {
-                target.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, resistanceDuration, resistancePower));
-                for (PotionEffectType effect : negativeEffects) {
-                    if (!eligible(target)) return;
-                    if (target.hasPotionEffect(effect)) target.removePotionEffect(effect);
-                }
-                return;
+        boolean monster = SpiritFieldTargets.monster(target);
+        var bender = target instanceof Player p ? BendingPlayer.getBendingPlayer(p) : null;
+        var decision922 = BloodGate.Sanctuary_applyWave_decision1.observe(bender != null);
+        if (decision922.probe == 2) decision922 = decision922.observe(bender.hasElement(SpiritElement.LIGHT));
+        boolean light = decision922.accept();
+        int action = BloodRules.healers_wave(target instanceof Player, monster, light,
+                !light && bender != null && bender.hasElement(SpiritElement.DARK), damage);
+        if (action == 0) return;
+        if (action == 1) {
+            target.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, resistanceDuration, resistancePower));
+            for (PotionEffectType effect : negativeEffects) {
+                if (!eligible(target)) return;
+                if (target.hasPotionEffect(effect)) target.removePotionEffect(effect);
             }
-            harmful = bender != null && bender.hasElement(SpiritElement.DARK);
-        } else if (!harmful) return;
+            return;
+        }
         if (!SpiritFieldTargets.hostile(this, target)) return;
-        if (!target.hasMetadata("BendingMovementImmunity") && !com.projectsevenhavens.util.MovementHandler.isStopped(target)
-                && repelled.add(target.getUniqueId())) {
-            Vector push = target.getLocation().toVector().subtract(contact.toVector()).setY(.5).normalize().multiply(repel);
-            Vector motion = target.getVelocity().add(push);
+        var gate1947 = BloodGate.Sanctuary_applyWave_gate1.observe(target.hasMetadata("BendingMovementImmunity"));
+        if (gate1947.probe == 2) gate1947 = gate1947.observe(com.projectsevenhavens.util.MovementHandler.isStopped(target));
+        if (gate1947.probe == 3) gate1947 = gate1947.observe(repelled.add(target.getUniqueId()));
+        if (gate1947.accept()) {
+            Vector delta = target.getLocation().toVector().subtract(contact.toVector());
+            Vector current = target.getVelocity();
+            double[] force = {current.getX(), current.getY(), current.getZ()};
+            BloodRules.halo_repel(true, repel, delta.getX(), delta.getY(), delta.getZ(), force);
+            Vector motion = new Vector(force[0], force[1], force[2]);
             GeneralMethods.trySetVelocity(this, target, motion, (affected, actual) ->
                     affected == target && eligible(target) && SpiritFieldTargets.hostile(this, target)
                             && !target.hasMetadata("BendingMovementImmunity")
                             && !com.projectsevenhavens.util.MovementHandler.isStopped(target)
                             && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, target.getLocation(), actual));
         }
-        if (harmful && damage > 0 && eligible(target) && SpiritFieldTargets.hostile(this, target))
+        var effectGate362 = BloodGate.Sanctuary_applyWave_effect1.observe(action == 3);
+        if (effectGate362.probe == 2) effectGate362 = effectGate362.observe(eligible(target));
+        if (effectGate362.probe == 3) effectGate362 = effectGate362.observe(SpiritFieldTargets.hostile(this, target));
+        if (effectGate362.accept())
             DamageHandler.damageEntity(target, damage, this);
     }
 
@@ -221,17 +251,13 @@ public class Sanctuary extends LightAbility implements ComboAbility {
 
 	@Override
 	public ArrayList<AbilityInformation> getCombination() {
-		ArrayList<AbilityInformation> combo = new ArrayList<>();
-		combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_DOWN));
-		combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_UP));
-		combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_DOWN));
-		combo.add(new AbilityInformation("Shelter", ClickType.SHIFT_UP));
-		return combo;
+	    return com.projectsevenhavens.ability.util.ComboUtil.spiritSequence(
+	            com.projectsevenhavens.util.BloodRules.ASTRAL_OP_SANCTUARY);
 	}
 
     @Override
     public boolean isEnabled() {
-        return SpiritModule.getConfig().getBoolean(path + "Enabled", true);
+        return SpiritModule.getConfig().getBoolean(path + "Enabled", BloodTuning.Read_Sanctuary_Enabled);
     }
 	@Override
 	public String getAbilityType() {

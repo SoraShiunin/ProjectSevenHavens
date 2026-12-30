@@ -1,0 +1,370 @@
+// Excavation, traversal, launch timing and metal contact mechanics.
+// Drill cadence in server ticks. Match rounding even just below a half tick.
+priv fn rocks_spacing(interval: i64, power: i32) -> i64 {
+    let ticks = interval.to_f64() / (50.0 * (1 + power).to_f64())
+    if ticks < 1.0 { return 1 }
+    let whole = ticks.to_i64()
+    if ticks - whole.to_f64() >= 0.5 { return whole + 1 }
+    whole
+}
+
+// Missing aim uses a strict deadline. Returning on the deadline still resumes the drill.
+// A negative result ends it. Zero waits, 1 pauses, 2 cues dust, 3 cuts.
+@overflow(wrap)
+pub fn rocks_drill(tick: i64, boosted: i64, power: i32, interval: i64, aimed: bool, grace: i32, paused: i64, due: i64, blocks: i32, mut clock: [i64]) -> i32 {
+    if clock.len() < 3 { return -1 }
+    let active: i32 = if tick < boosted { power } else { 0 }
+    let elapsed = tick - paused
+    clock[0] = if tick >= due { tick + rocks_spacing(interval, active) } else { due }
+    clock[1] = -1
+    clock[2] = std.num.clamp(blocks + 2 * active, 1, 16).to_i64()
+    if !aimed {
+        if grace == 0 || (paused >= 0 && elapsed >= grace.to_i64()) { return -1 }
+        clock[1] = if paused >= 0 { paused } else { tick }
+        if paused < 0 { return 2 }
+        return 1
+    }
+    if paused >= 0 && elapsed > grace.to_i64() { return -1 }
+    if tick < due { return 0 }
+    3
+}
+
+// Cache one revolution at a time, retaining the exact state after each sample.
+// The host supplies the original Math.sin/cos values. Only consumed samples advance the cast.
+pub fn rocks_spiral(angle: f64, radius: f64, depth: f64, increment: f64, maximum: f64, trig: [f64], mut path: [f64]) -> i32 {
+    let step = if increment < 0.05 { 0.05 } else { increment }
+    let a = angle
+    let r = radius
+    let d = depth
+    let index: u64 = 0
+    let offset: u64 = 0
+    while index + 2 <= trig.len() && offset + 6 <= path.len() {
+        path[offset] = d
+        path[offset + 1] = trig[index] * r
+        path[offset + 2] = trig[index + 1] * r
+        a += 20.0
+        if a >= 360.0 {
+            a = 0.0
+            r += step
+            if r > maximum + 0.0001 {
+                r = step
+                d += 0.5
+            }
+        }
+        path[offset + 3] = a
+        path[offset + 4] = r
+        path[offset + 5] = d
+        offset += 6
+        index += 2
+        if a == 0.0 { break }
+    }
+    offset.to_i32()
+}
+
+// Mole descent, sustained travel and surface ejection.
+pub fn rocks_mole(active: bool, paid: bool, age: i64, duration: i32) -> i32 {
+    if !active || age >= duration.to_i64() { return 0 }
+    if !paid { return 1 }
+    2
+}
+
+pub fn rocks_launch_speed(rise: i32) -> f64 {
+    let height = rise.to_f64()
+    rock_min(4.0, std.f64.sqrt(height) * (0.5 + height / 300.0))
+}
+
+pub fn rocks_reaches_rim(velocity: f64, height: i32, gravity: f64) -> bool {
+    let lift: f64 = 0.0
+    let speed = velocity
+    let tick: i32 = 0
+    while speed > 0.0 && tick < 120 {
+        lift += speed
+        if lift >= height.to_f64() { return true }
+        speed = (speed - gravity) * 0.98
+        tick += 1
+    }
+    false
+}
+
+// One interpolation schedule for both shoulders of the occupied corridor and the glove return.
+pub fn rocks_sweep(squared: f64, length: f64, corridor: bool, mut fractions: [f64]) -> i32 {
+    if corridor && squared > 16384.0 { return 0 }
+    let spacing: f64 = if corridor { 0.3 } else { 0.18 }
+    let slices = std.num.max(1, rock_ceil(length / spacing))
+    if slices.to_u64() >= fractions.len() { return 0 }
+    let i: i32 = 0
+    while i <= slices {
+        fractions[i.to_u64()] = i.to_f64() / slices.to_f64()
+        i += 1
+    }
+    slices
+}
+
+pub fn rocks_fraction(tick: i64, ticks: i32) -> f64 {
+    rock_clamp(tick.to_f64() / std.num.max(1, ticks).to_f64(), 0.0, 1.0)
+}
+
+// Prepare the charge pulse and the rupture from the same clock, including partial releases.
+pub fn rocks_charge(tick: i64, ticks: i32, radius: f64, ready: bool, cadence: i32, mut cue: [f64]) -> f64 {
+    if cue.len() < 9 { return 0.0 }
+    let fraction = rocks_fraction(tick, ticks)
+    let reach = rock_clamp(radius, 0.1, 16.0)
+    cue[0] = reach
+    cue[1] = if !ready && fraction >= 1.0 { 1.0 } else { 0.0 }
+    cue[2] = if tick % 5 == 0 { 1.0 } else { 0.0 }
+    cue[3] = if tick % 2 == 0 { 1.0 } else { 0.0 }
+    cue[4] = if cadence > 0 && tick % cadence.to_i64() == 0 { 1.0 } else { 0.0 }
+    cue[5] = 1.0 + (fraction * 2.0).to_i32().to_f64()
+    cue[6] = 0.05 + fraction * 0.15
+    cue[7] = 3.0 + (fraction * 6.0).to_i32().to_f64()
+    cue[8] = reach * 0.35
+    fraction
+}
+
+pub fn rocks_eruption(age: i64, cadence: i32, mut motion: [f64]) -> i32 {
+    if age >= 14 || motion.len() < 1 { return -1 }
+    let scale = if age <= 6 { age.to_f64() / 6.0 } else { (14 - age).to_f64() / 8.0 }
+    motion[0] = 1.2 * scale
+    if cadence > 0 && age % cadence.to_i64() == 0 { return 1 }
+    0
+}
+
+// Erupt at the next due tick, retaining fractional delay for either possible stride.
+pub fn rocks_line(age: i64, duration: i32, due: f64, interval: i32, pace: f64, mut upcoming: [f64]) -> i32 {
+    if upcoming.len() < 3 || (duration > 0 && age >= duration.to_i64()) { return -1 }
+    if !(age.to_f64() >= due) { return 0 }
+    upcoming[1] = due + interval.to_f64() / pace
+    upcoming[2] = due + (interval * 2).to_f64() / pace
+    1
+}
+
+pub fn rocks_line_contact(force: f64, lift: f64, x: f64, z: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let scale = rock_clamp(force, 0.0, 4.0)
+    motion[0] = x * scale
+    motion[1] = rock_clamp(lift, 0.0, 2.0)
+    motion[2] = z * scale
+    true
+}
+
+// A glove may turn around once. It drops outside the tether even on the return leg.
+pub fn rocks_glove(distance: f64, reach: f64, returning: bool) -> i32 {
+    if distance > reach + 5.0 { return -1 }
+    if returning || distance > reach { return 1 }
+    0
+}
+
+pub fn rocks_return(x: f64, y: f64, z: f64, speed: f64, caught: bool, mut course: [f64]) -> bool {
+    let squared = x * x + y * y + z * z
+    if squared < 1.0 || course.len() < 6 { return false }
+    let distance = std.f64.sqrt(squared)
+    let step = if caught { 0.6 } else { speed }
+    course[0] = x / distance
+    course[1] = y / distance
+    course[2] = z / distance
+    for i in 0..3 {
+        course[3 + i] = course[i] * step
+    }
+    true
+}
+
+// Raw magnet settings are sampled once per group pull, before visiting marks.
+pub fn rocks_magnet(range: f64, radius: f64, speed: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 4 { return false }
+    plan[0] = rock_clamp(range, 0.0, 24.0)
+    plan[1] = rock_clamp(radius, 0.0, 24.0)
+    plan[2] = rock_clamp(speed, 0.0, 2.0)
+    plan[3] = plan[2] * plan[2] + 0.000001
+    !(plan[0] <= 0.0 || plan[1] <= 0.0 || plan[2] <= 0.0)
+}
+
+pub fn rocks_pull(x: f64, y: f64, z: f64, radius: f64, speed: f64, mut motion: [f64]) -> bool {
+    let distance = std.f64.sqrt(x * x + y * y + z * z)
+    if distance < 0.01 || distance > radius || motion.len() < 3 { return false }
+    let scale = if distance > speed { speed / distance } else { 1.0 }
+    motion[0] = x * scale
+    motion[1] = y * scale
+    motion[2] = z * scale
+    true
+}
+
+@overflow(wrap)
+pub fn rocks_strip_keep(tick: i64, last: i64, shots: i32, marks: i32, rocks: i32) -> bool {
+    shots != 0 || marks != 0 || rocks != 0 || tick - last < 40
+}
+
+// Preserve credit after a damage veto. Only the exact original charge less used credit is legal.
+@overflow(wrap)
+pub fn rocks_strip_wear(before: i32, after: i32, prior: i32, used: i32, wear: i32, charged: i32) -> i32 {
+    let credit = before - after
+    if credit < 0 || credit > wear || charged != wear - credit || used != prior { return -1 }
+    used + charged
+}
+
+pub fn rocks_refresh(active: bool, level: i32, infinite: bool, remaining: i32, power: i32) -> bool {
+    !active || level < power || (level == power && !infinite && remaining < 10)
+}
+
+pub fn rocks_reward(rich: bool, tick: i64, charge: i32, base: i32) -> i32 {
+    if !rich { return base }
+    if tick < charge.to_i64() { return 0 }
+    base * 3
+}
+
+// Scramble the shell evenly so damage peels away plates from every side.
+pub fn rocks_shell_shape(plates: i32, pi: f64, mut points: [f64]) -> bool {
+    if plates <= 0 || plates.to_u64() * 3 > points.len() { return false }
+    let factor = 3.0 - std.f64.sqrt(5.0)
+    for i in 0..plates.to_u64() {
+        let n = (i * 29 % plates.to_u64()).to_f64()
+        let y = 1.0 - 2.0 * (n + 0.5) / plates.to_f64()
+        points[3 * i] = y
+        points[3 * i + 1] = std.f64.sqrt(1.0 - y * y)
+        points[3 * i + 2] = n * pi * factor
+    }
+    true
+}
+
+// On a wall velocity can be zero. Prefer explicit movement input, falling back to actual travel.
+pub fn rocks_climb(dx: f64, dz: f64, fx: f64, fz: f64, forward: bool, back: bool, left: bool, right: bool, width: f64, mut probe: [f64]) -> bool {
+    if probe.len() < 4 { return false }
+    let along: f64 = if forward == back { 0.0 } else if forward { 1.0 } else { -1.0 }
+    let side: f64 = if left == right { 0.0 } else if left { 1.0 } else { -1.0 }
+    let x = dx
+    let z = dz
+    if along != 0.0 || side != 0.0 {
+        x = fx * along + fz * side
+        z = fz * along + (-fx) * side
+    }
+    let squared = x * x + z * z
+    if squared < 0.015 * 0.015 { return false }
+    let length = std.f64.sqrt(squared)
+    let reach = width * 0.5 + 0.18
+    probe[0] = x / length * reach
+    probe[1] = z / length * reach
+    probe[2] = 0.3
+    probe[3] = 1.1
+    true
+}
+
+// Reserve shell durability before the damage event. Vetoes only restore the reserved part.
+pub fn rocks_reserve(health: f64, damage: f64, tick: i64, duration: i32) -> f64 {
+    if health <= 0.0 || tick >= duration.to_i64() { return 0.0 }
+    rock_min(health, damage)
+}
+
+// Project the crest three render ticks ahead and probe the supported path in half-block increments.
+pub fn rocks_lead(rise: f64, vx: f64, vy: f64, vz: f64, dx: f64, dy: f64, dz: f64, brake: f64, ticks: i32, epsilon: f64, mut path: [f64]) -> i32 {
+    if path.len() < 3 { return -1 }
+    if rise > 0.025 {
+        path[0] = 0.0
+        path[1] = rock_clamp(vy * ticks.to_f64(), 0.0, rise)
+        path[2] = 0.0
+        return -1
+    }
+    let speed = std.f64.sqrt(vx * vx + vz * vz)
+    path[0] = vx
+    path[1] = 0.0
+    path[2] = vz
+    if speed < epsilon { return -1 }
+    let scale = 1.0 / speed
+    path[0] = vx * scale
+    path[2] = vz * scale
+    let progress = dx * path[0] + dy * path[1] + dz * path[2]
+    let reach = stone_surf_lead(speed, progress, brake, ticks)
+    let count = rock_ceil(reach / 0.5)
+    let j: i32 = 1
+    while j <= count && j.to_u64() + 2 < path.len() {
+        path[j.to_u64() + 2] = reach * j.to_f64() / count.to_f64()
+        j += 1
+    }
+    j - 1
+}
+
+// EarthSmash release and permission modes follow its State order:
+// START, LIFTING, LIFTED, GRABBED, SHOT, FLYING, REMOVED.
+@overflow(wrap)
+pub fn rocks_smash_release(state: i32, tick: i64, charge: i64) -> i32 {
+    if state == 0 {
+        if tick * 50 < charge { return -1 }
+        return 1
+    }
+    if state == 3 || state == 5 { return 2 }
+    0
+}
+
+@overflow(wrap)
+pub fn rocks_smash_phase(state: i32, tick: i64, duration: i64) -> i32 {
+    if state == 2 && duration > 0 && tick * 50 > duration { return -1 }
+    if state == 0 { return 1 }
+    if state == 1 || state == 3 { return 2 }
+    0
+}
+
+pub fn rocks_quarry(y: i32, bottom: i32, top: i32, mut offsets: [i32]) -> i32 {
+    if offsets.len() < 54 || y <= bottom || y.to_i64() + 4 >= top.to_i64() { return 0 }
+    for i in 0..18 {
+        offsets[3 * i] = (i / 6).to_i32() - 1
+        offsets[3 * i + 1] = (i / 3 % 2).to_i32() - 1
+        offsets[3 * i + 2] = (i % 3).to_i32() - 1
+    }
+    54
+}
+
+// Fired boulders knock victims along the strike direction with a replacement vertical component.
+// Riders instead follow the seat without overshooting its center.
+pub fn rocks_knock(x: f64, y: f64, z: f64, power: f64, rider: bool, mut push: [f64]) -> bool {
+    if push.len() < 3 { return false }
+    let squared = x * x + y * y + z * z
+    let scale = if rider { 1.0 } else { power }
+    let length = if rider && !(squared > 1.0) { 1.0 } else { std.f64.sqrt(squared) }
+    if length == 0.0 { return false }
+    push[0] = x / length * scale
+    push[1] = y / length * scale
+    push[2] = z / length * scale
+    true
+}
+
+pub fn rocks_patch_ray(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut ray: [f64]) -> bool {
+    let squared = x * x + y * y + z * z
+    if squared < 0.01 || x * dx + y * dy + z * dz <= 0.0 || ray.len() < 3 { return false }
+    let length = std.f64.sqrt(squared)
+    ray[0] = x / length
+    ray[1] = y / length
+    ray[2] = z / length
+    true
+}
+
+// Lift collision samples are measured from the selected cell, not from the rising display.
+pub fn rocks_lift(y: f64, rise: f64, mut samples: [f64]) -> i32 {
+    let distance = if rise < 0.0 { -rise } else { rise }
+    let count = std.num.max(1, rock_ceil(distance / 0.18))
+    if count.to_u64() > samples.len() { return -count }
+    for i in 0..count.to_u64() {
+        samples[i] = y + rise * (i + 1).to_f64() / count.to_f64()
+    }
+    count
+}
+
+pub fn rocks_kick(count: i32, lava: bool, bonus: f64, mut properties: [f64]) -> i32 {
+    if properties.len() < 1 { return 0 }
+    properties[0] = if lava { rock_clamp(bonus, 0.0, 10.0) } else { 1.0 }
+    std.num.clamp(count, 1, 32)
+}
+
+@overflow(wrap)
+pub fn rocks_burst(tick: i64, prior: i64, boost: i32, mut clock: [i64]) -> i32 {
+    if clock.len() < 2 { return 0 }
+    clock[0] = tick + 24
+    clock[1] = tick
+    if tick < prior { return std.num.min(4, boost + 1) }
+    1
+}
+
+@overflow(wrap)
+pub fn rocks_credit(before: i32, damage: i32, mut remaining: [i32]) -> i32 {
+    if remaining.len() < 1 { return 0 }
+    let used = std.num.min(before, damage)
+    remaining[0] = before - used
+    used
+}

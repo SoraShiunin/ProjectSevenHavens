@@ -1,0 +1,152 @@
+// A held gesture tries complete recipes first. Only AirStream may retain
+// an intermediate prefix while a shield reserves the ordinary cast.
+// Requests 1/2 ask for the primary/alternate, 3/4 their proper prefixes.
+// Terminal states -1/-2 select the complete recipe, -3 stores a prefix,
+// and zero declines the gesture without consuming it.
+pub fn chain_resolve(phase: i32, rows: [i64], width: i32, now: i64, raw_window: i32, alternate: bool, reserve: bool) -> i32 {
+    let matched = combo_match(rows, width, now, chain_window(raw_window), phase >= 3)
+    chain_phase(phase, matched, alternate, reserve)
+}
+
+pub fn chain_phase(phase: i32, matched: bool, alternate: bool, reserve: bool) -> i32 {
+    if matched {
+        if phase == 1 { return -1 }
+        if phase == 2 { return -2 }
+        return -3
+    }
+    if phase == 1 && alternate { return 2 }
+    if !reserve { return 0 }
+    if phase == 1 || phase == 2 { return 3 }
+    if phase == 3 && alternate { return 4 }
+    0
+}
+
+// Private overlay modes cannot be used to feed regular combo recipes.
+// A positive value selects the gesture owner (1 regular, 2 Flight).
+pub fn chain_overlay(name: [i32]) -> i32 {
+    if combo_word(name, "ShapeEarth") || combo_word(name, "ShapeIce") || combo_word(name, "Reshape") { return 0 }
+    if combo_word(name, "BloodControl") || combo_word(name, "ElementSphere") { return 0 }
+    if combo_word(name, "Flight") { return 2 }
+    1
+}
+
+// Process the next input as an edit of history, retaining an inclusive
+// start and an exclusive end. The JVM only holds the ability references.
+pub fn chain_append(size: i32, previous: i64, tick: i64, old_click: i32, click: i32, same: bool, mut range: [i32]) -> bool {
+    if range.len() < 2 || size < 0 { return false }
+    let edit = combo_history(previous, tick, old_click, click, same)
+    let end = if size == 0 || edit == 2 { 0 } else if edit == 1 { size - 1 } else { size }
+    range[0] = if end >= 32 { 1 } else { 0 }
+    range[1] = end
+    true
+}
+
+pub fn chain_window(raw: i32) -> i32 {
+    std.num.clamp(raw, 1, 1200)
+}
+
+// Never assume chronological ordering when the game clock has reset.
+// Compact the surviving source indices in order for the Java list.
+pub fn chain_expire(clock: i64, window: i32, mut ticks: [i64]) -> i32 {
+    let cutoff = clock.wrapping_sub(window.to_i64())
+    let kept: u64 = 0
+    for i in 0..ticks.len() {
+        if ticks[i] >= cutoff {
+            ticks[kept] = i.to_i64()
+            kept += 1
+        }
+    }
+    kept.to_i32()
+}
+
+// A hook that changes the active player, bind, history or shield ends
+// this entire dispatch. Replacing just the candidate skips only that entry.
+pub fn chain_commit(online: bool, dead: bool, world: bool, profile: bool, bound: bool, history: bool, shield: bool, recipe: bool) -> i32 {
+    if !online || dead || !world || !profile || !bound || !history || !shield { return -1 }
+    if !recipe { return 0 }
+    1
+}
+
+// Select a concrete Bukkit constructor. Use the actual melee victim or
+// the accepted natural block only for the corresponding finishers.
+pub fn chain_launch(merge: bool, ice: bool, immobilize: bool, jab: bool, siphon: bool, contact: bool, block: bool, regular: bool, legacy: bool) -> i32 {
+    if merge { return 1 }
+    if ice && block { return 2 }
+    if contact {
+        if immobilize { return 3 }
+        if jab { return 4 }
+        if siphon { return 5 }
+    }
+    if regular { return 6 }
+    if legacy { return 7 }
+    0
+}
+
+// 0 failed, 1 consumed, 2 consumed and release the held shield. Ending
+// Overtake and spawning an EarthDome have their own success signals.
+pub fn chain_outcome(ended: bool, dome: bool, raised: bool, created: bool, cast: bool, started: bool, removed: bool, shield: bool) -> i32 {
+    if ended { return 1 }
+    if dome { return if raised { 1 } else { 0 } }
+    if !created || (cast && (!started || removed)) { return 0 }
+    if shield && cast { return 2 }
+    1
+}
+
+// Read each step after the previous live protection callback. A callback
+// can edit the recipe or change the configured ice requirements in flight.
+// 0 no block, 1 collision and protection, 2 ice, 3 earth.
+pub fn chain_source(ice: bool, crevice: bool, click: i32, index: i32, size: i32, all_steps: bool) -> i32 {
+    if !combo_block_step(click, ice, crevice, index == size - 1, all_steps) { return 0 }
+    if ice { return 2 }
+    if crevice { return 3 }
+    1
+}
+
+// Slot lookup returns -1 to reject, zero to allow unconditionally and 1
+// to ask Bukkit about the current overlay permission and session.
+pub fn chain_slot(slot: i32, count: i32, owns: bool) -> i32 {
+    if slot < 0 || slot >= 9 { return -1 }
+    if !owns { return 0 }
+    if slot >= count { return -1 }
+    1
+}
+
+// Opening a new overlay, switching overlays and repeating a bind are
+// different transactions. A replacement must restore the original slot
+// and wait for the unbind listener before any new labels can be published.
+pub fn chain_bind(unchanged: bool, saved: bool, previous: bool, repeated: bool) -> i32 {
+    if !unchanged || !saved || repeated { return 0 }
+    if previous { return 2 }
+    1
+}
+
+// A cooperative caster may opt out too. Ordinary carries can be cancelled
+// only by the passenger. Never release a reservation held by another cast.
+pub fn chain_pair(request: i32, first: bool, second: bool) -> bool {
+    match request {
+        0 => !first && !second, // neither role is busy
+        1 => first && second, // owner and partner still match
+        2 => first || second, // passenger or cooperative cast
+        _ => false,
+    }
+}
+
+// Stamina HUD updates. The frame keeps four numeric outputs followed by the
+// title mode (0 unchanged, 1 literal spans, 2 exhaustion countdown).
+pub fn chain_meter(current: f64, capacity: f64, tired_ticks: i64, previous: f64, exhausted: bool, color: i32, shown: i32, total: i32, mut frame: [f64]) -> i32 {
+    if frame.len() < 5 { return -1 }
+    let tint = stamina_meter(current, capacity, tired_ticks, previous, mut frame)
+    frame[4] = if tired_ticks > 0 { 2.0 } else if exhausted || color != tint || shown.to_f64() != frame[1] || total.to_f64() != frame[2] { 1.0 } else { 0.0 }
+    tint
+}
+
+// Compute a single role's charge at the point where permission checks
+// have finished. 0 rejects, 1 is free, 2 commits a debit, -1 exhausts.
+// A fresh pool is registered only for actual debits and exhaustion.
+pub fn chain_debit(clock: i64, cost: f64, multiplier: f64, capacity: f64, delay: i64, fresh: bool, mut pool: [f64], mut gates: [i64]) -> i32 {
+    let result = stamina_debit(clock, cost, multiplier, capacity, delay, mut pool, mut gates)
+    if !fresh { return result }
+    if result == 2 { return 3 }
+    if result < 0 { return -2 }
+    result
+}

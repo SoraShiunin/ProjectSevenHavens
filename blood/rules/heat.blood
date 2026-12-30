@@ -1,0 +1,159 @@
+// Shared fire and lightning support. Live world tests and cancellable hooks stay ordered on the host.
+
+// Input knots hold two Java Random samples and sin(pi*fraction). Overwrite them
+// with absolute world coordinates in one pass so fork roots use the same joints.
+pub fn heat_lightning_path(length: f64, count: i32, basis: [f64], mut knots: [f64]) -> bool {
+    if count < 2 || count > 24 || basis.len() < 12 { return false }
+    if knots.len() < (count - 1).to_u64() * 3 { return false }
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    for point in 1..count.to_u64() {
+        let i = (point - 1) * 3
+        x = x * 0.45 + (knots[i] - 0.5) * 0.4
+        y = y * 0.45 + (knots[i + 1] - 0.5) * 0.4
+        let fraction = point.to_f64() / count.to_f64()
+        let envelope = knots[i + 2] * std.num.min(1.0, length)
+        let a = x * envelope
+        let b = y * envelope
+        for axis in 0..3 {
+            let line = basis[axis] + basis[axis + 3] * fraction
+            knots[i + axis] = line + basis[axis + 6] * a + basis[axis + 9] * b
+        }
+    }
+    true
+}
+
+// Slide the anchor along the actual quantized yaw/pitch. Refuse to cross any block face.
+pub fn heat_anchor(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, horizontal: f64, shift: f64, bx: i32, by: i32, bz: i32, mut at: [f64]) -> bool {
+    if at.len() < 3 { return false }
+    let planar = horizontal * shift
+    at[0] = x - dx * planar
+    at[1] = y - dy * shift
+    at[2] = z + dz * planar
+    heat_in_cell(at[0], bx) && heat_in_cell(at[1], by) && heat_in_cell(at[2], bz)
+}
+
+priv fn heat_in_cell(value: f64, block: i32) -> bool {
+    value >= block.to_f64() && value < block.to_f64() + 1.0
+}
+
+// 0 refuse, 1 create a new pulse, 2 join a live pulse. Add four when
+// the previous powered snapshot must be discarded even if acquisition fails.
+pub fn heat_rod(existing: bool, matches: bool, powered: bool, total: i32, owners: i32, already: bool) -> i32 {
+    if existing && matches {
+        if owners >= 32 && !already { return 0 }
+        return 2
+    }
+    let stale: i32 = if existing { 1 } else { 0 }
+    if powered || total - stale >= 512 { return 4 * stale }
+    4 * stale + 1
+}
+
+// Use repeated addition, including the final partial batch. The permission check at
+// the destination already ran. Each interior sample must still check both shields.
+pub fn heat_ray(length: f64, dx: f64, dy: f64, dz: f64, mut points: [f64]) -> i32 {
+    if points.len() < 4 { return 0 }
+    let d = points[0]
+    let i: u64 = 1
+    while d < length && i + 2 < points.len() {
+        points[i] = dx * d
+        points[i+1] = dy * d
+        points[i+2] = dz * d
+        d += 0.4
+        i += 3
+    }
+    points[0] = d
+    i.to_i32()
+}
+
+// Held inputs reserve gestures outside their own bind. FireBreath is unconditional.
+// Bound IDs: stream, draft, combustion, burst, manipulation, lightning.
+pub fn heat_reserved(bound: i32, stream: bool, draft: bool, breath: bool, charge: bool, burst: bool, draw: bool, bolt: bool) -> bool {
+    breath || (stream && bound != 1) || (draft && bound != 2) || (charge && bound != 3) || (burst && bound != 4) || (draw && bound != 5) || (bolt && bound != 6)
+}
+
+// On the down edge a gathering rush takes precedence over a new comet.
+// On release a held comet resolves alone, otherwise both sustained casts end.
+pub fn heat_flame_input(down: bool, rush: bool, selected: bool, preparing: bool, breath: bool, wave: bool) -> i32 {
+    if down {
+        if rush { return 1 }
+        if selected { return 2 }
+        return 0
+    }
+    if preparing { return 3 }
+    if breath && wave { return 6 }
+    if breath { return 4 }
+    if wave { return 5 }
+    0
+}
+
+// Heat technique keys are ChiReading, InnerWarmth, SuperHeat, Relay, Welding.
+// Negative keys end a held technique. Six selects the relay destination.
+pub fn heat_tool_input(tool: i32, down: bool, up: bool, punch: bool, entity: bool) -> i32 {
+    if punch && tool == 4 && !entity { return 6 }
+    if up && tool >= 1 && tool <= 3 { return -tool }
+    if down && tool >= 1 && tool <= 5 { return tool }
+    0
+}
+
+// Resolve the queue before invoking stamina events. Zero pays for ordinary
+// harvesting, one requests iron-tool drops, minus one rejects the break.
+pub fn heat_harvest(correct: bool, preferred: bool, drops: bool, queued: i32, duplicate: bool) -> i32 {
+    if !correct || !preferred || !drops { return 0 }
+    if queued >= 256 || duplicate { return -1 }
+    1
+}
+
+// Jets, JetsCombustion and TurboJet may keep their own impulse active.
+// A separate movement ability always prevents entry or renewed thrust.
+pub fn heat_can_thrust(kind: i32, jet: bool, ski: bool, jets: bool, dash: bool, turbo: bool) -> bool {
+    !jet && !ski && (kind == 1 || !jets) && (kind == 2 || !dash) && (kind == 3 || !turbo)
+}
+
+// Output 1/2 start/end Jets, 3/4/5 start/arm/boost, 6/7/8 charge/fire/release, 9 electrify.
+pub fn heat_jet_input(kind: i32, down: bool, up: bool, punch: bool, active: bool, remaining: i32) -> i32 {
+    if kind == 1 {
+        if down { return 1 }
+        if up && active { return 2 }
+    }
+    if kind == 2 {
+        if down { return if active { 4 } else { 3 } }
+        if up && active { return 5 }
+    }
+    if kind == 3 {
+        if down { return 6 }
+        if active && remaining != 0 {
+            if punch { return 7 }
+            if up { return 8 }
+        }
+    }
+    if kind == 4 && punch { return 9 }
+    0
+}
+
+// Heat techniques share one display lease. A veto or retirement must never respawn it.
+pub fn heat_ember(age: i64, due: bool, valid: bool, same_world: bool, displayed: bool, mut pose: [f64]) -> i32 {
+    if pose.len() < 5 || (!due && valid && same_world) { return 0 }
+    let yaw: f32 = age.to_f32() * 0.28
+    pose[0] = yaw.to_f64()
+    pose[1] = 0.7
+    pose[2] = 0.10
+    pose[3] = 0.14
+    pose[4] = 0.10
+    if displayed { 2 } else { 1 }
+}
+
+// Training effects may cancel, leave the original damage event untouched, or
+// scale its latest value. A rounded-to-zero product isn't a cancellation.
+pub fn heat_training(factor: f64, mut damage: [f64]) -> i32 {
+    if factor == 0.0 { return -1 }
+    if factor == 1.0 || damage.len() == 0 { return 0 }
+    damage[0] *= factor
+    1
+}
+
+// Illumination yields to an active glow. Treat an unresolved registered
+// Tremorsense as busy until its instance is readable.
+pub fn heat_passive(lit: bool, registered: bool, resolved: bool, glowing: bool) -> bool {
+    !lit && (!registered || (resolved && !glowing))
+}

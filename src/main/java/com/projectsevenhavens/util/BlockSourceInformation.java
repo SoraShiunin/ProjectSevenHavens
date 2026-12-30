@@ -21,15 +21,17 @@ public class BlockSourceInformation {
 
 	boolean current(Player caster) {
 		var profile = com.projectsevenhavens.BendingPlayer.getBendingPlayer(caster);
-		return caster == player && profile != null && slot == caster.getInventory().getHeldItemSlot()
-				&& java.util.Objects.equals(binding, profile.getBoundAbilityName());
+        boolean owner = caster == player;
+        int current = owner && profile != null ? caster.getInventory().getHeldItemSlot() : -1;
+        return BloodRules.found_current(owner, profile != null, slot, current,
+                owner && profile != null && current == slot && java.util.Objects.equals(binding, profile.getBoundAbilityName()));
 	}
 	// Two gestures can arrive in the same millisecond. Preserve their server order.
 	private static final java.util.concurrent.atomic.AtomicLong SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
 	private final long order = SEQUENCE.incrementAndGet();
 
 	boolean moreRecentThan(BlockSourceInformation other) {
-		return creationTime > other.creationTime || creationTime == other.creationTime && order > other.order;
+		return BloodRules.select_after(creationTime, order, other.creationTime, other.order);
 	}
 
 	/**

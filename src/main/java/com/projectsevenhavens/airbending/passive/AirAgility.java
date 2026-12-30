@@ -1,5 +1,9 @@
 package com.projectsevenhavens.airbending.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
@@ -27,49 +31,54 @@ public class AirAgility extends AirAbility implements PassiveAbility {
 	}
 
 	public void setFields() {
-		this.jumpPower = Math.clamp(ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.JumpPower"), 0, 16) - 1;
-		this.speedPower = Math.clamp(ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.SpeedPower"), 0, 16) - 1;
+		int[] power = {ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.JumpPower"),
+				ConfigManager.getConfig().getInt("Abilities.Air.Passive.AirAgility.SpeedPower")};
+		BloodRules.currents_agility_settings(power);
+		this.jumpPower = power[0];
+		this.speedPower = power[1];
 	}
 
 	@Override
 	public void progress() {
 		long now = getCurrentTick();
 		boolean sprint = player.isSprinting();
-		if (!sprint && now - lastSprint >= 10) {
+		int duration = BloodRules.wind_agility(sprint, now, lastSprint);
+		if (duration == 0) {
 			grantedJump = grantedSpeed = false;
 			return;
 		}
-		if (!bPlayer.canUsePassive(this) || !bPlayer.canBendPassive(this)) {
-			lastSprint = now - 10;
+		var decision262 = BloodGate.AirAgility_progress_decision1.observe(bPlayer.canUsePassive(this));
+		if (decision262.probe == 2) decision262 = decision262.observe(bPlayer.canBendPassive(this));
+		boolean allowed = decision262.accept();
+		lastSprint = BloodRules.currents_sprint(allowed, sprint, now, lastSprint);
+		if (!allowed) {
 			grantedJump = grantedSpeed = false;
 			return;
 		}
-		if (sprint) lastSprint = now;
-		int duration = Math.clamp(10 - (now - lastSprint), 1, 10);
 		grantedJump = applySprintBoost(PotionEffectType.JUMP_BOOST, jumpPower, duration, grantedJump);
 		grantedSpeed = applySprintBoost(PotionEffectType.SPEED, speedPower, duration, grantedSpeed);
 	}
 
 	private boolean applySprintBoost(PotionEffectType type, int amplifier, int duration, boolean granted) {
 		// During the ten-tick coast only replace an expired sprint grant. External effects win.
-		if (amplifier < 0 || !player.isSprinting() && !granted || isRemoved()) return false;
-		if (player.hasPotionEffect(type)) return granted;
-		return player.addPotionEffect(new PotionEffect(type, duration, Math.min(15, amplifier), true, false));
+		int boost = BloodRules.wind_boost(amplifier, player.isSprinting(), granted, isRemoved(), player.hasPotionEffect(type));
+		if (boost < 0) return boost == -2 && granted;
+		return player.addPotionEffect(new PotionEffect(type, duration, boost, true, false));
 	}
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.AirAgility.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.AirAgility.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.AirAgility.getCooldown;
 	}
 
 	@Override
@@ -84,12 +93,12 @@ public class AirAgility extends AirAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.AirAgility.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.AirAgility.isProgressable;
 	}
 
 	public int getJumpPower() {

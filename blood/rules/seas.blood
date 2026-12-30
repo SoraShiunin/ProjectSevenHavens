@@ -1,0 +1,177 @@
+// WaterManipulation. Keep the externally mutable cast flags authoritative.
+// Compute the full phase table once. The host can look up a fresh phase after
+// every callback without crossing the native boundary or freezing a stale frame.
+priv const seas_op_idle: i32 = 1
+priv const seas_op_held: i32 = 2
+priv const seas_op_lift: i32 = 3
+priv const seas_op_sample: i32 = 4
+priv const seas_op_intercept: i32 = 5
+priv const seas_op_projectile: i32 = 6
+priv const seas_op_recover: i32 = 7
+
+// Ordered launch actions. Only a source draw can remember a new source.
+// Intercepting spends independently and takes over the incoming return right.
+priv const seas_op_clear: i32 = 1
+priv const seas_op_remove: i32 = 2
+priv const seas_op_rise: i32 = 3
+priv const seas_op_aim: i32 = 4
+priv const seas_op_check: i32 = 5
+priv const seas_op_portable: i32 = 6
+priv const seas_op_draw: i32 = 7
+priv const seas_op_remember: i32 = 8
+priv const seas_op_carried: i32 = 9
+priv const seas_op_natural: i32 = 10
+priv const seas_op_transfer: i32 = 11
+priv const seas_op_fly: i32 = 12
+priv const seas_op_retire: i32 = 13
+priv const seas_op_cooldown: i32 = 14
+
+pub fn seas_policy(mut flags: [i32]) -> i64 {
+    if flags.len() < 68 { return 0 }
+    for i in 0..64 {
+        let bits = i.to_i32()
+        let prepared = (bits & 1) != 0
+        let flying = (bits & 2) != 0
+        let falling = (bits & 4) != 0
+        let rising = (bits & 8) != 0
+        let displacing = (bits & 16) != 0
+        let portable = (bits & 32) != 0
+        let policy: i32 = 0
+        if !flying && !falling {
+            policy |= 1 << seas_op_idle
+            if prepared { policy |= 1 << seas_op_held }
+        }
+        if flying && rising && !portable { policy |= 1 << seas_op_lift }
+        if !rising {
+            policy |= 1 << seas_op_recover
+            if flying { policy |= 1 << seas_op_intercept }
+            if !displacing {
+                policy |= 1 << seas_op_sample
+                if flying { policy |= 1 << seas_op_projectile }
+            }
+        }
+        flags[i] = policy
+    }
+    // Opening: a cooling sneak may select, a cooling idle punch does nothing.
+    flags[64] = 0
+    flags[65] = -1
+    flags[66] = 1
+    flags[67] = 1
+    let finish = players_first(seas_op_retire, seas_op_cooldown.to_i64())
+    players_first(seas_op_transfer, players_first(seas_op_fly, finish))
+}
+
+// Preserve Java's truncating double-to-long conversion, including NaN and
+// saturation at the limits of the configured millisecond interval.
+pub fn seas_interval(speed: f64, negative_zero: bool, mut clock: [i64]) -> i64 {
+    if clock.len() >= 3 {
+        clock[0] = 19
+        clock[1] = -1
+        clock[2] = 0
+    }
+    let ceiling: i64 = 9223372036854775807
+    if speed != speed { return 0 }
+    if speed == 0.0 {
+        if negative_zero { return -ceiling - 1 }
+        return ceiling
+    }
+    let delay = 1000.0 / speed
+    if delay >= 9223372036854775808.0 { return ceiling }
+    if delay <= -9223372036854775808.0 { return -ceiling - 1 }
+    delay.to_i64()
+}
+
+pub fn seas_cast(same_world: bool, target: bool, portable: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, reach: f64, mut plan: [f64]) -> i64 {
+    if !same_world { return seas_op_cooldown.to_i64() }
+    let launch = spray_launch(target, portable, x, y, z, tx, ty, tz, reach, mut plan)
+    if launch == 0 { return players_first(seas_op_clear, seas_op_remove.to_i64()) }
+    if launch == 1 { return players_first(seas_op_rise, seas_op_remove.to_i64()) }
+    let finish = players_first(seas_op_fly, seas_op_cooldown.to_i64())
+    let debit: i64 = 0
+    if launch == 3 {
+        debit = players_first(seas_op_portable, players_first(seas_op_carried, finish))
+    } else {
+        let remember = players_first(seas_op_remember, players_first(seas_op_natural, finish))
+        debit = players_first(seas_op_draw, remember)
+    }
+    players_first(seas_op_rise, players_first(seas_op_aim, players_first(seas_op_check, debit)))
+}
+
+// Follow-ups require two protected clearance probes and a clear ray.
+// A carried draw instead starts one look vector ahead of the live eye.
+pub fn seas_origin(carried: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut path: [f64]) -> i32 {
+    if path.len() < 7 { return 0 }
+    if carried {
+        path[0] = x + dx
+        path[1] = y + dy
+        path[2] = z + dz
+        return 3
+    }
+    path[0] = x + 0.5
+    path[1] = y + 0.5
+    path[2] = z + 0.5
+    path[3] = path[1] + 1.0
+    path[4] = path[1] + 2.0
+    path[5] = 2.0
+    path[6] = 0.03
+    5
+}
+
+// Both the sight probe and the obstruction ray must use the same raw
+// eye-to-head vector. Normalizing it would discard the reach cutoff.
+pub fn seas_deflect(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, reach: f64, width: f64, mut delta: [f64]) -> bool {
+    if delta.len() < 3 || !hostile_vector(0, tx, ty, tz, 0.0, mut delta) { return false }
+    draw_deflect(x, y, z, delta[0], delta[1], delta[2], reach, width)
+}
+
+// The displacement callback may have moved the shot. Measure a new heading
+// at its live location but sweep from the frame's original location.
+pub fn seas_advance(x: f64, y: f64, z: f64, displaced: bool, a: f64, b: f64, c: f64, mut plan: [f64]) -> bool {
+    if displaced {
+        if plan.len() < 6 || !hostile_vector(0, a, b, c, 0.0, mut plan) { return false }
+        let dx = plan[0]
+        let dy = plan[1]
+        let dz = plan[2]
+        return draw_advance(x, y, z, true, dx, dy, dz, mut plan)
+    }
+    draw_advance(x, y, z, false, a, b, c, mut plan)
+}
+
+// Damage runs before the impulse, and the callback can revoke the shot.
+// Consume flight even if the victim becomes invalid after confirmed damage.
+// Only the first successful contact may arm FlashFreeze in a crowded cell.
+priv const seas_op_abort: i32 = 1
+priv const seas_op_consume: i32 = 2
+priv const seas_op_push: i32 = 3
+priv const seas_op_breath: i32 = 4
+priv const seas_op_freeze: i32 = 5
+priv const seas_op_live: i32 = 6
+
+pub fn seas_contact(active: bool, accepted: bool, flying: bool) -> i64 {
+    let hit = draw_contact(active, accepted, flying)
+    if hit < 0 { return seas_op_abort.to_i64() }
+    if hit == 0 { return 0 }
+    let tail = seas_op_live.to_i64()
+    if hit == 2 { tail = players_first(seas_op_freeze, tail) }
+    tail = players_first(seas_op_breath, tail)
+    players_first(seas_op_consume, players_first(seas_op_push, tail))
+}
+
+pub fn seas_impulse(x: f64, y: f64, z: f64, scale: f64, mut push: [f64]) -> bool {
+    if push.len() < 3 { return false }
+    push[0] = x * scale
+    push[1] = y * scale
+    push[2] = z * scale
+    true
+}
+
+// Selection rejects unbounded reach. Area removal keeps the legacy squared
+// radius behavior, including negative values and IEEE NaN comparisons.
+pub fn seas_radius(reach: f64, selecting: bool) -> f64 {
+    if selecting && (!reach.is_finite() || reach <= 0.0) { return -1.0 }
+    reach * reach
+}
+
+pub fn seas_endpoint(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, fx: f64, fy: f64, fz: f64, reach: f64) -> bool {
+    wave_end(x-tx, y-ty, z-tz, x-fx, y-fy, z-fz, reach)
+}

@@ -1,5 +1,11 @@
 package com.projectsevenhavens.team;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -12,7 +18,7 @@ import com.projectsevenhavens.region.RegionProtection;
 
 /** The original guard's eye stays fixed when its casters move. Friendly fire can leave the shell. */
 public final class CycloneShield extends TeamWind {
-    private static final double RADIUS = 6;
+    private static final double RADIUS = BloodTuning.Constant_CycloneShield_RADIUS;
 
     public CycloneShield(Player player) { super(player); }
 
@@ -25,18 +31,28 @@ public final class CycloneShield extends TeamWind {
     /** Test the closest point of the whole step, including shots crossing the entire sphere in a tick. */
     public static boolean blocksAttack(CoreAbility attack, Location from, Location to) {
         var shields = getAbilities(CycloneShield.class);
-        if (shields.isEmpty() || from.getWorld() != to.getWorld() || attack.getPlayer() == null) return false;
+        var gate2227 = BloodGate.CycloneShield_blocksAttack_gate1.observe(shields.isEmpty());
+        if (gate2227.probe == 2) gate2227 = gate2227.observe(from.getWorld() != to.getWorld());
+        if (gate2227.probe == 3) gate2227 = gate2227.observe(attack.getPlayer() == null);
+        if (gate2227.accept()) return false;
         Vector step = to.toVector().subtract(from.toVector());
-        double length = step.lengthSquared();
+        double[] contact = new double[3];
         for (CycloneShield shield : shields) {
-            if (shield.center == null || shield.center.getWorld() != from.getWorld() || shield == attack
-                    || shield.isRemoved() || !shield.holdingChannel()) continue;
-            Vector offset = shield.center.toVector().subtract(from.toVector());
-            double t = length < 1e-8 ? 0 : Math.clamp(offset.dot(step) / length, 0, 1);
-            Location hit = from.clone().add(step.clone().multiply(t));
-            if (hit.distanceSquared(shield.center) <= RADIUS * RADIUS && !shield.allied(attack.getPlayer())
-                    && shield.open(hit) && !RegionProtection.isRegionProtected(attack, hit)
-                    && shield.reachable(hit)) return true;
+            Location origin = shield.center;
+            if (origin == null || origin.getWorld() != from.getWorld()) continue;
+            if (!BloodRules.dance_intercept(shield == attack, shield.isRemoved(),
+                    shield != attack && !shield.isRemoved() && shield.holdingChannel(),
+                    from.getX(), from.getY(), from.getZ(), step.getX(), step.getY(),
+                    step.getZ(), origin.getX(), origin.getY(), origin.getZ(), RADIUS, contact)) continue;
+            Location hit = from.clone();
+            hit.setX(contact[0]);
+            hit.setY(contact[1]);
+            hit.setZ(contact[2]);
+            var gate2228 = BloodGate.CycloneShield_blocksAttack_gate2.observe(shield.allied(attack.getPlayer()));
+            if (gate2228.probe == 2) gate2228 = gate2228.observe(shield.open(hit));
+            if (gate2228.probe == 3) gate2228 = gate2228.observe(RegionProtection.isRegionProtected(attack, hit));
+            if (gate2228.probe == 4) gate2228 = gate2228.observe(shield.reachable(hit));
+            if (gate2228.accept()) return true;
         }
         return false;
     }
@@ -48,27 +64,6 @@ public final class CycloneShield extends TeamWind {
     }
 
     @Override protected void advance(int tick) {
-        if (!open(center)) { remove(); return; }
-        int considered = 0;
-        for (Entity target : center.getWorld().getNearbyEntities(center, RADIUS, RADIUS, RADIUS)) {
-            if (isRemoved()) break;
-            if (!eligibleTarget(target)) continue;
-            Location at = target.getBoundingBox().getCenter().toLocation(center.getWorld());
-            if (center.distanceSquared(at) > RADIUS * RADIUS) continue;
-            Vector outward = at.toVector().subtract(center.toVector());
-            if (target instanceof Projectile) {
-                Vector flight = target.getVelocity();
-                if (flight.dot(outward) > 0 || flight.lengthSquared() < .0001) continue;
-                if (outward.lengthSquared() < .0001) outward = flight.clone().multiply(-1);
-                outward.normalize().multiply(Math.clamp(flight.length(), 1, 3));
-            } else {
-                outward.setY(0);
-                if (outward.lengthSquared() < .0001) outward.setX(1);
-                outward.normalize().rotateAroundY(.38).multiply(.95).setY(.16);
-            }
-            if (++considered > 128) break;
-            if (open(at) && reachable(at) && push(target, outward)) target.setFallDistance(0);
-        }
-        spiral(tick, RADIUS, RADIUS * 2, false);
+        wind(tick, true, RADIUS, 0);
     }
 }

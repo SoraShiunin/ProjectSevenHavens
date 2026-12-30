@@ -1,0 +1,267 @@
+// MetalClips. Actions separated by Bukkit events consume fresh state on resumption.
+priv const clips_op_stop: i32 = 1
+priv const clips_op_retire: i32 = 2
+priv const clips_op_release: i32 = 3
+priv const clips_op_cancel: i32 = 4
+priv const clips_op_sight: i32 = 5
+priv const clips_op_acquire: i32 = 6
+priv const clips_op_warn: i32 = 7
+priv const clips_op_move: i32 = 8
+priv const clips_op_magnet: i32 = 9
+priv const clips_op_crush: i32 = 10
+priv const clips_op_throw: i32 = 11
+priv const clips_op_shoot: i32 = 12
+priv const clips_op_replace: i32 = 13
+priv const clips_op_create: i32 = 14
+priv const clips_op_refresh: i32 = 15
+
+// The original passive ability types can be started without either input.
+pub fn clips_begin(kind: i32, active: i32, duplicate: bool) -> i32 {
+    if duplicate || active >= 128 { return clips_op_stop }
+    if kind == 0 { return clips_op_shoot }
+    if kind == 1 { return clips_op_magnet }
+    clips_op_create
+}
+
+// The same transport policy is checked before spawn, before payment and
+// before writing the source slot. Borrowed equipment never enters this path.
+pub fn clips_transfer(shot: bool, owner: bool, cooling: bool, flying: i32, magnetic: bool, sneak: bool) -> bool {
+    if shot { return owner && !cooling && flying < 8 }
+    magnetic && sneak
+}
+
+pub fn clips_payment(shot: bool, stack: i32, mut debit: [i32]) -> bool {
+    if debit.len() < 3 || !melt_debit(shot, stack, mut debit) { return false }
+    debit[2] = if shot { 61 } else { 0 }
+    true
+}
+
+// On repeat shots the original cast is already paid. Sampling that fact
+// after launch, before the next protection callback, prevents double billing.
+pub fn clips_charge(shot: bool, already_paid: bool, stable: bool) -> i32 {
+    if !stable { return clips_op_stop }
+    if shot && already_paid { clips_op_shoot } else { clips_op_create }
+}
+
+pub fn clips_cooldown(paid: bool, magnetic: bool, fired: bool) -> i32 {
+    if !paid { return clips_op_stop }
+    if magnetic && !fired { return clips_op_magnet }
+    clips_op_retire
+}
+
+// Zero speed is not an allowed throw. A shot has a strict minimum and a
+// fixed maximum, whereas a control callback may only attenuate its input.
+pub fn clips_velocity(shot: bool, square: f64, requested: f64) -> bool {
+    if shot { return square > 0.0001 && square <= 16.000001 }
+    std.f64.is_finite(square) && square >= 0.0001 && square <= requested + 0.000001
+}
+
+pub fn clips_magnet(distance: i32, force: f64, mut field: [f64]) -> i32 {
+    let radius = std.num.clamp(distance, 0, 32)
+    let speed = rock_min(2.0, force)
+    if radius == 0 || !std.f64.is_finite(speed) || speed <= 0.0 || field.len() < 2 { return 0 }
+    field[0] = speed
+    field[1] = 0.6
+    radius
+}
+
+// Keep the lease allocation decision and the visual mask together. Refreshing
+// a full stack does not try to equip another piece or debit another ingot.
+pub fn clips_lease(existing: bool, previous: i32, four: bool, owners: i32, mut slots: [i32]) -> i32 {
+    if slots.len() < 6 || (!existing && owners >= 8) { return clips_op_stop }
+    let count = iron_bands(previous, true, four, mut slots)
+    slots[4] = count
+    slots[5] = if count > previous { 1 } else { 0 }
+    if !existing { return clips_op_create }
+    if count == previous { clips_op_refresh } else { clips_op_replace }
+}
+
+@overflow(wrap)
+pub fn clips_confirm(now: i64, duration_ms: i32, controlling: bool, deadline: i64, same: bool, mut clock: [i64]) -> bool {
+    if clock.len() == 0 { return false }
+    let ticks = std.num.clamp(rock_ceil(duration_ms.to_f64() / 50.0), 1, 1200)
+    clock[0] = now + ticks.to_i64()
+    (!controlling && deadline < 0) || same
+}
+
+pub fn clips_full(count: i32, configured: i32, four: bool) -> bool {
+    let cap: i32 = if four { 4 } else { 3 }
+    count >= std.num.clamp(configured, 1, cap)
+}
+
+// A mark has two blocks of grace outside the active control radius.
+// Retain the distinct original rejection comparisons for NaN configuration.
+pub fn clips_reach(configured: f64, grace: bool, square: f64) -> bool {
+    let radius = rock_clamp(configured, 0.0, 48.0)
+    if grace { return square <= (radius + 2.0)*(radius + 2.0) }
+    !(square > radius*radius)
+}
+
+// One contact selects either a timed lock or immediate control. The returned
+// countdown is used by subsequent warning rings.
+pub fn clips_select(configured: i32, tick: i64, mut clock: [i64]) -> i32 {
+    if clock.len() < 2 { return clips_op_stop }
+    let ticks = melt_acquire(configured, tick, mut clock)
+    clock[1] = ticks.to_i64()
+    if ticks == 0 { clips_op_acquire } else { clips_op_warn }
+}
+
+pub fn clips_warning(width: f64, left: i64, duration: i32, tau: f64, mut angles: [f64]) -> f64 {
+    for i in 0..angles.len() {
+        angles[i] = i.to_f64() * tau / 8.0 + left.to_f64() * 0.25
+    }
+    width * 0.5 + 0.08 + 0.48 * left.to_f64() / duration.to_f64()
+}
+
+pub fn clips_lock(sneak: bool, deadline: i64, current: i32, chosen: i32, wrapped: bool, controlling: bool, removed: bool) -> i32 {
+    let phase = iron_lock(sneak, deadline, current == chosen, wrapped)
+    if phase == 1 {
+        if controlling && !removed { return clips_op_throw }
+        return clips_op_release
+    }
+    if phase == 2 { return clips_op_cancel }
+    if phase == 3 { return clips_op_sight }
+    clips_op_move
+}
+
+// Sight or protection may have independently cancelled the timer.
+pub fn clips_resume(now: i64, deadline: i64, reachable: bool, mut clock: [i64]) -> i32 {
+    if clock.len() == 0 { return clips_op_stop }
+    let left = iron_windup(now, deadline, reachable)
+    clock[0] = left
+    if left < 0 { return clips_op_cancel }
+    if left == 0 { return clips_op_acquire }
+    clips_op_warn
+}
+
+// Re-read all counts after release or warning callbacks. An empty magnet
+// expires immediately on release. Other empty casts get the idle grace period.
+pub fn clips_frame(released: bool, magnetic: bool, vacant: bool, empty: bool, duration_ms: i32, idle: i32, mut state: [i32]) -> i32 {
+    if state.len() < 2 { return clips_op_stop }
+    state[0] = idle
+    state[1] = if magnetic { 1 } else { 0 }
+    if released && magnetic && vacant { return clips_op_retire }
+    if released { state[1] = 0 }
+    if iron_lifetime(duration_ms, empty, idle, mut state) < 0 { return clips_op_retire }
+    if state[1] != 0 { return clips_op_magnet }
+    clips_op_move
+}
+
+pub fn clips_input(action: i32, deadline: i64, enabled: bool, controlling: bool, sneak: bool) -> bool {
+    if action == clips_op_throw { return deadline < 0 && enabled }
+    if action == clips_op_crush || action == clips_op_move { return controlling && sneak }
+    false
+}
+
+// Sweep and clip the ingot's actual displacement, retaining its accepted
+// velocity separately for reapplication only on a clear, unfinished flight.
+pub fn clips_flight(dx: f64, dy: f64, dz: f64, distance: f64, remaining: f64, age: i32, mut segment: [f64]) -> i32 {
+    if segment.len() < 7 { return clips_op_stop }
+    let phase = magma_ingot(distance, remaining, age, mut segment)
+    if phase == 0 { return clips_op_stop }
+    if phase == 1 { return clips_op_refresh }
+    segment[3] = dx * segment[1]
+    segment[4] = dy * segment[1]
+    segment[5] = dz * segment[1]
+    segment[6] = 0.25
+    if phase == 3 { clips_op_retire } else { clips_op_move }
+}
+
+pub fn clips_impact(contact: bool, center_sq: f64, grounded: bool, phase: i32, mut segment: [f64]) -> i32 {
+    if !contact {
+        if grounded || phase == clips_op_retire { return clips_op_stop }
+        return clips_op_move
+    }
+    if segment.len() < 7 { return clips_op_stop }
+    segment[6] = 0.251
+    if center_sq > 0.0001 { clips_op_sight } else { clips_op_create }
+}
+
+// Clip each probe with the collision skin. Invalidate the first out-of-height
+// step using an empty chunk interval, so earlier protection hooks still fire.
+pub fn clips_clearance(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, distance: f64, bottom: i32, top: i32, mut points: [f64], mut chunks: [i32]) -> i32 {
+    let count = iron_sweep(x, y, z, dx, dy, dz, distance, mut points) / 3
+    if count <= 0 || chunks.len() < count.to_u64()*4 { return 0 }
+    for i in 0..count.to_u64() {
+        let p = i*3
+        let c = i*4
+        if points[p+1] - 0.1 < bottom.to_f64() || points[p+1] + 0.1 >= top.to_f64() {
+            chunks[c] = 1
+            chunks[c+1] = 0
+            return i.to_i32()+1
+        }
+        chunks[c] = shell_floor(points[p] - 0.1) >> 4
+        chunks[c+1] = shell_floor(points[p] + 0.1) >> 4
+        chunks[c+2] = shell_floor(points[p+2] - 0.1) >> 4
+        chunks[c+3] = shell_floor(points[p+2] + 0.1) >> 4
+    }
+    count
+}
+
+// Re-evaluate the eligible live target after any paid motion.
+pub fn clips_feedback(count: i32, human: bool, message: bool) -> i32 {
+    let flags: i32 = if count >= 3 { 1 } else { 0 }
+    if human && message { flags + 2 } else { flags }
+}
+
+// MetalBands. Reserve the exact body zone contacted by this strip. Stone
+// targets use the torso model without leasing a living equipment slot.
+pub fn clips_zone(living: bool, height_delta: f64, height: f64) -> i32 {
+    if living { magma_zone(height_delta, height) } else { 2 }
+}
+
+pub fn clips_strip(zone: i32, living: bool, leased: bool, mut pieces: [i32]) -> i32 {
+    if pieces.len() < 4 || zone < 0 || zone > 3 { return clips_op_stop }
+    let slot = zone.to_u64()
+    if pieces[slot] != 0 { return clips_op_refresh }
+    pieces[slot] = 1
+    if !living { return clips_op_move }
+    if leased { clips_op_replace } else { clips_op_create }
+}
+
+@overflow(wrap)
+pub fn clips_expiry(now: i64, duration: i32, closed: bool, expires: i64, refresh: bool) -> i64 {
+    if refresh { return now + duration.to_i64() }
+    if closed || now >= expires { return 0 }
+    1
+}
+
+// Ring placement is sampled independently because a display callback may
+// move or resize its recipient. The host supplies exact Java trig normals.
+pub fn clips_layout(zone: i32, height: f64, width: f64, mut position: [f64]) -> f64 {
+    let fraction: f64 = if zone == 0 { 0.10 } else if zone == 1 { 0.34 } else if zone == 2 { 0.62 } else { 0.88 }
+    if position.len() > 0 { position[0] = rock_clamp(height, 0.3, 5.0) * fraction }
+    rock_clamp(width + 0.12, 0.35, 3.0)
+}
+
+pub fn clips_ring(width: f64, normals: [f64], mut shape: [f64]) -> i32 {
+    if normals.len() < 8 || shape.len() < 13 { return 0 }
+    let half = width / 2.0
+    for i in 0..8 { shape[i] = normals[i] * half }
+    shape[8] = width + 0.06
+    shape[9] = 0.10
+    shape[10] = 0.055
+    shape[11] = width / 3.0
+    shape[12] = 0.04
+    4
+}
+
+// Each row contains two alternative occupied regions and an amplifier. The host checks
+// occupancy afresh before each application, including after potion hooks.
+pub fn clips_effects(now: i64, mut effects: [i32]) -> i32 {
+    if now % 5 != 0 || effects.len() < 9 { return 0 }
+    effects[0] = 3
+    effects[1] = 3
+    effects[2] = 0
+    effects[3] = 2
+    effects[4] = 2
+    effects[5] = 2
+    effects[6] = 1
+    effects[7] = 0
+    effects[8] = 1
+    3
+}
+
+pub fn clips_refresh(active: bool, amplifier: i32, infinite: bool, left: i32, power: i32) -> i32 {
+    if rocks_refresh(active, amplifier, infinite, left, power) { 10 } else { 0 }
+}

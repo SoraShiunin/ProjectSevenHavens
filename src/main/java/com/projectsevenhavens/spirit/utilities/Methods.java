@@ -1,9 +1,12 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.board.BendingBoardManager;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -36,13 +39,18 @@ public class Methods {
 
     public static boolean canTargetOpponent(Player caster, LivingEntity target,
             com.projectsevenhavens.ability.CoreAbility ability) {
-        if (target == caster || !target.isValid() || target.isDead() || target.getWorld() != caster.getWorld()
-                || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation())) return false;
-        if (BendingBoardManager.isTeammate(caster, target)) return false;
-        if (!(target instanceof Player other)) return true;
-        return other.isOnline() && caster.canSee(other) && other.getGameMode() != org.bukkit.GameMode.CREATIVE
-                && other.getGameMode() != org.bukkit.GameMode.SPECTATOR && caster.getWorld().getPVP()
-                && !com.projectsevenhavens.command.Commands.invincible.contains(other.getName());
+        var gate2140 = BloodGate.Methods_canTargetOpponent_gate1.observe(target == caster);
+        if (gate2140.probe == 2) gate2140 = gate2140.observe(target.isValid());
+        if (gate2140.probe == 3) gate2140 = gate2140.observe(target.isDead());
+        if (gate2140.probe == 4) gate2140 = gate2140.observe(target.getWorld() != caster.getWorld());
+        if (gate2140.probe == 5) gate2140 = gate2140.observe(com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation()));
+        if (gate2140.accept()) return false;
+        boolean teammate = BendingBoardManager.isTeammate(caster, target);
+        Player other = target instanceof Player p ? p : null;
+        return BloodRules.spirits_opponent(teammate, other != null, other != null && other.isOnline(),
+                other != null && caster.canSee(other), other != null && other.getGameMode() == org.bukkit.GameMode.CREATIVE,
+                other != null && other.getGameMode() == org.bukkit.GameMode.SPECTATOR, other != null && caster.getWorld().getPVP(),
+                other != null && com.projectsevenhavens.command.Commands.invincible.contains(other.getName()));
     }
 
     /** Contact rules shared by hostile channels and summoned creatures. */
@@ -55,9 +63,10 @@ public class Methods {
                     || other.getGameMode() == org.bukkit.GameMode.SPECTATOR)
                 || target instanceof org.bukkit.entity.Tameable tame && tame.getOwner() != null
                     && player.getUniqueId().equals(tame.getOwner().getUniqueId())) return false;
-        return SpiritRelocation.allowed(source, target.getLocation())
-                && SpiritRelocation.allowed(source, target.getBoundingBox().getCenter().toLocation(player.getWorld()))
-                && canTargetOpponent(player, target, source);
+        var decision992 = BloodGate.Methods_canHarm_decision1.observe(SpiritRelocation.allowed(source, target.getLocation()));
+        if (decision992.probe == 2) decision992 = decision992.observe(SpiritRelocation.allowed(source, target.getBoundingBox().getCenter().toLocation(player.getWorld())));
+        if (decision992.probe == 3) decision992 = decision992.observe(canTargetOpponent(player, target, source));
+        return decision992.accept();
     }
 
     private static final List<Class<? extends SpiritAbility>> AGILITY_MOVES = List.of(
@@ -67,9 +76,12 @@ public class Methods {
     public static boolean agilityReserves(Player player, boolean releasingSneak) {
         if (player == null) return false;
         if (CoreAbility.hasAbility(player, Dash.class)) return true;
-        return !releasingSneak && (CoreAbility.hasAbility(player, Soar.class)
-                || CoreAbility.hasAbility(player, LightSoar.class) || CoreAbility.hasAbility(player, DarkSoar.class)
-                || CoreAbility.hasAbility(player, Agility2.class));
+        var decision993 = BloodGate.Methods_agilityReserves_decision1.observe(releasingSneak);
+        if (decision993.probe == 2) decision993 = decision993.observe(CoreAbility.hasAbility(player, Soar.class));
+        if (decision993.probe == 3) decision993 = decision993.observe(CoreAbility.hasAbility(player, LightSoar.class));
+        if (decision993.probe == 4) decision993 = decision993.observe(CoreAbility.hasAbility(player, DarkSoar.class));
+        if (decision993.probe == 5) decision993 = decision993.observe(CoreAbility.hasAbility(player, Agility2.class));
+        return decision993.accept();
     }
 
     public static void releaseSoar(Player player) {
@@ -105,18 +117,23 @@ public class Methods {
         UUID owner = motion.getPlayer().getUniqueId();
         if (starting.contains(owner)) return false;
         var owners = new HashSet<>(starting);
+        boolean sameCast = false;
         for (var type : family) {
             for (var active : CoreAbility.getAbilities(type)) {
                 UUID id = active.getPlayer().getUniqueId();
-                if (owner.equals(id) && (exclusive || type == motion.getClass())) return false;
+                var effectGate403 = BloodGate.Methods_startMotion_effect1.observe(owner.equals(id));
+                if (effectGate403.probe == 2) effectGate403 = effectGate403.observe(type == motion.getClass());
+                if (effectGate403.accept()) sameCast = true;
                 owners.add(id);
             }
         }
-        if (owners.size() >= 256 && !owners.contains(owner)) return false;
+        if (!BloodRules.spirits_motion(exclusive, sameCast, owners.contains(owner), owners.size())) return false;
         starting.add(owner);
         try {
             motion.start();
-            return motion.isStarted() && !motion.isRemoved();
+            var decision994 = BloodGate.Methods_startMotion_decision1.observe(motion.isStarted());
+            if (decision994.probe == 2) decision994 = decision994.observe(motion.isRemoved());
+            return decision994.accept();
         } finally {
             starting.remove(owner);
         }
@@ -127,14 +144,18 @@ public class Methods {
     }
 
     public static void alternateSoarTrail(Player player, SpiritAbility ability) {
-        if (ability.getRunningTicks() % 2 == 0) {
-            agilityTrail(player.getLocation().add(0, .7, 0), ability, ability.getElement(), 3, .2);
+        double[] trail = new double[2];
+        int count = BloodRules.finalselfward_soar(ability.getRunningTicks(), trail);
+        if (count != 0) {
+            agilityTrail(player.getLocation().add(0, trail[0], 0), ability, ability.getElement(), count, trail[1]);
         }
     }
 
     private static Particle aura(Element element) {
         if (element == SpiritElement.DARK) return Particle.WITCH;
-        if (element == SpiritElement.LIGHT || element == SpiritElement.PRIMAL) return Particle.ENCHANT;
+        var gate2141 = BloodGate.Methods_aura_gate1.observe(element == SpiritElement.LIGHT);
+        if (gate2141.probe == 2) gate2141 = gate2141.observe(element == SpiritElement.PRIMAL);
+        if (gate2141.accept()) return Particle.ENCHANT;
         return Particle.ENCHANTED_HIT;
     }
 
@@ -150,21 +171,27 @@ public class Methods {
     }
 
     public static boolean blink(Player player, CoreAbility ability, double range) {
-        if (!Double.isFinite(range) || player.isInsideVehicle() || !player.getPassengers().isEmpty()) return false;
+        double[] path = new double[258];
+        int rows = BloodRules.finalselfward_blink(range, path);
+        var gate2142 = BloodGate.Methods_blink_gate1.observe(rows < 0);
+        if (gate2142.probe == 2) gate2142 = gate2142.observe(player.isInsideVehicle());
+        if (gate2142.probe == 3) gate2142 = gate2142.observe(player.getPassengers().isEmpty());
+        if (gate2142.accept()) return false;
         Location start = GeneralMethods.getBendingPosition(player);
         Location destination = null;
         Vector direction = start.getDirection();
-        double maximum = Math.min(range, 16);
-        Location feet = start.clone().add(0, .35, 0), eye = player.getEyeLocation();
-        double traveled = 0;
+        Location feet = start.clone().add(0, path[224], 0), eye = player.getEyeLocation();
         // Try the same half-block destinations as the cast, walking each intervening segment only once.
-        for (double d = maximum - Math.floor((maximum - .5) / .5) * .5; d <= maximum + 1e-8; d += .5) {
-            Vector segment = direction.clone().multiply(d - traveled);
-            if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(ability, feet, segment, .35)
-                    || !com.projectsevenhavens.airbending.AirMovementRoute.clear(ability, eye, segment, .35)) break;
-            int samples = Math.max(1, (int) Math.ceil((d - traveled) / .2));
+        for (int row = 0; row < rows; row++) {
+            int base = row * 7;
+            double d = path[base];
+            Vector segment = direction.clone().multiply(path[226 + row]);
+            var gate2143 = BloodGate.Methods_blink_gate2.observe(com.projectsevenhavens.airbending.AirMovementRoute.clear(ability, feet, segment, path[225]));
+            if (gate2143.probe == 2) gate2143 = gate2143.observe(com.projectsevenhavens.airbending.AirMovementRoute.clear(ability, eye, segment, path[225]));
+            if (gate2143.accept()) break;
+            int samples = (int) path[base + 1];
             for (int step = 1; step <= samples; step++) {
-                double offset = traveled + (d - traveled) * step / samples;
+                double offset = path[base + 1 + step];
                 var point = start.clone().add(direction.clone().multiply(offset));
                 if (!SpiritRelocation.canOccupy(ability, player, point)) {
                     return destination != null && player.teleport(destination);
@@ -172,7 +199,6 @@ public class Methods {
             }
             feet.add(segment);
             eye.add(segment);
-            traveled = d;
             destination = start.clone().add(direction.clone().multiply(d));
         }
         return destination != null && player.teleport(destination);
@@ -268,19 +294,15 @@ public class Methods {
 
         if (bPlayer == null) return null;
 
-        if (bPlayer.hasElement(SpiritElement.LIGHT) && bPlayer.hasElement(SpiritElement.DARK)) {
-            return SpiritElement.NEUTRAL;
-        } else if (bPlayer.hasElement(SpiritElement.LIGHT)) {
-            return SpiritElement.LIGHT;
-        } else if (bPlayer.hasElement(SpiritElement.DARK)) {
-            return SpiritElement.DARK;
-        } else if (bPlayer.hasElement(SpiritElement.NEUTRAL)) {
-            return SpiritElement.NEUTRAL;
-        } else if (bPlayer.hasElement(SpiritElement.PRIMAL)) {
-            return SpiritElement.PRIMAL;
-        } else {
-            return null;
-        }
+        return switch (BloodRules.spirits_alignment(bPlayer.hasElement(SpiritElement.LIGHT),
+                bPlayer.hasElement(SpiritElement.DARK), bPlayer.hasElement(SpiritElement.NEUTRAL),
+                bPlayer.hasElement(SpiritElement.PRIMAL))) {
+            case 1 -> SpiritElement.LIGHT;
+            case 2 -> SpiritElement.DARK;
+            case 3 -> SpiritElement.NEUTRAL;
+            case 4 -> SpiritElement.PRIMAL;
+            default -> null;
+        };
     }
 
     /**
@@ -353,18 +375,10 @@ public class Methods {
      * @return True if they are the avatar
      */
     public static boolean isAvatar(BendingPlayer player) {
-        if (player.getPlayer().hasPermission("bending.avatar")) return true;
-        if (player.getElements().size() > 1) {
-            List<Element> clonedElements = new ArrayList<>(player.getElements());
-            clonedElements.remove(SpiritElement.NEUTRAL);
-
-            //People with both shouldnt return true
-            if (clonedElements.size() == 2 && player.hasElement(SpiritElement.DARK)
-                    && player.hasElement(SpiritElement.LIGHT)) return false;
-
-            return clonedElements.size() > 1;
-        }
-        return false;
+        boolean permission = player.getPlayer().hasPermission("bending.avatar");
+        var elements = player.getElements();
+        return BloodRules.spirits_avatar(permission, elements.size(), elements.contains(SpiritElement.NEUTRAL),
+                player.hasElement(SpiritElement.LIGHT), player.hasElement(SpiritElement.DARK));
     }
 
     /**

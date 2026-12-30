@@ -1,0 +1,88 @@
+// WaterArms anchor range and stand-off. A swept contact retains the full
+// whip length. Only the initial crosshair ray is capped to 128 blocks.
+pub fn finalafloat_anchor(range: f64, cling: bool, mut limits: [f64]) -> f64 {
+    if limits.len() < 5 || !range.is_finite() || range <= 0.0 { return 0.0 }
+    let reach = std.num.min(128.0, range)
+    limits[0] = reach * reach
+    limits[1] = 0.08
+    limits[2] = 0.5
+    limits[3] = 1.0 + limits[1]
+    limits[4] = if cling { 0.0 } else { 1.0 }
+    reach
+}
+
+pub fn finalafloat_contact(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, range: f64, mut ray: [f64]) -> f64 {
+    if ray.len() < 8 { return 0.0 }
+    ray[6] = range * range
+    ray[7] = 0.08
+    armswing_ray(x,y,z,tx,ty,tz,true,mut ray)
+}
+
+// Resolve the frozen shot's distance update, impact, status and trail in
+// one call. The same flight budget carries cumulative distance to the host.
+pub fn finalafloat_freeze(blocked: bool, terrain: bool, removed: bool, target: bool, used: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut budget: [f64], mut plan: [i32], mut particles: [f64]) -> i32 {
+    if budget.len() < 1 { return 0 }
+    let impact = arms_impact(true,blocked,terrain,removed,target,false,used,tx-x,ty-y,tz-z,mut budget)
+    lances_frost(impact,mut plan,mut particles)
+}
+
+// Visit wake layers in the host's snapshot order. Keep the original
+// deadline alongside each decision so a refreshed lease can be detected
+// after a protection callback, without native calls per cell.
+pub fn finalafloat_wakes(age: i64, first: i32, mut wakes: [i64]) -> i64 {
+    if first < 0 { return 0 }
+    for i in first.to_u64()..(wakes.len()/2) {
+        wakes[2*i+1] = if age >= wakes[2*i] { 1 } else { 0 }
+    }
+    50
+}
+
+// A positive result is the exact travel age. Negative states distinguish
+// gathering from expiry. The launch tick itself never sweeps cells.
+pub fn finalafloat_stage(paying: bool, launched: i64, now: i64, ticks: i32) -> i64 {
+    let phase = flood_lash_phase(paying, launched, now, ticks)
+    if phase == 1 { return -2 }
+    if phase == 2 { return now.wrapping_sub(launched) }
+    phase.to_i64()
+}
+
+// Compute every new world position from the immutable launch origin, never
+// from the rounded previous sample. Preserve the signed last-stroke flag.
+pub fn finalafloat_stroke(clear: f64, prior2: f64, reach: f64, range: f64, age: i64, ticks: i32, dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, mut steps: [f64]) -> i32 {
+    let n = grove_stroke(clear, std.f64.sqrt(prior2), reach, range, age, ticks, dx, dy, dz, mut steps)
+    let count = if n < 0 { -n } else { n }
+    for i in 0..count.to_u64() {
+        steps[3*i] = x + steps[3*i]
+        steps[3*i+1] = y + steps[3*i+1]
+        steps[3*i+2] = z + steps[3*i+2]
+    }
+    n
+}
+
+pub fn finalafloat_repel(x: f64, z: f64, px: f64, pz: f64, look_x: f64, look_z: f64, push: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 { return false }
+    impulse[2] = 0.000001
+    wave_repel(x-px,z-pz,look_x,look_z,push,mut impulse)
+}
+
+// Surge uses a single distance test to select both the draw and the
+// ordered launch sequence. A short Wall attempt simply remains focused.
+pub fn finalafloat_launch(wall: bool, portable: bool, distance2: f64, mut anchor: [f64]) -> i32 {
+    let route = tsunami_launch(wall,portable,distance2,mut anchor)
+    rivers_launch(wall,route)
+}
+
+pub fn finalafloat_wall(eligible: bool, active: bool, now: i64, started: i64, duration: i64) -> i32 {
+    let ticks = seed_round(duration.to_f64() / 50.0)
+    tsunami_wall_life(eligible,active,now,started,duration,ticks)
+}
+
+// Only an exposed ice lease consumes a draw unit. The host samples the
+// jitter and sound independently at their respective registration points.
+pub fn finalafloat_ice(radius: f64, maximum: f64, units: i64, mut budget: [i64]) -> f64 {
+    if budget.len() < 3 { return 0.0 }
+    budget[0] = units
+    budget[1] = 1000
+    budget[2] = 4
+    tsunami_radius(radius,maximum,true)
+}

@@ -1,0 +1,151 @@
+// Ordered preset actions. Lookup, visibility, load completion and permissions
+// interact with Bukkit, so only a reached operation may query a live object.
+priv const bindsheet_op_player: i32 = 1
+priv const bindsheet_op_list_other: i32 = 2
+priv const bindsheet_op_lookup: i32 = 3
+priv const bindsheet_op_visible: i32 = 4
+priv const bindsheet_op_delete_other: i32 = 5
+priv const bindsheet_op_found: i32 = 6
+priv const bindsheet_op_external: i32 = 7
+priv const bindsheet_op_online: i32 = 8
+priv const bindsheet_op_ready: i32 = 9
+priv const bindsheet_op_reserved: i32 = 10
+priv const bindsheet_op_saved: i32 = 11
+
+// Return the operation family after preparing the ordered checks. An
+// explicit self-name still counts as a delegation on delete or assignment.
+// Only list can fold an explicit self-name into its local lookup.
+pub fn bindsheet_actions(verb: i32, named: bool, same_name: bool, offhand: bool, mut steps: [i32]) -> i32 {
+    if steps.len() < 5 { return 0 }
+    for i in 0..steps.len() { steps[i] = 0 }
+    let pos: u64 = 0
+    if verb == 1 {
+        if named && !same_name {
+            steps[0] = bindsheet_op_list_other
+            steps[1] = bindsheet_op_lookup
+            steps[2] = bindsheet_op_visible
+            pos = 3
+        } else {
+            steps[0] = bindsheet_op_player
+            pos = 1
+        }
+        steps[pos] = bindsheet_op_ready
+    } else if verb == 2 {
+        if named {
+            steps[0] = bindsheet_op_delete_other
+            steps[1] = bindsheet_op_lookup
+            steps[2] = bindsheet_op_found
+            pos = 3
+        }
+        steps[pos] = bindsheet_op_ready
+        steps[pos + 1] = if offhand { bindsheet_op_reserved } else { bindsheet_op_saved }
+    } else if verb == 3 {
+        if named {
+            steps[0] = bindsheet_op_lookup
+            pos = 1
+        }
+        // External authorization precedes the online check, even for
+        // missing players. Do not disclose a target before that check.
+        steps[pos] = bindsheet_op_external
+        steps[pos + 1] = bindsheet_op_online
+        steps[pos + 2] = bindsheet_op_ready
+    } else if verb == 5 {
+        // Save shares the create path but retains its own overwrite rule.
+        return 4
+    } else if verb == 6 { steps[0] = bindsheet_op_saved }
+    verb
+}
+
+// A named bind may use a server preset only with external delegation.
+// A denied external lookup falls through to ordinary assignment. In that
+// case a personal preset can still be found and its quota must be checked.
+// The three flags enable an external lookup, starter check and personal quota.
+pub fn bindsheet_assignment(named: bool, exists: bool, authorized: bool, mut options: [i32]) -> bool {
+    if options.len() < 3 { return false }
+    let external = exists && (!named || authorized)
+    options[0] = if external { 1 } else { 0 }
+    options[1] = if !named && external { 1 } else { 0 }
+    options[2] = if named && external { 0 } else { 1 }
+    named && !external
+}
+
+// Only the first page with no player argument offers starters. Check quota only
+// when the sole entry could be an offhand placeholder.
+pub fn bindsheet_page(size: i32, requested: i32, named: bool, mut window: [i32]) -> bool {
+    if window.len() < 6 || !menu_page(size, 8, requested, mut window) { return false }
+    window[4] = if !named && requested == 1 { 1 } else { 0 }
+    window[5] = if size == 1 { 1 } else { 0 }
+    true
+}
+
+// Suggestions follow the permissions for create, delete, bind, list,
+// import and export. The first three also expose their aliases.
+// A list offered to someone without list.other still suggests page one
+// in the first position, but cannot suggest pages after a player name.
+pub fn bindsheet_suggestions(verb: i32, count: i32, permissions: [i32], mut options: [i32]) -> i32 {
+    if options.len() < 9 || permissions.len() < 6 { return 0 }
+    if verb == 1 {
+        if count == 1 {
+            if permissions[0] != 0 {
+                options[0] = 9
+                options[1] = 10
+                return 2
+            }
+        } else if permissions[0] == 0 { return 0 }
+        options[0] = 10
+        return 1
+    }
+    if verb != 0 { return 0 }
+    let pos: u64 = 0
+    let index: i32 = 0
+    for i in 0..6 {
+        let width: i32 = if i < 3 { 2 } else { 1 }
+        if permissions[i] != 0 {
+            options[pos] = index
+            pos += 1
+            if width == 2 {
+                options[pos] = index + 1
+                pos += 1
+            }
+        }
+        index += width
+    }
+    pos.to_i32()
+}
+
+// Keep calls to the live bind hooks in configuration order. The order
+// shown to the player is instead String.compareTo over UTF-16 code units.
+priv fn bindsheet_before(chars: [i32], starts: [i32], left: u64, right: u64) -> bool {
+    let a = starts[left].to_u64()
+    let b = starts[right].to_u64()
+    let a_end = starts[left + 1].to_u64()
+    let b_end = starts[right + 1].to_u64()
+    while a < a_end && b < b_end {
+        if chars[a] != chars[b] { return chars[a] < chars[b] }
+        a += 1
+        b += 1
+    }
+    a == a_end && b < b_end
+}
+
+// Missing entries report 0, shadowed names 1, nonselectable moves 2,
+// rejected previews 3 and completed live checks 4.
+// A present empty list is eligible, just like a list of blank slots.
+pub fn bindsheet_starters(chars: [i32], starts: [i32], observed: [i32], mut order: [i32]) -> i32 {
+    if starts.len() != observed.len() + 1 || order.len() < observed.len() { return 0 }
+    let used: u64 = 0
+    for i in 0..observed.len() {
+        if starts[i] < 0 || starts[i + 1] < starts[i] || starts[i + 1].to_u64() > chars.len() { return 0 }
+        if observed[i] != 4 { continue }
+        let pos = used
+        while pos > 0 {
+            let previous = order[pos - 1]
+            if !bindsheet_before(chars, starts, i, previous.to_u64()) { break }
+            order[pos] = previous
+            pos -= 1
+        }
+        order[pos] = i.to_i32()
+        used += 1
+    }
+    used.to_i32()
+}

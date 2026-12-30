@@ -1,0 +1,108 @@
+// AirSuction. Build the routes once. Each row selects the next Spigot
+// observation or effect on false / true. Zero stops, -1 removes the cast.
+pub fn vaporair_pull(mut gates: [i32]) -> i32 {
+    // A repeat release or a full gust budget leaves the selection alone.
+    gestures_edge(mut gates, 1, 2, 0)
+    gestures_edge(mut gates, 2, 3, 0)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, -1, 5)
+    gestures_edge(mut gates, 5, 6, -1)
+    gestures_edge(mut gates, 6, -1, 7)
+    gestures_edge(mut gates, 7, -1, 8)
+    gestures_edge(mut gates, 8, 9, -1)
+    gestures_edge(mut gates, 9, -1, 10)
+    // Scan, then revalidate both ends after candidate protection hooks.
+    gestures_edge(mut gates, 10, -1, 11)
+    gestures_edge(mut gates, 11, -1, 12)
+    gestures_edge(mut gates, 12, -1, 13)
+    gestures_edge(mut gates, 13, 14, -1)
+    gestures_edge(mut gates, 14, 15, -1)
+    gestures_edge(mut gates, 15, 16, -1)
+    // Dispatch gale_release. Only a paid, still-owned pull enters flight.
+    gestures_edge(mut gates, 16, 17, 18)
+    gestures_edge(mut gates, 17, -1, 41)
+    gestures_edge(mut gates, 41, 0, 0)
+    gestures_edge(mut gates, 18, -1, 19)
+    gestures_edge(mut gates, 19, 20, -1)
+    gestures_edge(mut gates, 20, -1, 21)
+    gestures_edge(mut gates, 21, 22, 22)
+    gestures_edge(mut gates, 22, 23, 0)
+    gestures_edge(mut gates, 23, 0, 0)
+
+    // One candidate. An eye already in its box bypasses the ray trace.
+    // The nearest distance is committed only after clearance succeeds.
+    gestures_edge(mut gates, 24, 25, 0)
+    gestures_edge(mut gates, 25, 0, 26)
+    gestures_edge(mut gates, 26, 27, 0)
+    gestures_edge(mut gates, 27, 28, 29)
+    gestures_edge(mut gates, 28, 0, 29)
+    gestures_edge(mut gates, 29, 0, 30)
+    gestures_edge(mut gates, 30, 0, 31)
+    gestures_edge(mut gates, 31, 0, 0)
+
+    // Static punch. Exhausting the snapshot permits a direct pull.
+    // A stale selection instead consumes the punch and is retired.
+    gestures_edge(mut gates, 32, 33, 0)
+    gestures_edge(mut gates, 33, 37, 34)
+    gestures_edge(mut gates, 34, 35, 33)
+    gestures_edge(mut gates, 35, 36, 33)
+    gestures_edge(mut gates, 36, -1, 38)
+    gestures_edge(mut gates, 37, 38, 38)
+    gestures_edge(mut gates, 38, 0, 39)
+    gestures_edge(mut gates, 39, 0, 40)
+    gestures_edge(mut gates, 40, 0, 0)
+    1
+}
+
+// Complete the existing shield contact route without disturbing the
+// separate callback route in rows 7..15. Only sample the eye after hold.
+pub fn vaporair_shield(mut gates: [i32]) -> i32 {
+    let first = finalcentering_shield(mut gates)
+    for i in 2..14 {
+        if gates[i] == -1 { gates[i] = 20 }
+    }
+    gestures_edge(mut gates, 16, 0, 17)
+    gestures_edge(mut gates, 17, 18, 0)
+    gestures_edge(mut gates, 18, 0, 19)
+    gestures_edge(mut gates, 19, 0, first)
+    gestures_edge(mut gates, 20, 0, 21)
+    gestures_edge(mut gates, 21, 22, 0)
+    gestures_edge(mut gates, 22, -1, 0)
+    16
+}
+
+// A released swipe skips the slot query. An expired charge fails without
+// touching its binding. The post-query phase still samples the live cast.
+pub fn vaporair_retention(charging: bool, age: i64, window: i64) -> i32 {
+    if !charging { return gale_op_fly }
+    if age > window { return gale_op_remove }
+    gale_op_hold
+}
+
+// Both attacks keep the last scheduled tick. A negative result retires the
+// cast before maintenance can invoke any external hooks.
+pub fn vaporair_steps(age: i64, duration: i32, steps: i32) -> i32 {
+    if age > duration.to_i64() { return -1 }
+    std.num.max(0, steps)
+}
+
+// Each advancing gust may close the cast or remove a later gust. Read
+// membership after every callback. Only failed advances retire their gust.
+pub fn vaporair_spin(mut gates: [i32]) -> i32 {
+    gestures_edge(mut gates, 1, -1, 2)
+    gestures_edge(mut gates, 2, 7, 3)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, 2, 5)
+    gestures_edge(mut gates, 5, 6, 2)
+    gestures_edge(mut gates, 6, 2, 2)
+    gestures_edge(mut gates, 7, 0, -1)
+    // First matching head only. Different worlds never request distance.
+    gestures_edge(mut gates, 8, 0, 9)
+    gestures_edge(mut gates, 9, 0, 10)
+    gestures_edge(mut gates, 10, 0, 11)
+    gestures_edge(mut gates, 11, 0, 12)
+    gestures_edge(mut gates, 12, 11, 13)
+    gestures_edge(mut gates, 13, 14, 11)
+    gestures_edge(mut gates, 14, 7, 7)
+    1
+}

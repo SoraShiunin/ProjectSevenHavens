@@ -1,5 +1,7 @@
 package com.projectsevenhavens.waterbending.util;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.waterbending.Torrent;
 import com.projectsevenhavens.waterbending.WaterSpoutWave;
@@ -13,13 +15,19 @@ public class WaterbendingManager implements Runnable {
 		this.plugin = plugin;
 	}
 
+	private final long tasks = BloodRules.physics_tasks(2);
+
 	@Override
 	public void run() {
-		com.projectsevenhavens.waterbending.plant.PlantRegrowth.progressDrying();
-		// WaterPassive.handlePassive(); # Fast Swim is now managed in FastSwim.java.
-		Torrent.progressAllCleanup();
-		WaterArms.progressAllCleanup();
-		WaterSpoutWave.progressAllCleanup();
+		for (long plan = tasks; plan != 0; plan >>>= 4) {
+			switch ((int) (plan & 15)) {
+				case BloodRules.PHYSICS_OP_REGROW -> com.projectsevenhavens.waterbending.plant.PlantRegrowth.progressDrying();
+				case BloodRules.PHYSICS_OP_TORRENT -> Torrent.progressAllCleanup();
+				case BloodRules.PHYSICS_OP_ARMS -> WaterArms.progressAllCleanup();
+				case BloodRules.PHYSICS_OP_SPOUT_WAVE -> WaterSpoutWave.progressAllCleanup();
+				default -> throw new IllegalStateException("Unknown bending task");
+			}
+		}
 	}
 
 }

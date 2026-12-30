@@ -1,10 +1,13 @@
 package com.projectsevenhavens.waterbending.multiabilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.ProjectileContact;
 
 import com.projectsevenhavens.util.UiColors;
-
-import com.projectsevenhavens.waterbending.WaterPace;
 
 import com.projectsevenhavens.board.BendingBoardManager;
 
@@ -50,7 +53,8 @@ public class WaterArmsWhip extends WaterAbility {
 	private ArmAnchor grapple;
     private Location grabHold;
     private double grabDistance;
-    private long grabbedTick;
+	private long grabbedTick;
+	private int grabReach;
 	private boolean hasDamaged;
 	private boolean grappled;
 	private boolean grabbed;
@@ -68,7 +72,7 @@ public class WaterArmsWhip extends WaterAbility {
 	private int punchLengthNight;
 	private int punchLengthFullMoon;
 	private int activeLength;
-	private final WaterPace.Cadence cadence = new WaterPace.Cadence();
+	private final long[] cadence = {19, -1};
 	@Attribute("WhipSpeed")
 	private int whipSpeed;
 	@Attribute("GrabDuration")
@@ -86,6 +90,8 @@ public class WaterArmsWhip extends WaterAbility {
 	private LivingEntity grabbedEntity;
 	private Location end;
 	private WaterArms waterArms;
+
+	private static final String[] USAGE_KEYS = {"Pull", "Punch", "Grapple", "Grab"};
 
 	public WaterArmsWhip(final Player player, final Whip ability) {
 		super(player);
@@ -106,62 +112,55 @@ public class WaterArmsWhip extends WaterAbility {
 		this.punchLengthNight = getConfig().getInt("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.Normal");
 		this.punchLengthFullMoon = getConfig().getInt("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.FullMoon");
 		this.activeLength = this.initLength;
-		this.whipSpeed = getConfig().getInt("Abilities.Water.WaterArms.Whip.Speed", 1);
-		this.punchPush = getConfig().getDouble("Abilities.Water.WaterArms.Whip.Punch.Push", .15);
+		this.whipSpeed = getConfig().getInt("Abilities.Water.WaterArms.Whip.Speed", BloodTuning.Read_Water_WaterArms_Whip_Speed);
+		this.punchPush = getConfig().getDouble("Abilities.Water.WaterArms.Whip.Punch.Push", BloodTuning.Read_Water_WaterArms_Whip_Punch_Push);
 		this.grabDuration = getConfig().getLong("Abilities.Water.WaterArms.Whip.Grab.Duration");
 		this.pullMultiplier = getConfig().getDouble("Abilities.Water.WaterArms.Whip.Pull.Multiplier");
 		this.punchDamage = getConfig().getDouble("Abilities.Water.WaterArms.Whip.Punch.Damage");
 
-		switch (ability) {
-			case PULL:
-				this.usageCooldown = getConfig().getLong("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Pull");
-				break;
-			case PUNCH:
-				this.usageCooldown = getConfig().getLong("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Punch");
-				break;
-			case GRAPPLE:
-				this.usageCooldown = getConfig().getLong("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grapple");
-				break;
-			case GRAB:
-				this.usageCooldown = getConfig().getLong("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grab");
-				break;
-			default:
-				this.usageCooldown = 200;
-
-		}
-		if (this.ability.equals(Whip.PUNCH)) {
-			this.whipLength = this.punchLength;
-		}
+		usageCooldown = getConfig().getLong("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown."
+				+ USAGE_KEYS[ability.ordinal()]);
 		this.createInstance();
 	}
 
 	private void createInstance() {
 		waterArms = WaterArms.active(player);
-		if (!ownsArm() || waterArms.exhausted()) return;
-		if (!waterArms.isFullSource()) whipLength = whipLengthWeak;
-		if (whipLength <= 0) return;
+		var decision1402 = BloodGate.WaterArmsWhip_createInstance_decision1.observe(ownsArm());
+		if (decision1402.probe == 2) decision1402 = decision1402.observe(waterArms.exhausted());
+		boolean available = decision1402.accept();
+		whipLength = BloodRules.arms_reach(ability.ordinal(), whipLength, punchLength, whipLengthWeak,
+				available && !waterArms.isFullSource());
+		var gate2956 = BloodGate.WaterArmsWhip_createInstance_gate1.observe(available);
+		if (gate2956.probe == 2) gate2956 = gate2956.observe(whipLength <= 0);
+		if (gate2956.accept()) return;
 		int slot = player.getInventory().getHeldItemSlot();
 		arm = waterArms.availableHand(false);
 		if (arm == null) return;
 		waterArms.setBusy(arm, true);
 		reserved = true;
 		start(false);
-		if (!isStarted() || !ownsArm() || waterArms.exhausted() || player.getInventory().getHeldItemSlot() != slot
-				|| !player.hasPermission("bending.ability.WaterArms." + ability.name())
-				|| !bPlayer.canBendIgnoreBindsCooldowns(waterArms)
-				|| GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+		var gate2957 = BloodGate.WaterArmsWhip_createInstance_gate2.observe(isStarted());
+		if (gate2957.probe == 2) gate2957 = gate2957.observe(ownsArm());
+		if (gate2957.probe == 3) gate2957 = gate2957.observe(waterArms.exhausted());
+		if (gate2957.probe == 4) gate2957 = gate2957.observe(player.getInventory().getHeldItemSlot() != slot);
+		if (gate2957.probe == 5) gate2957 = gate2957.observe(player.hasPermission("bending.ability.WaterArms." + ability.name()));
+		if (gate2957.probe == 6) gate2957 = gate2957.observe(bPlayer.canBendIgnoreBindsCooldowns(waterArms));
+		if (gate2957.probe == 7) gate2957 = gate2957.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+		if (gate2957.accept()) {
 			if (!isRemoved()) remove();
 			return;
 		}
 		committed = true;
-		whipLength = Math.clamp(whipLength, 1, 64);
-		initLength = Math.clamp(initLength, 1, Math.min(16, whipLength));
-		whipSpeed = Math.clamp(whipSpeed, 1, 8);
-		activeLength = initLength;
-		time = System.currentTimeMillis() + grabDuration;
+		int[] draw = new int[5];
+		time = BloodRules.limbs_commit(whipLength, initLength, whipSpeed, ability == Whip.GRAB,
+				waterArms.getMaxUses(), System.currentTimeMillis(), grabDuration, draw);
+		whipLength = draw[0];
+		initLength = activeLength = draw[1];
+		whipSpeed = draw[2];
+		grabReach = draw[3];
 		playerHealth = player.getHealth();
 		waterArms.setActiveArm(arm);
-		waterArms.setMaxUses(waterArms.getMaxUses() - 1);
+		waterArms.setMaxUses(draw[4]);
 		if (ability == Whip.GRAPPLE) {
 			grapple = ArmAnchor.aim(waterArms, false, whipLength);
 			end = waterArms.shoulder(arm);
@@ -171,56 +170,68 @@ public class WaterArmsWhip extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (!ownsArm()) {
-			this.remove();
-			return;
-		} else if (this.player.isDead() || !this.player.isOnline()) {
-			this.remove();
+		var decision1403 = BloodGate.WaterArmsWhip_progress_decision1.observe(ownsArm());
+		if (decision1403.probe == 2) decision1403 = decision1403.observe(player.isDead());
+		if (decision1403.probe == 3) decision1403 = decision1403.observe(player.isOnline());
+		if (decision1403.probe == 4) decision1403 = decision1403.observe(MultiAbilityManager.hasMultiAbilityBound(player, "WaterArms"));
+		if (decision1403.probe == 5) decision1403 = decision1403.observe(player.hasPermission("bending.ability.WaterArms." + ability.name()));
+		boolean valid = decision1403.accept();
+		int[] frame = new int[2];
+		int action = BloodRules.arms_whip(valid, grabbed, valid ? ability.ordinal() : -1,
+				activeLength, initLength, whipLength, grabReach, whipSpeed, reverting, cadence, frame);
+		if (action == 2) {
+			end = heldEnd();
+			if (end == null) remove();
+			else dragEntity(end);
 			return;
 		}
-		if (!MultiAbilityManager.hasMultiAbilityBound(this.player, "WaterArms")) {
-			this.remove();
-			return;
-		}
-
-		if (!player.hasPermission("bending.ability.WaterArms." + ability.name())) {
+		if (action == 0) {
 			remove();
 			return;
 		}
-		if (grabbed) {
-			if (!canKeepGrab()) remove();
-			else {
-				end = grabbedEntity.getBoundingBox().getCenter().toLocation(player.getWorld());
-				dragEntity(end);
-			}
-			return;
-		}
-		int step = cadence.budget(whipSpeed, ability == Whip.GRAPPLE ? WaterPace.UTILITY : WaterPace.ATTACK);
-		if (!reverting && activeLength < whipLength) activeLength = Math.min(whipLength, activeLength + step);
-		else if (activeLength > initLength) activeLength = Math.max(initLength, activeLength - step);
-		else {
-			remove();
-			return;
-		}
-		if (activeLength >= whipLength) reverting = true;
+		activeLength = frame[0];
+		reverting = frame[1] != 0;
 		useArm();
 	}
 
 	private boolean ownsArm() {
-		return !closing && !isRemoved() && waterArms != null && !waterArms.isRemoved()
-				&& WaterArms.active(player) == waterArms && waterArms.hasFormedFreezeArms();
+		var policy = BloodGate.WaterArmsWhip_ownsArm;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> closing;
+		        case 2 -> isRemoved();
+		        case 3 -> waterArms != null;
+		        case 4 -> waterArms.isRemoved();
+		        case 5 -> WaterArms.active(player) == waterArms;
+		        case 6 -> waterArms.hasFormedFreezeArms();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean legalTarget(LivingEntity target) {
-		if (!ownsArm() || target == null || target == player || !target.isValid() || target.isDead()
-				|| target instanceof org.bukkit.entity.ArmorStand || target.hasMetadata("BendingImmunity")
-				|| target.isInvulnerable() || BendingBoardManager.isTeammate(player, target)
-				|| target.getWorld() != player.getWorld() || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())
-				|| GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) return false;
+		var gate2958 = BloodGate.WaterArmsWhip_legalTarget_gate1.observe(ownsArm());
+		if (gate2958.probe == 2) gate2958 = gate2958.observe(target == null);
+		if (gate2958.probe == 3) gate2958 = gate2958.observe(target == player);
+		if (gate2958.probe == 4) gate2958 = gate2958.observe(target.isValid());
+		if (gate2958.probe == 5) gate2958 = gate2958.observe(target.isDead());
+		if (gate2958.probe == 6) gate2958 = gate2958.observe(target instanceof org.bukkit.entity.ArmorStand);
+		if (gate2958.probe == 7) gate2958 = gate2958.observe(target.hasMetadata("BendingImmunity"));
+		if (gate2958.probe == 8) gate2958 = gate2958.observe(target.isInvulnerable());
+		if (gate2958.probe == 9) gate2958 = gate2958.observe(BendingBoardManager.isTeammate(player, target));
+		if (gate2958.probe == 10) gate2958 = gate2958.observe(target.getWorld() != player.getWorld());
+		if (gate2958.probe == 11) gate2958 = gate2958.observe(GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation()));
+		if (gate2958.probe == 12) gate2958 = gate2958.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+		if (gate2958.accept()) return false;
 		if (target instanceof Player other) {
-			return other.isOnline() && player.canSee(other) && player.getWorld().getPVP()
-					&& other.getGameMode() != org.bukkit.GameMode.SPECTATOR && other.getGameMode() != org.bukkit.GameMode.CREATIVE
-					&& !Commands.invincible.contains(other.getName());
+			var decision1404 = BloodGate.WaterArmsWhip_legalTarget_decision1.observe(other.isOnline());
+			if (decision1404.probe == 2) decision1404 = decision1404.observe(player.canSee(other));
+			if (decision1404.probe == 3) decision1404 = decision1404.observe(player.getWorld().getPVP());
+			if (decision1404.probe == 4) decision1404 = decision1404.observe(other.getGameMode() != org.bukkit.GameMode.SPECTATOR);
+			if (decision1404.probe == 5) decision1404 = decision1404.observe(other.getGameMode() != org.bukkit.GameMode.CREATIVE);
+			if (decision1404.probe == 6) decision1404 = decision1404.observe(Commands.invincible.contains(other.getName()));
+			return decision1404.accept();
 		}
 		return true;
 	}
@@ -229,21 +240,50 @@ public class WaterArmsWhip extends WaterAbility {
 		return ownsArm() && (target == player || legalTarget(target)) &&
 				GeneralMethods.trySetVelocity(this, target, velocity, (entity, actual) ->
 						entity == target && ownsArm() && (target == player || legalTarget(target))
-								&& waterArms.allowedMovement(target, actual));
+								&& waterArms.allowedMovement(target, actual)
+								&& (ability != Whip.GRAB || target == grabbedEntity && heldEnd() != null));
 	}
 
-	private boolean canKeepGrab() {
-		return grabbed && legalTarget(grabbedEntity) && GRABBED_ENTITIES.get(grabbedEntity) == this
-				&& player.getHealth() >= playerHealth
-				&& getCurrentTick() - grabbedTick <= Math.clamp(Math.round(grabDuration / 50.0), 0L, 1200L)
-				&& waterArms.shoulder(arm).distance(grabbedEntity.getBoundingBox().getCenter().toLocation(player.getWorld()))
-						<= getConfig().getDouble("Abilities.Water.WaterArms.Whip.MaxLength", 12)
-				&& ArmAnchor.clear(waterArms, waterArms.shoulder(arm), grabbedEntity.getBoundingBox().getCenter().toLocation(player.getWorld()));
+	private boolean canReachGrab(Location root, Location center) {
+		var decision1405 = BloodGate.WaterArmsWhip_canReachGrab_decision1.observe(grabReach > 0);
+		if (decision1405.probe == 2) decision1405 = decision1405.observe(root.getWorld() == center.getWorld());
+		if (decision1405.probe == 3) decision1405 = decision1405.observe(BloodRules.arms_can_grab(grabReach, root.distanceSquared(center)));
+		if (decision1405.probe == 4) decision1405 = decision1405.observe(ArmAnchor.clear(waterArms, root, center));
+		if (decision1405.probe == 5) decision1405 = decision1405.observe(ownsArm());
+		return decision1405.accept();
+	}
+
+	// Both the arm renderer and the whip can progress first. Always sample the current target.
+	Location heldEnd() {
+		var decision1406 = BloodGate.WaterArmsWhip_heldEnd_decision1.observe(grabbed);
+		if (decision1406.probe == 2) decision1406 = decision1406.observe(player.isOnline());
+		if (decision1406.probe == 3) decision1406 = decision1406.observe(player.isDead());
+		if (decision1406.probe == 4) decision1406 = decision1406.observe(player.hasPermission("bending.ability.WaterArms.Grab"));
+		if (decision1406.probe == 5) decision1406 = decision1406.observe(legalTarget(grabbedEntity));
+		if (decision1406.probe == 6) decision1406 = decision1406.observe(GRABBED_ENTITIES.get(grabbedEntity) != this);
+		if (decision1406.probe == 7) decision1406 = decision1406.observe(BloodRules.limbs_hold(player.getHealth(), playerHealth, getCurrentTick(), grabbedTick, grabDuration));
+		if (decision1406.accept()) return null;
+		Location center = grabbedEntity.getBoundingBox().getCenter().toLocation(grabbedEntity.getWorld());
+		return canReachGrab(waterArms.shoulder(arm), center) ? center : null;
+	}
+
+	private static Location limitReach(Location root, Location point, double reach) {
+		double[] goal = {point.getX(), point.getY(), point.getZ()};
+		if (!BloodRules.limbs_grab(root.getX(), root.getY(), root.getZ(), reach, false, 0, 0, 0, 0, goal)) return point;
+		Location capped = root.clone();
+		capped.setX(goal[0]);
+		capped.setY(goal[1]);
+		capped.setZ(goal[2]);
+		return capped;
 	}
 
 	private void releaseGrab() {
-		if (waterArms != null && waterArms.focusedGrab == this) waterArms.focusedGrab = null;
+		var effectGate563 = BloodGate.WaterArmsWhip_releaseGrab_effect1.observe(waterArms != null);
+		if (effectGate563.probe == 2) effectGate563 = effectGate563.observe(waterArms.focusedGrab == this);
+		if (effectGate563.accept()) waterArms.focusedGrab = null;
 		if (grabbedEntity != null) GRABBED_ENTITIES.remove(grabbedEntity, this);
+		grabbedEntity = null;
+		grabHold = null;
 		grabbed = false;
 		reverting = true;
 	}
@@ -257,88 +297,137 @@ public class WaterArmsWhip extends WaterAbility {
 		end = root;
 		Vector direction = grapple == null ? GeneralMethods.getBendingEye(player).getDirection()
 				: grapple.point().toVector().subtract(root.toVector());
-		if (direction.lengthSquared() < 1e-8) {
+		boolean grappling = ability == Whip.GRAPPLE;
+		boolean anchored = grapple != null;
+		int length = activeLength;
+		final int batch = 64;
+		double[] path = new double[1 + batch * 3];
+		int samples = BloodRules.limbs_sweep(direction.getX(), direction.getY(), direction.getZ(),
+				length, anchored, grappling, 1, path);
+		if (samples < 0) {
 			remove();
 			return;
 		}
-		double reach = grapple == null ? activeLength : Math.min(activeLength, direction.length());
-		direction.normalize();
-		boolean grappling = ability == Whip.GRAPPLE;
-		int samples = grappling ? (int) Math.ceil(reach * 5) : activeLength;
+		double reach = path[0];
 		for (int i = 1; i <= samples && ownsArm(); i++) {
-			double distance = Math.min(reach, grappling ? i * .2 : i);
+			int at = (i - 1) % batch * 3 + 1;
+			var effectGate564 = BloodGate.WaterArmsWhip_useArm_effect1.observe(at == 1);
+			if (effectGate564.probe == 2) effectGate564 = effectGate564.observe(i > 1);
+			if (effectGate564.accept()) BloodRules.limbs_sweep(direction.getX(), direction.getY(), direction.getZ(),
+					length, anchored, grappling, i, path);
 			Location next = root.clone();
-			if (grapple == null && i == samples) {
+			var liveBranch762 = BloodGate.WaterArmsWhip_useArm_branch1.observe(grapple == null);
+			if (liveBranch762.probe == 2) liveBranch762 = liveBranch762.observe(i == samples);
+			if (liveBranch762.accept()) {
 				next.setX(player.getLocation().getX());
 				next.setZ(player.getLocation().getZ());
 			}
-			next.add(direction.clone().multiply(distance));
-			if (!loaded(next) || GeneralMethods.isRegionProtectedFromBuild(this, next) || !ownsArm()) {
+			next.add(path[at], path[at + 1], path[at + 2]);
+			// Returning the tip to the crosshair adds a sideways offset from the shoulder.
+			var liveBranch763 = BloodGate.WaterArmsWhip_useArm_branch2.observe(ability == Whip.GRAB);
+			if (liveBranch763.probe == 2) liveBranch763 = liveBranch763.observe(i == samples);
+			if (liveBranch763.accept()) next = limitReach(root, next, reach);
+			var gate2959 = BloodGate.WaterArmsWhip_useArm_gate1.observe(loaded(next));
+			if (gate2959.probe == 2) gate2959 = gate2959.observe(GeneralMethods.isRegionProtectedFromBuild(this, next));
+			if (gate2959.probe == 3) gate2959 = gate2959.observe(ownsArm());
+			if (gate2959.accept()) {
 				remove();
 				return;
 			}
-			if (!next.getBlock().isPassable() && next.getBlock().getType() != Material.WATER) {
-				if (grappling) {
+			var gate2960 = BloodGate.WaterArmsWhip_useArm_gate2.observe(next.getBlock().isPassable());
+			if (gate2960.probe == 2) gate2960 = gate2960.observe(next.getBlock().getType() != Material.WATER);
+			if (gate2960.accept()) {
+				int action = BloodRules.lances_grapple(BloodRules.LANCES_OP_WALL, grappling, false, 0);
+				if (action == BloodRules.LANCES_OP_ATTACH) {
 					var contact = ArmAnchor.contact(waterArms, end, next, whipLength);
-					if (contact != null && waterArms.latchGrapple(arm, contact)) {
-						grappled = true;
-						reserved = false;
-						remove();
-						return;
-					}
+					var decision1407 = BloodGate.WaterArmsWhip_useArm_decision1.observe(contact != null);
+					if (decision1407.probe == 2) decision1407 = decision1407.observe(waterArms.latchGrapple(arm, contact));
+					boolean latched = decision1407.accept();
+					action = BloodRules.lances_grapple(action, true, latched, 0);
 				}
-				reverting = true;
+				if (action == BloodRules.LANCES_OP_KEEP) {
+					grappled = true;
+					reserved = false;
+					remove();
+					return;
+				}
+				if (action == BloodRules.LANCES_OP_RETRACT) reverting = true;
 				break;
 			}
 			if (!ArmAnchor.clear(waterArms, end, next)) {
 				remove();
 				return;
 			}
-			if (reactAt(next) || !ownsArm()) return;
+			var gate2961 = BloodGate.WaterArmsWhip_useArm_gate3.observe(reactAt(next));
+			if (gate2961.probe == 2) gate2961 = gate2961.observe(ownsArm());
+			if (gate2961.accept()) return;
 			end = next;
 		}
-		if (grapple != null && end.distanceSquared(grapple.point()) < 1e-6) {
+		if (grapple == null) return;
+		int action = BloodRules.lances_grapple(0, true, false, end.distanceSquared(grapple.point()));
+		if (action == BloodRules.LANCES_OP_ATTACH) {
 			grappled = waterArms.latchGrapple(arm, grapple);
-			if (grappled) reserved = false;
+			int result = BloodRules.lances_grapple(action, false, grappled, 0);
+			if (result == BloodRules.LANCES_OP_KEEP) reserved = false;
 			remove();
 		}
 	}
 
 	private boolean loaded(Location point) {
-        return point.getWorld() == player.getWorld() && point.getBlockY() >= point.getWorld().getMinHeight()
-                && point.getBlockY() < point.getWorld().getMaxHeight()
-                && point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+		var world = point.getWorld();
+		if (world != player.getWorld()) return false;
+		long cell = BloodRules.healingtide_cell(point.getBlockX(), point.getBlockY(), point.getBlockZ(),
+				world.getMinHeight(), world.getMaxHeight());
+		return cell != Integer.MAX_VALUE && world.isChunkLoaded((int) (cell >> 32), (int) cell);
     }
 
 	void contactArm(ArmFrame frame, List<Block> cells) {
-		if (ability == Whip.GRAPPLE || grabbed || end == null || !ownsArm()
-				|| !player.hasPermission("bending.ability.WaterArms." + ability.name())) return;
+		var gate2962 = BloodGate.WaterArmsWhip_contactArm_gate1.observe(ability == Whip.GRAPPLE);
+		if (gate2962.probe == 2) gate2962 = gate2962.observe(grabbed);
+		if (gate2962.probe == 3) gate2962 = gate2962.observe(end == null);
+		if (gate2962.probe == 4) gate2962 = gate2962.observe(ownsArm());
+		if (gate2962.probe == 5) gate2962 = gate2962.observe(player.hasPermission("bending.ability.WaterArms." + ability.name()));
+		if (gate2962.accept()) return;
 		touched.clear();
 		Location root = waterArms.shoulder(arm);
 		for (Block cell : List.copyOf(cells)) {
-			if (grabbed || !ownsArm()) return;
-			if (frame.contains(cell) && cell.getType() == Material.WATER) performAction(cell, root);
+			var gate2963 = BloodGate.WaterArmsWhip_contactArm_gate2.observe(grabbed);
+			if (gate2963.probe == 2) gate2963 = gate2963.observe(ownsArm());
+			if (gate2963.accept()) return;
+			var effectGate565 = BloodGate.WaterArmsWhip_contactArm_effect1.observe(frame.contains(cell));
+			if (effectGate565.probe == 2) effectGate565 = effectGate565.observe(cell.getType() == Material.WATER);
+			if (effectGate565.accept()) performAction(cell, root);
 		}
 	}
 
 	private void performAction(Block cell, Location root) {
 		Location location = cell.getLocation().add(.5, .5, .5);
 		for (Entity entity : ProjectileContact.inBlock(this, cell, .5)) {
-			if (!(entity instanceof LivingEntity target) || touched.contains(target.getUniqueId()) || !legalTarget(target)) continue;
+			if (!(entity instanceof LivingEntity target)) continue;
+			var liveBranch764 = BloodGate.WaterArmsWhip_performAction_branch1.observe(touched.contains(target.getUniqueId()));
+			if (liveBranch764.probe == 2) liveBranch764 = liveBranch764.observe(legalTarget(target));
+			if (liveBranch764.accept()) continue;
 			Location center = target.getBoundingBox().getCenter().toLocation(target.getWorld());
-			if (GeneralMethods.isRegionProtectedFromBuild(this, center) || !ArmAnchor.clear(waterArms, location, center)
-					|| !ownsArm()) continue;
+			var gate2964 = BloodGate.WaterArmsWhip_performAction_gate1.observe(GeneralMethods.isRegionProtectedFromBuild(this, center));
+			if (gate2964.probe == 2) gate2964 = gate2964.observe(ArmAnchor.clear(waterArms, location, center));
+			if (gate2964.probe == 3) gate2964 = gate2964.observe(ownsArm());
+			if (gate2964.accept()) continue;
 			touched.add(target.getUniqueId());
-			switch (ability) {
-				case PULL -> move(target, root.toVector().subtract(target.getLocation().toVector()).multiply(WaterPace.ATTACK.scale(pullMultiplier)));
-				case PUNCH -> {
-					if (DamageHandler.damageEntityConfirmed(target, punchDamage, this)) {
-						hasDamaged = true;
-						move(target, target.getLocation().toVector().subtract(root.toVector()).multiply(punchPush));
-					}
+			int action = BloodRules.arms_contact(ability.ordinal(), 0);
+			if (action == BloodRules.ARMS_OP_DAMAGE) {
+				boolean hit = DamageHandler.damageEntityConfirmed(target, punchDamage, this);
+				action = BloodRules.arms_contact(Whip.PUNCH.ordinal(), hit ? 1 : -1);
+			}
+			switch (action) {
+				case 1 -> impulse(target, root, true, pullMultiplier);
+				case 2 -> {
+					hasDamaged = true;
+					impulse(target, root, false, punchPush);
 				}
-				case GRAB -> {
-					if (GRABBED_ENTITIES.putIfAbsent(target, this) != null) continue;
+				case BloodRules.ARMS_OP_HOLD -> {
+					var gate2965 = BloodGate.WaterArmsWhip_performAction_gate2.observe(canReachGrab(root, center));
+					if (gate2965.probe == 2) gate2965 = gate2965.observe(GRABBED_ENTITIES.putIfAbsent(target, this) != null);
+					if (gate2965.accept()) continue;
 					grabbedEntity = target;
 					waterArms.focusedGrab = this;
 					end = center;
@@ -347,7 +436,7 @@ public class WaterArmsWhip extends WaterAbility {
 					grabbedTick = getCurrentTick();
 					playerHealth = player.getHealth();
 					grabHold = center;
-					grabDistance = Math.max(1, player.getEyeLocation().distance(center));
+					grabDistance = BloodRules.lances_distance(Whip.GRAB.ordinal(), player.getEyeLocation().distanceSquared(center));
 					return;
 				}
 				default -> { }
@@ -356,50 +445,80 @@ public class WaterArmsWhip extends WaterAbility {
 		}
 	}
 
-	private void dragEntity(final Location location) {
-		if (!canKeepGrab() || grabHold == null) {
-			releaseGrab();
-			return;
+	private void impulse(LivingEntity target, Location root, boolean pull, double amount) {
+		Location at = target.getLocation();
+		double[] motion = new double[3];
+		BloodRules.aqua_impulse(pull, false, amount, root.getX(), root.getY(), root.getZ(),
+				at.getX(), at.getY(), at.getZ(), motion);
+		move(target, new Vector(motion[0], motion[1], motion[2]));
+	}
+
+	private void dragEntity(Location center) {
+		boolean ownsFocus = waterArms.focusedGrab == this;
+		boolean focused = BloodRules.lances_drag(0, ownsFocus ? player.getInventory().getHeldItemSlot() : -1,
+				ownsFocus, false) == BloodRules.LANCES_OP_MOVE;
+		Location origin = focused ? GeneralMethods.getBendingEye(player) : grabHold;
+		Vector direction = focused ? origin.getDirection() : new Vector();
+		Location root = waterArms.shoulder(arm);
+		double[] pull = {origin.getX(), origin.getY(), origin.getZ(), 0, 0, 0};
+		BloodRules.aqua_drag(focused, grabDistance, direction.getX(), direction.getY(), direction.getZ(),
+				root.getX(), root.getY(), root.getZ(), grabReach, center.getX(), center.getY(), center.getZ(), pull);
+		if (focused) {
+			grabHold = origin.clone();
+			grabHold.setX(pull[3]);
+			grabHold.setY(pull[4]);
+			grabHold.setZ(pull[5]);
 		}
-		if (waterArms.focusedGrab == this && player.getInventory().getHeldItemSlot() == 3) {
-			Location eye = GeneralMethods.getBendingEye(player);
-			grabHold = eye.clone().add(eye.getDirection().multiply(grabDistance));
+		boolean moved = move(grabbedEntity, new Vector(pull[0], pull[1], pull[2]));
+		switch (BloodRules.lances_drag(BloodRules.LANCES_OP_MOVE, -1, heldEnd() != null, moved)) {
+			case BloodRules.LANCES_OP_END -> remove();
+			case BloodRules.LANCES_OP_RELEASE -> grabbedEntity.setFallDistance(0);
 		}
-		Vector pull = grabHold.toVector().subtract(grabbedEntity.getBoundingBox().getCenter());
-		if (move(grabbedEntity, pull.lengthSquared() > .25 ? pull.normalize().multiply(WaterPace.ATTACK.scale(.65)) : new Vector())
-				&& canKeepGrab()) grabbedEntity.setFallDistance(0);
 	}
 
 	static void throwHeldTarget(Player player) {
-        WaterArms arms = WaterArms.active(player);
-        WaterArmsWhip whip = arms == null ? null : arms.focusedGrab;
-        if (whip == null || !whip.grabbed || whip.grabbedEntity == null) return;
-        LivingEntity target = whip.grabbedEntity;
-        boolean eligible = whip.canKeepGrab();
-        whip.releaseGrab();
-        if (eligible) whip.move(target, GeneralMethods.getBendingEye(player).getDirection().multiply(WaterPace.ATTACK.scale(1.2)));
-        whip.remove();
-    }
+		WaterArms arms = WaterArms.active(player);
+		WaterArmsWhip whip = arms == null ? null : arms.focusedGrab;
+		if (whip == null) return;
+		// Consume the input once, but retain ownership through the velocity event for its final validity check.
+		arms.focusedGrab = null;
+		try {
+			if (whip.heldEnd() != null) {
+				Vector aim = GeneralMethods.getBendingEye(player).getDirection();
+				double[] motion = new double[3];
+				BloodRules.aqua_impulse(false, true, 0, aim.getX(), aim.getY(), aim.getZ(), 0, 0, 0, motion);
+				whip.move(whip.grabbedEntity, new Vector(motion[0], motion[1], motion[2]));
+			}
+		} finally {
+			whip.remove();
+		}
+	}
 	public static void checkValidEntities() {
 		GRABBED_ENTITIES.entrySet().removeIf(entry -> !entry.getValue().ownsArm() || !entry.getValue().grabbed || entry.getValue().grabbedEntity != entry.getKey());
 	}
 
 	@Override
 	public void remove() {
-		if (closing || isRemoved()) return;
+		var gate2966 = BloodGate.WaterArmsWhip_remove_gate1.observe(closing);
+		if (gate2966.probe == 2) gate2966 = gate2966.observe(isRemoved());
+		if (gate2966.accept()) return;
 		closing = true;
 		releaseGrab();
 		if (reserved) {
 			reserved = false;
 			waterArms.setBusy(arm, false);
 		}
-		if (committed && waterArms.hasFormedFreezeArms() && player.isOnline()) {
-			if (hasDamaged) {
-				waterArms.setMaxPunches(Math.max(0, waterArms.getMaxPunches() - 1));
-				ActionBar.sendActionBar(Element.WATER.getColor() + "Punches Left: " + UiColors.TITLE + waterArms.getMaxPunches(), player);
-			} else {
-				ActionBar.sendActionBar(Element.WATER.getColor() + "Uses Left: " + UiColors.TITLE + waterArms.getMaxUses(), player);
-			}
+		var decision1408 = BloodGate.WaterArmsWhip_remove_decision1.observe(committed);
+		if (decision1408.probe == 2) decision1408 = decision1408.observe(waterArms.hasFormedFreezeArms());
+		if (decision1408.probe == 3) decision1408 = decision1408.observe(player.isOnline());
+		boolean valid = decision1408.accept();
+		int[] count = new int[1];
+		int feedback = BloodRules.arms_whip_result(valid, hasDamaged, valid ? waterArms.getMaxPunches() : 0,
+				valid ? waterArms.getMaxUses() : 0, count);
+		if (feedback != 0) {
+			if (feedback == 2) waterArms.setMaxPunches(count[0]);
+			String message = feedback == 2 ? "Punches Left: " : "Uses Left: ";
+			ActionBar.sendActionBar(Element.WATER.getColor() + message + UiColors.TITLE + count[0], player);
 		}
 		super.remove();
 	}
@@ -414,7 +533,7 @@ public class WaterArmsWhip extends WaterAbility {
 
 	@Override
 	public boolean isHiddenAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WaterArmsWhip.isHiddenAbility;
 	}
 
 	@Override
@@ -434,12 +553,12 @@ public class WaterArmsWhip extends WaterAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WaterArmsWhip.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WaterArmsWhip.isHarmlessAbility;
 	}
 
 	public boolean isReverting() {
@@ -471,7 +590,10 @@ public class WaterArmsWhip extends WaterAbility {
 	}
 
 	public void setGrabbed(final boolean grabbed) {
-		this.grabbed = grabbed;
+		var effectGate566 = BloodGate.WaterArmsWhip_setGrabbed_effect1.observe(grabbed);
+		if (effectGate566.probe == 2) effectGate566 = effectGate566.observe(this.grabbed);
+		if (effectGate566.accept()) remove();
+		else this.grabbed = grabbed;
 	}
 
 	public boolean isGrappleRespectRegions() {
@@ -491,7 +613,7 @@ public class WaterArmsWhip extends WaterAbility {
 	}
 
 	public int getWhipLength() {
-		return this.whipLength;
+		return grabReach > 0 ? grabReach : whipLength;
 	}
 
 	public void setWhipLength(final int whipLength) {

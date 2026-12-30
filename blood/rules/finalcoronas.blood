@@ -1,0 +1,99 @@
+// Wish keeps the finite grant separate from any absorption already owned by
+// the recipient. The deadline runs from grant creation, before potion hooks.
+pub fn finalcoronas_grant(tick: i64, duration: i32, amplifier: i32, epsilon: f64, mut limit: [f64]) -> i64 {
+    if limit.len() > 0 { limit[0] = (amplifier+1).to_f64()*4.0 + epsilon }
+    tick.wrapping_add(duration.to_i64())
+}
+
+// An invalid pool is foreign. A depleted owned pool must be released.
+// Reconcile only after a fresh signature check, never increase absorption.
+pub fn finalcoronas_pool(opening: bool, amount: f64, observed: f64, current: f64, mut state: [f64]) -> i32 {
+    if state.len() < 2 { return 0 }
+    if opening {
+        if !observed.is_finite() || observed > state[0] { return 0 }
+        return if observed <= 0.0 { 1 } else { 2 }
+    }
+    state[1] = rock_min(amount, observed)
+    if state[1] < current { 3 } else { 2 }
+}
+
+// A release permanently turns off following, cleansing, sustained costs
+// and the removal cooldown. Releasing again never replaces the snapshot.
+pub fn finalcoronas_fade(age: i64, previous: i32, radius: f64, closing: bool, mut state: [f64]) -> i32 {
+    if state.len() < 2 { return -1 }
+    let tick = day_release(age, previous, radius, closing, mut state)
+    if tick >= 0 {
+        state[1] = 1.0
+    }
+    tick
+}
+
+// Advance by repeated addition at absolute world precision. Each substep
+// still checks the live shield, movement route and ray hit in that order.
+pub fn finalcoronas_flight(range: f64, traveled: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, radius: f64, mut flight: [f64], mut actions: [i32]) -> i32 {
+    if flight.len() < 19 { return 0 }
+    let count = day_shot_tick(range, traveled, dx, dy, dz, radius, mut flight, mut actions)
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count.to_u64() {
+        px += flight[0]
+        py += flight[1]
+        pz += flight[2]
+        flight[7+i*3] = px
+        flight[8+i*3] = py
+        flight[9+i*3] = pz
+    }
+    count
+}
+
+// A fragment advances its odometer only when the host reports clear travel.
+pub fn finalcoronas_shard(range: f64, speed: f64, traveled: f64, dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, mut flight: [f64], mut actions: [i32]) -> bool {
+    if flight.len() < 13 { return false }
+    let phase = lumen_shot(range, speed, traveled, dx, dy, dz, mut flight)
+    if shine_shot(phase, mut actions) == 0 { return false }
+    flight[10] = x + flight[0]
+    flight[11] = y + flight[1]
+    flight[12] = z + flight[2]
+    true
+}
+
+pub fn finalcoronas_jobs(mode: i32, mut plan: [i32]) -> i32 {
+    let count = lumen_punch(mode, mut plan)
+    shine_punch(count, mut plan)
+}
+
+// LightBarrier samples wall time after commitment and the lock callbacks.
+pub fn finalcoronas_sustain(cursor: i32, age: i64, begun: i64, duration: i32, now: i64, expires: i64, releasing: bool, sharing: bool, mut ops: [i64]) -> i32 {
+    let phase = glow_barrier(age, begun, duration, now, expires, releasing)
+    shine_sustain(cursor, phase, sharing, mut ops)
+}
+
+pub fn finalcoronas_pulse(age: i64, begun: i64, radius: f64, damage: f64, repel: f64, mut field: [f64]) -> bool {
+    if field.len() < 4 { return false }
+    field[3] = 1.0
+    lumen_pulse(age.wrapping_sub(begun), radius, damage, repel, mut field)
+}
+
+// Shelter has a hard feet-distance limit independent of the optional
+// centered range. Its live collision radius is recalculated between ticks.
+pub fn finalcoronas_ward(mut times: [i64], mut values: [f64]) -> bool {
+    if values.len() < 11 || !halo_shelter_settings(mut times, mut values) { return false }
+    values[7] = values[3]*values[3]
+    values[8] = 64.0*64.0
+    values[9] = 1.0
+    values[10] = 0.1
+    true
+}
+
+pub fn finalcoronas_frame(age: i64, now: i64, formed: i64, radius: f64, delivering: bool, arrows: bool, mut frame: [f64]) -> i32 {
+    if frame.len() < 3 { return 0 }
+    let phase = lumen_ward_step(age, now, formed, radius, delivering, arrows, mut frame)
+    frame[2] = frame[0]*frame[0]
+    phase
+}
+
+pub fn finalcoronas_shell(delivering: bool, age: i64, formed: i64, radius: f64, squared: bool) -> f64 {
+    let size = halo_shelter_shell(delivering, age, formed, radius)
+    if squared { size*size } else { size }
+}

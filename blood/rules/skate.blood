@@ -1,0 +1,112 @@
+// IceWalk takes a snapshot of geometry and lease times before querying
+// protection. Refresh wins over expiry even with a zero-tick grace period.
+// 1 renew, 0 retain without refreshing, -1 refreeze. A nested permission
+// callback may replace a pocket, so the host can refresh the remaining
+// timestamps without changing the geometry or advancing the sweep.
+pub fn skate_leases(first: i32, stamps: [i64], mut actions: [i32]) -> i32 {
+    let count = actions.len()
+    for i in first.to_u64()..count {
+        if actions[i] != 1 {
+            actions[i] = if stamps[i + 2] > stamps[0] { 0 } else { -1 }
+        }
+    }
+    count.to_i32()
+}
+
+// Keep seed expiry and refreeze independent of the cadence of expansion.
+// Also publish the head clearance used by the next frontier from the same
+// pose. Index zero of stamps is reserved for the refreeze cutoff.
+pub fn skate_passage(tick: i64, seed: bool, delay: i32, x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, eye: i32, radius: f64, points: [i32], mut stamps: [i64], mut actions: [i32]) -> i32 {
+    let ceiling = eye + 1
+    stamps[1] = ceiling.to_i64()
+    let phase = skating_walk(tick, seed, delay, x, y, z, bx, by, bz, ceiling, radius, points, mut stamps, mut actions)
+    if !seed { skate_leases(0, stamps, mut actions) }
+    phase
+}
+
+// Dynamic radius and recovery delay describe one passage. Invalid timing
+// is clamped before the activation callbacks can inspect its fields.
+pub fn skate_limits(radius: f64, delay: i32, mut settings: [i32]) -> f64 {
+    settings[0] = std.num.clamp(delay, 0, 1200)
+    if radius < 1.0 { return 1.0 }
+    if radius > 3.0 { return 3.0 }
+    radius
+}
+
+// Keep the support probe just under the feet. Its lower tolerance is
+// independent of the block coordinate, so thin surfaces do not allow
+// repeated climbs. Preserve Bukkit's floor near negative block boundaries.
+pub fn skate_support(y: f64, mut bounds: [f64]) -> i32 {
+    let probe = y - 0.05
+    bounds[0] = y - 0.06
+    if probe != probe { return 0 }
+    if probe >= 2147483647.0 { return 2147483647 }
+    if probe < -2147483648.0 { return 2147483647 }
+    react_floor(probe)
+}
+
+// All times stay integral, including configured cooldown values wider than
+// the exact integer range of a double. Keep the first credit responsive.
+pub fn skate_start(cooldown: i64, sections: i32, mut state: [i64]) -> i32 {
+    state[0] = 19
+    state[1] = -1
+    state[2] = std.num.max(cooldown, 0)
+    std.num.clamp(sections, 1, 512)
+}
+
+// Approach the cap from below or from the bank. Choose the pose that
+// supplies rotation independently of whether a final intake is allowed.
+pub fn skate_draw(x: f64, y: f64, z: f64, sx: i32, sy: i32, sz: i32, floor: i32, unstarted: bool, mut target: [f64]) -> i32 {
+    let approach = skating_inlet(x, y, z, sx, sy, sz, sy < floor, unstarted, mut target)
+    target[3] = if approach == 1 { 0.0 } else { 1.0 }
+    if approach == 2 { 1 } else { 0 }
+}
+
+// Re-sample payment after checking the live source. A loft reaches an
+// intermediate point only. Reconnecting an already paid bridge must not
+// consume stamina or restart its cooldown.
+// -1 remove, 0 keep drawing, 1 resume, 2 validate ground and pay.
+pub fn skate_arrival(blocked: bool, moving: bool, lift: bool, connected: bool, paid: bool) -> i32 {
+    let step = winter_intake(blocked, moving, lift, false, false)
+    if step < 0 { return -1 }
+    if step != 3 { return 0 }
+    if !connected { return -1 }
+    if paid { 1 } else { 2 }
+}
+
+// Plan the movement and both possible rows before the reservation hook.
+// A callback may change the live height, so the vertical offsets stay
+// relative to the height at the instant each row is placed.
+pub fn skate_tread(state: [i32], fx: f64, fz: f64, previous_x: f64, previous_z: f64, x: f64, y: f64, z: f64, walking: bool, crouched: bool, climbed: bool, descending: bool, mut plan: [i32]) -> bool {
+    let reserve = winter_bridge(state, fx, fz, x - previous_x, z - previous_z, x, y, z, walking, crouched, climbed, descending, mut plan)
+    plan[15] = state[0] + plan[0]
+    plan[16] = state[1] + plan[1]
+    plan[17] = if plan[11] != 0 { -1 } else { 0 }
+    reserve
+}
+
+// Only commit the descent once both previous tiles were released. A
+// successful descent rebuilds both rows even after a stationary turn.
+pub fn skate_descent(height: i32, mut plan: [i32]) -> i32 {
+    plan[4] = 0
+    plan[12] = 1
+    plan[13] = 1
+    height + plan[17]
+}
+
+// The same footprint supplies placement centers and clearance bounds.
+// Positions remain at whole block corners for retiring the upper row.
+// The host applies the lifetime and sound only after a tile survives.
+pub fn skate_section(x: i32, z: i32, y: i32, dx: i32, dz: i32, surface: i32, lowering: bool, lifetime: i32, tick: i64, mut row: [i64], mut positions: [f64]) -> i32 {
+    let count = skating_row(x, z, y, dx, dz, surface, lowering, lifetime, tick, mut row)
+    let offset = if lowering { 0.0 } else { 0.5 }
+    for i in 0..count.to_u64() {
+        let p = i * 2
+        positions[p] = row[p].to_f64() + offset
+        positions[p + 1] = row[p + 1].to_f64() + offset
+    }
+    positions[4] = y.to_f64() + offset
+    positions[5] = if lowering { 0.15 } else { 0.55 }
+    row[6] = if lowering { -1 } else { 0 }
+    count
+}

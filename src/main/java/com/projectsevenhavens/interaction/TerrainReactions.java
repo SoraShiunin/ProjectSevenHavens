@@ -1,5 +1,9 @@
 package com.projectsevenhavens.interaction;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
@@ -33,49 +37,73 @@ public final class TerrainReactions {
     }
 
     public static boolean touch(CoreAbility cast, Location point, ElementalPart part) {
-        if (part == ElementalPart.NONE || !BlockSource.loaded(point)) return false;
+        var gate1600 = BloodGate.TerrainReactions_touch_gate1.observe(part == ElementalPart.NONE);
+        if (gate1600.probe == 2) gate1600 = gate1600.observe(BlockSource.loaded(point));
+        if (gate1600.accept()) return false;
         Block block = point.getBlock();
         Material type = block.getType();
         if (type.isAir()) return false;
-        if (ElementalAbility.isFire(type)) {
-            Reaction rule = part.has(Effect.WET) ? Reaction.WATER_EXTINGUISHES_FIRE
-                    : part.has(Effect.GUST) ? Reaction.AIR_EXTINGUISHES_FIRE
-                    : part.has(Effect.ABSORB) ? Reaction.FIRE_ABSORPTION : null;
-            return rule != null && consumeFlame(cast, block, rule);
-        }
-        if (type == Material.LAVA && part.has(Effect.WET)) return cool(cast, block, TempBlock.terrainRecoveryTime());
-        if ((part.has(Effect.HEAT) || part.has(Effect.THAW)) && frozen(type)) return thaw(cast, block);
-        if (part.has(Effect.COLD) && type == Material.WATER && TempBlock.isTempBlock(block))
-            return freezeHeld(cast, block, () -> true);
-        if (part.has(Effect.COLD) && type == Material.WATER && Reaction.COLD_FREEZES_WATER.enabled()
-                && pristine(block) && block.getBlockData() instanceof Levelled level && level.getLevel() == 0)
-            return temporary(cast, block, Material.ICE, ElementalPart.ICE, TempBlock.terrainRecoveryTime());
-        return false;
+        int reaction = BloodRules.contact_terrain(ElementalAbility.isFire(type),
+                type == Material.LAVA, (part.has(Effect.HEAT) || part.has(Effect.THAW)) && frozen(type),
+                type == Material.WATER, part.has(Effect.WET), part.has(Effect.GUST), part.has(Effect.ABSORB),
+                part.has(Effect.HEAT), part.has(Effect.THAW), part.has(Effect.COLD));
+        Reaction rule = ElementalPart.contactRule(reaction);
+        if (rule == null) return false;
+        return switch (rule) {
+            case WATER_COOLS_LAVA -> cool(cast, block, TempBlock.terrainRecoveryTime());
+            case HEAT_THAWS_ICE -> thaw(cast, block);
+            case COLD_FREEZES_WATER -> freeze(cast, block, rule);
+            default -> consumeFlame(cast, block, rule);
+        };
+    }
+
+    private static boolean freeze(CoreAbility cast, Block block, Reaction rule) {
+        var current = TempBlock.get(block);
+        if (current != null && !current.isExposedThaw()) return freezeHeld(cast, block, () -> true);
+        if (!rule.enabled() || (current == null && !pristine(block)) || !(block.getBlockData() instanceof Levelled level)) return false;
+        int phase = BloodRules.react_phase(false, false, level.getLevel(), false, false);
+        var decision818 = BloodGate.TerrainReactions_freeze_decision1.observe(phase == 1);
+        if (decision818.probe == 2) decision818 = decision818.observe(temporary(cast, block, Material.ICE, ElementalPart.ICE, TempBlock.terrainRecoveryTime()));
+        return decision818.accept();
     }
 
     public static boolean consumeFlame(CoreAbility cast, Block block, Reaction rule) {
-        if (!rule.enabled() || !BlockSource.loaded(block.getLocation()) || !ElementalAbility.isFire(block)
-                || !EXTINGUISHING.add(block)) return false;
+        var gate1601 = BloodGate.TerrainReactions_consumeFlame_gate1.observe(rule.enabled());
+        if (gate1601.probe == 2) gate1601 = gate1601.observe(BlockSource.loaded(block.getLocation()));
+        if (gate1601.probe == 3) gate1601 = gate1601.observe(ElementalAbility.isFire(block));
+        if (gate1601.probe == 4) gate1601 = gate1601.observe(EXTINGUISHING.add(block));
+        if (gate1601.accept()) return false;
         try {
             var layer = TempBlock.get(block);
             var data = block.getBlockData();
-            if (!CastChecks.permitted(cast, block.getLocation()) || TempBlock.get(block) != layer
-                    || !data.equals(block.getBlockData()) || !rule.enabled()) return false;
-            if (layer != null) {
-                if (!TempBlock.extinguishFire(block)) return false;
-            } else {
-                if (!pristine(block)) return false;
-                var before = cast.getPlayer().getLocation();
-                var event = new BlockBreakEvent(block, cast.getPlayer());
-                event.setDropItems(false);
-                event.setExpToDrop(0);
-                Bukkit.getPluginManager().callEvent(event);
-                if (event.isCancelled() || !cast.getPlayer().isOnline() || !CastChecks.permitted(cast, block.getLocation())
-                        || before.getWorld() != cast.getPlayer().getWorld() || before.distanceSquared(cast.getPlayer().getLocation()) > .000001
-                        || !pristine(block) || !data.equals(block.getBlockData()) || !rule.enabled()) return false;
-                block.setType(Material.AIR, false);
+            int[] actions = new int[12];
+            int count = BloodRules.responses_flame(layer != null, rule == Reaction.WATER_EXTINGUISHES_FIRE, actions);
+            if (count < 0) throw new IllegalStateException("Invalid flame plan");
+            Location before = null;
+            for (int i = 0; i < count; i++) {
+                boolean passed = switch (actions[i]) {
+                    case BloodRules.RESPONSES_OP_PERMIT -> CastChecks.permitted(cast, block.getLocation());
+                    case BloodRules.RESPONSES_OP_SNAPSHOT -> TempBlock.get(block) == layer && data.equals(block.getBlockData());
+                    case BloodRules.RESPONSES_OP_ENABLED -> rule.enabled();
+                    case BloodRules.RESPONSES_OP_EXTINGUISH -> TempBlock.extinguishFire(block);
+                    case BloodRules.RESPONSES_OP_PRISTINE -> pristine(block);
+                    case BloodRules.RESPONSES_OP_BREAK -> {
+                        before = cast.getPlayer().getLocation();
+                        var event = new BlockBreakEvent(block, cast.getPlayer());
+                        event.setDropItems(false);
+                        event.setExpToDrop(0);
+                        Bukkit.getPluginManager().callEvent(event);
+                        yield !event.isCancelled() && cast.getPlayer().isOnline();
+                    }
+                    case BloodRules.RESPONSES_OP_STILL -> before.getWorld() == cast.getPlayer().getWorld()
+                            && CastChecks.stationary(before, cast.getPlayer().getLocation(), false);
+                    case BloodRules.RESPONSES_OP_DATA -> data.equals(block.getBlockData());
+                    case BloodRules.RESPONSES_OP_AIR -> { block.setType(Material.AIR, false); yield true; }
+                    case BloodRules.RESPONSES_OP_STEAM -> { steam(block); yield true; }
+                    default -> throw new IllegalStateException("Unknown flame action");
+                };
+                if (!passed) return false;
             }
-            if (rule == Reaction.WATER_EXTINGUISHES_FIRE) steam(block);
             return true;
         } finally {
             EXTINGUISHING.remove(block);
@@ -83,15 +111,26 @@ public final class TerrainReactions {
     }
 
     private static boolean pristine(Block block) {
-        return !TempBlock.isTempBlock(block) && !TempBlock.hasRecoveryRecord(block) && !TempBlock.owns(block);
+        var policy = BloodGate.TerrainReactions_pristine;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> TempBlock.isTempBlock(block);
+                case 2 -> TempBlock.hasRecoveryRecord(block);
+                case 3 -> TempBlock.owns(block);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static boolean cool(CoreAbility cast, Block block, long millis) {
         if (!Reaction.WATER_COOLS_LAVA.enabled() || !BlockSource.loaded(block.getLocation())
                 || block.getType() != Material.LAVA || !(block.getBlockData() instanceof Levelled level)) return false;
         TempBlock layer = TempBlock.get(block);
-        if (layer == null ? !pristine(block) : layer.surface().matter() != Matter.LAVA) return false;
-        Material stone = level.getLevel() == 0 ? Material.OBSIDIAN : Material.COBBLESTONE;
+        int phase = BloodRules.responses_cooling(layer != null, layer != null && layer.surface().matter() == Matter.LAVA,
+                layer == null && pristine(block), level.getLevel());
+        if (phase == 0) return false;
+        Material stone = phase == 4 ? Material.OBSIDIAN : Material.COBBLESTONE;
         if (!temporary(cast, block, stone, ElementalPart.earth(stone, State.SETTLED), millis)) return false;
         steam(block);
         return true;
@@ -105,75 +144,144 @@ public final class TerrainReactions {
     /** Settled terrain is shared. Only explicitly published held material can change under its caster. */
     public static boolean canChange(org.bukkit.entity.Player actor, TempBlock layer) {
         var part = layer.surface();
-        if (part == ElementalPart.NONE) return false;
-        if (part.state() != State.HELD) return true;
+        int access = BloodRules.responses_surface(part == ElementalPart.NONE, part.state() == State.HELD);
+        if (access != 2) return access == 1;
         var owner = layer.getAbility().orElse(null);
-        if (owner == null || !CastChecks.active(owner) || !CastChecks.permitted(owner, layer.getBlock().getLocation())) return false;
+        var gate1602 = BloodGate.TerrainReactions_canChange_gate1.observe(owner == null);
+        if (gate1602.probe == 2) gate1602 = gate1602.observe(CastChecks.active(owner));
+        if (gate1602.probe == 3) gate1602 = gate1602.observe(CastChecks.permitted(owner, layer.getBlock().getLocation()));
+        if (gate1602.accept()) return false;
         var other = owner.getPlayer();
-        return actor == other || actor.getWorld() == other.getWorld() && actor.getWorld().getPVP()
-                && !com.projectsevenhavens.board.BendingBoardManager.isTeammate(actor, other)
-                && !com.projectsevenhavens.board.BendingBoardManager.isTeammate(other, actor);
+        for (long plan = BloodRules.surfaces_validate(actor == other, true); plan != 0; plan >>>= 4) {
+            boolean allowed = switch ((int) (plan & 15)) {
+                case BloodRules.SURFACES_OP_PVP -> actor.getWorld() == other.getWorld() && actor.getWorld().getPVP();
+                case BloodRules.SURFACES_OP_OUTGOING -> !com.projectsevenhavens.board.BendingBoardManager.isTeammate(actor, other);
+                case BloodRules.SURFACES_OP_INCOMING -> !com.projectsevenhavens.board.BendingBoardManager.isTeammate(other, actor);
+                default -> throw new IllegalStateException("Unknown terrain guard");
+            };
+            if (!allowed) return false;
+        }
+        return true;
     }
 
     public static boolean freezeHeld(CoreAbility cast, Block block, java.util.function.BooleanSupplier payment) {
-        if (!Reaction.COLD_FREEZES_WATER.enabled() || !CastChecks.active(cast)
-                || !CastChecks.permitted(cast, block.getLocation())) return false;
+        var gate1603 = BloodGate.TerrainReactions_freezeHeld_gate1.observe(Reaction.COLD_FREEZES_WATER.enabled());
+        if (gate1603.probe == 2) gate1603 = gate1603.observe(CastChecks.active(cast));
+        if (gate1603.probe == 3) gate1603 = gate1603.observe(CastChecks.permitted(cast, block.getLocation()));
+        if (gate1603.accept()) return false;
         var layer = TempBlock.get(block);
         var ice = Material.ICE.createBlockData();
-        return layer != null && layer.surface() == ElementalPart.HELD_WATER && canChange(cast.getPlayer(), layer)
-                && !TempBlock.occupied(block, ice) && payment.getAsBoolean() && CastChecks.active(cast)
-                && Reaction.COLD_FREEZES_WATER.enabled() && CastChecks.permitted(cast, block.getLocation())
-                && canChange(cast.getPlayer(), layer) && !TempBlock.occupied(block, ice)
-                && layer.releaseSurface(ElementalPart.HELD_WATER);
+        int[] actions = new int[9];
+        int count = BloodRules.responses_freeze(layer != null && layer.surface() == ElementalPart.HELD_WATER, actions);
+        for (int i = 0; i < count; i++) {
+            boolean passed = switch (actions[i]) {
+                case BloodRules.RESPONSES_OP_OWNER -> canChange(cast.getPlayer(), layer);
+                case BloodRules.RESPONSES_OP_FREE -> !TempBlock.occupied(block, ice);
+                case BloodRules.RESPONSES_OP_PAY -> payment.getAsBoolean();
+                case BloodRules.RESPONSES_OP_ACTIVE -> CastChecks.active(cast);
+                case BloodRules.RESPONSES_OP_ENABLED -> Reaction.COLD_FREEZES_WATER.enabled();
+                case BloodRules.RESPONSES_OP_PERMIT -> CastChecks.permitted(cast, block.getLocation());
+                case BloodRules.RESPONSES_OP_RELEASE -> layer.releaseSurface(ElementalPart.HELD_WATER);
+                default -> throw new IllegalStateException("Unknown freezing action");
+            };
+            if (!passed) return false;
+        }
+        return count != 0;
     }
 
     /** Release an explicitly exposed lease through the producer, leaving any lower layers alone. */
     public static boolean releaseIce(TempBlock layer) {
-        if (layer == null || !Reaction.HEAT_THAWS_ICE.enabled()) return false;
+        var liveBranch524 = BloodGate.TerrainReactions_releaseIce_branch1.observe(layer == null);
+        if (liveBranch524.probe == 2) liveBranch524 = liveBranch524.observe(Reaction.HEAT_THAWS_ICE.enabled());
+        if (liveBranch524.accept()) return false;
         ElementalPart surface = layer.surface();
-        return surface.matter() == Matter.ICE && layer.releaseSurface(surface);
+        var decision819 = BloodGate.TerrainReactions_releaseIce_decision1.observe(surface.matter() == Matter.ICE);
+        if (decision819.probe == 2) decision819 = decision819.observe(layer.releaseSurface(surface));
+        return decision819.accept();
     }
 
     public static boolean snow(Material type) {
-        return type == Material.SNOW || type == Material.SNOW_BLOCK || type == Material.POWDER_SNOW;
+        var policy = BloodGate.TerrainReactions_snow;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> type == Material.SNOW;
+                case 2 -> type == Material.SNOW_BLOCK;
+                case 3 -> type == Material.POWDER_SNOW;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static boolean frozen(Material type) {
-        return snow(type) || ElementalAbility.isIce(type);
+        var policy = BloodGate.TerrainReactions_frozen;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> snow(type);
+                case 2 -> ElementalAbility.isIce(type);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static boolean thaw(CoreAbility cast, Block block) {
-        if (!Reaction.HEAT_THAWS_ICE.enabled() || !BlockSource.loaded(block.getLocation())
-                || !frozen(block.getType()) || !CastChecks.permitted(cast, block.getLocation())) return false;
+        var gate1604 = BloodGate.TerrainReactions_thaw_gate1.observe(Reaction.HEAT_THAWS_ICE.enabled());
+        if (gate1604.probe == 2) gate1604 = gate1604.observe(BlockSource.loaded(block.getLocation()));
+        if (gate1604.probe == 3) gate1604 = gate1604.observe(frozen(block.getType()));
+        if (gate1604.probe == 4) gate1604 = gate1604.observe(CastChecks.permitted(cast, block.getLocation()));
+        if (gate1604.accept()) return false;
         TempBlock layer = TempBlock.get(block);
         if (layer != null) {
             boolean coating = snow(block.getType());
-            if (!canChange(cast.getPlayer(), layer) || !releaseIce(layer)) return false;
+            var gate1605 = BloodGate.TerrainReactions_thaw_gate2.observe(canChange(cast.getPlayer(), layer));
+            if (gate1605.probe == 2) gate1605 = gate1605.observe(releaseIce(layer));
+            if (gate1605.accept()) return false;
             // FrostBreath may have added a layer over natural snow. Respect any other owner.
-            if (!coating || !snow(block.getType()) || !pristine(block)) return true;
+            var liveBranch525 = BloodGate.TerrainReactions_thaw_branch1.observe(coating);
+            if (liveBranch525.probe == 2) liveBranch525 = liveBranch525.observe(snow(block.getType()));
+            if (liveBranch525.probe == 3) liveBranch525 = liveBranch525.observe(pristine(block));
+            if (liveBranch525.accept()) return true;
         }
         Material type = block.getType();
-        if (!pristine(block) || !frozen(type)) return false;
-        boolean dry = snow(type) || block.getWorld().getEnvironment() == World.Environment.NETHER;
+        var gate1606 = BloodGate.TerrainReactions_thaw_gate3.observe(pristine(block));
+        if (gate1606.probe == 2) gate1606 = gate1606.observe(frozen(type));
+        if (gate1606.accept()) return false;
+        boolean coating = snow(type);
+        boolean dry = BloodRules.react_phase(false, true, 0, coating,
+                !coating && block.getWorld().getEnvironment() == World.Environment.NETHER) == 2;
         return temporary(cast, block, dry ? Material.AIR : Material.WATER,
                 dry ? ElementalPart.NONE : ElementalPart.WATER, TempBlock.terrainRecoveryTime());
     }
 
     private static boolean temporary(CoreAbility cast, Block cell, Material after, ElementalPart part, long millis) {
-        if (TRANSIENT.size() >= 2048 || cast.isRemoved() || !CastChecks.active(cast)) return false;
+        long lifetime = BloodRules.responses_lease(TRANSIENT.size(), millis);
+        var gate1607 = BloodGate.TerrainReactions_temporary_gate1.observe(lifetime == 0);
+        if (gate1607.probe == 2) gate1607 = gate1607.observe(cast.isRemoved());
+        if (gate1607.probe == 3) gate1607 = gate1607.observe(CastChecks.active(cast));
+        if (gate1607.accept()) return false;
         var before = cell.getBlockData();
         var previous = TempBlock.get(cell);
-        if (!CastChecks.permitted(cast, cell.getLocation()) || !before.equals(cell.getBlockData())
-                || TempBlock.get(cell) != previous || previous != null && !previous.isExposed()
-                || TempBlock.occupied(cell, after.createBlockData())) return false;
-        var layer = new TempBlock(cell, after.createBlockData(), cast).setCanSuffocate(false).surface(part, null);
-        if (!layer.isExposed() || cast.isRemoved()) {
+        var gate1608 = BloodGate.TerrainReactions_temporary_gate2.observe(CastChecks.permitted(cast, cell.getLocation()));
+        if (gate1608.probe == 2) gate1608 = gate1608.observe(before.equals(cell.getBlockData()));
+        if (gate1608.probe == 3) gate1608 = gate1608.observe(TempBlock.get(cell) != previous);
+        if (gate1608.probe == 4) gate1608 = gate1608.observe(previous != null);
+        if (gate1608.probe == 5) gate1608 = gate1608.observe(previous.isExposed());
+        if (gate1608.probe == 6) gate1608 = gate1608.observe(TempBlock.occupied(cell, after.createBlockData()));
+        if (gate1608.accept()) return false;
+        // Only a wet thaw produces water here. Keep this lease distinct from held or cosmetic water.
+        var layer = after == Material.WATER ? TempBlock.thawedWater(cell, lifetime, cast)
+                : new TempBlock(cell, after.createBlockData(), cast);
+        layer.setCanSuffocate(false).surface(part, null);
+        var gate1609 = BloodGate.TerrainReactions_temporary_gate3.observe(layer.isExposed());
+        if (gate1609.probe == 2) gate1609 = gate1609.observe(cast.isRemoved());
+        if (gate1609.accept()) {
             if (!layer.isReverted()) layer.revertBlock();
             return false;
         }
         TRANSIENT.add(layer);
         layer.setRevertTask(() -> TRANSIENT.remove(layer));
-        layer.setRevertTime(Math.clamp(millis, 50, 300000));
+        if (after != Material.WATER) layer.setRevertTime(lifetime);
         return true;
     }
 }

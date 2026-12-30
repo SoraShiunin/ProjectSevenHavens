@@ -1,0 +1,163 @@
+// Combo recipes use ClickType's stable wire order: custom 0, left 1/2,
+// right 3/4/5 (air/entity/block), shift 6/7 (down/up), offhand 8.
+// Each history row holds the tick, actual click and corresponding recipe
+// click. The tail stores Java's name and overridable equality comparisons.
+// A full match needs only the diagonal. Partial prefixes use the table so
+// the same suffix can be shifted against the recipe without extra calls.
+priv fn combo_step(actual: i64, expected: i64, comparison: i64) -> bool {
+    // 0 unrelated, 1 same name, 2 add-on match, 3 add-on mismatch
+    // with the same name (still eligible for a general contact gesture).
+    if comparison == 0 { return false }
+    if comparison == 2 || (comparison == 1 && actual == expected) { return true }
+    (expected == 3 && (actual == 4 || actual == 5)) || (expected == 1 && actual == 2)
+}
+
+// Work backwards from the newest input. A partial hold may keep a proper
+// prefix of at least two gestures, with the same timing rules as a finish.
+priv fn combo_suffix(rows: [i64], count: u64, width: u64, now: i64, window: i64, partial: bool) -> bool {
+    let newer = now
+    for i in 0..width {
+        let index = count - 1 - i
+        let expected = width - 1 - i
+        let tick = rows[index * 3]
+        if now.wrapping_sub(tick) > window || (i > 0 && newer.wrapping_sub(tick) > 40) { return false }
+        let pair = if partial { index * count + expected } else { index }
+        if !combo_step(rows[index * 3 + 1], rows[expected * 3 + 2], rows[count * 3 + pair]) { return false }
+        newer = tick
+    }
+    true
+}
+
+pub fn combo_match(rows: [i64], size: i32, now: i64, window: i32, partial: bool) -> bool {
+    if size < 1 { return false }
+    let count = size.to_u64()
+    let stride: u64 = if partial { count } else { 1 }
+    if rows.len() != count * (3 + stride) { return false }
+    if !partial { return combo_suffix(rows, count, count, now, window.to_i64(), false) }
+    let width = count
+    while width >= 2 {
+        if combo_suffix(rows, count, width, now, window.to_i64(), true) { return true }
+        width -= 1
+    }
+    false
+}
+
+// A contact can refine a plain swing on the same tick. A discontinuous
+// clock or a pause longer than forty ticks begins a fresh input history.
+pub fn combo_history(previous: i64, tick: i64, old_click: i32, click: i32, same: bool) -> i32 {
+    if previous > tick || tick.wrapping_sub(previous) > 40 { return 2 }
+    if previous == tick && same && old_click == 1 && click == 2 { return 1 }
+    0
+}
+
+// Route the gesture before writing the shared right-click debounce clock.
+// 0 refused, 1 normal, 2 debug punch, 3 right click, 4 flight, 5 block.
+pub fn combo_route(click: i32, overlay: bool, flight: bool, bound_combo: bool) -> i32 {
+    if !overlay && bound_combo {
+        if click == 1 || click == 2 { return 2 }
+        return 0
+    }
+    if click == 5 { return 5 }
+    if click == 3 || click == 4 { return 3 }
+    if flight && (click == 6 || click == 7) { return 4 }
+    1
+}
+
+// An actual block must survive until activation. IceWalk alone can restrict
+// this validation to the last step. Earth domes require explicit block clicks.
+pub fn combo_block_step(click: i32, ice: bool, crevice: bool, final_step: bool, all_steps: bool) -> bool {
+    if click != 5 && !((ice || crevice) && click == 3) { return false }
+    !ice || final_step || all_steps
+}
+
+// During startup an operator slot can be restored just before registration.
+// Once recipes are ready even saved slots must refer to a registered recipe.
+pub fn combo_debug_slot(ready: bool, registered: bool, same_class: bool, steps: bool) -> bool {
+    if !registered { return !ready }
+    same_class && steps
+}
+
+// Return a signed shift state. A negative value warns about an impossible
+// repeated edge, retaining it in the configured recipe as before.
+pub fn combo_sneak(previous: i32, click: i32) -> i32 {
+    if click != 6 && click != 7 { return previous }
+    if click == previous { return -click }
+    click
+}
+
+priv fn combo_word(chars: [i32], word: str) -> bool {
+    if chars.len() != word.len() { return false }
+    for i in 0..chars.len() {
+        if chars[i] != word.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+// Alias spelling is normalized by the host using the configured Java locale.
+pub fn combo_click(chars: [i32]) -> i32 {
+    if combo_word(chars, "CLICK") || combo_word(chars, "LEFT") || combo_word(chars, "LEFTCLICK") || combo_word(chars, "LEFTCLICKBLOCK") { return 1 }
+    if combo_word(chars, "RIGHT") || combo_word(chars, "RIGHTCLICK") { return 3 }
+    if combo_word(chars, "RIGHTCLICKBLOCK") { return 5 }
+    if combo_word(chars, "RIGHTCLICKENTITY") { return 4 }
+    if combo_word(chars, "HITENTITY") || combo_word(chars, "HITMOB") || combo_word(chars, "LEFTCLICKENTITY") || combo_word(chars, "CLICKENTITY") || combo_word(chars, "HIT") { return 2 }
+    if combo_word(chars, "SNEAKUP") || combo_word(chars, "SHIFTUP") { return 7 }
+    if combo_word(chars, "SNEAKDOWN") || combo_word(chars, "SHIFTDOWN") { return 6 }
+    if combo_word(chars, "OFFHAND") || combo_word(chars, "OFFHANDTRIGGER") { return 8 }
+    -1
+}
+
+// Solo mode is an explicit operator link. Partners must be distinct, alive,
+// and in the same world. The host checks mutual visibility after this gate.
+pub fn combo_team(solo: bool, distinct: bool, online: bool, dead: bool, shared_world: bool, spectator: bool) -> bool {
+    if !online || dead || spectator { return false }
+    solo || (distinct && shared_world)
+}
+
+pub fn combo_passive(toggled: bool, linked_toggle: bool, element: bool, element_passives: bool, passives: bool) -> bool {
+    (toggled || !linked_toggle) && element && element_passives && passives
+}
+
+pub fn combo_overlay(dead: bool, spectator: bool, same_world: bool, allowed: bool, removed: bool) -> bool {
+    !dead && !spectator && same_world && allowed && !removed
+}
+
+// Preserve milliseconds at both long extremes without adding 49 first.
+pub fn combo_ticks(milliseconds: i64) -> i64 {
+    if milliseconds <= 0 { return 1 }
+    1 + (milliseconds - 1) / 50
+}
+
+// ChargeDecision order is WAIT, CANCEL, RELEASE, FORFEIT. A damaged
+// charge stays unstable until expiry or a final-quarter unequip.
+pub fn combo_charge(age: i32, minimum: i32, maximum: i32, sneaking: bool, unequipped: bool, unstable: bool) -> i32 {
+    if unstable {
+        if age >= maximum || (unequipped && age.to_i64() * 4 >= maximum.to_i64() * 3) { return 3 }
+        return 0
+    }
+    if age < maximum && sneaking && !unequipped { return 0 }
+    if age < minimum { return 1 }
+    2
+}
+
+pub fn combo_progress(elapsed: i64, duration: i64) -> f64 {
+    if duration <= 0 { return 1.0 }
+    std.num.clamp(elapsed.to_f64() / duration.to_f64(), 0.0, 1.0)
+}
+
+// Draw every second tick until ready. Pulse a six-point ring starting at
+// the first ready tick, keeping the caller's particle cap and trig functions.
+pub fn combo_gather(age: i64, duration: i64, ready: bool, limit: i32, mut frame: [f64]) -> i32 {
+    if limit <= 0 || frame.len() < 8 { return 0 }
+    if ready {
+        if age.wrapping_sub(std.num.max(1, duration)) % 5 != 0 { return 0 }
+    } else if age % 2 != 0 { return 0 }
+    let fraction = combo_progress(age, duration)
+    let available: i32 = if ready { 6 } else { 1 + (fraction * 3.0).to_i32() }
+    let points = std.num.min(limit, available)
+    frame[0] = if ready { 0.42 } else { 0.64 - 0.34 * fraction }
+    frame[1] = if ready { 0.0 } else { -0.24 * (1.0 - fraction) }
+    for i in 0..points.to_u64() {
+        frame[i + 2] = age.to_f64() * 0.28 + i.to_f64() * 3.141592653589793 * 2.0 / points.to_f64()
+    }
+    points
+}

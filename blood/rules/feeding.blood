@@ -1,0 +1,115 @@
+// Finite plant draws. The fourth lane is addressed by successful draw
+// count, not candidate index. Duplicate roots and vetoes spend no units.
+priv const feeding_op_unique: i32 = 1
+priv const feeding_op_kind: i32 = 2
+priv const feeding_op_finite: i32 = 3
+priv const feeding_op_usable: i32 = 4
+priv const feeding_op_drain: i32 = 5
+priv const feeding_op_take: i32 = 6
+priv const feeding_op_finish: i32 = 7
+
+priv fn feeding_candidate(commit: i32) -> i32 {
+    let tail = fatigue_then(feeding_op_usable, fatigue_then(feeding_op_drain, commit))
+    let tests = fatigue_then(feeding_op_kind, fatigue_then(feeding_op_finite, tail))
+    fatigue_then(feeding_op_unique, tests)
+}
+
+pub fn feeding_patch(x: i32, y: i32, z: i32, low: i32, high: i32, units: i32, tread: [i32], mut rows: [i32]) -> i32 {
+    let capacity = rows.len().to_i32()
+    let end = liquid_cells(x, y, z, low, high, tread, mut rows, capacity)
+    let take = feeding_candidate(feeding_op_take)
+    let finish = feeding_candidate(feeding_op_finish)
+    for i in 0..(end.to_u64()/4) {
+        rows[4*i+3] = if i.to_i32()+1 == units { finish } else { take }
+    }
+    end
+}
+
+// Permission and path checks on opening a new draw. A moving or returning
+// stream has already passed these once, even across a waypoint change.
+priv const feeding_op_start: i32 = 1
+priv const feeding_op_range: i32 = 2
+priv const feeding_op_depart: i32 = 3
+priv const feeding_op_live: i32 = 4
+
+pub fn feeding_channel(mut limits: [f64], mut opening: [i32]) -> f64 {
+    let path = fatigue_then(feeding_op_depart, feeding_op_live)
+    opening[0] = fatigue_then(feeding_op_start, fatigue_then(feeding_op_range, path))
+    finalingress_channel(mut limits)
+}
+
+// Stream validation is lazy: crossing a corner cannot query shields, and a
+// shield callback may already have retired the stream before the heat check.
+priv const feeding_op_permitted: i32 = 1
+priv const feeding_op_corner: i32 = 2
+priv const feeding_op_clear: i32 = 3
+priv const feeding_op_shield: i32 = 4
+priv const feeding_op_owned: i32 = 5
+priv const feeding_op_heat: i32 = 6
+priv const feeding_op_place: i32 = 7
+
+pub fn feeding_step(intact: bool, now: i64, moved: i64) -> i32 {
+    if !intact { return -1 }
+    if moved == now { return 0 }
+    let finish = fatigue_then(feeding_op_heat, feeding_op_place)
+    let shield = fatigue_then(feeding_op_shield, fatigue_then(feeding_op_owned, finish))
+    let path = fatigue_then(feeding_op_corner, fatigue_then(feeding_op_clear, shield))
+    fatigue_then(feeding_op_permitted, path)
+}
+
+// Snapshot reads storage and offhand before sampling the selected slot.
+// Verification checks selection first and stops at the first changed slot.
+priv const feeding_selected: i32 = -1
+
+pub fn feeding_layout(mut search: [i32], mut snapshot: [i32], mut verification: [i32]) -> i32 {
+    if !liquid_inventory(mut search, mut snapshot) || verification.len() != snapshot.len()+1 { return 0 }
+    verification[0] = feeding_selected
+    let size: i32 = 0
+    for i in 0..snapshot.len() {
+        verification[i+1] = snapshot[i]
+        if snapshot[i] >= size { size = snapshot[i]+1 }
+    }
+    size
+}
+
+// Journal a write before calling Bukkit: the failing write may have taken
+// effect. Never restore over somebody else's subsequent inventory update.
+pub fn feeding_rollback(written: i32, mut slots: [i32]) -> i32 {
+    if written < 1 || written.to_u64() > slots.len() { return 0 }
+    let count = written.to_u64()
+    for i in 0..(count/2) {
+        let j = count - 1 - i
+        let slot = slots[i]
+        slots[i] = slots[j]
+        slots[j] = slot
+    }
+    written
+}
+
+// A block attempt checks the cast's own protection first. The ordinary
+// deflection probe independently checks both parties, sight and range.
+priv const feeding_op_world: i32 = 1
+priv const feeding_op_flying: i32 = 2
+priv const feeding_op_foreign: i32 = 3
+priv const feeding_op_unprotected: i32 = 4
+priv const feeding_op_deflect: i32 = 5
+priv const feeding_op_remove: i32 = 6
+
+pub fn feeding_block() -> i32 {
+    let finish = fatigue_then(feeding_op_deflect, feeding_op_remove)
+    let target = fatigue_then(feeding_op_foreign, fatigue_then(feeding_op_unprotected, finish))
+    fatigue_then(feeding_op_world, fatigue_then(feeding_op_flying, target))
+}
+
+// An abandoned drop only carries its previous gravity setting. Unknown
+// flags must survive untouched. Confirm a restoration before clearing it.
+priv const feeding_op_forget: i32 = 1
+priv const feeding_op_restore: i32 = 2
+priv const feeding_op_confirm: i32 = 3
+priv const feeding_op_observe: i32 = 4
+
+pub fn feeding_gravity(flag: i32) -> i32 {
+    if flag == 0 { return fatigue_then(feeding_op_observe, feeding_op_forget) }
+    if flag != 1 { return 0 }
+    fatigue_then(feeding_op_restore, fatigue_then(feeding_op_confirm, feeding_op_forget))
+}

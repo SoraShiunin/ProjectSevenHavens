@@ -1,0 +1,286 @@
+// Metal volley. Store heading, per-tick velocity and the short clearance
+// probe together. Normalize each head after the spread is applied.
+pub fn ore_head(x: f64, y: f64, z: f64, speed: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 7 { return false }
+    let size = std.f64.sqrt(moving_norm2(x,y,z))
+    plan[0] = x / size
+    plan[1] = y / size
+    plan[2] = z / size
+    plan[3] = 0.75 * speed
+    for i in 0..3 { plan[4+i] = plan[i] * 0.1 }
+    moving_norm2(plan[0], plan[1], plan[2]).is_finite()
+}
+
+// Plan the broad-phase endpoint separately from the incrementally rounded
+// sample positions. Only Bukkit can approve a sample or dispatch a clash.
+pub fn ore_flight(speed: f64, reach: f64, travelled: f64, radius: f64, dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, mut path: [f64]) -> i32 {
+    let count = magma_volley(speed, reach, travelled, radius, dx, dy, dz, mut path)
+    if count < 1 || 9 + 3*count.to_u64() > path.len() { return 0 }
+    path[5] = x + dx * path[3]
+    path[6] = y + dy * path[3]
+    path[7] = z + dz * path[3]
+    path[8] = if path[4] + 0.00000001 >= reach { 1.0 } else { 0.0 }
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count.to_u64() {
+        let p = 9 + 3*i
+        px += path[0]
+        py += path[1]
+        pz += path[2]
+        path[p] = px
+        path[p+1] = py
+        path[p+2] = pz
+    }
+    count
+}
+
+// A clash is permission to remove this particular defender only. All live
+// region and ownership checks are repeated by the host after dispatch.
+pub fn ore_break(cancelled: bool, first: bool, second: bool, remove_second: bool, remove_first: bool, owner: bool) -> bool {
+    !cancelled && first && second && remove_second && !remove_first && owner
+}
+
+// 0 unavailable, 1 activate, 2 incremental spend. Both staged display
+// construction and payment can invalidate the launch.
+pub fn ore_payment(active: bool, caster: bool, intact: bool, activation: bool) -> i32 {
+    if !active || !caster || !intact { return 0 }
+    if activation { 1 } else { 2 }
+}
+
+// Convert a debit into remaining stack counts, preserving the original
+// material order for mixed gold and iron volleys. -1 leaves a slot untouched.
+pub fn ore_debit(count: i32, amounts: [i32], mut remaining: [i32]) -> bool {
+    if count < 1 || count > 16 || remaining.len() != amounts.len() { return false }
+    for i in 0..amounts.len() { remaining[i] = amounts[i] }
+    if !magma_plan(count, 1, false, mut remaining) { return false }
+    for i in 0..amounts.len() {
+        let take = remaining[i]
+        remaining[i] = if take == 0 { -1 } else { amounts[i] - take }
+    }
+    true
+}
+
+// Armor must survive the requested full event charge even if an item
+// could later spend QuickWeld credit.
+pub fn ore_wear(limit: i32, damage: i32, requested: i32, unbreakable: bool) -> bool {
+    !unbreakable && requested >= 1 && requested <= 100 && limit.wrapping_sub(damage) > requested
+}
+
+// Inventory snapshot uses -1 for empty slots and -2 for unrelated items.
+// Stack similar rewards before occupying empty slots. Return updated stack
+// sizes only when the entire reward fits the inventory.
+pub fn ore_reward(amount: i32, inventory_max: i32, item_max: i32, slots: [i32], mut plan: [i32]) -> bool {
+    let cap = std.num.min(inventory_max, item_max)
+    if plan.len() != slots.len() || cap < 1 { return false }
+    for i in 0..slots.len() {
+        let current = slots[i]
+        plan[i] = if current == -1 { -1 } else if current < 0 { 0 } else { std.num.max(0, cap - current) }
+    }
+    if !magma_plan(amount, cap, true, mut plan) { return false }
+    for i in 0..slots.len() {
+        if plan[i] > 0 && slots[i] > 0 { plan[i] += slots[i] }
+    }
+    true
+}
+
+// Golden-angle rays. The only platform input besides the aim is the
+// original Java cos/sin pair at each turn, so boundary contacts stay stable.
+pub fn ore_spread(x: f64, y: f64, z: f64, width: f64, mut basis: [f64], mut rays: [f64]) -> bool {
+    if basis.len() != 9 || rays.len() < 3 || rays.len() % 3 != 0 { return false }
+    let length = std.f64.sqrt(moving_norm2(x,y,z))
+    let fx = x/length
+    let fy = y/length
+    let fz = z/length
+    let rx = fy * 0.0 - fz
+    let ry = fz * 0.0 - fx * 0.0
+    let rz = fx - fy * 0.0
+    let norm = moving_norm2(rx,ry,rz)
+    if norm < 0.00000001 {
+        rx = 1.0
+        ry = 0.0
+        rz = 0.0
+    } else {
+        let n = std.f64.sqrt(norm)
+        rx /= n
+        ry /= n
+        rz /= n
+    }
+    let ux = ry*fz - rz*fy
+    let uy = rz*fx - rx*fz
+    let uz = rx*fy - ry*fx
+    let scale = std.f64.sqrt(moving_norm2(ux,uy,uz))
+    basis[0] = fx
+    basis[1] = fy
+    basis[2] = fz
+    basis[3] = rx
+    basis[4] = ry
+    basis[5] = rz
+    basis[6] = ux / scale
+    basis[7] = uy / scale
+    basis[8] = uz / scale
+    let count = rays.len()/3
+    let divisor = std.num.max(1, count - 1).to_f64()
+    for i in 0..count { rays[3*i] = std.f64.sqrt(i.to_f64() / divisor) }
+    magma_shards(width, basis, mut rays)
+}
+
+pub fn ore_shard(range: f64, speed: f64, damage: f64, mut setup: [f64]) -> bool {
+    if setup.len() < 3 { return false }
+    setup[0] = rock_clamp(range, 1.0, 64.0)
+    setup[1] = rock_clamp(speed, 0.1, 5.0)
+    setup[2] = rock_clamp(damage, 0.0, 100.0)
+    true
+}
+
+// Launch timing is independent of the ability cooldown applied on teardown.
+pub fn ore_ready(glove: bool, shots: i32, now: i64, deadline: i64) -> bool {
+    let limit: i32 = if glove { 2 } else { 12 }
+    shots < limit && now >= deadline
+}
+
+pub fn ore_delay(glove: bool, now: i64, ticks: i32, mut clock: [i64]) -> i64 {
+    if clock.len() < 1 { return 0 }
+    let cap: i32 = if glove { 2400 } else { 1200 }
+    let delay = std.num.clamp(ticks, 0, cap).to_i64()
+    clock[0] = now.wrapping_add(delay)
+    delay * 50
+}
+
+pub fn ore_hand(left: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut hand: [f64]) -> bool {
+    if hand.len() < 3 { return false }
+    let side: f64 = if left { -0.5 } else { 0.5 }
+    hand[0] = (x + 0.0) + (dy*0.0 - dz)*side
+    hand[1] = (y + 0.8) + (dz*0.0 - dx*0.0)*side
+    hand[2] = (z + 0.0) + (dx - dy*0.0)*side
+    true
+}
+
+pub fn ore_counter(aim: f64, squared: f64, mut score: [f64]) -> bool {
+    if score.len() < 2 { return false }
+    if aim > score[0] + 0.000000001 || (std.f64.abs(aim - score[0]) <= 0.000000001 && squared < score[1]) {
+        score[0] = aim
+        score[1] = squared
+        return true
+    }
+    false
+}
+
+// A catch is decided at collision time, never from the throw gesture.
+pub fn ore_catch(sneaking: bool, immune: bool, stopped: bool, riding: bool) -> bool {
+    sneaking && !immune && !stopped && !riding
+}
+
+pub fn ore_return(ex: f64, ey: f64, ez: f64, dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, speed: f64, caught: bool, mut plan: [f64]) -> bool {
+    rocks_return((ex + dx*1.5)-x, (ey + dy*1.5)-y, (ez + dz*1.5)-z, speed, caught, mut plan)
+}
+
+// A returning glove follows the target's actual center or the free glove
+// endpoint. Skip the origin, which was already checked on the previous step.
+pub fn ore_follow(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut path: [f64]) -> i32 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let squared = moving_norm2(dx,dy,dz)
+    let count = rocks_sweep(squared, std.f64.sqrt(squared), false, mut path)
+    if count <= 0 || count >= 32 || (count.to_u64()+1)*3 > path.len() { return 0 }
+    // Expand fractions back to front so no unread entry is overwritten.
+    let i = count.to_u64()
+    while i > 0 {
+        let fraction = path[i]
+        path[i*3] = x + dx*fraction
+        path[i*3+1] = y + dy*fraction
+        path[i*3+2] = z + dz*fraction
+        i -= 1
+    }
+    path[0] = dx
+    path[1] = dy
+    path[2] = dz
+    count
+}
+
+// A completed weld has an item-bound reserve, and a private spark just
+// below the eye line. The host writes the exact staged metadata.
+pub fn ore_weld(damage: i32, reserve: i32, amount: i32, mut repair: [i32]) -> bool {
+    magma_weld(damage, std.num.clamp(reserve, 0, 249), amount, 249, mut repair)
+}
+
+pub fn ore_spark(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    point[0] = x + dx*0.55
+    point[1] = (y + dy*0.55) - 0.35
+    point[2] = z + dz*0.55
+    true
+}
+
+pub fn ore_strip(range: f64, duration: i32, mut setup: [f64]) -> i32 {
+    if setup.len() < 1 { return 0 }
+    setup[0] = rock_clamp(range, 1.0, 64.0)
+    std.num.clamp(duration, 1, 1200)
+}
+
+// Never fall back to a group pull on a missed or interrupted focused hold.
+pub fn ore_hold(focused: bool, sneaking: bool, marks: i32) -> i32 {
+    if focused { return 1 }
+    if sneaking && marks != 0 { 2 } else { 0 }
+}
+
+// 0 stop, 1 cancel residual drag, 2 pull. Velocity is checked on arrival
+// only, before any cost or extra movement. Pack path and sparks together.
+pub fn ore_retrieve(arriving: bool, dot: f64, x: f64, y: f64, z: f64, tick: i64, until: i64, speed: f64, mut plan: [f64]) -> i32 {
+    let length = std.f64.sqrt(moving_norm2(x,y,z))
+    if arriving { return if length <= 1.65 && dot > 0.0 { 1 } else { 0 } }
+    if plan.len() < 16 || !magma_retrieve(tick, until, length, speed, mut plan) { return 0 }
+    let stop = plan[1]
+    let velocity = plan[2]
+    let bound = plan[4]
+    let scale = plan[0]
+    plan[0] = x * scale
+    plan[1] = y * scale
+    plan[2] = z * scale
+    for i in 0..3 {
+        plan[4+i] = plan[i] * stop
+        plan[7+i] = plan[i] * velocity
+    }
+    let d: f64 = 0.05
+    let n: u64 = 0
+    while d < bound && 11+n < plan.len() {
+        plan[11+n] = d
+        n += 1
+        d += 0.28
+    }
+    plan[10] = n.to_f64()
+    2
+}
+
+// OrePull and Extraction have different recipes. The first sixteen IDs
+// alternate plain and deepslate deposits. The last two are nether ores.
+pub fn ore_deposit(index: i32, mut recipe: [i32]) -> i32 {
+    if index < 0 || index >= 18 || recipe.len() < 2 { return 0 }
+    recipe[0] = if index < 16 { index % 2 } else { 2 }
+    recipe[1] = if index < 16 { index / 2 } else { index - 8 }
+    if index == 17 { return 6 }
+    if index >= 12 && index <= 15 { return 4 }
+    1
+}
+
+pub fn ore_charge(reach: f64, ticks: i32, mut setup: [f64]) -> i32 {
+    if setup.len() < 1 { return 0 }
+    setup[0] = rock_clamp(reach, 1.0, 24.0)
+    std.num.clamp(ticks, 1, 240)
+}
+
+// An in-flight rich draw survives release. It still belongs to the exact
+// slot, block and player that authorized its initial charge.
+pub fn ore_authorized(rich: bool, returning: bool, sneaking: bool) -> bool {
+    !rich || returning || sneaking
+}
+
+pub fn ore_extract(online: bool, dead: bool, tick: i64, reach: i32) -> i32 {
+    if !online || dead || tick > 60 { return 0 }
+    std.num.clamp(reach, 1, 24)
+}
+
+pub fn ore_source(y: i32, min_y: i32, max_y: i32, x: f64, z: f64, ex: f64, ey: f64, ez: f64, reach: f64) -> bool {
+    y >= min_y && y < max_y && moving_norm2((x+0.5)-ex, (y.to_f64()+0.5)-ey, (z+0.5)-ez) <= reach*reach
+}

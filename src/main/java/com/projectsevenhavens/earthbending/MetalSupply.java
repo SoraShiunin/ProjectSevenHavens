@@ -1,5 +1,8 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -39,10 +42,22 @@ final class MetalSupply {
     private MetalSupply(Player player) { this.player = player; }
 
     static boolean ready(Player player) {
-        return Bukkit.isPrimaryThread() && player != null && player.isOnline() && !player.isDead()
-                && Bukkit.getPlayer(player.getUniqueId()) == player && !player.hasMetadata("NPC")
-                && (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE)
-                && !Extraction.hasPending(player.getUniqueId());
+        var policy = BloodGate.MetalSupply_ready;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> Bukkit.isPrimaryThread();
+                case 2 -> player != null;
+                case 3 -> player.isOnline();
+                case 4 -> player.isDead();
+                case 5 -> Bukkit.getPlayer(player.getUniqueId()) == player;
+                case 6 -> player.hasMetadata("NPC");
+                case 7 -> player.getGameMode() == GameMode.SURVIVAL;
+                case 8 -> player.getGameMode() == GameMode.ADVENTURE;
+                case 9 -> Extraction.hasPending(player.getUniqueId());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     static MetalSupply ingot(Player player) {
@@ -54,22 +69,35 @@ final class MetalSupply {
     }
 
     private static MetalSupply plain(Player player, int count, Material first, Material second) {
-        if (!ready(player) || count < 1 || count > 16) return null;
+        var gate822 = BloodGate.MetalSupply_plain_gate1.observe(ready(player));
+        if (gate822.probe == 2) gate822 = gate822.observe(count < 1);
+        if (gate822.probe == 3) gate822 = gate822.observe(count > 16);
+        if (gate822.accept()) return null;
         MetalSupply plan = new MetalSupply(player);
         ItemStack[] storage = player.getInventory().getStorageContents();
+        int[] debit = new int[storage.length];
         for (int i = 0; i < storage.length; i++) {
             ItemStack item = storage[i];
-            if (item == null || item.getType() != first && item.getType() != second
-                    || item.getAmount() < 1 || item.hasItemMeta()) continue;
-            int take = Math.min(count, item.getAmount());
-            ItemStack after = item.clone();
-            after.setAmount(item.getAmount() - take);
-            plan.changes.add(new Edit(i, item.clone(), take == item.getAmount() ? null : after));
-            for (int n = 0; n < take; n++) plan.units.add(item.getType());
-            count -= take;
-            if (count == 0) return plan;
+            var gate823 = BloodGate.MetalSupply_plain_gate2.observe(item == null);
+            if (gate823.probe == 2) gate823 = gate823.observe(item.getType() != first);
+            if (gate823.probe == 3) gate823 = gate823.observe(item.getType() != second);
+            if (gate823.probe == 4) gate823 = gate823.observe(item.getAmount() < 1);
+            if (gate823.probe == 5) gate823 = gate823.observe(item.hasItemMeta());
+            if (gate823.accept()) continue;
+            debit[i] = item.getAmount();
         }
-        return null;
+        int[] remaining = new int[debit.length];
+        if (!BloodRules.ore_debit(count, debit, remaining)) return null;
+        for (int i = 0; i < debit.length; i++) {
+            if (remaining[i] < 0) continue;
+            int take = debit[i] - remaining[i];
+            ItemStack item = storage[i];
+            ItemStack after = item.clone();
+            after.setAmount(remaining[i]);
+            plan.changes.add(new Edit(i, item.clone(), remaining[i] == 0 ? null : after));
+            for (int n = 0; n < take; n++) plan.units.add(item.getType());
+        }
+        return plan;
     }
 
     Material material(int index) { return units.get(index); }
@@ -77,15 +105,19 @@ final class MetalSupply {
     /** Prefer a plain ingot or nugget. A strip must never break, borrow, or replace a worn piece. */
     static MetalSupply strip(Player player, int wear) {
         MetalSupply plan = plain(player, 1, Material.IRON_INGOT, Material.IRON_NUGGET);
-        if (plan != null || !ready(player) || wear < 1 || wear > 100) return plan;
+        var gate824 = BloodGate.MetalSupply_strip_gate1.observe(plan != null);
+        if (gate824.probe == 2) gate824 = gate824.observe(ready(player));
+        if (gate824.probe == 3) gate824 = gate824.observe(wear < 1);
+        if (gate824.probe == 4) gate824 = gate824.observe(wear > 100);
+        if (gate824.accept()) return plan;
         ItemStack[] armor = player.getInventory().getArmorContents();
         for (int index = 0; index < armor.length; index++) {
             ItemStack item = armor[index];
             if (item == null || item.getAmount() != 1 || !ARMOR.contains(item.getType())
                     || TempArmor.covers(player, index) || TempArmor.isBorrowed(item)
-                    || !(item.getItemMeta() instanceof Damageable damage) || damage.isUnbreakable()) continue;
+                    || !(item.getItemMeta() instanceof Damageable damage)) continue;
             int limit = damage.hasMaxDamage() ? damage.getMaxDamage() : item.getType().getMaxDurability();
-            if (limit - damage.getDamage() <= wear) continue;
+            if (!BloodRules.ore_wear(limit, damage.getDamage(), wear, damage.isUnbreakable())) continue;
             // Stage wear on a private copy. A cancelled event cannot damage a real slot.
             ItemStack before = item.clone();
             ItemStack after = before.clone();
@@ -93,10 +125,10 @@ final class MetalSupply {
             Bukkit.getPluginManager().callEvent(event);
             if (event.isCancelled() || !QuickWeld.sameToolProperties(after, before)
                     || !(after.getItemMeta() instanceof Damageable updated)) return null;
-            int credit = QuickWeld.reserve(damage) - QuickWeld.reserve(updated);
-            if (credit < 0 || credit > wear || event.getDamage() != wear - credit
-                    || updated.getDamage() != damage.getDamage()) return null;
-            updated.setDamage(updated.getDamage() + event.getDamage());
+            int next = BloodRules.rocks_strip_wear(QuickWeld.reserve(damage), QuickWeld.reserve(updated),
+                    damage.getDamage(), updated.getDamage(), wear, event.getDamage());
+            if (next < 0) return null;
+            updated.setDamage(next);
             if (!after.setItemMeta(updated)) return null;
             plan = new MetalSupply(player);
             // Bukkit player storage occupies 0..35, followed by boots through helmet.
@@ -116,9 +148,20 @@ final class MetalSupply {
 
     boolean commit(CoreAbility cast, boolean activation, double extraCost) {
         // Run all permission, equipment and display callbacks before this final compare-and-spend.
-        if (!CastChecks.active(cast) || cast.getPlayer() != player || !unchanged()) return false;
-        if (!(activation ? Stamina.spend(cast, false) : Stamina.spendAmount(cast, extraCost))
-                || !CastChecks.active(cast) || !unchanged()) return false;
+        boolean active = CastChecks.active(cast);
+        var decision495 = BloodGate.MetalSupply_commit_decision1.observe(active);
+        if (decision495.probe == 2) decision495 = decision495.observe(cast.getPlayer() == player);
+        boolean caster = decision495.accept();
+        int payment = BloodRules.ore_payment(active, caster, caster && unchanged(), activation);
+        boolean spent = switch (payment) {
+            case 1 -> Stamina.spend(cast, false);
+            case 2 -> Stamina.spendAmount(cast, extraCost);
+            default -> false;
+        };
+        var gate825 = BloodGate.MetalSupply_commit_gate1.observe(spent);
+        if (gate825.probe == 2) gate825 = gate825.observe(CastChecks.active(cast));
+        if (gate825.probe == 3) gate825 = gate825.observe(unchanged());
+        if (gate825.accept()) return false;
         PlayerInventory inventory = player.getInventory();
         int applied = 0;
         boolean complete = false;

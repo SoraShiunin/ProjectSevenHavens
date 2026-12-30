@@ -1,0 +1,322 @@
+// WaterSaw, TidalFault, MoltenSiege, Slurry and SiegePillar.
+// Material names arrive as UTF-16, independent of the installed Bukkit ordinal table.
+pub fn breach_soil(name: [i32], slurry: bool) -> bool {
+    if general_exact(name, "DIRT") || general_exact(name, "GRASS_BLOCK") || general_exact(name, "COARSE_DIRT") { return true }
+    if slurry { return general_exact(name, "PODZOL") || general_exact(name, "ROOTED_DIRT") }
+    general_exact(name, "STONE") || general_exact(name, "COBBLESTONE") || general_exact(name, "ANDESITE")
+        || general_exact(name, "DIORITE") || general_exact(name, "GRANITE") || general_exact(name, "DEEPSLATE")
+        || general_exact(name, "TUFF") || general_exact(name, "CLAY") || general_exact(name, "SANDSTONE")
+        || general_exact(name, "RED_SANDSTONE") || general_exact(name, "TERRACOTTA")
+        || general_exact(name, "PACKED_ICE") || general_exact(name, "SNOW_BLOCK")
+}
+
+// The nozzle must be clear before the supply is drawn. Intake advances even on
+// ticks where the jet has not yet primed. Once primed, resolve aim, trace and
+// draw before applying the scheduled end splash and first valid strike.
+// Commands: 1 draw, 2 feed line, 3 aim and trace, 4 blade, 5 splash, 6 strike.
+pub fn breach_saw(tick: i32, mut schedule: [i32]) -> i32 {
+    if !alliance_saw(tick,mut schedule) { return -1 }
+    schedule[5] = 1
+    schedule[6] = 2
+    schedule[7] = 3
+    schedule[8] = 4
+    let size: u64 = 9
+    if schedule[3] != 0 {
+        schedule[size] = 5
+        size += 1
+    }
+    if schedule[4] != 0 {
+        schedule[size] = 6
+        size += 1
+    }
+    size.to_i32()
+}
+
+// Nozzle coordinates, the live previous tip and the new aim share one travel budget.
+// Emit step, reach, unit vector, extended probe length, collision clearance and stand-off.
+pub fn breach_jet(ax: f64, ay: f64, az: f64, px: f64, py: f64, pz: f64, nx: f64, ny: f64, nz: f64, speed: f64, mut jet: [f64]) -> i32 {
+    let count = team_saw(ax-nx, ay-ny, az-nz, px-nx, py-ny, pz-nz, 18.0, speed, mut jet)
+    if jet[3] < 0.001 { return -1 }
+    if count <= 0 { return 0 }
+    let length = std.f64.sqrt(joint_length_sq(jet[0],jet[1],jet[2]))
+    jet[4] = jet[0]/length
+    jet[5] = jet[1]/length
+    jet[6] = jet[2]/length
+    jet[7] = length + 0.016
+    jet[8] = 0.015
+    jet[9] = 0.016
+    count
+}
+
+// A cut is never attempted from beyond the contact. Return 0 for a stop,
+// 1 for an approach, 2 for a cut, 3 for both (approach must succeed first).
+pub fn breach_contact(distance: f64, budget: i32, mut jet: [f64]) -> i32 {
+    let gap = distance-jet[9]
+    let action: i32 = if budget > 0 { 2 } else { 0 }
+    if gap > 0.0 {
+        jet[10] = jet[4]*gap
+        jet[11] = jet[5]*gap
+        jet[12] = jet[6]*gap
+        action += 1
+    }
+    action
+}
+
+// Sequence a normal dig around cancellable block-break events. Re-read the
+// terrain and original data after each hook, including the final solo check.
+// 1 eligible, 2 owner event, 3 eligible & unchanged, 4 partner event.
+pub fn breach_dig(solo: bool, mut actions: [i32]) -> i32 {
+    actions[0] = 1
+    actions[1] = 2
+    actions[2] = 3
+    actions[3] = if solo { 3 } else { 4 }
+    actions[4] = 3
+    if solo { 4 } else { 5 }
+}
+
+// Joint feed and tooth geometry. The host supplies the exact JVM sine samples
+// for the four possible flexible links. Keep each offset separate so adding it
+// to the world coordinate still rounds at the original point.
+pub fn breach_blade(reach: f64, spans: i32, stroke: f64, mut blade: [f64]) -> i32 {
+    if reach < 0.001 { return 0 }
+    let count = alliance_blade(reach, spans, stroke, mut blade)
+    let scale = blade[3]
+    blade[28] = 0.075 * scale
+    blade[29] = 0.044 * scale
+    blade[30] = 0.21 * scale
+    if count > 0 { count } else { -1 }
+}
+
+pub fn breach_links(links: i32, feed: f64, mut samples: [f64]) -> bool {
+    if links <= 0 || links.to_u64() > samples.len()/4 { return false }
+    let lift: f64 = 0.0
+    for i in 0..links.to_u64() {
+        let j = i*4
+        let next_lift: f64 = 0.085 * samples[j] * samples[j+1]
+        samples[j] = feed * ((i+1).to_f64()/links.to_f64())
+        samples[j+1] = next_lift
+        samples[j+2] = next_lift-lift
+        samples[j+3] = feed/links.to_f64()
+        lift = next_lift
+    }
+    true
+}
+
+// Keep duplicate terrain probes for protection checks. Advance the zigzag
+// only after the support changes. For each probe output its candidate joint,
+// including the depth of the exposed lip and the duplicate flag.
+pub fn breach_fault(x: f64, z: f64, dx: f64, dz: f64, mut path: [f64], mut joints: [f64]) -> bool {
+    if !alliance_fault(x,z,dx,dz,mut path) { return false }
+    let count = (path.len()-2)/2
+    let bend_sign: f64 = 1.0
+    let last_x: f64 = 0.0
+    let last_z: f64 = 0.0
+    for i in 0..count {
+        let bx = std.f64.floor(path[2+i*2])
+        let bz = std.f64.floor(path[3+i*2])
+        let index = 3*i
+        let duplicate = i > 0 && bx == last_x && bz == last_z
+        joints[index] = if duplicate { 0.0 } else { 1.035 }
+        joints[index+1] = bx + 0.5 + bend_sign*path[0]
+        joints[index+2] = bz + 0.5 + bend_sign*path[1]
+        if !duplicate { bend_sign = -bend_sign }
+        last_x = bx
+        last_z = bz
+    }
+    true
+}
+
+// Uncover one new seam. The sound cadence follows the number of real
+// seams, not the projected probe count. Return -1 when fully uncovered.
+pub fn breach_reveal(index: i32, segments: i32, mut span: [f64]) -> i32 {
+    if index == segments { return -1 }
+    let length = std.f64.sqrt(joint_length_sq(span[0],span[1],span[2])).to_f32()
+    let depth: f32 = length + 0.09
+    span[0] *= 0.5
+    span[1] *= 0.5
+    span[2] *= 0.5
+    span[3] = depth.to_f64()
+    if index % 3 == 0 { 1 } else { 0 }
+}
+
+// Compact active joints in order. Entry = [index, command, y offset,
+// previous clearance]. 1 first warning, 2 seep, 3 base, 4 rising column.
+// Header holds the next clock, termination flag, lease deadlines and hit plan.
+pub fn breach_front(tick: i32, segments: i32, mut phases: [i32], mut front: [f64]) -> i32 {
+    let complete = team_fault(tick, segments, mut phases)
+    front[0] = (tick+1).to_f64()
+    front[1] = if complete { 1.0 } else { 0.0 }
+    front[2] = (tick+5).to_f64()
+    front[3] = (tick+6).to_f64()
+    front[4] = 16.0
+    front[5] = 4.0
+    front[6] = 0.85
+    front[7] = 0.5
+    let cursor: u64 = 8
+    for i in 0..segments.to_u64() {
+        let phase = phases[i]
+        if phase != -4 {
+            front[cursor] = i.to_f64()
+            if phase < 0 {
+                front[cursor+1] = if phase == -3 { 1.0 } else { 2.0 }
+                front[cursor+2] = 0.12*(phase+4).to_f64()
+            } else {
+                front[cursor+1] = if phase == 0 { 3.0 } else { 4.0 }
+                front[cursor+2] = 1.5+phase.to_f64()
+                front[cursor+3] = if phase == 0 { 0.45 } else { 1.0 }
+            }
+            cursor += 4
+        }
+    }
+    cursor.to_i32()
+}
+
+// Try the full molten radius and then the fallback only at handoff.
+// Aim is measured at the original contact, without adjusting vertical travel.
+pub fn breach_magma(mut shape: [f64]) -> i32 {
+    shape[0] = 0.9
+    shape[1] = 0.5
+    shape[2] = 28.0
+    shape[3] = 0.55
+    shape[4] = 0.19
+    2
+}
+
+pub fn breach_launch(x: f64, y: f64, z: f64, mut direction: [f64]) -> bool {
+    let squared = joint_length_sq(x,y,z)
+    if squared < 0.001 { return false }
+    let length = std.f64.sqrt(squared)
+    direction[0] = x/length
+    direction[1] = y/length
+    direction[2] = z/length
+    true
+}
+
+// Return the whole sweep. Only commit the next velocity after a successful
+// display move. All substeps use repeated addition at absolute world precision.
+pub fn breach_travel(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mut sweep: [f64]) -> i32 {
+    let count = joint_sweep(vx,vy,vz,mut sweep)
+    let px = x
+    let py = y
+    let pz = z
+    let cursor: u64 = 6
+    if count < 0 || count.to_u64() > (sweep.len()-6)/3 { return -1 }
+    let end = 6 + count.to_u64()*3
+    while cursor < end {
+        px += sweep[0]
+        py += sweep[1]
+        pz += sweep[2]
+        sweep[cursor] = px
+        sweep[cursor+1] = py
+        sweep[cursor+2] = pz
+        cursor += 3
+    }
+    cursor.to_i32()
+}
+
+// MOVED=0, IMPACT=1, STOP=2. A guard never detonates the main projectile.
+// Fragments have no secondary explosion. A discarded fragment affects no others.
+// -2 remove cast, -1 discard chip, 0 continue, 1 burst, 2 advance fragment.
+pub fn breach_impact(shard: bool, result: i32, at_limit: bool) -> i32 {
+    if shard { return if result == 0 { 2 } else { -1 } }
+    if result == 2 { return -2 }
+    if result == 1 || at_limit { 1 } else { 0 }
+}
+
+// Support is sampled at the feet, not the mud's rendered height.
+// -1 unsupported, 0 grounded, 1 falling from the original impact.
+pub fn breach_support(base: f64, top: f64, contact: f64) -> i32 {
+    let gap = base-top
+    if !(gap >= 0.0 && gap <= 0.33) { return -1 }
+    if contact-base > 0.2 { 1 } else { 0 }
+}
+
+// The first falling tick only spawns the mud. It does not consume any drop.
+// 0 spawn, 1 descend, 2 land, 3 surge, 4 sounding surge. Expiry is independent
+// of the chosen path. Round each lip to the actual display height first.
+pub fn breach_slurry(tick: i32, falling: bool, spawned: bool, y: f64, landing: f64, mut frame: [f64]) -> i32 {
+    let action = joint_mud(tick, falling, y, landing, mut frame)
+    if action < 0 { return -1 }
+    if falling {
+        frame[21] = if !spawned { 0.0 } else if frame[0] <= landing { 2.0 } else { 1.0 }
+        return frame[21].to_i32()
+    }
+    for i in 0..5 {
+        frame[i+6] = frame[i].to_f32().to_f64() - 0.35
+    }
+    frame[11] = 0.32
+    frame[12] = 1.0
+    frame[13] = 16.0
+    frame[14] = 46.0
+    frame[15] = 3.0
+    frame[16] = 0.45
+    frame[17] = 0.5
+    frame[18] = 0.19
+    frame[19] = 0.08
+    frame[20] = 1200.0
+    action+2
+}
+
+// Column offsets are relative to the original ground. A permanent column is
+// traversed only above grade. A raised temporary column includes buried layers.
+pub fn breach_column(height: i32, distance: i32, permanent: bool, mut offsets: [f64]) -> i32 {
+    if height < 1 || height > 32 || distance > 64 { return -1 }
+    let level = if permanent { 1 } else { 1-distance }
+    let count: u64 = 0
+    while level <= height {
+        offsets[count] = level.to_f64() - 0.5
+        level += 1
+        count += 1
+    }
+    count.to_i32()
+}
+
+// -1 abort, 0 gap under the ground, 1 track for later retirement, 2 raised piece.
+pub fn breach_piece(permanent: bool, above: bool, owned: bool) -> i32 {
+    if !owned { return if permanent || above { -1 } else { 0 } }
+    if above { 2 } else { 1 }
+}
+
+// Collapse one layer per frame. The final layer also launches the spokes.
+// 0 continue current spokes, 1 lower only, 2 lower and seed at the base,
+// 3 lower and find exits around a permanent source.
+pub fn breach_pillar(remaining: i32, permanent: bool, radius: i32, mut wave: [f64]) -> i32 {
+    wave[0] = (radius+1).to_f64()
+    wave[1] = if radius+1 == 11 { 1.0 } else { 0.0 }
+    wave[2] = 0.32
+    wave[3] = 0.4
+    wave[4] = 5.0
+    wave[5] = 0.68
+    wave[6] = 0.55
+    if remaining == 0 { return 0 }
+    if remaining > 1 { return 1 }
+    if permanent { 3 } else { 2 }
+}
+
+// For a permanent column the first sample must be outside its original
+// footprint. The host checks floor and route before accepting each ray.
+pub fn breach_spokes(permanent: bool, x: f64, z: f64, mut rays: [f64]) -> i32 {
+    let count = joint_rays(0,mut rays)
+    for i in 0..count.to_u64() {
+        let j = i*4
+        let scale = rays[j+3]
+        rays[j+1] = if permanent { x+rays[j]*scale } else { x }
+        rays[j+3] = if permanent { z+rays[j+2]*scale } else { z }
+    }
+    count
+}
+
+// Advance only surviving spokes. Material and shield queries consume samples
+// one at a time, so one blocked spoke never suppresses a neighboring strike.
+// The result is the width of the accepted frame, including the final radius.
+pub fn breach_ring(count: i32, mut tips: [f64]) -> i32 {
+    let end = count.to_u64()*4
+    if end > tips.len() { return 0 }
+    let i: u64 = 0
+    while i < end {
+        tips[i] += tips[i+2]
+        tips[i+1] += tips[i+3]
+        i += 4
+    }
+    end.to_i32()
+}

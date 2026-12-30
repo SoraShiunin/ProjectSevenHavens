@@ -1,0 +1,191 @@
+// EarthSmash state policy. Index by State ordinal. Cache immutable decisions,
+// but read the current state again after protection, payment and teleport.
+pub fn landslide_modes(mut modes: [i32], mut materials: [i32]) -> bool {
+    if modes.len() < 7 { return false }
+    // tied to slot 1, sustained cost 2, held 4, airborne 8, shot 16,
+    // free to board 32, preparing 64, lifting 128.
+    modes[0] = 1 + 64
+    modes[1] = 1 + 128
+    modes[2] = 32
+    modes[3] = 1 + 2 + 4
+    modes[4] = 16
+    modes[5] = 2 + 8
+    modes[6] = 0
+    // Unlike moving columns, red sand and concrete powder are unchanged.
+    for i in 0..materials.len() {
+        let kind = materials[i] >> 11
+        materials[i] = if kind == 1 { 1 } else if kind == 3 { 2 } else { 0 }
+    }
+    true
+}
+
+// Resolve the input through the existing feet/aim probes. The caller pays a
+// takeover only after finding an eligible foreign boulder. Slot 1 is the
+// resulting State, slot 2 requests a grab distance and victim reset.
+pub fn landslide_input(click: i32, sneaking: bool, stage: i32, eligible: bool, same_owner: bool, mut transfer: [i32]) -> i32 {
+    if transfer.len() < 3 { return 0 }
+    let action = smash_input(click, sneaking, stage, eligible, same_owner)
+    transfer[0] = if action == 8 || action == 9 { 1 } else { 0 }
+    let grab = action == 7 || action == 9
+    transfer[1] = if grab { 3 } else if action == 4 { 4 } else { 5 }
+    transfer[2] = if grab { 1 } else { 0 }
+    action
+}
+
+// Throw and grab are sampled after the stamina hook. Preserve the Java long
+// tick clock even for very old casts.
+@overflow(wrap)
+pub fn landslide_throw(tick: i64, mut clock: [i64]) -> i32 {
+    if clock.len() < 1 { return 0 }
+    clock[0] = tick * 50
+    10
+}
+
+pub fn landslide_range(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64) -> f64 {
+    blast_length(x - px, y - py, z - pz)
+}
+
+// Advance the held mass toward the target picked by the eye hook.
+// The eye hook may have changed the live center, so add to the saved origin.
+pub fn landslide_grab(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, ox: f64, oy: f64, oz: f64, mut point: [f64]) -> bool {
+    if !blast_motion(x, y, z, tx, ty, tz, true, false, mut point) { return false }
+    point[0] = ox + point[3]
+    point[1] = oy + point[4]
+    point[2] = oz + point[5]
+    true
+}
+
+// Contact decisions are separated by live hooks. Exceeding penetration
+// stops without culling, otherwise surviving pieces may still collide.
+// 0 burst now, 1 cull then burst, 2 intercept and draw, 3 intercept and clash.
+pub fn landslide_impact(limit: i32, pieces: i32, clash: bool, mut contacts: [i32], mut report: [i32]) -> i32 {
+    if report.len() < 1 { return 0 }
+    let hits = smash_impact(limit, mut contacts)
+    report[0] = if hits < 0 { -hits - 1 } else { hits }
+    if hits < 0 { return 0 }
+    if hits >= pieces { return 1 }
+    if clash { 3 } else { 2 }
+}
+
+// A simultaneous impact uses the midpoint. A terrain strike backs up by one
+// travel vector only when the center actually penetrated an obstruction.
+pub fn landslide_break(clash: bool, solid: bool, airborne: bool, removed: bool, inside: bool, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mut at: [f64]) -> bool {
+    if at.len() < 3 { return false }
+    if clash {
+        at[0] = (x + vx) * 0.5
+        at[1] = (y + vy) * 0.5
+        at[2] = (z + vz) * 0.5
+        return airborne && !removed
+    }
+    at[0] = if inside { x - vx } else { x }
+    at[1] = if inside { y - vy } else { y }
+    at[2] = if inside { z - vz } else { z }
+    solid && !removed
+}
+
+// A potential rider stands two blocks above the boulder. Flight detection
+// includes the radius boundary. A clash excludes it and clamps negative radii.
+pub fn landslide_near(ride: bool, radius: f64, x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64) -> bool {
+    let dx = x - px
+    let dy = (if ride { y + 2.0 } else { y }) - py
+    let dz = z - pz
+    let square = dx * dx + dy * dy + dz * dz
+    if ride { return square <= radius * radius }
+    radius > 0.0 && square < radius * radius
+}
+
+priv fn landslide_seat_y(block_y: i32) -> f64 {
+    block_y.to_f64() + 2.02
+}
+
+// Append the seat to the clearance samples. A teleport uses the same center
+// and repeats live room and protection probes before committing the ride.
+pub fn landslide_seat(x: f64, block_y: i32, z: f64, mut probes: [f64]) -> i32 {
+    if probes.len() < 27 { return 0 }
+    let end = smash_seat(mut probes)
+    probes[24] = x + 0.5
+    probes[25] = landslide_seat_y(block_y)
+    probes[26] = z + 0.5
+    for i in 0..end.to_u64() {
+        let origin = probes[24 + i % 3]
+        probes[i] = origin + probes[i]
+    }
+    end
+}
+
+pub fn landslide_follow(x: f64, block_y: i32, z: f64, px: f64, py: f64, pz: f64, mut velocity: [f64]) -> bool {
+    rocks_knock(x + 0.5 - px, landslide_seat_y(block_y) - py, z + 0.5 - pz, 1.0, true, mut velocity)
+}
+
+// Supply the vertical scan in traversal order. Retain the fractional starting
+// altitude and each subtraction so boundary cells match the original sweep.
+@overflow(wrap)
+pub fn landslide_support(x: f64, y: f64, z: f64, fx: i32, fy: i32, fz: i32, bottom: i32, mut sample: [f64]) -> i32 {
+    if sample.len() < 66 { return 0 }
+    sample[0] = x + fx.to_f64()
+    sample[1] = z + fz.to_f64()
+    let height = y + (fy + 1).to_f64()
+    let p: u64 = 2
+    while p < 66 && std.f64.floor(height) >= bottom.to_f64() {
+        sample[p] = height
+        height -= 1.0
+        p += 1
+    }
+    p.to_i32()
+}
+
+// The inferred quarry may not include the builder's feet. A selected mass
+// needs its central source, the configured quorum and four cells overhead.
+@overflow(wrap)
+pub fn landslide_footing(x: i32, z: i32, px: i32, pz: i32) -> bool {
+    let dx = x - px
+    let dz = z - pz
+    (if dx < 0 { -dx } else { dx }) > 1 || (if dz < 0 { -dz } else { dz }) > 1
+}
+
+pub fn landslide_clearance(count: i32, required: i32, center: bool, mut cells: [i32]) -> i32 {
+    if !center || count < required || cells.len() < 4 { return 0 }
+    // A negative offset allows a removable snow layer, others must be open.
+    cells[0] = -1
+    for i in 1..4 { cells[i] = i.to_i32() + 1 }
+    4
+}
+
+// Lift offsets are kept in the plan so a reentrant revert can recompute the
+// frame without applying the vertical step twice. The material and excavation
+// orders are distinct.
+pub fn landslide_lift(frame: i32, mut body: [i32], mut dig: [i32], mut plan: [i32]) -> i32 {
+    if plan.len() < 5 { return -1 }
+    let count = smash_lift(frame, mut body, mut dig)
+    plan[0] = 1
+    plan[1] = -2
+    plan[2] = -1
+    plan[3] = 7
+    plan[4] = if count > 1 { 1 } else { 0 }
+    count
+}
+
+// A normal impulse has the cap applied before the event. The actual event
+// motion is revalidated independently and may span multiple 40-point windows.
+pub fn landslide_impulse(vx: f64, vy: f64, vz: f64, mut bounded: [f64]) -> bool {
+    std.f64.is_finite(vx * vx + vy * vy + vz * vz) && rock_impulse(vx, vy, vz, mut bounded)
+}
+
+pub fn landslide_sweep(distance: f64, caster: bool, riding: bool, protected_mode: bool, start: i32, vx: f64, vy: f64, vz: f64, mut fractions: [f64], mut path: [f64]) -> i32 {
+    let count = smash_sweep(distance, caster, riding, protected_mode, start, mut fractions)
+    if path.len() < count.to_u64() * 3 { return 0 }
+    for i in 0..count.to_u64() {
+        let t = fractions[i]
+        path[i * 3] = vx * t
+        path[i * 3 + 1] = vy * t
+        path[i * 3 + 2] = vz * t
+    }
+    count
+}
+
+// Keep valid materials. Use dirt when no previous piece is available, or
+// choose uniformly among the surviving pieces with the host's Random.
+pub fn landslide_material(earth: bool, metal: bool, pieces: i32) -> i32 {
+    if earth || metal { return -1 }
+    std.num.max(pieces, 0)
+}

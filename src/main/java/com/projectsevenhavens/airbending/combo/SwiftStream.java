@@ -1,5 +1,11 @@
 package com.projectsevenhavens.airbending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -42,23 +48,29 @@ public final class SwiftStream extends FlightAbility implements ComboAbility {
         WindCombos.open(this, () -> {
             world = player.getWorld();
             for (SwiftStream prior : getAbilities(player, SwiftStream.class)) {
-                if (!prior.isRemoved() && prior.getRunningTicks() <= prior.duration) return;
+                if (BloodRules.vortexes_wake_owner(prior.isRemoved(), prior.launched,
+                        prior.getRunningTicks(), prior.duration, 0)) return;
             }
-            if (hasAbility(player, FlightMultiAbility.class) && !Wilds.flag(this, "augment-parent", true)) return;
-            duration = Wilds.ticks(this, "duration", 20);
-            speed = Wilds.number(this, "launch-speed", 4.25);
+            var decision231 = BloodGate.SwiftStream_SwiftStream_decision1.observe(hasAbility(player, FlightMultiAbility.class));
+            if (decision231.probe == 2) decision231 = decision231.observe(Wilds.flag(this, "augment-parent", BloodTuning.Wilds_SwiftStream_AugmentParent));
+            if (decision231.accept()) return;
+            duration = Wilds.ticks(this, "duration", BloodTuning.Wilds_SwiftStream_Duration);
+            speed = Wilds.number(this, "launch-speed", BloodTuning.Wilds_SwiftStream_LaunchSpeed);
             // Preserve the shared PSH self-movement safety limit for large overrides.
-            limit = Math.clamp(Wilds.number(this, "self-velocity-limit", 12), 0, 5);
-            radius = Math.clamp(Wilds.number(this, "radius", 2.5), 0, 8);
-            drag = Math.clamp(Wilds.number(this, "drag", 1.5), 0, 12);
-            cooldown = Wilds.cooldown(this, 4000);
+            double[] bounds = {Wilds.number(this, "self-velocity-limit", BloodTuning.Wilds_SwiftStream_SelfVelocityLimit), Wilds.number(this, "radius", BloodTuning.Wilds_SwiftStream_Radius),
+                    Wilds.number(this, "drag", BloodTuning.Wilds_SwiftStream_Drag)};
+            limit = BloodRules.currents_wake_bounds(bounds);
+            radius = bounds[1];
+            drag = bounds[2];
+            cooldown = Wilds.cooldown(this, BloodTuning.Wilds_SwiftStream_Cooldown);
             start(false);
             if (!CastChecks.active(this)) return;
-            duration = Math.clamp(duration, 1, 1200);
+            duration = BloodRules.currents_duration(duration, false);
             Location origin = player.getLocation();
-            Vector launch = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(speed, 0, 12));
-            launch.setY(launch.getY() + .2);
-            if (launch.lengthSquared() > limit * limit) launch.normalize().multiply(limit);
+            Vector look = GeneralMethods.getBendingEye(player).getDirection();
+            double[] shot = {look.getX(), look.getY(), look.getZ()};
+            BloodRules.wind_launch(speed, limit, shot);
+            Vector launch = new Vector(shot[0], shot[1], shot[2]);
             if (!canLaunch(origin, launch) || !GeneralMethods.tryDirectMotion(this, player, launch,
                     (body, adjusted) -> body == player && canLaunch(origin, adjusted) && WindCombos.commit(this))) {
                 remove();
@@ -67,58 +79,79 @@ public final class SwiftStream extends FlightAbility implements ComboAbility {
             launched = true;
             bPlayer.addCooldown(this);
             // The first impulse can travel farther than the wake radius within one tick.
-            if (world == player.getWorld() && CastChecks.maintain(this, false)) wake();
+            advanceWake(true);
         });
     }
 
     private boolean canLaunch(Location origin, Vector velocity) {
-        return world == player.getWorld() && origin.distanceSquared(player.getLocation()) < .000001
-                && velocity.lengthSquared() > .000001 && velocity.lengthSquared() <= limit * limit + .000001
-                && CastChecks.canMove(this, player, velocity)
-                && (player.getPassengers().isEmpty() || hasAbility(player, FlightMultiAbility.class)
-                && FlightMultiAbility.permitsLevitationMove(player, origin, origin.clone().add(velocity)));
+        var decision232 = BloodGate.SwiftStream_canLaunch_decision1.observe(world == player.getWorld());
+        if (decision232.probe == 2) decision232 = decision232.observe(BloodRules.currents_launch(origin.distanceSquared(player.getLocation()), velocity.lengthSquared(), limit));
+        if (decision232.probe == 3) decision232 = decision232.observe(CastChecks.canMove(this, player, velocity));
+        if (decision232.probe == 4) decision232 = decision232.observe(player.getPassengers().isEmpty());
+        if (decision232.probe == 5) decision232 = decision232.observe(hasAbility(player, FlightMultiAbility.class));
+        if (decision232.probe == 6) decision232 = decision232.observe(FlightMultiAbility.permitsLevitationMove(player, origin, origin.clone().add(velocity)));
+        return decision232.accept();
     }
 
     public static boolean launching(Player player) {
         for (SwiftStream cast : getAbilities(player, SwiftStream.class)) {
-            if (cast.launched && !cast.isRemoved() && cast.getRunningTicks() == 0) return true;
+            if (BloodRules.vortexes_wake_owner(cast.isRemoved(), cast.launched,
+                    cast.getRunningTicks(), cast.duration, 1)) return true;
         }
         return false;
     }
 
     @Override public void progress() {
-        if (world != player.getWorld() || !CastChecks.maintain(this, false)) { remove(); return; }
-        for (AirWallImpact impact : List.copyOf(impacts)) {
-            if (!impact.advance()) impacts.remove(impact);
-            if (isRemoved()) return;
+        advanceWake(false);
+    }
+
+    private void advanceWake(boolean initial) {
+        var decision233 = BloodGate.SwiftStream_advanceWake_decision1.observe(world == player.getWorld());
+        if (decision233.probe == 2) decision233 = decision233.observe(CastChecks.maintain(this, false));
+        boolean active = decision233.accept();
+        var gate334 = BloodGate.SwiftStream_advanceWake_gate1.observe(initial);
+        if (gate334.probe == 2) gate334 = gate334.observe(active);
+        if (gate334.accept()) {
+            for (AirWallImpact impact : List.copyOf(impacts)) {
+                if (!impact.advance()) impacts.remove(impact);
+                if (isRemoved()) return;
+            }
         }
-        if (getRunningTicks() > duration) {
-            if (impacts.isEmpty()) remove();
-            return;
-        }
-        if (getRunningTicks() > 0) wake();
+        int phase = BloodRules.vortexes_wake_tick(initial, active,
+                active && !initial ? getRunningTicks() : 0, duration, impacts.isEmpty());
+        if (phase < 0) remove();
+        else if (phase > 0) wake();
     }
 
     private void wake() {
         Location at = player.getLocation();
         Vector motion = player.getVelocity();
-        Vector wake = new Vector(motion.getX() * drag, motion.getY() + .15, motion.getZ() * drag);
-        if (!Double.isFinite(wake.lengthSquared()) || wake.lengthSquared() > 64 * 64
-                || reactAt(at, ElementalPart.WIND, motion)) { remove(); return; }
+        double[] trail = {motion.getX(), motion.getY(), motion.getZ()};
+        var decision234 = BloodGate.SwiftStream_wake_decision1.observe(BloodRules.wind_wake(drag, trail));
+        if (decision234.probe == 2) decision234 = decision234.observe(reactAt(at, ElementalPart.WIND, motion));
+        if (decision234.accept()) { remove(); return; }
+        Vector wake = new Vector(trail[0], trail[1], trail[2]);
         world.spawnParticle(Particle.CLOUD, at, 4, .15, .12, .15, 0);
-        if (radius <= 0 || swept.size() >= 128) return;
+        int[] limits = new int[3];
+        if (!BloodRules.vortexes_wake_query(radius, swept.size(), limits)) return;
 
         int seen = 0;
         for (var body : ProjectileContact.between(this, at, at, radius)) {
-            if (++seen > 128 || swept.size() >= 128 || isRemoved()) break;
-            if (!(body instanceof LivingEntity target) || target == player || swept.contains(target.getUniqueId())) continue;
+            var liveBranch46 = BloodGate.SwiftStream_wake_branch1.observe(++seen > limits[0]);
+            if (liveBranch46.probe == 2) liveBranch46 = liveBranch46.observe(swept.size() >= limits[1]);
+            if (liveBranch46.probe == 3) liveBranch46 = liveBranch46.observe(isRemoved());
+            if (liveBranch46.accept()) break;
+            if (!(body instanceof LivingEntity target)) continue;
+            var liveBranch47 = BloodGate.SwiftStream_wake_branch2.observe(target == player);
+            if (liveBranch47.probe == 2) liveBranch47 = liveBranch47.observe(swept.contains(target.getUniqueId()));
+            if (liveBranch47.accept()) continue;
             if (!WindImpulse.push(this, target, wake.clone(),
                     () -> CastChecks.maintain(this, false) && world == player.getWorld()
                             && ProjectileContact.touches(at, at, radius, target.getBoundingBox()), () -> true)) continue;
             swept.add(target.getUniqueId());
             world.spawnParticle(Particle.CLOUD, target.getBoundingBox().getCenter().toLocation(world),
                     4, .16, .25, .16, .025);
-            AirWallImpact impact = AirWallImpact.observe(this, target, target.getVelocity(), 4);
+            AirWallImpact impact = AirWallImpact.observe(this, target, target.getVelocity(), limits[2]);
             if (impact != null) impacts.add(impact);
         }
     }
@@ -131,13 +164,13 @@ public final class SwiftStream extends FlightAbility implements ComboAbility {
         swept.clear();
     }
 
-    @Override public boolean consumesSustainedStamina() { return launched && getRunningTicks() <= duration; }
+    @Override public boolean consumesSustainedStamina() { return BloodRules.vortexes_wake_owner(false, launched, getRunningTicks(), duration, 2); }
     @Override public ArrayList<AbilityInformation> getCombination() { return Wilds.recipe(this); }
     @Override public Object createNewComboInstance(Player player) { return new SwiftStream(player); }
     @Override public String getName() { return "SwiftStream"; }
-    @Override public long getCooldown() { return isStarted() ? cooldown : Wilds.cooldown(this, 4000); }
+    @Override public long getCooldown() { return isStarted() ? cooldown : Wilds.cooldown(this, BloodTuning.Wilds_SwiftStream_Cooldown); }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.SwiftStream.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.SwiftStream.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.SwiftStream.isHarmlessAbility; }
 }

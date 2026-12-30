@@ -1,0 +1,173 @@
+// EnergyBeam. Re-evaluate the moving emitter independently of the sweep.
+// The action dispatched at sample time can be cancel, skip or rebuild.
+pub fn constellations_origin(height: f64) -> f64 {
+    std.f64.minimum(1.0, height * 0.75)
+}
+
+pub fn constellations_sample(active: bool, sampled: i64, tick: i64, selected: i32, cycle: bool) -> i32 {
+    if !active { return -1 }
+    if cycle { return (selected+1) % 14 }
+    if sampled == tick { 0 } else { 1 }
+}
+
+// Collision tolerances travel with the active channel. A short ray can be
+// visible on the near side of a wall even when not a full stride survives.
+pub fn constellations_aim(permitted: bool, square: f64, mut limits: [f64]) -> bool {
+    if !permitted || !std.f64.is_finite(square) || square < 0.001 || limits.len() < 6 { return false }
+    limits[0] = 0.0001
+    limits[1] = 0.99999
+    limits[2] = 6.0
+    limits[3] = 0.01
+    limits[4] = 4.0
+    limits[5] = 0.00000001
+    true
+}
+
+// Prepare the seven possible absolute probes together. Probe i starts from
+// the span origin, while Bukkit checks corners from the last accepted head.
+pub fn constellations_span(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, row: i32, steps: i32, path: [f64], mut probes: [f64]) -> i32 {
+    if row < 0 || row >= 64 || steps < 1 || steps > 7 || probes.len() < 21 { return 0 }
+    let base = row.to_u64()*9+2
+    if path.len() < base+steps.to_u64() { return 0 }
+    for i in 0..steps.to_u64() {
+        let d = path[base+i]
+        probes[i*3] = x+dx*d
+        probes[i*3+1] = y+dy*d
+        probes[i*3+2] = z+dz*d
+    }
+    steps
+}
+
+// Resolve a span after the last live probe. Contact may shorten it further
+// but never rewinds the rainbow clock. Flags: exposed, stopped, wall, pull.
+pub fn constellations_edge(row: i32, wall: i32, blocked: i32, exposed: bool, clipped: f64, travel: f64) -> i32 {
+    let flags: i32 = if blocked == 0 { 0 } else { 2 }
+    if blocked == 2 {
+        if wall == 2 { flags += 12 } else { flags += 4 }
+    }
+    if !exposed { return flags }
+    let length = if blocked == 0 { travel } else { std.f64.sqrt(clipped) }
+    if row.to_f64()+length >= (row+1).to_f64() { flags += 16 }
+    flags+1
+}
+
+pub fn constellations_contact(d2: f64, x: f64, y: f64, z: f64, mut point: [f64]) -> bool {
+    if !std.f64.is_finite(d2) || point.len() < 3 { return false }
+    let length = std.f64.sqrt(d2)
+    point[0] = x*length
+    point[1] = y*length
+    point[2] = z*length
+    true
+}
+
+// Compute a fresh proposal and a fresh cap on opposite sides of the event.
+// A listener can change both health and the maximum between the two.
+pub fn constellations_heal(commit: bool, limit: f64, current: f64, amount: f64) -> f64 {
+    if commit { return std.f64.minimum(limit,current+amount) }
+    std.f64.minimum(amount, limit-current)
+}
+
+pub fn constellations_air(current: i32, amount: i32, minimum: i32) -> i32 {
+    std.num.max(minimum,current.wrapping_sub(amount))
+}
+
+// Near-wall recoil, a target pull, direct push, clash knockback, and sphere
+// repulsion share a projection. Only clash knockback aims above the feet.
+pub fn constellations_motion(kind: i32, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, amount: i32, level: i32, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let strength: f64 = match kind {
+        0 => 0.2,
+        1 => amount.to_f64()/level.to_f64(),
+        2 => amount.to_f64(),
+        3 => 3.5,
+        _ => 1.0,
+    }
+    let vertical = if kind == 3 { y+0.75 } else { y }
+    motion[0] = (x-ax)*strength
+    motion[1] = (vertical-ay)*strength
+    motion[2] = (z-az)*strength
+    true
+}
+
+// Two beams are evaluated once, by the later emitter. A cancelled event
+// consumes the opportunity even when both channels survive.
+pub fn constellations_pair(now: i64, resolved: i64, sampled: i64, closing: bool, removed: bool) -> bool {
+    !closing && !removed && resolved != now && sampled == now
+}
+
+pub fn constellations_collision(cancelled: bool, first: bool, second: bool, drop_first: bool, drop_second: bool) -> bool {
+    !cancelled && first && second && drop_first && drop_second
+}
+
+// ElementSphere. Negative requirements permit ordinary shots only.
+// The normal abilities and the combined stream have separate permissions.
+pub fn constellations_stock(normal: bool, stream: bool, cost: i32) -> i32 {
+    let units = if cost < 0 { -cost } else { cost }
+    if normal || (stream && cost > 0) { units } else { -units }
+}
+
+// End and collision callbacks can retire the last shot while releasing the
+// overlay. Do not remove the owner during the outer close operation.
+pub fn constellations_finish(ended: bool, closing: bool, pending: i32) -> bool {
+    ended && !closing && pending == 0
+}
+
+// Fire in two phases around launch. A failed debit can be an exhaustion
+// or veto. Commit the cooldown and reserves only on a still-owned overlay.
+// Launch can close the sphere synchronously, so read stream policy afterward.
+pub fn constellations_fire(cost: f64, stream: bool, mut sequence: [i32]) -> f64 {
+    if sequence.len() < 6 { return 0.0 }
+    sequence[0] = 0
+    sequence[1] = 1
+    sequence[2] = 2
+    sequence[3] = 3
+    sequence[4] = if stream { 4 } else { 5 }
+    sequence[5] = 6
+    std.f64.maximum(0.0,cost)
+}
+
+pub fn constellations_settle(spent: bool, exhausted: bool, remaining: i32, ends: bool) -> i32 {
+    if !spent { return if exhausted { 1 } else { 0 } }
+    if remaining < 0 || ends { 2 } else { 3 }
+}
+
+// Orbit center, repulsion center, cover clearance, sight and display size.
+pub fn constellations_orbit(blue: bool, mut ring: [f64], mut palette: [i32]) -> bool {
+    if ring.len() < 5 || palette.len() < 4 { return false }
+    ring[0] = 1.0
+    ring[1] = -1.0
+    ring[2] = 0.125
+    ring[3] = 2.0
+    ring[4] = 0.25
+    palette[0] = 0
+    palette[1] = 1
+    palette[2] = if blue { 3 } else { 2 }
+    palette[3] = 4
+    true
+}
+
+// Material probes rely on loaded-world checks, flight probes stop at min Y.
+pub fn constellations_floor(y: i32, depth: i32, minimum: i32) -> i32 {
+    std.num.max(minimum,y.wrapping_sub(depth))
+}
+
+// A single plan drives all 48 reserve displays and the fallback particles.
+// Keep the ray and display offset separate. JVM rotation still consumes the
+// same sampled angles. Reserve counts can change during display callbacks.
+pub fn constellations_rings(positions: [f64], uses: [i32], mut rays: [f64], mut commands: [i32]) -> i32 {
+    if positions.len() < 144 || uses.len() < 4 || rays.len() < 144 || commands.len() < 144 { return 0 }
+    for i in 0..48 {
+        let p = i*3
+        let x = positions[p]
+        let y = positions[p+1]
+        let z = positions[p+2]
+        let norm = std.f64.sqrt(x*x+y*y+z*z)
+        rays[p] = x/norm
+        rays[p+1] = y/norm
+        rays[p+2] = z/norm
+        commands[p] = (i/12).to_i32()
+        commands[p+1] = (i%12).to_i32()
+        commands[p+2] = if uses[i/12] <= 0 { -1 } else if i%2 == 0 { 1 } else { 0 }
+    }
+    48
+}

@@ -1,0 +1,233 @@
+// Shared cast geometry and motion. Trigonometric inputs come from the JVM so
+// rotations still sample the same cells at grazing angles.
+priv fn general_square(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+priv fn general_spin(ax: f64, ay: f64, az: f64, axis_sq: f64, cosine: f64, sine: f64, mut v: [f64]) -> bool {
+    let square = general_square(v[0], v[1], v[2])
+    if square == 0.0 {
+        for i in 0..3 { v[i] = 0.0 }
+        return false
+    }
+    if !(axis_sq > 0.0) || !std.f64.is_finite(axis_sq) || !std.f64.is_finite(sine) { return false }
+    let norm = std.f64.sqrt(axis_sq)
+    let x = ax / norm
+    let y = ay / norm
+    let z = az / norm
+    let cx = y*v[2] - z*v[1]
+    let cy = z*v[0] - x*v[2]
+    let cz = x*v[1] - y*v[0]
+    let cross_sq = general_square(cx, cy, cz)
+    if !(cross_sq > 0.0) || !std.f64.is_finite(cross_sq) { return false }
+    let cross_length = std.f64.sqrt(cross_sq)
+    let radius = std.f64.sqrt(square)
+    v[0] = v[0]*cosine + cx / cross_length * radius * sine
+    v[1] = v[1]*cosine + cy / cross_length * radius * sine
+    v[2] = v[2]*cosine + cz / cross_length * radius * sine
+    true
+}
+
+pub fn general_rotate(ax: f64, ay: f64, az: f64, cosine: f64, sine: f64, mut v: [f64]) -> bool {
+    if v.len() < 3 { return false }
+    general_spin(ax, ay, az, general_square(ax, ay, az), cosine, sine, mut v)
+}
+
+pub fn general_ortho(ax: f64, ay: f64, az: f64, cosine: f64, sine: f64, length: f64, mut v: [f64]) -> bool {
+    if v.len() < 3 { return false }
+    for i in 0..3 { v[i] = 0.0 }
+    let square = general_square(ax, ay, az)
+    if length == 0.0 || !std.f64.is_finite(length) || !std.f64.is_finite(sine) { return false }
+    if !(square > 0.0) || !std.f64.is_finite(square) { return false }
+    // A view almost parallel to Z needs the XZ perpendicular instead.
+    if ay*ay + ax*ax < square * 0.000000000001 {
+        v[0] = az
+        v[2] = -ax
+    } else {
+        v[0] = ay
+        v[1] = -ax
+    }
+    let norm = std.f64.sqrt(general_square(v[0], v[1], v[2]))
+    for i in 0..3 { v[i] = v[i] / norm * length }
+    general_spin(ax, ay, az, square, cosine, sine, mut v)
+}
+
+pub fn general_rotate_xz(cosine: f64, sine: f64, mut v: [f64]) -> bool {
+    if v.len() < 2 { return false }
+    let x = v[0]
+    let z = v[1]
+    v[0] = x*cosine - z*sine
+    v[1] = x*sine + z*cosine
+    true
+}
+
+// Velocity listeners run before this adjustment. Keep independent component
+// caps and write back even a rejected result to the listener's same vector.
+pub fn general_velocity(scale: f64, mut v: [f64]) -> bool {
+    if v.len() < 3 || !std.f64.is_finite(general_square(v[0], v[1], v[2])) { return false }
+    for i in 0..3 {
+        let c = v[i] * scale
+        v[i] = if c < -4.0 { -4.0 } else if c > 4.0 { 4.0 } else { c }
+    }
+    std.f64.is_finite(general_square(v[0], v[1], v[2]))
+}
+
+priv fn general_cross_distance(vx: f64, vy: f64, vz: f64, dx: f64, dy: f64, dz: f64) -> f64 {
+    let x = dy*vz - dz*vy
+    let y = dz*vx - dx*vz
+    let z = dx*vy - dy*vx
+    std.f64.sqrt(general_square(x, y, z)) / std.f64.sqrt(general_square(vx, vy, vz))
+}
+
+pub fn general_line_distance(vx: f64, vy: f64, vz: f64, dx: f64, dy: f64, dz: f64) -> f64 {
+    general_cross_distance(vx, vy, vz, dx, dy, dz)
+}
+
+// Resolve a whole filtered candidate list in one pass. Compare the two offset
+// distances explicitly to preserve the original tie behavior near the eye.
+pub fn general_target(ox: f64, oy: f64, oz: f64, vx: f64, vy: f64, vz: f64, limit_sq: f64, points: [f64]) -> i32 {
+    let best = limit_sq
+    let index: i32 = -1
+    for i in 0..(points.len() / 3) {
+        let x = points[i*3]
+        let y = points[i*3+1]
+        let z = points[i*3+2]
+        let dx = x - ox
+        let dy = y - oy
+        let dz = z - oz
+        let distance = general_square(dx, dy, dz)
+        if !(distance < best) || !(general_cross_distance(vx, vy, vz, dx, dy, dz) < 2.0) { continue }
+        let front = general_square(x - (ox + vx), y - (oy + vy), z - (oz + vz))
+        let back = general_square(x - (ox - vx), y - (oy - vy), z - (oz - vz))
+        if front < back {
+            best = distance
+            index = i.to_i32()
+        }
+    }
+    index
+}
+
+pub fn general_in_block(px: f64, py: i32, pz: f64, bx: i32, by: i32, bz: i32, exact: bool) -> bool {
+    let margin: f64 = if exact { 0.5 } else { 0.75 }
+    py == by && std.f64.abs(px - (bx.to_f64() + 0.5)) < margin && std.f64.abs(pz - (bz.to_f64() + 0.5)) < margin
+}
+
+// Modifiers stack as deltas from 1. Inverse effects use the product instead.
+pub fn general_modifiers(value: f64, factors: [f64], inverse: bool) -> f64 {
+    if inverse {
+        let product: f64 = 1.0
+        for i in 0..factors.len() { product *= factors[i] }
+        if product == 0.0 { return value / 0.0001 }
+        return value / product
+    }
+    let delta: f64 = 0.0
+    for i in 0..factors.len() { delta += factors[i] - 1.0 }
+    value * (1.0 + delta)
+}
+
+// The four operations follow AttributeModifier's declaration order. Numeric
+// SET stays a direct Number reference so custom Number types remain intact.
+pub fn general_attribute(op: i32, value: f64, change: f64) -> f64 {
+    if op == 0 { return value + change }
+    if op == 1 { return value - change }
+    if op == 2 { return value * change }
+    value / change
+}
+
+pub fn general_attribute_float(op: i32, value: f32, change: f32) -> f32 {
+    if op == 0 { return value + change }
+    if op == 1 { return value - change }
+    if op == 2 { return value * change }
+    value / change
+}
+
+@overflow(wrap)
+priv fn general_add_integer(subtract: bool, value: i64, change: i64) -> i64 {
+    if subtract { value - change } else { value + change }
+}
+
+pub fn general_attribute_int(op: i32, value: i64, change: i64) -> i64 {
+    general_add_integer(op == 1, value, change)
+}
+
+pub fn general_percent(op: i32, value: f64) -> f64 {
+    let scaled = value / 100.0
+    if op == 0 { return scaled + 1.0 }
+    if op == 1 { return 1.0 - scaled }
+    scaled
+}
+
+// Normalized Java UTF-16 code units. All recognized tokens are ASCII.
+priv fn general_token(name: [i32], token: str, offset: u64) -> bool {
+    if offset + token.len() > name.len() { return false }
+    for i in 0..token.len() {
+        if name[offset+i] != token.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+priv fn general_ends(name: [i32], token: str) -> bool {
+    name.len() >= token.len() && general_token(name, token, name.len() - token.len())
+}
+
+priv fn general_exact(name: [i32], token: str) -> bool {
+    name.len() == token.len() && general_token(name, token, 0)
+}
+
+pub fn general_avatar(name: [i32], punch_hits: bool) -> f64 {
+    if punch_hits { return 2.5 }
+    for i in 0..name.len() {
+        if general_token(name, "cost", i) || general_token(name, "budget", i) || general_token(name, "stamina", i) { return 1.0 }
+    }
+    if general_ends(name, "selfdamage") || general_ends(name, "falldamage") { return 1.0 }
+    if general_ends(name, "damage") { return 1.5 }
+    if general_ends(name, "cooldown") || general_ends(name, "chargetime") || general_ends(name, "chargeduration") { return 0.4 }
+    if general_ends(name, "range") || general_ends(name, "radius") || general_ends(name, "reach") || general_ends(name, "knockback") { return 2.5 }
+    if general_exact(name, "knockbackothers") || general_exact(name, "selfpush") || general_exact(name, "length") { return 2.5 }
+    if general_exact(name, "width") || general_exact(name, "height") || general_exact(name, "speed") || general_exact(name, "velocity") { return 2.5 }
+    if general_exact(name, "power") || general_exact(name, "knockup") || general_exact(name, "force") || general_exact(name, "pull") || general_exact(name, "push") { return 2.5 }
+    if general_exact(name, "duration") || general_exact(name, "healing") || general_exact(name, "heal") || general_exact(name, "regenduration") { return 2.5 }
+    1.0
+}
+
+// Pass the exact Bukkit block-floor results to preserve behavior even at
+// extreme coordinates. Shape queries remain lazy on the host.
+pub fn general_bounds(px: f64, py: f64, pz: f64, radius: f64, low: i32, high: i32, min_height: i32, max_height: i32) -> bool {
+    if !std.f64.is_finite(radius) || radius < 0.0 || radius > 8.0 { return false }
+    if !std.f64.is_finite(px) || !std.f64.is_finite(py) || !std.f64.is_finite(pz) { return false }
+    if std.f64.abs(px) > 30000000.0 || std.f64.abs(pz) > 30000000.0 { return false }
+    low >= min_height && high < max_height
+}
+
+// Each collision piece carries min/max X, min/max Z and its upper Y. A
+// single block may have several distinct heights under a stair or a fence.
+pub fn general_surface(x: f64, z: f64, base: i32, empty: f64, pieces: [f64]) -> f64 {
+    let top = empty
+    for i in 0..(pieces.len() / 5) {
+        let p = i*5
+        if x + 0.0001 >= pieces[p] && x - 0.0001 <= pieces[p+1] && z + 0.0001 >= pieces[p+2] && z - 0.0001 <= pieces[p+3] {
+            top = std.f64.maximum(top, base.to_f64() + pieces[p+4])
+        }
+    }
+    top
+}
+
+pub fn general_hand(cosine: f64, sine: f64, right: bool, main: bool, sneak: bool, fx: f64, fy: f64, fz: f64, mut position: [f64]) -> bool {
+    if position.len() < 3 { return false }
+    let norm = std.f64.sqrt(general_square(cosine, 0.0, sine))
+    let tx = cosine / norm * 0.55
+    let tz = sine / norm * 0.55
+    let height: f64 = if sneak { 1.2 - 0.4 } else { 1.2 }
+    if right == main {
+        position[0] -= tx
+        position[2] -= tz
+    } else {
+        position[0] += tx
+        position[2] += tz
+    }
+    position[0] += fx * 0.8
+    position[1] = position[1] + height + fy * 0.8
+    position[2] += fz * 0.8
+    true
+}
+

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Color;
 
 import com.projectsevenhavens.Element;
@@ -9,11 +11,21 @@ import net.md_5.bungee.api.ChatColor;
 
 public class SpiritElement extends Element {
 
-    public static final SpiritElement NEUTRAL = new SpiritElement("Spirit", ChatColor.of("#8FAEFF"), "Neutral", 0x408fff);
-    public static final SpiritElement LIGHT = new SpiritElement("LightSpirit", ChatColor.of("#FFF2A5"), "LightSpirit", 0xfffa63);
-    public static final SpiritElement DARK = new SpiritElement("DarkSpirit", ChatColor.of("#BC9BFF"), "DarkSpirit", 0x4f00cf);
-    public static final SpiritElement PRIMAL = new SpiritElement("Primal", ChatColor.of("#FF9ADD"), "Primal", 0x4f00cf); //146037168
-    
+    private static final int[] DEFAULTS = new int[8];
+    static {
+        BloodRules.affinity_colors(DEFAULTS);
+    }
+
+    private static SpiritElement create(int index, String name, String config) {
+        String rgb = String.format(java.util.Locale.ROOT, "#%06X", DEFAULTS[index * 2]);
+        return new SpiritElement(name, ChatColor.of(rgb), config, DEFAULTS[index * 2 + 1]);
+    }
+
+    public static final SpiritElement NEUTRAL = create(0, "Spirit", "Neutral");
+    public static final SpiritElement LIGHT = create(1, "LightSpirit", "LightSpirit");
+    public static final SpiritElement DARK = create(2, "DarkSpirit", "DarkSpirit");
+    public static final SpiritElement PRIMAL = create(3, "Primal", "Primal");
+
     private ChatColor defaultColor;
     private String configName;
     private int dust;

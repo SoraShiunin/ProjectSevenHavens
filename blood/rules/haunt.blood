@@ -1,0 +1,365 @@
+// Stable, nearest-first selection shared by Overtake and Nightmare. Negative
+// capacity means a target scan, not acquisition of new mob leases.
+pub fn haunt_rank(distances: [f64], capacity: i32, mut order: [i32]) -> i32 {
+    let n = distances.len()
+    if order.len() < n { return 0 }
+    for i in 0..n { order[i] = i.to_i32() }
+    let scratch: Vec<i32> = Vec.filled(n, 0)
+    let stride: u64 = 1
+    while stride < n {
+        let start: u64 = 0
+        while start < n {
+            let middle = std.num.min(start+stride, n)
+            let stop = std.num.min(middle+stride, n)
+            let left = start
+            let right = middle
+            for i in start..stop {
+                let first = right == stop
+                if !first && left < middle {
+                    let a = distances[order[left].to_u64()]
+                    let b = distances[order[right].to_u64()]
+                    first = b != b || a <= b
+                }
+                if first {
+                    scratch[i] = order[left]
+                    left += 1
+                } else {
+                    scratch[i] = order[right]
+                    right += 1
+                }
+            }
+            start = stop
+        }
+        for i in 0..n { order[i] = scratch[i] }
+        stride *= 2
+    }
+    if capacity < 0 { return n.to_i32() }
+    std.num.min(n.to_i32(), std.num.min(capacity, 12))
+}
+
+priv fn haunt_bound(v: f64, fallback: f64, cap: f64) -> f64 {
+    if !std.f64.is_finite(v) { return fallback }
+    std.num.clamp(v, 1.0, cap)
+}
+
+pub fn haunt_overtake(duration: i64, mut bounds: [f64]) -> i64 {
+    bounds[0] = haunt_bound(bounds[0], 16.0, 40.0)
+    bounds[1] = std.f64.minimum(bounds[0], haunt_bound(bounds[1], 12.0, 40.0))
+    bounds[2] = haunt_bound(bounds[2], 16.0, 32.0)
+    std.num.max(duration, 0)
+}
+
+// Expiration precedes flight callbacks. Only after they finish can we
+// determine the number of paid links and whether retargeting is due.
+@overflow(wrap)
+pub fn haunt_flights(tick: i64, duration: i64, pending: i32) -> i32 {
+    if duration > 0 && tick*50 > duration { return -1 }
+    if pending == 0 { return 0 }
+    if tick > 80 { return 2 }
+    1
+}
+
+// Each sample holds the straight displacement, lateral unit vector, sine
+// envelope angle, wave phase and the original float-precision taper.
+pub fn haunt_tendril(x: f64, y: f64, z: f64, age: i32, pi: f64, mut path: [f64]) -> i32 {
+    if path.len() < 136 { return 0 }
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    let count = std.num.clamp(rock_ceil(length / 0.6), 1, 16)
+    let normal = x*x+z*z
+    let sx: f64 = 1.0
+    let sz: f64 = 0.0
+    if normal >= 1e-8 {
+        let scale = std.f64.sqrt(normal)
+        sx = -z / scale
+        sz = x / scale
+    }
+    for i in 0..=count.to_u64() {
+        let t = i.to_f64() / count.to_f64()
+        let j = i*8
+        path[j] = x*t
+        path[j+1] = y*t
+        path[j+2] = z*t
+        path[j+3] = sx
+        path[j+4] = sz
+        path[j+5] = pi*t
+        path[j+6] = t*12.0 - age.to_f64()*0.22
+        let width: f32 = 0.13 * (1.0 - 0.35 * i.to_f32() / count.to_f32())
+        path[j+7] = width.to_f64()
+    }
+    count
+}
+
+// Nightmare sweeps the new annulus only. Test a single live bounding box
+// against both fronts before the visibility and first-contact hooks.
+pub fn haunt_swept(previous: f64, reach: f64, x: f64, z: f64, x0: f64, z0: f64, x1: f64, z1: f64) -> bool {
+    let dx = x - std.num.clamp(x, x0, x1)
+    let dz = z - std.num.clamp(z, z0, z1)
+    let square = dx*dx + dz*dz
+    square <= reach*reach && (previous <= 0.0 || square > previous*previous)
+}
+
+// Refresh the held state after display spawn hooks. A timed-out hold must
+// not trigger a curse or a second cooldown charge.
+pub fn haunt_night(holding: bool, tick: i64) -> i32 {
+    if !holding { return 0 }
+    if tick >= 200 { return -1 }
+    1
+}
+
+pub fn haunt_nightmare(age: i64, size: f64, radius: f64, victims: i32, duration: i64, power: i32, mut wave: [f64]) -> i32 {
+    wave[1] = size
+    wave[2] = std.num.clamp(duration/50, 1, 1200).to_f64()
+    wave[3] = std.num.clamp(power, 0, 10).to_f64()
+    wave[4] = 128.0 * 128.0
+    wave[5] = 64.0
+    malice_nightmare(age, size, radius, victims, mut wave)
+}
+
+// Pandemonium rounds duration to the nearest tick, unlike the curse's
+// truncation. Clamp before adding the half-tick to avoid overflowing.
+pub fn haunt_storm_settings(duration: i64, seconds: i64, power: i32, radius: f64, pull: f64, mut settings: [i32]) -> f64 {
+    settings[0] = std.num.clamp((std.num.clamp(duration,0,60000)+25)/50,1,1200).to_i32()
+    settings[1] = std.num.clamp(seconds,1,600).to_i32()*20
+    settings[2] = std.num.clamp(power,0,10)
+    if !std.f64.is_finite(pull) { return 0.0 }
+    dark_bound(radius,0.0,24.0)
+}
+
+// Preserve full-radius acquisition, contracting shard orbit, reset sound
+// and the independent even-frame smoke and witch trails.
+pub fn haunt_storm(tick: i64, duration: i64, rotation: i32, radius: f64, pull: f64, pi: f64, radians: f64, mut storm: [f64]) -> i32 {
+    if tick > duration || storm.len() < 35 { return -1 }
+    let actions = dark_storm(tick, rotation, radius, pull, mut storm)
+    if storm[0] <= 0.0 { return 0 }
+    let spin = rotation.to_f64()
+    for i in 0..8 { storm[3+i] = i.to_f64()*pi/4.0 + spin*0.075 }
+    storm[11] = std.f64.maximum(0.0, storm[1])
+    storm[12] = dark_bound(storm[1]*0.28, 0.12, 0.7)
+    if rotation % 2 == 0 {
+        for i in 0..4 { storm[13+i] = (i.to_f64()*90.0-180.0)*radians + spin }
+        for i in 0..18 { storm[17+i] = (i.to_f64()*20.0-180.0)*radians + spin }
+    }
+    actions
+}
+
+// A mob at the singularity receives neither an impulse nor a slow.
+pub fn haunt_pull(x: f64, y: f64, z: f64, amount: f64, mut impulse: [f64]) -> bool {
+    if x*x+y*y+z*z < 1e-14 { return false }
+    impulse[0] = x*amount
+    impulse[1] = y*amount
+    impulse[2] = z*amount
+    true
+}
+
+// Infest builds a 24-segment perimeter and eight inner roots. Pack the
+// exact angles for Java's trig, then turn the results into display spans.
+pub fn haunt_infest(age: i64, duration: i64, limit: f64, cadence: i32, pi: f64, mut roots: [f64]) -> f64 {
+    let radius = dark_infest(age, duration, limit)
+    if radius <= 0.0 { return radius }
+    roots[256] = 0.0
+    if age % cadence.to_i64() != 1 { return radius }
+    roots[256] = 32.0
+    for i in 0..32 {
+        let j = i*8
+        let tick = age.to_f64()
+        if i < 24 {
+            roots[j] = i.to_f64()*pi/12.0
+            roots[j+1] = tick*0.045 + i.to_f64()
+            roots[j+3] = roots[j] + pi/12.0
+            roots[j+4] = roots[j+1] + 1.0
+            roots[j+6] = radius
+            roots[j+7] = 0.12
+        } else {
+            roots[j] = (i-24).to_f64()*pi/4.0
+            roots[j+1] = 0.0
+            roots[j+3] = tick*0.06 + i.to_f64()
+            roots[j+4] = tick*0.055 + i.to_f64()
+            roots[j+6] = radius*(0.25 + 0.08*((i-24)%3).to_f64())
+            roots[j+7] = 0.17
+        }
+    }
+    radius
+}
+
+pub fn haunt_roots(mut roots: [f64]) -> i32 {
+    if roots.len() < 257 || roots[256] == 0.0 { return 0 }
+    for i in 0..32 {
+        let j = i*8
+        let r = roots[j+6]
+        let x = roots[j]*r
+        let y: f64 = if i < 24 { 0.16 + roots[j+1]*0.045 } else { 0.12 }
+        let z = roots[j+2]*r
+        let tx = if i < 24 { roots[j+3]*r } else { x + roots[j+5]*0.25 }
+        let ty = if i < 24 { 0.16 + roots[j+4]*0.045 } else { y + (0.3 + 0.35*(1.0+roots[j+4])) }
+        let tz = if i < 24 { roots[j+5]*r } else { z + roots[j+3]*0.25 }
+        roots[j] = x
+        roots[j+1] = y
+        roots[j+2] = z
+        roots[j+3] = tx-x
+        roots[j+4] = ty-y
+        roots[j+5] = tz-z
+        roots[j+6] = std.f64.sqrt(spirit_square(tx-x, ty-y, tz-z))
+    }
+    32
+}
+
+// A dark player receives both pairs of effects. A monster only gets the
+// first resistance grant. Negative count requests a confirmed damage event.
+pub fn haunt_infest_effect(player: bool, dark: bool, monster: bool, restore: bool, harm: bool, damage: f64, defense_ticks: i32, defense: i32, attack_ticks: i32, attack: i32, mut effects: [i32]) -> i32 {
+    let effect = malice_infest(player,dark,monster,restore,harm,damage)
+    if effect == 3 { return -1 }
+    if effect == 0 { return 0 }
+    let count: i32 = if effect == 1 { 4 } else { 1 }
+    for i in 0..count.to_u64() {
+        effects[i*2] = if i < 2 { defense_ticks } else { attack_ticks }
+        effects[i*2+1] = if i < 2 { defense } else { attack }
+    }
+    count
+}
+
+// Preserve the two stamina multipliers even with all physical buffs off.
+// CraftBukkit transient scalars are deltas, not absolute multipliers.
+pub fn haunt_hunt(physical: f64, cost: f64, regeneration: f64, mut stats: [f64]) -> i32 {
+    let factor = dark_hunt(physical, cost, regeneration, mut stats)
+    if factor == 1.0 { return 0 }
+    for i in 2..5 { stats[i] = factor - 1.0 }
+    3
+}
+
+// A tap can finish before the first held frame. Only the release input
+// checks the in-flight blink guard. Progress must still revalidate live().
+pub fn haunt_shadow(releasing: bool, busy: bool, valid: bool, held: bool) -> i32 {
+    if releasing {
+        if busy { return 0 }
+        return 1
+    }
+    if !valid { return -1 }
+    if !held { return 1 }
+    2
+}
+
+// Store the historical point budget and victim budget with the orbit.
+// The last field frame must still deliver its new contacts before removal.
+pub fn haunt_aura(size: f64, limit: f64, speed: f64, displacement: f64, rotation: i32, radians: f64, mut frame: [f64]) -> bool {
+    frame[11] = 2304.0
+    frame[12] = 128.0
+    shade_aura(size,limit,speed,displacement,rotation,radians,mut frame)
+}
+
+pub fn haunt_contact(points: [f64], count: i32, x: f64, y: f64, z: f64, mut ray: [f64]) -> i32 {
+    let index = shade_contact(points,count,x,y,z)
+    if index < 0 { return -1 }
+    let p = index.to_u64()*3
+    ray[0] = 0.2
+    ray[1] = x - points[p]
+    ray[2] = y - (points[p+1]+ray[0])
+    ray[3] = z - points[p+2]
+    ray[4] = 0.05
+    index
+}
+
+// Prepare the entire chunk rectangle before allowing Bukkit's block ray.
+// Even a zero-length ray must verify its crossed chunks first.
+pub fn haunt_sight(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, mut chunks: [i32], mut ray: [f64]) -> bool {
+    chunks[0] = soil_floor(std.f64.minimum(ax,bx)) >> 4
+    chunks[1] = soil_floor(std.f64.maximum(ax,bx)) >> 4
+    chunks[2] = soil_floor(std.f64.minimum(az,bz)) >> 4
+    chunks[3] = soil_floor(std.f64.maximum(az,bz)) >> 4
+    ray[0] = bx-ax
+    ray[1] = by-ay
+    ray[2] = bz-az
+    ray[3] = std.f64.sqrt(spirit_square(ray[0],ray[1],ray[2]))
+    !(ray[3] < 1e-6)
+}
+
+pub fn haunt_orbit(elapsed: i64, charge: i64, light: bool, mut orbit: [f64]) -> i64 {
+    let percent = primal_conversion(elapsed, charge, mut orbit)
+    let rate: i32 = if light { 17 } else { 16 }
+    orbit[0] = wave_pace(orbit[0],rate,false)
+    orbit[3] = 0.8
+    percent
+}
+
+// Steps correspond to ConversionStep on the Spigot side. Recheck the
+// existing recipient after every event that could claim or teleport it.
+priv const haunt_unbound: i32 = 0
+priv const haunt_transform: i32 = 1
+priv const haunt_switch: i32 = 2
+priv const haunt_replaceable: i32 = 3
+priv const haunt_spawn: i32 = 4
+priv const haunt_still: i32 = 5
+priv const haunt_commit: i32 = 6
+
+pub fn haunt_convert(player: bool, mut steps: [i32]) -> i32 {
+    if steps.len() < 7 { return 0 }
+    if player {
+        steps[0] = haunt_unbound
+        steps[1] = haunt_transform
+        steps[2] = haunt_unbound
+        steps[3] = haunt_switch
+        return 4
+    }
+    steps[0] = haunt_transform
+    steps[1] = haunt_replaceable
+    steps[2] = haunt_spawn
+    steps[3] = haunt_transform
+    steps[4] = haunt_replaceable
+    steps[5] = haunt_still
+    steps[6] = haunt_commit
+    7
+}
+
+// Light grants all three buffs in order or fails. Dark requires confirmed
+// damage yet still succeeds when death precludes the subsequent slow.
+pub fn haunt_fallback(light: bool, damage: f64, mut grants: [i32]) -> i32 {
+    if light {
+        grants[0] = 0
+        grants[1] = 1
+        grants[2] = 2
+        return 3
+    }
+    if !std.f64.is_finite(damage) || damage <= 0.0 { return 0 }
+    grants[0] = 3
+    -1
+}
+
+// Possess retains charging until an actual release. A held press during
+// flight cancels the projectile. When attached, eligibility is checked
+// before reading sneak again so the victim hooks can end the cast.
+pub fn haunt_possess(state: i32, alive: bool, age: i64, charge: i64, held: bool, same_world: bool) -> i32 {
+    if !alive { return -1 }
+    if state == 0 { return primal_charge(age, charge, held, true) }
+    if state == 1 {
+        if held || !same_world { return -1 }
+        return 2
+    }
+    3
+}
+
+// Recheck after payment because a stamina event can invalidate this bind.
+pub fn haunt_launch(state: i32, busy: bool, age: i64, charge: i64, mut gates: [i32]) -> i32 {
+    let action = size_input(state, true, busy, age, charge)
+    if action == 0 { return 0 }
+    if action == 2 { return -1 }
+    gates[0] = 0
+    gates[1] = 1
+    gates[2] = 0
+    3
+}
+
+pub fn haunt_vessel(speed: f64, reach: f64, durability: i32) -> i32 {
+    let capacity = std.num.clamp(durability, 1, 100)
+    if !std.f64.is_finite(speed) || !(speed > 0.0) || !std.f64.is_finite(reach) || !(reach > 0.0) { return -capacity }
+    capacity
+}
+
+pub fn haunt_recoil(wear: i32, capacity: i32, damage: f64, mut result: [i32]) -> i32 {
+    result[0] = wear+1
+    let decision = ghosts_resist(result[0],capacity,damage)
+    result[1] = if decision == 0 { 0 } else { 16 }
+    decision
+}
+
+pub fn haunt_blow(elapsed: i64, duration: i64, low: f64, high: f64, mut effects: [i32]) -> f64 {
+    size_blow(elapsed, std.num.clamp(combo_ticks(duration),1,1200), low, high, mut effects)
+}

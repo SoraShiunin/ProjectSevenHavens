@@ -19,17 +19,17 @@ public class GracefulDescent extends AirAbility implements PassiveAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.GracefulDescent.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.GracefulDescent.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.GracefulDescent.getCooldown;
 	}
 
 	@Override
@@ -44,11 +44,11 @@ public class GracefulDescent extends AirAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.GracefulDescent.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.GracefulDescent.isProgressable;
 	}
 }

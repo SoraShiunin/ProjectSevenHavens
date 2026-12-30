@@ -1,0 +1,280 @@
+// Cooperative fronts, descending columns, tipped slabs, paired cables,
+// flood leases and molten flight. Resolve world events one at a time.
+
+// Lane entries hold signed offset, x/z displacement, display slot and a
+// center reset marker. The second wing opens independently of the first.
+// A short horizontal heading needs the caster's live eye direction.
+pub fn siege_wings(radius: i32, x: f64, z: f64, eye: bool, mut lanes: [f64]) -> i32 {
+    let squared = x*x+z*z
+    if !eye && squared < 0.000001 { return -1 }
+    let length = if eye { 1.0 } else { std.f64.sqrt(squared) }
+    let fx = x/length
+    let fz = z/length
+    let count = alliance_spread(radius,-fz,fx,mut lanes)
+    let i = count.to_u64()
+    while i > 0 {
+        i -= 1
+        let lane = lanes[i*3]
+        let dx = lanes[i*3+1]
+        let dz = lanes[i*3+2]
+        let j = 4+i*5
+        lanes[j] = lane
+        lanes[j+1] = dx
+        lanes[j+2] = dz
+        lanes[j+3] = lane+radius.to_f64()
+        lanes[j+4] = if std.f64.abs(lane) == 1.0 { 1.0 } else { 0.0 }
+    }
+    lanes[0] = fx
+    lanes[1] = fz
+    lanes[2] = 0.02
+    lanes[3] = 1.08
+    4+count*5
+}
+
+// Check the whole column even when the visible part is clipped at the top.
+pub fn siege_pose(lane: i32, slots: i32, y: f64, height: f32, visible: f32, mut pose: [f64]) -> i32 {
+    let half: f32 = visible / 2.0
+    pose[0] = y+half.to_f64()
+    pose[1] = y+height.to_f64()
+    pose[2] = 1.03
+    lane+slots/2
+}
+
+// After a successful ownership check propagate the permanent impact without
+// touching terrain. Temporary columns release the buried cells on the last row.
+// Commands: 1 verify permanent, 2 retire exposed, 3 consume, 4 retire buried.
+pub fn siege_lower(remaining: i32, permanent: bool, mut actions: [i32]) -> i32 {
+    actions[0] = if permanent { 1 } else { 2 }
+    actions[1] = 3
+    if remaining != 1 || permanent { return 2 }
+    actions[2] = 4
+    3
+}
+
+// Sweeps from SiegePillar and Colossus share a five-block strike envelope.
+pub fn siege_contact(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut ray: [f64]) -> bool {
+    let dx = x-tx
+    let dy = y-ty
+    let dz = z-tz
+    if joint_length_sq(dx,dy,dz) > 25.0 { return false }
+    ray[0] = dx
+    ray[1] = dy
+    ray[2] = dz
+    ray[3] = 0.01
+    true
+}
+
+// Recheck the post-damage velocity event against the original location.
+// A cable uses its event-adjusted speed instead of displacement.
+pub fn siege_impulse(cable: bool, squared: f64) -> bool {
+    if cable { squared <= 0.360001 } else { squared < 0.000001 }
+}
+
+// Build the upright slab, pre-payment probe order and repeating stone
+// palette once. Rows are indexed by their first entry in the order table.
+pub fn siege_layout(basis: [f64], materials: i32, mut upright: [f64], mut order: [i32]) -> i32 {
+    if materials == 0 { return 0 }
+    let count = united_slab(basis,6,0.0,1.0,mut upright)
+    for i in 0..count.to_u64() {
+        let j = i*3
+        order[j] = i.to_i32()/3
+        order[j+1] = i.to_i32()%3 - 1
+        order[j+2] = i.to_i32()%materials
+    }
+    count*3
+}
+
+// Entry 0/1 = arc endpoints, 2 = next clock, 3 = row to raise,
+// 4 = front row, 5 = first damaging row, 6 = width, 7 = damage.
+// Finish moving the entire slab before the first body query. The hinge
+// still sheds particles when the slab lands.
+pub fn siege_slab(age: i32, half_pi: f64, mut frame: [f64]) -> i32 {
+    let next_age = age+1
+    frame[2] = next_age.to_f64()
+    frame[3] = age.to_f64()
+    frame[4] = 5.0
+    frame[5] = 1.0
+    frame[6] = 0.4
+    frame[7] = 8.0
+    team_slab(next_age,6,15,half_pi,mut frame)
+}
+
+pub fn siege_arc(basis: [f64], s0: f64, c0: f64, s1: f64, c1: f64, mut before: [f64], mut after: [f64]) -> i32 {
+    let count = united_slab(basis,6,s0,c0,mut before)
+    if count == 0 { return 0 }
+    united_slab(basis,6,s1,c1,mut after)
+}
+
+// The actual pair of clips is checked before any permissions are queried.
+// After the partner lookup, both casters must independently pass each
+// stage, even when they happen to be the same player.
+pub fn siege_link(paired: bool, mut checks: [i32]) -> i32 {
+    if !paired { return -1 }
+    checks[0] = 2
+    checks[1] = 1
+    for i in 2..6 { checks[i] = i.to_i32()+1 }
+    6
+}
+
+// Hand paths are always visited left then right. Activation checks both
+// paths without rendering, then checks the partner's pull permission.
+// Subsequent frames apply the event-adjusted pull before resetting fall.
+pub fn siege_bind(tick: i32, solo: bool, range: f64, mut grip: [f64]) -> i32 {
+    if tick > 40 { return -1 }
+    grip[0] = -0.28
+    grip[1] = 0.28
+    grip[2] = range*range
+    grip[3] = 0.05
+    grip[4] = 0.075
+    grip[5] = if solo { 1.0 } else { 2.0 }
+    if tick == 0 { return if solo { 0 } else { 1 } }
+    2
+}
+
+// Compute a full sparse particle fallback with the original repeated
+// addition. The actual rope remains the first choice on every frame.
+pub fn siege_cable(x: f64, y: f64, z: f64, right_x: f64, right_z: f64, offset: f64, tick: i32, mut path: [f64]) -> i32 {
+    let dots = united_cable(x,y,z,right_x,right_z,offset,tick,mut path)
+    if dots < 0 { return -1 }
+    if tick == 0 { return 0 }
+    let cursor: u64 = 9
+    let px = path[0]
+    let py = path[1]
+    let pz = path[2]
+    let i: i32 = 1
+    while i < dots {
+        px += path[6]
+        py += path[7]
+        pz += path[8]
+        path[cursor] = px
+        path[cursor+1] = py
+        path[cursor+2] = pz
+        cursor += 3
+        i += 1
+    }
+    cursor.to_i32()
+}
+
+// Bring both hands to bear on the original target before either
+// controller can pay. The grip remembers how many sight lines are needed.
+pub fn siege_anchor(solo: bool, ax: f64, az: f64, bx: f64, bz: f64, range: f64, mut point: [f64], mut grip: [f64]) -> i32 {
+    let paired = united_suspend(solo,ax,az,bx,bz,mut point)
+    siege_bind(0,!paired,range,mut grip)
+}
+
+// A mound is released together with its temporary soil. Only the leading
+// expired prefix may be released, even when two victims were caught at once.
+pub fn siege_due(tick: i32, deadlines: [i32], size: i32) -> i32 {
+    let n: u64 = 0
+    while n < size.to_u64() && deadlines[n] <= tick { n += 1 }
+    n.to_i32()
+}
+
+// Plan the five-lane front, including the display dimensions of the
+// falling clump and the mound. No mud is placed when descending.
+pub fn siege_slurry(tick: i32, falling: bool, spawned: bool, y: f64, landing: f64, mut frame: [f64]) -> i32 {
+    let stage = breach_slurry(tick,falling,spawned,y,landing,mut frame)
+    frame[22] = 0.68
+    if stage >= 3 {
+        frame[23] = 1.15
+        frame[24] = 0.22
+        frame[25] = 0.85
+        frame[26] = 0.56
+        frame[27] = 0.42
+    }
+    // Commands 1 descend, 2 step, 3 spread, 4 sound. Preserve the
+    // short circuit before the first live column when a step fails.
+    // Pack commands low nibble first so a nested event cannot rewrite this order.
+    if stage < 0 { return 0 }
+    if stage < 3 { return 1 }
+    let commands: i32 = 2 + 16*3
+    if stage == 4 { commands + 256*4 } else { commands }
+}
+
+// Only a retracting Shockwave may lower the origin, at most two cells.
+// Each descent awaits the host's exposed-ground and protection checks.
+pub fn siege_crest(y: i32, retracts: bool, mut crest: [f64]) -> i32 {
+    crest[0] = y.to_f64()+0.035
+    crest[1] = crest[0]-1.0
+    crest[2] = crest[1]-1.0
+    crest[3] = 2.0
+    crest[4] = 0.025
+    if retracts { 3 } else { 1 }
+}
+
+// Reserve the upper cell before the lower one, then queue them bottom
+// first. A failed stage releases the layers already acquired by the host.
+// 1 check companion, 2 reserve air, 3 fill water, 4 queue base, 5 queue top.
+pub fn siege_flood(bisected: bool, lower: bool, y: i32, ceiling: i32, mut actions: [i32]) -> i32 {
+    let i: u64 = 0
+    if bisected {
+        if !lower || y+1 >= ceiling { return -1 }
+        actions[0] = 1
+        actions[1] = 2
+        i = 2
+    }
+    actions[i] = 3
+    actions[i+1] = 4
+    if !bisected { return 2 }
+    actions[i+2] = 5
+    5
+}
+
+// Collision probes for the arriving FireBlast. Reverse trace from a legacy
+// stone first. Only try the forward trace when that exception did not apply.
+pub fn siege_handoff(dx: f64, dy: f64, dz: f64, mut path: [f64]) -> bool {
+    let distance = std.f64.sqrt(joint_length_sq(dx,dy,dz))
+    path[0] = distance
+    path[1] = 0.001
+    if distance < path[1] { return true }
+    path[2] = -dx
+    path[3] = -dy
+    path[4] = -dz
+    path[5] = dx/distance
+    path[6] = dy/distance
+    path[7] = dz/distance
+    false
+}
+
+// Each substep checks four chunk/height corners in the original order.
+// Keep probes after the trajectory so shard damping remains at indices 3..5.
+pub fn siege_flight(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, radius: f64, mut flight: [f64]) -> i32 {
+    let end = breach_travel(x,y,z,vx,vy,vz,mut flight)
+    if end < 0 || end > 24 { return -1 }
+    let j: u64 = 6
+    let cursor: u64 = 24
+    while j < end.to_u64() {
+        let px = flight[j]
+        let py = flight[j+1]
+        let pz = flight[j+2]
+        flight[cursor] = px-radius
+        flight[cursor+1] = py-radius
+        flight[cursor+2] = pz-radius
+        flight[cursor+3] = px+radius
+        flight[cursor+4] = py+radius
+        flight[cursor+5] = pz+radius
+        flight[cursor+6] = px+radius
+        flight[cursor+7] = py
+        flight[cursor+8] = pz-radius
+        flight[cursor+9] = px-radius
+        flight[cursor+10] = py
+        flight[cursor+11] = pz+radius
+        j += 3
+        cursor += 12
+    }
+    end
+}
+
+// The frame may expire after a spawn or room recheck. Keep that event
+// before removal. A flight or fragment tick never emits held-boulder FX.
+// 1 form, 2 recheck, 3 advance, 4 scatter, 5 prompt, 6 idle FX, 7 remove.
+pub fn siege_molten(tick: i32, fragments: bool, age: i32, formed: bool, launched: bool, distance: f64, mut frame: [f64]) -> i32 {
+    let phase = alliance_siege(tick,fragments,age,formed,launched,distance,mut frame)
+    // As with the mud front, a reentrant hook must not change pending actions.
+    if phase < 0 { return 7 }
+    let command = phase+1
+    if phase > 1 { return command }
+    if frame[0] < 0.0 { return command + 16*7 }
+    if frame[0] == 0.0 { return command + 16*6 }
+    command + 16*5 + 256*6
+}

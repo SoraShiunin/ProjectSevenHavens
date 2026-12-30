@@ -1,0 +1,100 @@
+// Expand the pillar geometry into ordered probes for one preflight.
+// Probe results cannot be cached across permission or stamina callbacks.
+priv const terraincut_op_cell: i32 = 1
+priv const terraincut_op_earth: i32 = 2
+priv const terraincut_op_surface: i32 = 3
+priv const terraincut_op_passable: i32 = 4
+priv const terraincut_op_capture: i32 = 5
+priv const terraincut_op_destination: i32 = 6
+priv const terraincut_op_original: i32 = 7
+priv const terraincut_op_air: i32 = 8
+priv const terraincut_op_harden: i32 = 9
+priv const terraincut_op_source: i32 = 10
+priv const terraincut_op_layer: i32 = 11
+priv const terraincut_op_change: i32 = 12
+priv const terraincut_op_clearance: i32 = 13
+priv const terraincut_op_cover: i32 = 14
+priv const terraincut_op_recheck: i32 = 15
+
+pub fn terraincut_prepare(rows: [i32], mut probes: [i64]) -> i32 {
+    if rows.len() < 4 || rows[3] < 1 { return 0 }
+    let count = rows[3].to_u64()
+    if rows.len() < 4 + 5 * count || probes.len() <= count { return 0 }
+    let ownership = if rows[0] != 0 { terraincut_op_source } else { terraincut_op_layer }
+    for i in 0..count {
+        let p = 4 + 5 * i
+        let head = rows[p+2] < 0
+        let before = if head { terraincut_op_destination } else { terraincut_op_original }
+        let after = if rows[p+3] < 0 { terraincut_op_air } else { terraincut_op_harden }
+        // The leading cell has an independent rider check. Test occupied
+        // volume only for the changing material behind it.
+        let tail = if head { 0 } else { terraincut_op_clearance }
+        let order = players_first(terraincut_op_change, tail.to_i64())
+        order = players_first(ownership, order)
+        order = players_first(before, players_first(after, order))
+        if rows[p+1] == 3 {
+            order = players_first(terraincut_op_earth, order)
+        } else {
+            let probe = if rows[p+1] == 1 { terraincut_op_surface } else { terraincut_op_passable }
+            order = players_first(probe, players_first(terraincut_op_capture, order))
+        }
+        probes[i] = players_first(terraincut_op_cell, order)
+    }
+    let finish = terraincut_op_recheck.to_i64()
+    if rows[1] != 0 { finish = players_first(terraincut_op_cover, finish) }
+    probes[count] = finish
+    rows[3] + 1
+}
+
+// Only an identical layer belonging to this column can stay in place.
+// The second pass observes ownership again after all world writes.
+// Publish every replacement before retiring any covered handle.
+priv const terraincut_op_stage: i32 = 1
+priv const terraincut_op_exposed: i32 = 2
+priv const terraincut_op_retained: i32 = 3
+priv const terraincut_op_publish: i32 = 4
+priv const terraincut_op_commit: i32 = 5
+priv const terraincut_op_retire: i32 = 6
+
+pub fn terraincut_install(mut policy: [i32]) -> i64 {
+    policy[0] = terraincut_op_stage
+    policy[1] = terraincut_op_stage
+    policy[2] = terraincut_op_retained
+    let finish = players_first(terraincut_op_commit, terraincut_op_retire.to_i64())
+    finish = players_first(terraincut_op_publish, finish)
+    finish = players_first(terraincut_op_retained, finish)
+    players_first(terraincut_op_stage, players_first(terraincut_op_exposed, finish))
+}
+
+// A move hardens its payload before recording the installed block.
+// Placement instead severs the old journal and claims every source
+// at the edited cell. Both defer foreign originals before cleanup.
+priv const terraincut_op_sandstone: i32 = 1
+priv const terraincut_op_red_sandstone: i32 = 2
+priv const terraincut_op_stone: i32 = 3
+priv const terraincut_op_concrete: i32 = 4
+priv const terraincut_op_copy: i32 = 5
+priv const terraincut_op_snapshot: i32 = 6
+priv const terraincut_op_record: i32 = 7
+priv const terraincut_op_detach: i32 = 8
+priv const terraincut_op_defer_foreign: i32 = 9
+priv const terraincut_op_vacate: i32 = 10
+priv const terraincut_op_claim: i32 = 11
+priv const terraincut_op_cancel_vacancy: i32 = 12
+
+pub fn terraincut_transfer(placement: bool, kind: i32, tracked: bool) -> i64 {
+    if placement {
+        let close = players_first(terraincut_op_claim, terraincut_op_cancel_vacancy.to_i64())
+        return players_first(terraincut_op_detach, players_first(terraincut_op_defer_foreign, close))
+    }
+    let finish = players_first(terraincut_op_defer_foreign, terraincut_op_vacate.to_i64())
+    finish = players_first(terraincut_op_record, finish)
+    if tracked { finish = players_first(terraincut_op_snapshot, finish) }
+    let hardening = kind >> 11
+    let payload = if hardening == 1 { terraincut_op_sandstone }
+        else if hardening == 2 { terraincut_op_red_sandstone }
+        else if hardening == 3 { terraincut_op_stone }
+        else if hardening == 4 { terraincut_op_concrete }
+        else { terraincut_op_copy }
+    players_first(payload, finish)
+}

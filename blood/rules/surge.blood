@@ -1,0 +1,182 @@
+// SurgeWave, SurgeWall, WaterSpout and WaterSpoutWave. The current frame's
+// spatial samples stay local to the cast while Bukkit runs permission callbacks.
+
+// Punch priority is the prepared wave, then a held wall, then new selection.
+pub fn surge_punch(wave: bool, moving: bool, wave_delay: bool, wall: bool, active: bool, wall_delay: bool) -> i32 {
+    if wave && !moving && !wave_delay { return 1 }
+    if wall && active { return 2 }
+    if wall || wave || wall_delay { return 0 }
+    3
+}
+
+// A terrain intake follows two legs. The arrival of the first leg never spends
+// stamina. The second arrival requests a fresh world and payment check.
+pub fn surge_intake(blocked: bool, removed: bool, moving: bool, rising: bool) -> i32 {
+    if blocked || removed { return -1 }
+    if moving { return 0 }
+    if rising { 1 } else { 2 }
+}
+
+// A wall expires against its activation tick, a column against its start tick.
+// Walls use nearest ticks and columns round up. A failed owner check removes
+// without the paid expiry behavior in either case.
+pub fn surge_lifetime(valid: bool, wall: bool, active: bool, elapsed: i64, millis: i64, rounded: i64) -> i32 {
+    if !valid { return -1 }
+    if !active || millis <= 0 { return 0 }
+    let duration = if wall { std.num.max(1, rounded) } else { combo_ticks(millis) }
+    if elapsed >= duration { 1 } else { 0 }
+}
+
+// One portable wall frame, including the starting position and final stride.
+pub fn surge_wall_path(rising: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut path: [f64]) -> bool {
+    if path.len() < 36 { return false }
+    let lift = torrent_wall(rising, x, y, z, tx, ty, tz, mut path)
+    for i in 0..11 {
+        let t = i.to_f64() / 10.0
+        for axis in 0..3 {
+            path[3 + 3*i + axis] = path[axis] * t
+        }
+    }
+    lift
+}
+
+// An unfired wave remains bound. A launched wave first rises to the surface,
+// then flies or maintains an ice field. Advance credit only on a valid tick.
+// -1 cancel, 0 wait, 1 focus, 2 lift, 3 finish lift, 4 ice, 5 recall, 6 fly.
+pub fn surge_wave_step(mut credit: [i64], age: i64, interval: i64, moving: bool, rising: bool, ice: bool, empty: bool, distance2: f64, reach: f64, mut level: [f64]) -> i32 {
+    if level.len() < 4 { return -1 }
+    if !wave_due(mut credit, age, interval, 16) { return 0 }
+    if !moving { return 1 }
+    if rising {
+        let y = level[0] + std.f64.minimum(0.55, level[1] - level[0])
+        let dy = y - level[1]
+        level[0] = y
+        if level[2]*level[2] + dy*dy + level[3]*level[3] <= 0.0001 { return 3 }
+        return 2
+    }
+    if !ice { return 6 }
+    if empty || distance2 > reach * reach { 5 } else { 4 }
+}
+
+// A body's contact segment includes its origin. Impulses use packet-clamped
+// velocity. Emit consecutive batches so arbitrarily long routes need no large
+// temporary array and protection still stops at the first rejected point.
+pub fn surge_segment(x: f64, y: f64, z: f64, impulse: bool, first: i64, mut points: [f64]) -> i64 {
+    if impulse && (!x.is_finite() || !y.is_finite() || !z.is_finite()) { return -1 }
+    let dx = if impulse { torrent_limit(x, -4.0, 4.0) } else { x }
+    let dy = if impulse { torrent_limit(y, -4.0, 4.0) } else { y }
+    let dz = if impulse { torrent_limit(z, -4.0, 4.0) } else { z }
+    let count = std.f64.ceil(std.f64.sqrt(dx*dx + dy*dy + dz*dz) / 0.2)
+    let steps: i64 = if !(count > 1.0) { 1 } else { std.f64.minimum(count, 2147483647.0).to_i64() }
+    let stop = std.num.min(steps + 1, first + (points.len()/3).to_i64())
+    let i = first
+    while i < stop {
+        let t = i.to_f64() / steps.to_f64()
+        let b = (i-first).to_u64()*3
+        points[b] = dx*t
+        points[b+1] = dy*t
+        points[b+2] = dz*t
+        i += 1
+    }
+    steps + 1
+}
+
+// Swept world-space boxes plus their inclusive cell bounds. Include the
+// supporting voxel below the sweep for tall shapes. Stop at invalid Y, but
+// still let earlier cells run their normal crossing hooks in traversal order.
+pub fn surge_sweep(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, radius: f64, bottom: i32, top: i32, mut boxes: [f64]) -> i32 {
+    let count = boxes.len() / 12
+    if count == 0 || count > 640 { return 0 }
+    for i in 0..count {
+        let t = (i+1).to_f64() / count.to_f64()
+        let px = x + dx*t
+        let py = y + dy*t
+        let pz = z + dz*t
+        let b = i*12
+        boxes[b] = px-radius
+        boxes[b+1] = py-radius
+        boxes[b+2] = pz-radius
+        boxes[b+3] = px+radius
+        boxes[b+4] = py+radius
+        boxes[b+5] = pz+radius
+        if boxes[b+1] < bottom.to_f64() || boxes[b+4] >= top.to_f64() { return b.to_i32() }
+        boxes[b+6] = std.f64.floor(boxes[b])
+        boxes[b+7] = std.f64.maximum(bottom.to_f64(), std.f64.floor(boxes[b+1])-1.0)
+        boxes[b+8] = std.f64.floor(boxes[b+2])
+        boxes[b+9] = std.f64.floor(boxes[b+3])
+        boxes[b+10] = std.f64.floor(boxes[b+4])
+        boxes[b+11] = std.f64.floor(boxes[b+5])
+    }
+    (12*count).to_i32()
+}
+
+// A disabled or cooling hop still closes the column. Only the host can
+// confirm motion and charge the independent hop cooldown.
+pub fn surge_hop(sneak: bool, cooldown: bool, enabled: bool, power: f64) -> f64 {
+    if !sneak || cooldown || !enabled || !power.is_finite() { return -1.0 }
+    wave_pace(torrent_limit(power, 0.0, 3.0), 17, false)
+}
+
+// Retain the additive 0.4-height progression at voxel boundaries.
+pub fn surge_spiral(feet: f64, base: f64, rotation: f64, pi: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 1 { return 0 }
+    let height: f64 = 0.0
+    let degrees: i32 = 0
+    let end = feet - base - 0.5
+    let cursor: u64 = 1
+    frame[0] = rotation + wave_pace(0.4, 17, false)
+    while height + 0.4 < end && cursor+1 < frame.len() {
+        degrees += 20
+        height += 0.4
+        frame[cursor] = height
+        frame[cursor+1] = degrees.to_f64() * pi / 180.0 + frame[0]
+        cursor += 2
+    }
+    cursor.to_i32()
+}
+
+// A click may focus, wait one frame after claiming Shift, or pull now.
+pub fn surge_prepare(enough: bool, sneak: bool, age: i64) -> i32 {
+    if !enough { return -2 }
+    if !sneak { return 1 }
+    if age == 0 { 2 } else { 3 }
+}
+
+pub fn surge_charge(age: i64, started: i64, required: i64, paid: bool, ring: bool, mut timing: [i64]) -> bool {
+    if timing.len() < 2 { return false }
+    timing[0] = age.wrapping_sub(started)
+    timing[1] = required.wrapping_add(1)
+    paid && ring && timing[0] > required
+}
+
+// Return -1 during contraction, then the correct first ride frame. Single
+// tick flights start at full power instead of expiring before motion.
+pub fn surge_shrink(ice: bool, duration: i64, mut radius: [f64]) -> i32 {
+    if radius.len() < 1 { return -1 }
+    let rate: i32 = if ice { 16 } else { 17 }
+    radius[0] -= wave_pace(0.20, rate, false)
+    if !(radius[0] < 1.0) { return -1 }
+    if duration > 1 { 1 } else { 0 }
+}
+
+pub fn surge_attach(owner: bool, started: bool, charging: bool, free: bool, released: bool, animation: i32, ticks: i32, duration: i64) -> bool {
+    owner && started && charging && free && released && (animation == 3 || animation == -1) &&
+        ticks.to_i64() < std.num.max(1, duration)
+}
+
+// The JVM supplies exact trigonometric pairs for the public angular interval.
+// Rotate, normalize in 3D and only then discard Y, just as on the original ring.
+pub fn surge_ring(x: f64, y: f64, z: f64, radius: f64, mut pairs: [f64], size: i32) -> i32 {
+    if size < 0 || size.to_u64() > pairs.len() { return 0 }
+    let count = size.to_u64()/2
+    for i in 0..count {
+        let c = pairs[i*2]
+        let s = pairs[i*2+1]
+        let a = x*c-z*s
+        let b = x*s+z*c
+        let norm = std.f64.sqrt(a*a+y*y+b*b)
+        pairs[i*2] = a/norm*radius
+        pairs[i*2+1] = b/norm*radius
+    }
+    size
+}

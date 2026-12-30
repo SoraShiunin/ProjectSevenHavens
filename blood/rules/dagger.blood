@@ -1,0 +1,321 @@
+// Weapon dispatch. Plans run from the low nibble upward. A host veto
+// ends the remaining operations immediately, before the next live query.
+priv const dagger_op_active: i32 = 1
+priv const dagger_op_bend: i32 = 2
+priv const dagger_op_region: i32 = 3
+priv const dagger_op_binding: i32 = 4
+priv const dagger_op_origin: i32 = 5
+priv const dagger_op_visible: i32 = 6
+priv const dagger_op_ammo: i32 = 7
+priv const dagger_op_spawn: i32 = 8
+priv const dagger_op_stamina: i32 = 9
+priv const dagger_op_debit: i32 = 10
+priv const dagger_op_same: i32 = 11
+priv const dagger_op_body: i32 = 12
+
+// A plan is consumed after spawn. Only the first projectile spends
+// stamina. A grapple always pays once and retains the original item.
+pub fn dagger_payment(grapple: bool, bola: bool, used: i32) -> i64 {
+    let plan: i64 = 0
+    if !bola { plan = dagger_op_debit.to_i64() }
+    if used == 0 { plan = players_first(dagger_op_stamina, plan) }
+    if grapple {
+        plan = players_first(dagger_op_ammo, plan)
+        plan = players_first(dagger_op_body, plan)
+        plan = players_first(dagger_op_visible, plan)
+        plan = players_first(dagger_op_same, plan)
+        plan = players_first(dagger_op_bend, plan)
+        return players_first(dagger_op_region, plan)
+    }
+    if !bola {
+        plan = players_first(dagger_op_spawn, plan)
+        plan = players_first(dagger_op_ammo, plan)
+    }
+    plan = players_first(dagger_op_visible, plan)
+    plan = players_first(dagger_op_origin, plan)
+    plan = players_first(dagger_op_binding, plan)
+    if !bola { plan = players_first(dagger_op_region, plan) }
+    plan = players_first(dagger_op_bend, plan)
+    if bola { return plan }
+    players_first(dagger_op_active, plan)
+}
+
+priv const dagger_op_recover: i32 = 1
+priv const dagger_op_shots: i32 = 2
+priv const dagger_op_clouds: i32 = 3
+priv const dagger_op_holds: i32 = 4
+priv const dagger_op_finish: i32 = 5
+priv const dagger_op_unwind: i32 = 6
+priv const dagger_op_remove: i32 = 7
+
+// A paid shot survives its volley. Begin cooldown before advancing
+// outstanding bodies, then retire only after the last resource closes.
+pub fn dagger_progress(maintained: bool, bola: bool, phase: i32) -> i64 {
+    if !maintained { return dagger_op_remove.to_i64() }
+    let plan = dagger_op_finish.to_i64()
+    if bola {
+        plan = players_first(dagger_op_unwind, plan)
+    } else {
+        plan = players_first(dagger_op_holds, plan)
+        plan = players_first(dagger_op_clouds, plan)
+        plan = players_first(dagger_op_shots, plan)
+    }
+    if phase < 0 { plan = players_first(dagger_op_recover, plan) }
+    plan
+}
+
+// Dagger modes are frozen at launch, including gravity and impact type.
+// Field shots replace the trail and have a second, shorter lifetime.
+priv const dagger_poison: i32 = 1
+priv const dagger_explosive: i32 = 2
+priv const dagger_field: i32 = 3
+priv const dagger_electro: i32 = 4
+
+// The per-caster count is sampled only after the global cap clears.
+// Shooter identity belongs to the actual live arrows, not the profile.
+pub fn dagger_volley(used: i32, limit: i32, tick: i64, last: i64, due: i64, duration: i32, total: i32) -> i32 {
+    let phase = chi_volley(used,limit,tick,last,due,duration)
+    if phase < 1 { return phase }
+    if total >= 256 { return 0 }
+    16
+}
+
+pub fn dagger_muzzle(configured: f64, mode: i32, mut profile: [f64]) -> bool {
+    let speed = chi_limit(configured,0.1,5.0)
+    profile[0] = speed
+    profile[1] = std.f64.minimum(20.0,speed*4.0)
+    mode != dagger_field
+}
+
+// The aim point is capped at one block above the target's feet.
+// Keep the original direction when the assistance cone is not met.
+pub fn dagger_aim(speed: f64, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, tx: f64, ty: f64, tz: f64, height: f64, mut velocity: [f64]) -> bool {
+    let center = ty + std.f64.minimum(1.0,height/2.0)
+    knife_launch(speed,x,y,z,tx-ex,center-ey,tz-ez,mut velocity)
+}
+
+pub fn dagger_flight(age: i64, embedded: bool, mode: i32, duration: i32) -> i32 {
+    let field = mode == dagger_field
+    if !chi_dagger_live(age,embedded,field,duration) { return 0 }
+    if field { 2 } else { 1 }
+}
+
+priv const dagger_op_cloud: i32 = 1
+priv const dagger_op_blast: i32 = 2
+priv const dagger_op_poison: i32 = 3
+priv const dagger_op_chain: i32 = 4
+priv const dagger_op_potions: i32 = 5
+priv const dagger_op_spouts: i32 = 6
+priv const dagger_op_enemy: i32 = 7
+
+pub fn dagger_face(mode: i32, reported_start: bool, gap: f64, x: f64, y: f64, z: f64, mut offset: [f64]) -> i32 {
+    if !reported_start && gap > 0.0001 { return -1 }
+    offset[0] = x*0.03
+    offset[1] = y*0.03
+    offset[2] = z*0.03
+    if mode == dagger_poison { return dagger_op_cloud }
+    if mode == dagger_explosive { return dagger_op_blast }
+    0
+}
+
+pub fn dagger_hit(count: i32, limit: i32) -> i32 {
+    if count >= std.num.clamp(limit,1,12) { return 0 }
+    count + 1
+}
+
+// A lethal explosive strike detonates at the captured feet even though
+// the victim is no longer targetable. All other effects recheck hostility.
+pub fn dagger_strike(mode: i32, dead: bool, player: bool) -> i64 {
+    let plan: i64 = 0
+    if mode == dagger_explosive {
+        plan = dagger_op_blast.to_i64()
+        if dead { return plan }
+    } else if mode == dagger_poison {
+        plan = dagger_op_poison.to_i64()
+    } else if mode == dagger_electro {
+        plan = dagger_op_chain.to_i64()
+    }
+    plan = players_first(dagger_op_enemy, plan)
+    if player { plan = players_first(dagger_op_spouts, plan) }
+    plan = players_first(dagger_op_enemy, plan)
+    players_first(dagger_op_potions, plan)
+}
+
+pub fn dagger_poison_dose(ticks: i32, secondary: bool, power: i32, mut effect: [i32]) -> i32 {
+    effect[0] = std.num.clamp(power,0,3)
+    chi_effect_ticks(ticks,secondary,true)
+}
+
+// Terrain resolution follows the damage callbacks. The current break
+// setting and region permission are deliberately queried at dispatch.
+priv const dagger_op_cue: i32 = 1
+priv const dagger_op_burst: i32 = 2
+priv const dagger_op_terrain: i32 = 3
+priv const dagger_op_debris: i32 = 4
+
+pub fn dagger_blast(radius: f64, mut profile: [f64]) -> i64 {
+    profile[0] = chi_limit(radius*0.25,0.1,1.5)
+    let plan = players_first(dagger_op_terrain, dagger_op_debris.to_i64())
+    plan = players_first(dagger_op_burst, plan)
+    players_first(dagger_op_cue, plan)
+}
+
+// Field shoves keep the horizontal component when the downward vector
+// is obstructed. Preserve the two separate hostile checks around canMove.
+pub fn dagger_field_config(radius: f64, push: f64, mut settings: [f64]) -> f64 {
+    settings[0] = chi_limit(push,0.0,5.0)
+    chi_limit(radius,0.1,8.0)
+}
+
+pub fn dagger_shove(x: f64, y: f64, z: f64, push: f64, mut impulse: [f64]) -> i32 {
+    if !chi_field_push(x,y,z,push,mut impulse) { return 0 }
+    let flags: i32 = 0
+    if chi_length2(impulse[0],impulse[1],impulse[2]) > 0.0001 { flags = 1 }
+    if impulse[1] < 0.0 {
+        flags += 2
+        if chi_length2(impulse[0],0.0,impulse[2]) > 0.0001 { flags += 4 }
+    }
+    // Even negligible pushes check the initial opponent gate.
+    flags + 8
+}
+
+// A chain's bound counts the original victim and all queued victims,
+// including a later veto. Expansion waits for a successful restraint.
+pub fn dagger_network(count: i32, radius: f64, mut limits: [f64]) -> i32 {
+    limits[0] = chi_limit(radius,0.0,8.0)
+    1 + std.num.clamp(count,0,8)
+}
+
+@overflow(wrap)
+pub fn dagger_stun(now: i64, ticks: i32, secondary: bool, seen: i32, maximum: i32, radius: f64, mut state: [i64]) -> i32 {
+    state[0] = now + chi_effect_ticks(ticks,secondary,false).to_i64()
+    if radius <= 0.0 || seen >= maximum { return 0 }
+    maximum - seen
+}
+
+pub fn dagger_hold(now: i64, expires: i64) -> i32 {
+    if now >= expires { return 0 }
+    if now % 3 == 0 { 2 } else { 1 }
+}
+
+// Grapple movement and recovery. A newly embedded head may acquire a
+// solid anchor. A locked head must remain embedded in that same block.
+priv const dagger_op_attach: i32 = 1
+priv const dagger_op_anchor: i32 = 2
+priv const dagger_op_verify: i32 = 3
+priv const dagger_op_commit: i32 = 4
+priv const dagger_op_draw: i32 = 5
+priv const dagger_op_reel: i32 = 6
+
+pub fn dagger_grapple(locked: bool, embedded: bool) -> i64 {
+    if locked && !embedded { return 0 }
+    let plan = players_first(dagger_op_draw, dagger_op_reel.to_i64())
+    plan = players_first(dagger_op_commit, plan)
+    plan = players_first(dagger_op_verify, plan)
+    if locked { return players_first(dagger_op_anchor, plan) }
+    if embedded { return players_first(dagger_op_attach, plan) }
+    plan
+}
+
+pub fn dagger_rope_profile(cooldown: i64, lifetime: i32, speed: f64, x: f64, y: f64, z: f64, mut launch: [f64]) -> i64 {
+    launch[0] = x*speed
+    launch[1] = y*speed
+    launch[2] = z*speed
+    launch[3] = std.num.max(20,lifetime).to_f64()
+    std.num.max(0,cooldown)
+}
+
+pub fn dagger_reel(x: f64, y: f64, z: f64, bx: f64, by: f64, bz: f64, speed: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 4 || !chi_reel(x-bx,y-(by+1.0),z-bz,speed,mut motion) { return false }
+    motion[3] = chi_length2(motion[0],motion[1],motion[2]) + 1e-8
+    true
+}
+
+pub fn dagger_release(paid: bool, valid: bool, dead: bool) -> i32 {
+    if !paid { return 1 }
+    if valid && !dead { return 2 }
+    0
+}
+
+// Generate the exact substep angles by repeated addition. Collision
+// callbacks may abort mid-tick, so commit only one angle at a time.
+pub fn dagger_spin(speed: f64, range: f64, traveled: f64, angle: f64, x: f64, y: f64, z: f64, mut motion: [f64]) -> i32 {
+    let count = chi_bola_step(chi_limit(speed,0.1,8.0),chi_limit(range,0.1,128.0)-traveled,x,y,z,mut motion)
+    if count <= 0 || motion.len() < 9 + count.to_u64() { return 0 }
+    motion[5] = x*motion[4]
+    motion[6] = y*motion[4]
+    motion[7] = z*motion[4]
+    motion[8] = traveled + motion[4]
+    let turn = angle
+    for i in 0..count.to_u64() {
+        turn += motion[3]
+        motion[9+i] = turn
+    }
+    count
+}
+
+// The first entry wins all ties, including ties across strands. Hosts
+// sample contacts after each live clearance and elemental reaction.
+pub fn dagger_first(entries: [f64], bodies: i32, infinity: f64) -> i32 {
+    if bodies <= 0 { return -1 }
+    let result: i32 = -1
+    let best = infinity
+    for i in 0..entries.len() {
+        if entries[i] < best {
+            result = (i % bodies.to_u64()).to_i32()
+            best = entries[i]
+        }
+    }
+    result
+}
+
+priv const dagger_op_damage: i32 = 1
+priv const dagger_op_wrap: i32 = 2
+priv const dagger_op_slow: i32 = 3
+priv const dagger_op_npc: i32 = 4
+priv const dagger_op_check: i32 = 5
+priv const dagger_op_dismount: i32 = 6
+priv const dagger_op_record: i32 = 7
+priv const dagger_op_block: i32 = 8
+priv const dagger_op_sound: i32 = 9
+
+// Damage-only contacts do not hold a model. Bindable targets must
+// have accepted the debuff before the throw advances their combo.
+pub fn dagger_capture(previous: i32, player: bool, surrogate: bool, mut settings: [i32]) -> i64 {
+    let stage = previous + 1
+    settings[0] = stage
+    settings[1] = std.num.min(stage,3)-1
+    settings[2] = if stage == 1 { 1 } else if stage == 2 { 3 } else { 6 }
+    if !player && !surrogate { return dagger_op_damage.to_i64() }
+    let plan = dagger_op_sound.to_i64()
+    if player && stage >= 2 { plan = players_first(dagger_op_block, plan) }
+    plan = players_first(dagger_op_record, plan)
+    plan = players_first(dagger_op_check, plan)
+    plan = players_first(dagger_op_dismount, plan)
+    plan = players_first(dagger_op_check, plan)
+    plan = players_first(if player { dagger_op_slow } else { dagger_op_npc }, plan)
+    players_first(dagger_op_wrap, plan)
+}
+
+pub fn dagger_block_time(ticks: i32) -> i64 {
+    std.num.clamp(ticks,0,1200).to_i64()*50
+}
+
+pub fn dagger_follow(delta: f64, distance: f64, npc: bool) -> i32 {
+    if delta > 16.0 || distance > 4096.0 { return 0 }
+    if npc { return 2 }
+    1
+}
+
+// First-frame display positions are contracted toward the body. The
+// clearance probes always use the full uncontracted model. The relative
+// subtraction is retained to match world-space rounding far from spawn.
+pub fn dagger_unfurl(cx: f64, cy: f64, cz: f64, x: f64, y: f64, z: f64, models: i32, mut model: [f64], mut launch: [f64]) -> bool {
+    if models >= 32 || launch.len() < 24 || !fists_bola_model(x,y,z,mut model) { return false }
+    for i in 0..8 {
+        launch[3*i] = ((cx + model[4*i]) - cx)*0.31
+        launch[3*i+1] = ((cy + model[4*i+1]) - cy)*0.31
+        launch[3*i+2] = ((cz + model[4*i+2]) - cz)*0.31
+    }
+    true
+}

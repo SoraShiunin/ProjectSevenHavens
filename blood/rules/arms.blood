@@ -1,0 +1,187 @@
+// WaterArms gathering, hand use, whips, airborne shots and restraints.
+// Each transition that crosses a Bukkit hook resumes from fresh host data.
+priv const arms_op_supply: i32 = 1
+priv const arms_op_approach: i32 = 2
+priv const arms_op_overlay: i32 = 3
+priv const arms_op_draw: i32 = 4
+priv const arms_op_form: i32 = 5
+priv const arms_op_render: i32 = 6
+priv const arms_op_detach: i32 = 7
+priv const arms_op_projectiles: i32 = 8
+priv const arms_op_freeze: i32 = 9
+priv const arms_op_spear: i32 = 10
+priv const arms_op_cling: i32 = 11
+priv const arms_op_finish: i32 = 12
+priv const arms_op_damage: i32 = 13
+priv const arms_op_check: i32 = 14
+priv const arms_op_hold: i32 = 15
+
+// The first four hotbar slots match the Whip enum, in order. Even an
+// unused slot retires the previous solid tips before dispatch.
+pub fn arms_mode(slot: i32, permitted: bool, ice: bool) -> i32 {
+    if !permitted { return -1 }
+    if slot >= 0 && slot < 4 { return slot }
+    if slot == 4 && ice { return arms_op_freeze }
+    if slot == 5 { return arms_op_spear }
+    if slot == 6 { return arms_op_cling }
+    if slot == 7 { return arms_op_finish }
+    -1
+}
+
+// -1 abort, 0 wait. Only an external source must travel. Do not query
+// supply past the timeout, or pay before the overlay has been approved.
+pub fn arms_gather(phase: i32, valid: bool, age: i64, world_draw: bool, moving: bool, shift2: f64) -> i32 {
+    if !valid { return -1 }
+    if phase == 0 && age <= 200 { return arms_op_supply }
+    if phase == arms_op_supply {
+        if world_draw { return arms_op_approach }
+        return arms_op_overlay
+    }
+    if phase == arms_op_approach {
+        if moving { return 0 }
+        return arms_op_overlay
+    }
+    if phase == arms_op_overlay && !(shift2 > 0.25) { return arms_op_draw }
+    if phase == arms_op_draw { return arms_op_form }
+    -1
+}
+
+// Portable water always has weak reach. A finite source is already
+// staged when payment runs, so it cannot be compared to its original data.
+pub fn arms_draw(selected: bool, finite: bool, plant: bool, snow: bool, recovered: bool, mut plan: [i32]) -> bool {
+    plan[0] = if selected && !plant && !snow { 1 } else { 0 }
+    plan[1] = if selected && finite { 1 } else { 0 }
+    plan[2] = if !selected && !recovered { 1 } else { 0 }
+    selected
+}
+
+pub fn arms_surrender(recovered: bool, bottle: bool, anchored: bool, left: bool, right: bool) -> bool {
+    (recovered || bottle) && !anchored && !left && !right
+}
+
+// Retire exhausted arms only after the last projectile or restraint.
+// Detaching removes the overlay while preserving in-flight ownership.
+pub fn arms_tick(valid: bool, uses: i32, punches: i32, blasts: i32, left: bool, right: bool, anchored: bool, busy: bool) -> i32 {
+    if !valid { return -1 }
+    let status = frost_arms(uses, punches, blasts, left, right, anchored, busy)
+    if status >= 2 { return arms_op_projectiles }
+    if status == 1 { return arms_op_detach }
+    arms_op_render
+}
+
+pub fn arms_remaining(in_flight: bool, left: bool, right: bool) -> i32 {
+    if !in_flight { return -1 }
+    if left && right { return arms_op_detach }
+    arms_op_render
+}
+
+// Only spears consume a hand. Cling spends one use, Freeze spends one
+// blast and reserves its hand even if it is released before tick four.
+pub fn arms_commit(mode: i32, left: bool, tick: i64, uses: i32, blasts: i32, spent_l: bool, spent_r: bool, mut state: [i32]) -> i64 {
+    let spear = mode == arms_op_spear
+    let freeze = mode == arms_op_freeze
+    state[0] = if spear || mode == arms_op_cling { uses.wrapping_sub(1) } else { uses }
+    state[1] = if freeze { blasts.wrapping_sub(1) } else { blasts }
+    state[2] = if spent_l || (spear && left) { 1 } else { 0 }
+    state[3] = if spent_r || (spear && !left) { 1 } else { 0 }
+    if freeze { tick.wrapping_add(4) } else { tick }
+}
+
+pub fn arms_ready(tick: i64, ready: i64, left: bool, spent_l: bool, spent_r: bool, busy_l: bool, busy_r: bool) -> bool {
+    if tick < ready { return false }
+    if left { !spent_l && !busy_l } else { !spent_r && !busy_r }
+}
+
+// Resolve configured reach before attributes are applied. A weak source
+// replaces even the punch reach, but only on a live, non-exhausted pair.
+pub fn arms_reach(mode: i32, normal: i32, punch: i32, weak_reach: i32, depleted: bool) -> i32 {
+    if depleted { return weak_reach }
+    if mode == 1 { punch } else { normal }
+}
+
+pub fn arms_whip(valid: bool, held: bool, mode: i32, length: i32, initial: i32, limit: i32, fixed_reach: i32, speed: i32, retract: bool, mut clock: [i64], mut frame: [i32]) -> i32 {
+    if !valid { return 0 }
+    let reach = if fixed_reach > 0 { fixed_reach } else { limit }
+    aqua_whip(held, mode == 2, mode == 3, length, initial, reach, speed, retract, mut clock, mut frame)
+}
+
+pub fn arms_can_grab(reach: i32, distance2: f64) -> bool {
+    reach > 0 && distance2 <= reach.wrapping_mul(reach).to_f64()
+}
+
+// Return the host effect required by a live, deduplicated contact.
+// A failed punch never applies knockback or consumes punch credit.
+pub fn arms_contact(mode: i32, confirmed: i32) -> i32 {
+    if mode == 0 { return 1 }
+    if mode == 1 {
+        if confirmed < 0 { return 0 }
+        if confirmed > 0 { return 2 }
+        return arms_op_damage
+    }
+    if mode == 3 { return arms_op_hold }
+    0
+}
+
+pub fn arms_whip_result(valid: bool, damaged: bool, punches: i32, uses: i32, mut result: [i32]) -> i32 {
+    if !valid { return 0 }
+    if damaged {
+        result[0] = std.num.max(0, punches.wrapping_sub(1))
+        return 2
+    }
+    result[0] = uses
+    1
+}
+
+// A held target keeps its own deadline, independent of flight distance.
+// Budget is shared with the impact pass to avoid a second allocation.
+pub fn arms_flight(held: bool, now: i64, expires: i64, valid: bool, range: f64, used: f64, age: i64, freeze: bool, mut budget: [f64]) -> i32 {
+    if held {
+        if now >= expires { return 0 }
+        return arms_op_hold
+    }
+    if !valid { return 0 }
+    glacier_flight(range, used, age, freeze, mut budget)
+}
+
+// Freeze records every accepted segment. Spear records only the clear
+// path and stops before its victim. A wall may be hit on the first step.
+pub fn arms_impact(freeze: bool, blocked: bool, terrain: bool, removed: bool, target: bool, same: bool, used: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    let action = aqua_impact(freeze, blocked, terrain, removed, target)
+    if action < 0 { return action }
+    if freeze {
+        plan[0] = used + std.f64.sqrt(limbs_square(dx, dy, dz))
+    } else if action == 1 && same {
+        return 3
+    }
+    action
+}
+
+pub fn arms_trace(used: f64, x: f64, y: f64, z: f64, mut offsets: [f64]) -> i32 {
+    let length = std.f64.sqrt(limbs_square(x, y, z))
+    offsets[48] = used + length
+    glacier_spear_trace(length, x, y, z, mut offsets)
+}
+
+// Recheck contact after damage, even for zero-damage control effects.
+// No protection or target callbacks run when a damage event is vetoed.
+pub fn arms_strike(touches: bool, enabled: bool, amount: f64) -> i32 {
+    if !touches { return 0 }
+    if enabled && !(amount <= 0.0) { return arms_op_damage }
+    arms_op_check
+}
+
+pub fn arms_effect(confirmed: bool, freeze: bool, ice: bool, duration: i32) -> i32 {
+    if !confirmed { return 0 }
+    if freeze { return std.num.clamp(duration, 1, 1200) }
+    if ice { arms_op_hold } else { 0 }
+}
+
+pub fn arms_trap(tick: i64, duration: i64, radius: i32, mut area: [i32]) -> i64 {
+    area[0] = std.num.clamp(radius, 1, 6)
+    area[1] = area[0] + 3
+    aqua_trap(tick, duration)
+}
+
+pub fn arms_tail(samples: i32, length: i32) -> i32 {
+    std.num.max(0, samples.wrapping_sub(length))
+}

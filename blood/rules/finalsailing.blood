@@ -1,0 +1,79 @@
+// CurrentSkiff. The steering and sweep share one fixed set of tolerances.
+// A changed velocity or a displaced boat invalidates the opening debit.
+pub fn finalsailing_skiff(speed: f64, duration: i32, interval: i32, count: i32, height: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 10 || !tide_skiff(speed, duration, interval, count, height, mut plan) { return false }
+    plan[5] = 8.0 // passenger limit including the driver
+    plan[6] = 0.5 // second bow probe below the surface
+    plan[7] = -0.00001 // inset for hull and passenger collision boxes
+    plan[8] = 0.000001 // maximum squared position change, exclusive
+    plan[9] = 0.00000001 // maximum squared velocity change, exclusive
+    true
+}
+
+// FastSwim. Cooldown is checked on entry only. Usability is a live hook,
+// so choose whether to begin a hold only after it has returned.
+// 4 query cooldown, 5 query usability, 2 begin, 3 continue.
+// 6 is an explicit release, even when it comes from a nested sneak event.
+pub fn finalsailing_hold(after: i32, bending: bool, held: bool, result: bool, began: i64, delay: i64) -> i32 {
+    if after == 6 {
+        if began >= 0 && delay > 0 { return 7 }
+        return 0
+    }
+    if after == 0 && bending && held && began < 0 { return 4 }
+    let cooling = after == 4 && result
+    if bending && held && !cooling && after != 5 { return 5 }
+    let action = armswing_press(bending, held, cooling, after == 5 && result)
+    if action == 2 && began >= 0 { return 3 }
+    action
+}
+
+// Keep the clock running when a spout suppresses swimming. A zero-speed
+// hold still checks gesture conflicts and the bending eye before resting.
+priv const finalsailing_clearance: f64 = 0.2
+pub fn finalsailing_swim(now: i64, began: i64, spout: bool, duration: i64, speed: f64, mut stroke: [f64]) -> i32 {
+    if stroke.len() < 6 { return -1 }
+    let pace = flood_swim(now, began, spout, duration, speed)
+    if pace == -1.0 { return -1 }
+    if pace == -2.0 { return -2 }
+    stroke[3] = pace
+    stroke[4] = 1.0 // required water above the eye for level swimming
+    stroke[5] = finalsailing_clearance // clearance on both proposed and accepted paths
+    if pace > 0.0 { 1 } else { 0 }
+}
+
+// A listener can redirect the stroke. Supply an independent sweep with
+// the same radius even if the first route was re-entered during the event.
+pub fn finalsailing_route(dx: f64, dy: f64, dz: f64, mut path: [f64]) -> i32 {
+    if path.len() < 88 { return -1 }
+    let count = flood_route(dx, dy, dz, mut path)
+    if count < 0 || count.to_u64() >= path.len() { return -1 }
+    path[count.to_u64()] = finalsailing_clearance
+    count
+}
+
+// WaterSpout. Resolve the ride target and both travel envelopes together.
+// The horizontal motion can still be vetoed during the support probe.
+pub fn finalsailing_column(target: f64, feet: f64, base: i32, height: f64, jump: bool, crouch: bool, forward: bool, back: bool, left: bool, right: bool, cosine: f64, sine: f64, rate: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 7 { return false }
+    plan[4] = 0.3
+    plan[5] = 0.31
+    plan[6] = 0.25
+    let surface = base.wrapping_add(1).to_f64()
+    torrent_column(target, feet, surface, height, jump, crouch, forward, back, left, right, cosine, sine, rate, mut plan)
+}
+
+// The angle is public and can change between particles. Advance it once
+// on an eligible tick and let the host re-read it for every sample.
+pub fn finalsailing_pulse(enabled: bool, age: i64, now: i64, last: i64, interval: i64, angle: i32) -> i32 {
+    if !spout_spray_due(enabled, age, now, last, interval) { return angle }
+    angle.wrapping_add(2)
+}
+
+// Whirlpool. A valid living target in real water can be carried only as
+// the caster or as a hostile swimmer. Reapply the same eligibility policy
+// after the velocity event without resampling the original vertical band.
+pub fn finalsailing_target(caster: bool, spectator: bool, creative: bool, hostile: bool, vehicle: bool, wet: bool) -> bool {
+    if vehicle || !wet { return false }
+    if caster { return !spectator && !creative }
+    hostile
+}

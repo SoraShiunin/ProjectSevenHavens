@@ -1,5 +1,10 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -28,24 +33,19 @@ public final class Backstab extends ChiAbility {
     Backstab(Player player, LivingEntity target, boolean melee) {
         super(player);
         this.target = target;
-        range = Math.clamp(Wilds.number(this, "range", 5), 0, 8);
-        threshold = Math.cos(Math.toRadians(Math.clamp(Wilds.number(this, "rear-angle", 90), 0, 180)));
-        if (melee && !Wilds.flag(this, "replaces-melee", true)) return;
+        double[] profile = new double[1];
+        double angle = BloodRules.finaltraumas_rear(Wilds.number(this, "range", BloodTuning.Wilds_Backstab_Range),
+                Wilds.number(this, "rear-angle", BloodTuning.Wilds_Backstab_RearAngle), profile);
+        range = profile[0];
+        threshold = Math.cos(Math.toRadians(angle));
+        var decision308 = BloodGate.Backstab_Backstab_decision1.observe(melee);
+        if (decision308.probe == 2) decision308 = decision308.observe(Wilds.flag(this, "replaces-melee", BloodTuning.Wilds_Backstab_ReplacesMelee));
+        if (decision308.accept()) return;
         CastChecks.open(this, () -> {
-            damage = Wilds.number(this, "damage", 5);
-            if (!(damage > 0) || !canStrike()) return;
-            start(false);
-            if (!CastChecks.active(this)) return;
+            damage = Wilds.number(this, "damage", BloodTuning.Wilds_Backstab_Damage);
+            if (!resolve(BloodRules.finaltraumas_strike(damage, false))) return;
             try {
-                if (!Double.isFinite(damage) || damage <= 0 || !canStrike() || !CastChecks.pay(this)) return;
-                // Once committed, a veto of our damage must not let vanilla retry the hit.
-                committed = true;
-                if (DamageHandler.damageEntityConfirmed(target, damage, this)
-                        && target instanceof Player victim && CastChecks.active(this)
-                        && Wilds.hostile(this, victim) && ChiContact.reachable(player, victim, range, false)
-                        && ChiPassive.canReceiveChiBlock(victim)) {
-                    ChiPassive.blockChi(victim, 50L * Math.clamp(Wilds.ticks(this, "duration", 16), 1, 1200));
-                }
+                resolve(BloodRules.finaltraumas_strike(damage, true));
             } finally {
                 if (committed) bPlayer.addCooldown(this);
                 remove();
@@ -53,15 +53,42 @@ public final class Backstab extends ChiAbility {
         });
     }
 
+    private boolean resolve(long plan) {
+        if (plan == 0) return false;
+        for (; plan != 0; plan >>>= 4) {
+            boolean proceed = switch ((int) (plan & 15)) {
+                case BloodRules.FINALTRAUMAS_OP_POSITION -> canStrike();
+                case BloodRules.FINALTRAUMAS_OP_START -> { start(false); yield true; }
+                case BloodRules.FINALTRAUMAS_OP_ACTIVE -> CastChecks.active(this);
+                case BloodRules.FINALTRAUMAS_OP_PAY -> CastChecks.pay(this);
+                // Suppress vanilla damage even if a listener vetoes the paid strike.
+                case BloodRules.FINALTRAUMAS_OP_COMMIT -> { committed = true; yield true; }
+                case BloodRules.FINALTRAUMAS_OP_DAMAGE -> DamageHandler.damageEntityConfirmed(target, damage, this);
+                case BloodRules.FINALTRAUMAS_OP_PLAYER -> target instanceof Player;
+                case BloodRules.FINALTRAUMAS_OP_HOSTILE -> Wilds.hostile(this, (Player) target);
+                case BloodRules.FINALTRAUMAS_OP_REACH -> ChiContact.reachable(player, target, range, false);
+                case BloodRules.FINALTRAUMAS_OP_CHI -> ChiPassive.canReceiveChiBlock((Player) target);
+                case BloodRules.FINALTRAUMAS_OP_BLOCK -> {
+                    int ticks = Wilds.ticks(this, "duration", BloodTuning.Wilds_Backstab_Duration);
+                    ChiPassive.blockChi((Player) target, BloodRules.finaltraumas_block_time(ticks));
+                    yield true;
+                }
+                default -> false;
+            };
+            if (!proceed) return false;
+        }
+        return true;
+    }
+
     private boolean canStrike() {
-        if (!Wilds.hostile(this, target) || !ChiContact.reachable(player, target, range, false)) return false;
-        Vector toward = target.getLocation().toVector().subtract(player.getLocation().toVector());
-        if (toward.lengthSquared() > range * range) return false;
-        toward.setY(0);
+        var gate437 = BloodGate.Backstab_canStrike_gate1.observe(Wilds.hostile(this, target));
+        if (gate437.probe == 2) gate437 = gate437.observe(ChiContact.reachable(player, target, range, false));
+        if (gate437.accept()) return false;
+        Location to = target.getLocation(), from = player.getLocation();
         Location view = target instanceof Player victim ? GeneralMethods.getBendingEye(victim) : target.getLocation();
         Vector facing = view.getDirection().setY(0);
-        return facing.lengthSquared() > .0001 && toward.lengthSquared() > .0001
-                && facing.normalize().dot(toward.normalize()) + 1e-9 >= threshold;
+        return BloodRules.finaltraumas_cone(to.getX(), to.getY(), to.getZ(), from.getX(), from.getY(), from.getZ(),
+                facing.getX(), facing.getZ(), range, threshold);
     }
 
     public boolean replacesMelee() { return committed; }
@@ -70,7 +97,7 @@ public final class Backstab extends ChiAbility {
     @Override public String getName() { return "Backstab"; }
     @Override public Location getLocation() { return target == null ? null : target.getLocation(); }
     @Override public long getCooldown() { return MartialInputs.recovery(this, 300); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.Backstab.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Backstab.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Backstab.isHarmlessAbility; }
 }

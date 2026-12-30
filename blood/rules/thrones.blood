@@ -1,0 +1,153 @@
+// PalaceBreach and BreakingPoint. Resolve the order of live checks once,
+// then let the host follow the false/true edges without a native call per
+// block or victim. Zero rejects, -1 accepts and -2 ends a sweep.
+priv fn thrones_lane(mut lanes: [f64], i: u64, height: f32, depth: f32, lean: f32) -> () {
+    lanes[3*i] = height.to_f64()
+    lanes[3*i+1] = depth.to_f64()
+    lanes[3*i+2] = lean.to_f64()
+}
+
+pub fn thrones_rampart(mut lanes: [f64], mut gates: [i32]) -> i32 {
+    if lanes.len() < 21 || gates.len() < 60 { return 0 }
+    thrones_lane(mut lanes, 0, 2.12, 1.06, 0.04)
+    thrones_lane(mut lanes, 1, 2.69, 1.22, 0.13)
+    thrones_lane(mut lanes, 2, 2.26, 1.10, 0.06)
+    thrones_lane(mut lanes, 3, 2.75, 1.28, 0.15)
+    thrones_lane(mut lanes, 4, 2.15, 1.16, 0.03)
+    thrones_lane(mut lanes, 5, 2.56, 1.20, 0.10)
+    thrones_lane(mut lanes, 6, 2.23, 1.04, 0.07)
+
+    // Require distinct, live pillars. Do not step until both are confirmed.
+    gestures_edge(mut gates, 1, 2, 0)
+    gestures_edge(mut gates, 2, 0, 3)
+    gestures_edge(mut gates, 3, 0, 4)
+    gestures_edge(mut gates, 4, 0, 5)
+    gestures_edge(mut gates, 5, 0, -1)
+    // Solo bypasses the second bender's permission only. Either original
+    // pillar may support the wall. Other leases must be exposed and settled.
+    gestures_edge(mut gates, 6, 0, 7)
+    gestures_edge(mut gates, 7, 0, 8)
+    gestures_edge(mut gates, 8, 9, 10)
+    gestures_edge(mut gates, 9, 0, 10)
+    gestures_edge(mut gates, 10, 11, -1)
+    gestures_edge(mut gates, 11, 12, -1)
+    gestures_edge(mut gates, 12, 15, 13)
+    gestures_edge(mut gates, 13, 0, 14)
+    gestures_edge(mut gates, 14, 0, -1)
+    gestures_edge(mut gates, 15, 16, 0)
+    gestures_edge(mut gates, 16, 17, 0)
+    gestures_edge(mut gates, 17, -1, 18)
+    gestures_edge(mut gates, 18, -1, 0)
+    // End the lane at its movement budget, skip previously moved targets.
+    gestures_edge(mut gates, 19, 20, -2)
+    gestures_edge(mut gates, 20, 21, -2)
+    gestures_edge(mut gates, 21, 0, 22)
+    gestures_edge(mut gates, 22, 23, 0)
+    gestures_edge(mut gates, 23, 0, 24)
+    gestures_edge(mut gates, 24, 0, -1)
+    // Riders who already have independent motion do not ride a second time.
+    gestures_edge(mut gates, 25, 26, 0)
+    gestures_edge(mut gates, 26, 0, 27)
+    gestures_edge(mut gates, 27, 28, 0)
+    gestures_edge(mut gates, 28, 29, 0)
+    gestures_edge(mut gates, 29, -1, 0)
+    3
+}
+
+// A single cadence and shared movement budget for all seven lanes.
+pub fn thrones_advance(tick: i32, speed: f64, mut frame: [f64]) -> i32 {
+    if tick > 64 { return 0 }
+    frame[0] = if tick < 0 { 0.0 } else { speed }
+    frame[1] = 5.0
+    frame[2] = 0.24
+    frame[3] = 24.0
+    frame[4] = 0.68
+    frame[5] = 0.22
+    frame[6] = 0.3
+    frame[7] = 0.35
+    frame[8] = 0.000001
+    if tick % 6 == 1 { 2 } else { 1 }
+}
+
+pub fn thrones_column(tick: i32, lane: i32, crest: f32, depth: f32, fx: f64, fz: f64, c: f64, s: f64, mut edges: [f64]) -> f32 {
+    let height = alliance_slab(tick, lane, crest, depth, fx, fz, c, s, mut edges)
+    edges[12] = height.to_f64() / 2.0
+    edges[13] = edges[12] + edges[10]
+    height
+}
+
+// BreakingPoint. Freeze route geometry once, never rider or target state.
+pub fn thrones_ridge(radius: f64, mut limits: [f64], mut gates: [i32]) -> i32 {
+    if limits.len() < 10 || gates.len() < 108 { return 0 }
+    limits[0] = 32.0 * 32.0
+    limits[1] = 0.004
+    limits[2] = 0.05
+    limits[3] = 0.06
+    limits[4] = 0.26
+    limits[5] = 0.04
+    limits[6] = 0.001
+    limits[7] = 0.0001
+    limits[8] = 0.000001
+    limits[9] = radius + 0.01
+    // A solid floor with dry clearance, allowing settled temporary earth.
+    gestures_edge(mut gates, 1, 0, 2)
+    gestures_edge(mut gates, 2, 3, 0)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, 5, 6)
+    gestures_edge(mut gates, 5, 0, 6)
+    gestures_edge(mut gates, 6, 7, 0)
+    gestures_edge(mut gates, 7, 8, 9)
+    gestures_edge(mut gates, 8, 10, 9)
+    gestures_edge(mut gates, 9, 0, 10)
+    gestures_edge(mut gates, 10, 0, -1)
+    // Revalidate after canBend. Exclude both competing Chi attacks.
+    gestures_edge(mut gates, 11, 12, 0)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 14, 0)
+    gestures_edge(mut gates, 14, 15, 0)
+    gestures_edge(mut gates, 15, 0, 16)
+    gestures_edge(mut gates, 16, -1, 0)
+    // Grounded contact, pad, readiness and accepted lift before committing.
+    gestures_edge(mut gates, 17, 0, 18)
+    gestures_edge(mut gates, 18, 0, 19)
+    gestures_edge(mut gates, 19, 0, 20)
+    gestures_edge(mut gates, 20, 0, 21)
+    gestures_edge(mut gates, 21, 0, 22)
+    gestures_edge(mut gates, 22, 0, -1)
+    // Velocity callback. Launch must still point up from valid earth.
+    // The second impulse must instead be airborne. Reject event displacement.
+    gestures_edge(mut gates, 23, 0, 24)
+    gestures_edge(mut gates, 24, 0, 25)
+    gestures_edge(mut gates, 25, 0, 26)
+    gestures_edge(mut gates, 26, 0, 27)
+    gestures_edge(mut gates, 27, 32, 28)
+    gestures_edge(mut gates, 28, 0, 29)
+    gestures_edge(mut gates, 29, 0, 30)
+    gestures_edge(mut gates, 30, 0, 31)
+    gestures_edge(mut gates, 31, 0, 33)
+    gestures_edge(mut gates, 32, 33, 0)
+    gestures_edge(mut gates, 33, 0, 34)
+    gestures_edge(mut gates, 34, 0, 35)
+    gestures_edge(mut gates, 35, 0, 36)
+    gestures_edge(mut gates, 36, 0, -1)
+    // Stop a displaced or exhausted sweep. Recheck removal after hostility.
+    gestures_edge(mut gates, 37, 38, -2)
+    gestures_edge(mut gates, 38, 39, -2)
+    gestures_edge(mut gates, 39, -2, 40)
+    gestures_edge(mut gates, 40, 41, -2)
+    gestures_edge(mut gates, 41, 0, 42)
+    gestures_edge(mut gates, 42, 43, 0)
+    gestures_edge(mut gates, 43, 0, 44)
+    gestures_edge(mut gates, 44, 0, 45)
+    gestures_edge(mut gates, 45, 46, 0)
+    gestures_edge(mut gates, 46, 0, -1)
+    // Both phases require unassisted motion through the original world.
+    gestures_edge(mut gates, 47, 0, 48)
+    gestures_edge(mut gates, 48, 49, 0)
+    gestures_edge(mut gates, 49, 50, 0)
+    gestures_edge(mut gates, 50, 51, 0)
+    gestures_edge(mut gates, 51, 52, 0)
+    gestures_edge(mut gates, 52, 53, 0)
+    gestures_edge(mut gates, 53, -1, 0)
+    92
+}

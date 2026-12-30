@@ -1,0 +1,276 @@
+// Cast contact and physical propagation. Rule codes are decoded by ElementalPart.
+// Field and terrain fire have different precedence when an input has several effects.
+priv const contact_quench: i32 = 1
+priv const contact_cool: i32 = 2
+priv const contact_thaw: i32 = 3
+priv const contact_burn: i32 = 4
+priv const contact_freeze: i32 = 5
+priv const contact_gust: i32 = 6
+priv const contact_fracture: i32 = 7
+priv const contact_absorb: i32 = 8
+priv const contact_intercept: i32 = 9
+
+pub fn contact_field(fire_field: bool, water: bool, ice: bool, plant: bool, quench: bool, guard: bool, absorb: bool, fracture: bool, launched: bool, fire: bool, earth: bool, draws: bool, wet: bool, gust: bool, cold: bool, heat: bool, thaw: bool) -> i32 {
+    if quench && launched && fire { return contact_quench }
+    if guard && launched { return contact_intercept }
+    if fire_field {
+        if draws { return contact_absorb }
+        if wet { return contact_quench }
+        if gust { return contact_gust }
+    }
+    if cold && water { return contact_freeze }
+    if (heat || thaw) && ice { return contact_thaw }
+    if heat && plant { return contact_burn }
+    if launched && absorb && fire { return contact_absorb }
+    if launched && fracture && earth { return contact_fracture }
+    0
+}
+
+pub fn contact_terrain(fire: bool, lava: bool, frozen: bool, water: bool, wet: bool, gust: bool, absorb: bool, heat: bool, thaw: bool, cold: bool) -> i32 {
+    if fire {
+        if wet { return contact_quench }
+        if gust { return contact_gust }
+        if absorb { return contact_absorb }
+        return 0
+    }
+    if lava && wet { return contact_cool }
+    if (heat || thaw) && frozen { return contact_thaw }
+    if cold && water { return contact_freeze }
+    0
+}
+
+// -1 skips this field, 0 permits an ordinary change, 1 consumes the projectile.
+// A wet screen works from either side. Other guards react only on approach.
+pub fn contact_response(absorption: bool, fracture: bool, interception: bool, quenching: bool, launched: bool, fire: bool, deliberate: bool, same_owner: bool, moving: bool, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64) -> i32 {
+    let consumes = (absorption && launched) || fracture || interception || (quenching && launched && fire)
+    if !consumes { return 0 }
+    if deliberate || same_owner { return -1 }
+    if moving && !quenching && contact_norm(x, y, z) > 0.0001 && vx*x + vy*y + vz*z <= 0.0 { return -1 }
+    1
+}
+
+priv fn contact_norm(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+// Inclusive radius and last match on ties. Off-world groups are excluded by the host.
+pub fn contact_nearest(points: [f64], x: f64, y: f64, z: f64, radius: f64) -> i32 {
+    let nearest: i32 = -1
+    let best = radius * radius
+    let i: u64 = 0
+    while i + 2 < points.len() {
+        let d = contact_norm(points[i] - x, points[i+1] - y, points[i+2] - z)
+        if d <= best {
+            nearest = (i / 3).to_i32()
+            best = d
+        }
+        i += 3
+    }
+    nearest
+}
+
+// A ray stopped by a published water block hits its visible volume, even
+// at the face opposite the moving center. Free flight retains the small radius.
+pub fn contact_thermal_cell(screen: bool, shot: bool, has_owner: bool) -> bool {
+    has_owner && (screen || shot)
+}
+
+pub fn contact_reach(ticks: i64, speed: f64, limit: f64) -> f64 {
+    if ticks <= 0 || !(speed > 0.0) || !(limit > 0.0) { return 0.0 }
+    std.f64.minimum(limit, ticks.to_f64() * speed)
+}
+
+// A completed flight clones the destination with its own rotation. Otherwise
+// produce a displacement from the starting location with the caster's rotation.
+pub fn contact_tip(reach: f64, mut delta: [f64]) -> bool {
+    if delta.len() < 3 { return false }
+    let square = contact_norm(delta[0], delta[1], delta[2])
+    if square <= reach * reach { return true }
+    let length = std.f64.sqrt(square)
+    for i in 0..3 {
+        delta[i] = delta[i] / length * reach
+    }
+    false
+}
+
+// One tick of thermal travel. Crossing a face can interrupt the batch, so each
+// row includes its own remaining range and is committed only after the raycast.
+pub fn contact_pulse(distance: f64, mut steps: [f64]) -> i32 {
+    if steps.len() < 8 { return 0 }
+    let left = distance
+    let n: u64 = 0
+    while n < 4 && left > 0.0 {
+        let length = std.f64.minimum(0.25, left)
+        left -= length
+        steps[2*n] = length
+        steps[2*n+1] = left
+        n += 1
+    }
+    n.to_i32()
+}
+
+// A horizontal ride contributes at most one unit. Cap the resulting impulse
+// at five including vertical velocity. The host consumes the record on lookup.
+pub fn contact_launch(now: i64, tick: i64, travelled: f64, x: f64, z: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 || now < tick || now - tick > 10 || travelled > 25.0 { return false }
+    let square = x*x + z*z
+    let divisor = if square > 1.0 { std.f64.sqrt(square) } else { 1.0 }
+    impulse[0] += x / divisor
+    impulse[1] += 0.0
+    impulse[2] += z / divisor
+    let combined = contact_norm(impulse[0], impulse[1], impulse[2])
+    if combined > 25.0 {
+        let length = std.f64.sqrt(combined)
+        for i in 0..3 {
+            impulse[i] = impulse[i] / length * 5.0
+        }
+    }
+    true
+}
+
+// Sweeps always sample at least once. Source lift uses the model's real
+// clearance until the final sample where the projectile needs room to turn.
+pub fn contact_samples(length: f64, spacing: f64) -> i32 {
+    let exact = length / spacing
+    if !(exact > 1.0) { return 1 }
+    let whole = exact.to_i32()
+    if whole < 2147483647 && whole.to_f64() < exact { return whole + 1 }
+    whole
+}
+
+pub fn contact_lift(model: f64, flight: f64, eye_height: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 2 || !(flight >= 0.0 && flight <= 8.0) { return false }
+    let clearance = std.f64.maximum(model, flight)
+    plan[0] = clearance
+    plan[1] = std.f64.maximum(0.5 + clearance + 0.012, std.f64.minimum(2.0, eye_height))
+    true
+}
+
+// A clipped impulse must still resolve the entire body at each sample.
+pub fn contact_body(width: f64, depth: f64, height: f64, length: f64) -> i32 {
+    if width > 4.0 || depth > 4.0 || height > 6.0 { return 0 }
+    contact_samples(length, 0.2)
+}
+
+// A display gets at most one quiet sample per tick. Same-tick corrections can
+// still wake it. Negative values encode a skipped update with two quiet steps.
+pub fn contact_pace(now: i64, sampled: i64, published: i64, quiet: i32, small: bool, period: i32, idle: i32) -> i32 {
+    if sampled == now {
+        if !small { return 0 }
+        if published == now { return quiet }
+        return -1
+    }
+    if !small || now - sampled != period.to_i64() { return 0 }
+    if quiet == 0 { return 1 }
+    if now - published < idle.to_i64() { return -1 }
+    2
+}
+
+// Compare every knot and its incoming segment before accepting a quiet frame.
+// Zero-length spans can settle only against another zero-length span.
+pub fn contact_path(previous: [f64], current: [f64], count: i32, step_squared: f64, min_dot: f64) -> bool {
+    if count < 0 { return false }
+    let size = count.to_u64()*3
+    if previous.len() < size || current.len() < size { return false }
+    let j: u64 = 0
+    while j < size {
+        let dx = current[j] - previous[j]
+        let dy = current[j+1] - previous[j+1]
+        let dz = current[j+2] - previous[j+2]
+        if !(contact_norm(dx, dy, dz) <= step_squared) { return false }
+        if j != 0 {
+            let ax = previous[j] - previous[j-3]
+            let ay = previous[j+1] - previous[j-2]
+            let az = previous[j+2] - previous[j-1]
+            let bx = current[j] - current[j-3]
+            let by = current[j+1] - current[j-2]
+            let bz = current[j+2] - current[j-1]
+            let before = contact_norm(ax, ay, az)
+            let after = contact_norm(bx, by, bz)
+            if before == 0.0 || after == 0.0 {
+                if before != after { return false }
+            } else if !(ax*bx + ay*by + az*bz >= min_dot * std.f64.sqrt(before * after)) {
+                return false
+            }
+        }
+        j += 3
+    }
+    true
+}
+
+// Rotational travel depends on the full diagonal. Equivalent quaternions q
+// and -q therefore compare identically even if a model changes sign in place.
+pub fn contact_pose(dx: f64, dy: f64, dz: f64, yaw: f64, pitch: f64, shaped: bool, dw: f64, dh: f64, dd: f64, dot: f64, diagonal: f64, step: f64, turn: f64, turn_squared: f64) -> bool {
+    let distance = contact_norm(dx, dy, dz)
+    if !(distance <= step*step && yaw <= turn && pitch <= turn) { return false }
+    if !shaped { return true }
+    let sine_squared = std.f64.maximum(0.0, 1.0 - dot * dot)
+    let travel = std.f64.sqrt(distance) + 0.5 * std.f64.sqrt(contact_norm(dw, dh, dd)) + std.f64.sqrt(diagonal * sine_squared)
+    sine_squared <= turn_squared && travel <= step
+}
+
+// Pressure, elevation and radial spread of the old crater face shape its
+// impulse. The host samples the same RNG and trigonometric functions as before.
+pub fn contact_crater(distance: f64, height: f64, horizontal: f64, jitter: f64, vertical: f64, cosine: f64, sine: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let pressure = 1.0 / (1.0 + 0.16 * distance)
+    let length = std.f64.maximum(1.0, distance)
+    let spread = horizontal / length
+    let elevation = height / length
+    let speed = 0.275 + 0.34 * pressure + 0.10 * spread + jitter
+    motion[0] = speed * cosine
+    motion[1] = 0.48 + 0.39 * pressure + 0.10 * elevation + vertical
+    motion[2] = speed * sine
+    true
+}
+
+// Step gravity and drag every tick. Wall chips fly longer and lose altitude
+// more gently than explosion chips. Only the visible pose is sampled sparsely.
+pub fn contact_debris(chip: bool, kick: bool, age: i32, period: i32, mut motion: [f64]) -> bool {
+    if motion.len() < 3 || period <= 0 { return false }
+    let drag = if kick { 0.91 } else if chip { 0.95 } else { 0.90 }
+    let rise = if kick { 0.96 } else if chip { 0.95 } else { 0.97 }
+    let gravity = if kick { 0.017 } else if chip { 0.057 } else { 0.116 }
+    motion[0] *= drag
+    motion[1] = motion[1] * rise - gravity
+    motion[2] *= drag
+    age % period == 0
+}
+
+// Parallel transport for the two strands of a curved beam. The frame holds
+// right.xyz and up.xyz. Near vertical, choose Z as the fallback reference so
+// the fallback cross product is never parallel to the new beam axis.
+pub fn contact_frame(dx: f64, dy: f64, dz: f64, length: f64, prior: bool, mut frame: [f64]) -> bool {
+    if length < 0.0001 || frame.len() < 6 { return false }
+    let factor = 1.0 / length
+    let x = dx * factor
+    let y = dy * factor
+    let z = dz * factor
+    let rx = frame[0]
+    let ry = frame[1]
+    let rz = frame[2]
+    if prior {
+        let projected = rx*x + ry*y + rz*z
+        rx -= x * projected
+        ry -= y * projected
+        rz -= z * projected
+    }
+    if !prior || contact_norm(rx, ry, rz) < 0.0001 {
+        let ref_y: f64 = if y > -0.99 && y < 0.99 { 1.0 } else { 0.0 }
+        let ref_z = 1.0 - ref_y
+        rx = y * ref_z - z * ref_y
+        ry = z * 0.0 - x * ref_z
+        rz = x * ref_y - y * 0.0
+    }
+    let magnitude = std.f64.sqrt(contact_norm(rx, ry, rz))
+    rx /= magnitude
+    ry /= magnitude
+    rz /= magnitude
+    frame[0] = rx
+    frame[1] = ry
+    frame[2] = rz
+    frame[3] = ry*z - rz*y
+    frame[4] = rz*x - rx*z
+    frame[5] = rx*y - ry*x
+    true
+}

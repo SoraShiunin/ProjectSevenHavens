@@ -1,5 +1,9 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
@@ -56,21 +60,45 @@ final class CompanionPath {
         try {
             Object path = api.find.invoke(navigation, destination.getX(), destination.getY(), destination.getZ(), 1);
             int steps = path == null ? 0 : (int) api.length.invoke(path);
-            if (steps < 1 || steps > 256) { stop(); return; }
+            int size = BloodRules.animal_path_size(steps);
+            if (size == 0) { stop(); return; }
             Location previous = mob.getLocation();
+            double[] nodes = new double[size];
             for (int i = 0; i < steps; i++) {
                 Object point = api.node.invoke(path, i);
-                Location next = new Location(mob.getWorld(), api.x.getInt(point) + .5,
-                        api.y.getInt(point), api.z.getInt(point) + .5);
-                if (!AirMovementRoute.permitted(cast, previous, next.toVector().subtract(previous.toVector()))
-                        || !CastChecks.permitted(cast, next) || !cast.owns(mob)) {
-                    stop();
-                    return;
+                nodes[i * 6] = api.x.getInt(point);
+                nodes[i * 6 + 1] = api.y.getInt(point);
+                nodes[i * 6 + 2] = api.z.getInt(point);
+            }
+            long checks = BloodRules.finaltalent_path(previous.getX(), previous.getY(), previous.getZ(), steps, nodes);
+            if (checks == 0) {
+                stop();
+                return;
+            }
+            for (int i = 0; i < steps; i++) {
+                int j = i * 6;
+                Location next = new Location(mob.getWorld(), nodes[j], nodes[j + 1], nodes[j + 2]);
+                var motion = new org.bukkit.util.Vector(nodes[j + 3], nodes[j + 4], nodes[j + 5]);
+                for (long route = checks; route != 0; route >>>= 4) {
+                    boolean allowed = switch ((int) (route & 15)) {
+                        case 1 -> AirMovementRoute.permitted(cast, previous, motion);
+                        case 2 -> CastChecks.permitted(cast, next);
+                        case 3 -> cast.owns(mob);
+                        default -> throw new IllegalStateException("Unknown walking check");
+                    };
+                    if (!allowed) { stop(); return; }
                 }
                 previous = next;
             }
-            if (cast.owns(mob) && mob.getTarget() == null && mob.getWorld() == destination.getWorld()
-                    && CastChecks.active(cast)) api.move.invoke(navigation, path, 1.0);
+            boolean owned = cast.owns(mob);
+            var decision154 = BloodGate.CompanionPath_walk_decision1.observe(owned);
+            if (decision154.probe == 2) decision154 = decision154.observe(mob.getTarget() != null);
+            boolean targeting = decision154.accept();
+            double speed = BloodRules.animal_speed(owned, targeting,
+                    owned && !targeting && mob.getWorld() == destination.getWorld());
+            var effectGate30 = BloodGate.CompanionPath_walk_effect1.observe(speed > 0);
+            if (effectGate30.probe == 2) effectGate30 = effectGate30.observe(CastChecks.active(cast));
+            if (effectGate30.accept()) api.move.invoke(navigation, path, speed);
         } catch (ReflectiveOperationException failure) {
             stop();
         }

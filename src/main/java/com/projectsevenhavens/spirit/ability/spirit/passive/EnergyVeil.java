@@ -1,5 +1,11 @@
 package com.projectsevenhavens.spirit.ability.spirit.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Player;
@@ -19,21 +25,21 @@ public class EnergyVeil extends SpiritAbility implements PassiveAbility {
 	}
 
 	public static double veilApply(Player player) {
-		if (!player.isOnline() || !player.isValid() || player.isDead()) return 1;
+		var gate2102 = BloodGate.EnergyVeil_veilApply_gate1.observe(player.isOnline());
+		if (gate2102.probe == 2) gate2102 = gate2102.observe(player.isValid());
+		if (gate2102.probe == 3) gate2102 = gate2102.observe(player.isDead());
+		if (gate2102.accept()) return 1;
 		var config = SpiritModule.getConfig();
 		var health = player.getAttribute(Attribute.MAX_HEALTH);
-		if (health == null || !(health.getValue() > 0)) return 1;
-		double maximum = health.getValue();
-		double fraction = Math.clamp(player.getHealth() / Math.max(1, maximum), 0, 1);
-		double multiplier = config.getDouble(PATH + "experienceMultiplier", 1)
-				+ fraction * config.getDouble(PATH + "healthDivider", 1);
-		if (player.getHealth() >= maximum) multiplier += config.getDouble(PATH + "maxHPBonus", 1);
-		return Double.isFinite(multiplier) ? Math.clamp(multiplier, 1, 10) : 1;
+        if (health == null) return 1;
+        return BloodRules.ghosts_veil(player.getHealth(), health.getValue(),
+                config.getDouble(PATH + "experienceMultiplier", BloodTuning.Read_EnergyVeil_experienceMultiplier), config.getDouble(PATH + "healthDivider", BloodTuning.Read_EnergyVeil_healthDivider),
+                config.getDouble(PATH + "maxHPBonus", BloodTuning.Read_EnergyVeil_maxHPBonus));
 	}
 
 	@Override
 	public boolean isEnabled() {
-		return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true);
+		return SpiritModule.getConfig().getBoolean(PATH + "Enabled", BloodTuning.Read_EnergyVeil_Enabled);
 	}
 	public static double veilApply;
 	
@@ -52,27 +58,27 @@ public class EnergyVeil extends SpiritAbility implements PassiveAbility {
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EnergyVeil.isSneakAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.EnergyVeil.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EnergyVeil.isIgniteAbility;
     }
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EnergyVeil.isExplosiveAbility;
     }
 
     @Override
     public long getCooldown() {
-        return 0;
+        return com.projectsevenhavens.util.BloodCatalog.EnergyVeil.getCooldown;
     }
 
     @Override
@@ -87,12 +93,12 @@ public class EnergyVeil extends SpiritAbility implements PassiveAbility {
 
     @Override
     public boolean isInstantiable() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EnergyVeil.isInstantiable;
     }
 
     @Override
     public boolean isProgressable() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EnergyVeil.isProgressable;
     }
 
 }

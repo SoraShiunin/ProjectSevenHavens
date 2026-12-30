@@ -1,0 +1,234 @@
+// FireJet ownership and movement. A rejected transfer leaves existing flight intact.
+// A rejected motion on an active jet releases an invalid boost, otherwise the jet ends.
+pub fn flare_motion(transfer: bool, created: bool, applied: bool, removed: bool, unchanged: bool, owner: bool, eligible: bool) -> i32 {
+    if applied { return 1 }
+    if removed { return 0 }
+    if transfer { return if created { -1 } else { 0 } }
+    if !unchanged { return 0 }
+    if owner && !eligible { return 2 }
+    -1
+}
+
+// Resolve the flight clock before asking for a look vector. A boost supersedes
+// the underlying jet lifetime without extending it when the boost is released.
+pub fn flare_thrust(tick: i64, start: i64, millis: i64, carrier: bool, avatar: bool, toggle: bool, boosted: bool, normal: f64, boost: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 3 { return false }
+    if !boosted && !fire_jet_eligible(tick.wrapping_sub(start), combo_ticks(millis), carrier, avatar, toggle) { return false }
+    plan[0] = if boosted { boost } else { normal }
+    true
+}
+
+pub fn flare_combo(x: f64, y: f64, z: f64, speed: f64, duration: i64, mut plan: [f64]) -> i64 {
+    fire_jet(x, y, z, speed, true, true, false, 0.0, 0.0, mut plan)
+    combo_ticks(std.num.clamp(duration, 50, 60000))
+}
+
+pub fn flare_clock(now: i64, stamp: i64, tick: i64) -> i64 {
+    tick.wrapping_sub(now.wrapping_sub(std.num.max(0, stamp)) / 50)
+}
+
+// Plan the whole swept player box. Each row has an xyz displacement and
+// half-open x,z,y cell intervals, plus the first y where water blocks flight.
+// Include the block below for protruding shapes, never for a water-only hit.
+pub fn flare_route(dx: f64, dy: f64, dz: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, low: i32, high: i32, mut route: [f64]) -> i32 {
+    let count = embers_path(dx, dy, dz, -1.0, 0.2, 0, mut route) / 3
+    let i = count.to_u64()
+    if i * 10 > route.len() { return -1 }
+    while i > 0 {
+        i -= 1
+        let x = route[i*3]
+        let y = route[i*3+1]
+        let z = route[i*3+2]
+        let k = i*10
+        route[k] = x
+        route[k+1] = y
+        route[k+2] = z
+        route[k+3] = std.f64.floor(lx + x)
+        route[k+4] = hx + x
+        route[k+5] = std.f64.floor(lz + z)
+        route[k+6] = hz + z
+        let bottom = std.f64.floor(ly + y)
+        route[k+7] = std.num.max(low.to_f64(), bottom - 1.0)
+        route[k+8] = hy + y
+        route[k+9] = bottom
+        if ly + y < low.to_f64() || hy + y > high.to_f64() {
+            route[k+7] = high.to_f64()
+        }
+    }
+    count * 10
+}
+
+// Decide payment only before both route checks, with final payment after both pass.
+// Motion hooks may replace the owner or invalidate the carrier before payment.
+pub fn flare_gate(launch: bool, alive: bool, distance_sq: f64, self_owned: bool) -> i32 {
+    if !alive || !(distance_sq < 0.000001) { return 0 }
+    if !launch { return 1 }
+    if self_owned { 2 } else { 3 }
+}
+
+pub fn flare_plume(tick: i32, vertical: bool, mut plan: [f64]) -> bool {
+    if plan.len() < 3 { return false }
+    plan[0] = if vertical { 0.075 } else { 0.3 }
+    plan[1] = if vertical { 0.19 } else { 0.3 }
+    plan[2] = if vertical { 0.06 } else { 0.3 }
+    tick % 8 == 0
+}
+
+// Direct and burst ticks publish their updated lifetime and dimensions even
+// at expiry. Bits 0,1,2,3 mark live, steerable, muzzle sweep and particles.
+pub fn flare_blast(speed: f64, reach: f64, radius: f64, tick: i32, maximum: i32, burst: bool, age: i64, visible: i64, squared: f64, particles: bool, mut plan: [f64]) -> i32 {
+    if plan.len() < 6 { return -1 }
+    let phase = blaze_direct(speed, reach, radius, tick, maximum, burst, age, visible, squared, mut plan)
+    if phase < 0 { return -1 }
+    plan[5] = tick.wrapping_add(1).to_f64()
+    let action: i32 = if particles || plan[3] != 0.0 { 8 } else { 0 }
+    if phase == 0 { return action }
+    if phase == 3 { return action + 3 }
+    if phase == 2 { return action + 5 }
+    action + 1
+}
+
+// The vector and length of a stride are fixed for the duration of a sweep.
+// Re-read position and range after each impact so a synchronous transfer or
+// redirection applies to the very next sample. Exhaustion is distinct from
+// overrun, which must still check chunk availability before retiring the cast.
+pub fn flare_step(x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, reach: f64, mut cursor: [f64]) -> i32 {
+    if cursor.len() < 8 || cursor[4] <= 0.0 { return 0 }
+    cursor[4] -= 1.0
+    cursor[5] = x + cursor[0]
+    cursor[6] = y + cursor[1]
+    cursor[7] = z + cursor[2]
+    let ax = cursor[5] - ox
+    let ay = cursor[6] - oy
+    let az = cursor[7] - oz
+    if ax*ax + ay*ay + az*az > reach*reach { return -1 }
+    1
+}
+
+// Return a negative distance for a rejected candidate. Resolve ties before
+// asking about protection so the observed callback sequence is deterministic.
+pub fn flare_candidate(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, extent: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, infinity: f64, best: f64, id: i32, prior: i32) -> f64 {
+    let entry = damage_entry(x, y, z, tx, ty, tz, extent, lx, ly, lz, hx, hy, hz, infinity)
+    if !entry.is_finite() || entry > best || (entry == best && id >= prior) { return -1.0 }
+    entry
+}
+
+// A confirmed loss may break a hold. Never apply knockback or ignition after
+// a synchronous damage hook retired the cast, even when it dealt damage.
+pub fn flare_hit(alive: bool, before: f64, after: f64) -> i32 {
+    if !(after < before) { return 0 }
+    if !alive { return -1 }
+    1
+}
+
+// The special block actions are mutually exclusive. In particular a lit
+// campfire still consumes the contact even when no new fire should be placed.
+pub fn flare_wall(furnace: bool, camp: bool, lit: bool, soul: bool, blue: bool, ignitable: bool, burst: bool, ignite: bool, sponge: bool) -> i32 {
+    if furnace { return 1 }
+    if camp {
+        if !lit && (!soul || blue) { return 2 }
+        return 0
+    }
+    if ignitable {
+        if !burst || ignite { return 3 }
+        return 0
+    }
+    if sponge { 4 } else { 0 }
+}
+
+pub fn flare_furnace(setting: i32, burn: i32) -> i32 {
+    let desired = std.num.clamp(setting, 0, 1200)
+    if burn < 0 || burn >= desired { return -1 }
+    desired
+}
+
+// Charged FireBlast. One reservation records its deadline, pending edge and
+// readiness at that edge. Clear ownership before the host resumes a release.
+// Events: 0 reserve, 1 release input, 2 kick callback, 3 expiry poll.
+pub fn flare_kick(signal: i32, now: i64, started: bool, ended: bool, mut state: [i64]) -> i32 {
+    if state.len() < 3 { return 0 }
+    if signal == 0 {
+        state[0] = now.wrapping_add(2)
+        return 1
+    }
+    let pending = state[1] != 0
+    if signal == 1 {
+        let edge = blaze_release(now, state[0], pending)
+        if edge == 1 { state[1] = 1 }
+        if edge < 3 { return edge }
+    } else {
+        if state[0] < 0 { return 0 }
+        if signal == 3 && now <= state[0] { return 0 }
+    }
+    let ready = state[2] != 0
+    state[0] = -1
+    state[1] = 0
+    state[2] = 0
+    if signal == 1 { return 3 }
+    if ended { return 0 }
+    fire_kick_resolution(started, pending, ready)
+}
+
+// Resolve readiness before clearance and stamina hooks. Deferred releases
+// record the result without paying. Only the immediate path commits a shot.
+pub fn flare_release(eligible: bool, charged: bool, age: i64, millis: i64, deferred: bool) -> i32 {
+    if !eligible || (!charged && age < fire_charge_tick(millis)) { return -1 }
+    if deferred { return 1 }
+    2
+}
+
+pub fn flare_charge_radius(collision: f64, damage: f64, mut radii: [f64]) -> bool {
+    if radii.len() < 3 { return false }
+    radii[0] = fire_bound(collision, 0.1, 6.0)
+    radii[1] = fire_bound(damage, 0.1, 8.0)
+    radii[2] = radii[1] / 2.0
+    true
+}
+
+// Protection suppresses the entire blast. A permitted blast requests the
+// grief check only if a real, positive-yield explosion was configured.
+pub fn flare_explosion(denied: bool, damage_blocks: bool, radius: f64) -> i32 {
+    if denied { return 0 }
+    if damage_blocks && radius > 0.0 { return 2 }
+    1
+}
+
+// Stop on a blocked step or an elemental interception. Only a dry wall or
+// a valid direct body contact can detonate. Open flight draws a trail once.
+pub fn flare_impact(blocked: bool, obstacle: bool, intercepted: bool, contacts: i32, remaining: f64) -> i32 {
+    if blocked || intercepted { return -1 }
+    if obstacle || contacts > 0 { return 2 }
+    if remaining <= 0.0 { return 1 }
+    0
+}
+
+// Partial blocks can stop a shot exactly at the end of a stride. The visual
+// ray extends one epsilon past that endpoint. A team contact instead backs
+// away from the face, bounded by the actual distance to the caster's sample.
+pub fn flare_wall_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut ray: [f64]) -> f64 {
+    let a = tx - x
+    let b = ty - y
+    let c = tz - z
+    let distance = std.f64.sqrt(a*a + b*b + c*c)
+    if ray.len() < 3 || distance < 0.000001 { return -1.0 }
+    ray[0] = a / distance
+    ray[1] = b / distance
+    ray[2] = c / distance
+    distance + 0.000001
+}
+
+pub fn flare_face(x: f64, y: f64, z: f64, distance: f64, mut retreat: [f64]) -> bool {
+    if retreat.len() < 3 { return false }
+    let norm = std.f64.sqrt(x*x + y*y + z*z)
+    let scale = std.f64.minimum(0.00001, distance)
+    retreat[0] = x / norm * scale
+    retreat[1] = y / norm * scale
+    retreat[2] = z / norm * scale
+    true
+}
+
+pub fn flare_extent(collision: f64, spread: f64) -> f64 {
+    let visual = 2.0 * spread
+    if visual != visual { return damage_radius(collision, visual) }
+    damage_radius(collision, std.num.max(0.125, visual))
+}

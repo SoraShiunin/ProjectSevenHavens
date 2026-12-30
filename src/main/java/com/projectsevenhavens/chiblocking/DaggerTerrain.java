@@ -1,5 +1,10 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.Set;
 
 import org.bukkit.Bukkit;
@@ -31,37 +36,51 @@ final class DaggerTerrain {
     private DaggerTerrain() { }
 
     static void blast(DaggerThrow cast, Location at, double radius, ExplosionDebris debris) {
-        int extent = (int) Math.ceil(radius);
-        for (int x = -extent; x <= extent; x++) for (int z = -extent; z <= extent; z++) {
-            for (int y = -extent; y <= extent; y++) {
-                if (!CastChecks.active(cast)) return;
-                Block cell = at.getBlock().getRelative(x, y, z);
-                if (within(cast, at, cell, radius) && cell.getType().isSolid() && !HARD.contains(cell.getType())
-                        && cell.getType().isOccluding() && !(cell.getBlockData() instanceof Waterlogged wet && wet.isWaterlogged()))
-                    replace(cast, cell, false, debris);
-            }
+        // At most a five-cell cube followed by a five-cell square of fire.
+        int[] cells = new int[451];
+        int split = BloodRules.tools_blast(at.getX(), at.getY(), at.getZ(),
+                at.getBlockX(), at.getBlockY(), at.getBlockZ(), radius, cells);
+        if (split == 0) return;
+        for (int i = 1; i < split; i += 3) {
+            if (!CastChecks.active(cast)) return;
+            Block cell = at.getBlock().getRelative(cells[i], cells[i + 1], cells[i + 2]);
+            if (within(cast, at, cell, radius) && cell.getType().isSolid() && !HARD.contains(cell.getType())
+                    && cell.getType().isOccluding() && !(cell.getBlockData() instanceof Waterlogged wet && wet.isWaterlogged()))
+                replace(cast, cell, false, debris);
         }
-        if (!Wilds.flag(cast, "place-fire", true)) return;
-        for (int x = -extent; x <= extent; x++) for (int z = -extent; z <= extent; z++) {
-            Block cell = at.getBlock().getRelative(x, 0, z);
-            if (within(cast, at, cell, radius) && supported(cast, cell)) replace(cast, cell, true, debris);
+        var decision312 = BloodGate.DaggerTerrain_blast_decision1.observe(CastChecks.active(cast));
+        if (decision312.probe == 2) decision312 = decision312.observe(Wilds.flag(cast, "place-fire", BloodTuning.Wilds_DaggerTerrain_PlaceFire));
+        if (decision312.accept()) return;
+        for (int i = split; i < cells[0]; i += 3) {
+            Block cell = at.getBlock().getRelative(cells[i], cells[i + 1], cells[i + 2]);
+            var effectGate69 = BloodGate.DaggerTerrain_blast_effect1.observe(within(cast, at, cell, radius));
+            if (effectGate69.probe == 2) effectGate69 = effectGate69.observe(supported(cast, cell));
+            if (effectGate69.accept()) replace(cast, cell, true, debris);
         }
     }
 
     private static boolean within(DaggerThrow cast, Location at, Block cell, double radius) {
         Location center = cell.getLocation().add(.5, .5, .5);
-        if (center.distanceSquared(at) > radius * radius || !PermanentTerrain.available(cast, cell)) return false;
+        var gate455 = BloodGate.DaggerTerrain_within_gate1.observe(center.distanceSquared(at) > radius * radius);
+        if (gate455.probe == 2) gate455 = gate455.observe(PermanentTerrain.available(cast, cell));
+        if (gate455.accept()) return false;
         var delta = center.toVector().subtract(at.toVector());
         if (!AirMovementRoute.permitted(cast, at, delta)) return false;
         if (delta.lengthSquared() < .0001) return true;
         var hit = at.getWorld().rayTraceBlocks(at, delta.clone().normalize(), delta.length(), FluidCollisionMode.NEVER, true);
-        return hit == null || cell.equals(hit.getHitBlock());
+        var decision313 = BloodGate.DaggerTerrain_within_decision1.observe(hit == null);
+        if (decision313.probe == 2) decision313 = decision313.observe(cell.equals(hit.getHitBlock()));
+        return decision313.accept();
     }
 
     private static boolean supported(DaggerThrow cast, Block cell) {
         Block below = cell.getRelative(BlockFace.DOWN);
-        return cell.getType().isAir() && PermanentTerrain.available(cast, below)
-                && below.getType().isSolid() && below.getType().isOccluding() && !below.getType().isFlammable();
+        var decision314 = BloodGate.DaggerTerrain_supported_decision1.observe(cell.getType().isAir());
+        if (decision314.probe == 2) decision314 = decision314.observe(PermanentTerrain.available(cast, below));
+        if (decision314.probe == 3) decision314 = decision314.observe(below.getType().isSolid());
+        if (decision314.probe == 4) decision314 = decision314.observe(below.getType().isOccluding());
+        if (decision314.probe == 5) decision314 = decision314.observe(below.getType().isFlammable());
+        return decision314.accept();
     }
 
     private static void replace(DaggerThrow cast, Block cell, boolean light, ExplosionDebris debris) {
@@ -78,13 +97,21 @@ final class DaggerTerrain {
             Bukkit.getPluginManager().callEvent(permission);
             if (permission.isCancelled()) return;
         }
-        if (!CastChecks.active(cast) || !TempBlock.loaded(cell) || !before.equals(cell.getBlockData())) return;
+        var gate456 = BloodGate.DaggerTerrain_replace_gate1.observe(CastChecks.active(cast));
+        if (gate456.probe == 2) gate456 = gate456.observe(TempBlock.loaded(cell));
+        if (gate456.probe == 3) gate456 = gate456.observe(before.equals(cell.getBlockData()));
+        if (gate456.accept()) return;
         var change = new EntityChangeBlockEvent(cast.getPlayer(), cell, replacement.clone());
         Bukkit.getPluginManager().callEvent(change);
-        if (change.isCancelled() || !replacement.equals(change.getBlockData()) || !CastChecks.active(cast)
-                || !PermanentTerrain.available(cast, cell) || light && !supported(cast, cell)
-                || !before.equals(cell.getBlockData())) return;
-        long lifetime = light ? Math.clamp(Wilds.ticks(cast, "revert-duration", 80), 1, 1200) * 50L
+        var gate457 = BloodGate.DaggerTerrain_replace_gate2.observe(change.isCancelled());
+        if (gate457.probe == 2) gate457 = gate457.observe(replacement.equals(change.getBlockData()));
+        if (gate457.probe == 3) gate457 = gate457.observe(CastChecks.active(cast));
+        if (gate457.probe == 4) gate457 = gate457.observe(PermanentTerrain.available(cast, cell));
+        if (gate457.probe == 5) gate457 = gate457.observe(light);
+        if (gate457.probe == 6) gate457 = gate457.observe(supported(cast, cell));
+        if (gate457.probe == 7) gate457 = gate457.observe(before.equals(cell.getBlockData()));
+        if (gate457.accept()) return;
+        long lifetime = light ? Math.clamp(Wilds.ticks(cast, "revert-duration", BloodTuning.Wilds_DaggerTerrain_RevertDuration), BloodTuning.Rule_DaggerTerrain_Bounds_revert_duration_Min, BloodTuning.Rule_DaggerTerrain_Bounds_revert_duration_Max) * 50L
                 : TempBlock.terrainRecoveryTime();
         var layer = new TempBlock(cell, replacement, lifetime, cast);
         if (!layer.isExposed()) return;

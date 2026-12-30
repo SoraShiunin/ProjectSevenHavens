@@ -1,5 +1,8 @@
 package com.projectsevenhavens.waterbending.util;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -36,7 +39,16 @@ public final class IceOrigin implements Listener {
     private final Set<Block> removals = new HashSet<>();
 
     private static boolean ordinary(Material type) {
-        return type == Material.ICE || type == Material.PACKED_ICE || type == Material.BLUE_ICE;
+        var policy = BloodGate.IceOrigin_ordinary;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> type == Material.ICE;
+                case 2 -> type == Material.PACKED_ICE;
+                case 3 -> type == Material.BLUE_ICE;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private static NamespacedKey key(Block cell) {
@@ -50,8 +62,19 @@ public final class IceOrigin implements Listener {
     }
 
     public static boolean isNatural(Block cell) {
-        return Bukkit.isPrimaryThread() && TempBlock.loaded(cell) && ordinary(cell.getType()) && !TempBlock.isTempBlock(cell)
-                && !TempBlock.hasRecoveryRecord(cell) && !data(cell).has(key(cell));
+        var gate3062 = BloodGate.IceOrigin_isNatural_gate1.observe(Bukkit.isPrimaryThread());
+        if (gate3062.probe == 2) gate3062 = gate3062.observe(TempBlock.loaded(cell));
+        if (gate3062.accept()) return false;
+        boolean ice = ordinary(cell.getType());
+        var decision1451 = BloodGate.IceOrigin_isNatural_decision1.observe(ice);
+        if (decision1451.probe == 2) decision1451 = decision1451.observe(TempBlock.isTempBlock(cell));
+        boolean covered = decision1451.accept();
+        var decision1452 = BloodGate.IceOrigin_isNatural_decision2.observe(ice);
+        if (decision1452.probe == 2) decision1452 = decision1452.observe(covered);
+        if (decision1452.probe == 3) decision1452 = decision1452.observe(TempBlock.hasRecoveryRecord(cell));
+        boolean recovery = decision1452.accept();
+        return BloodRules.liquid_natural(ice, covered, recovery,
+                ice && !covered && !recovery && data(cell).has(key(cell)));
     }
 
     private static void mark(Block cell, boolean placed) {
@@ -64,22 +87,28 @@ public final class IceOrigin implements Listener {
 
     /** Overlapping shifts can move ice onto ice without changing its BlockData. */
     public static void shaped(PermanentTerrain.Cell edit, boolean restoreNatural) {
-        boolean ice = ordinary(edit.after().getMaterial());
-        if (ice || ordinary(edit.before().getMaterial())) mark(edit.block(), ice && !restoreNatural);
+        int change = BloodRules.freeze_origin(true, restoreNatural, false,
+                ordinary(edit.before().getMaterial()), ordinary(edit.after().getMaterial()), false);
+        if (change != 0) mark(edit.block(), change > 0);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void placed(BlockPlaceEvent event) {
-        if (!event.canBuild() || PermanentTerrain.checking(event)) return;
+        var gate3063 = BloodGate.IceOrigin_placed_gate1.observe(event.canBuild());
+        if (gate3063.probe == 2) gate3063 = gate3063.observe(PermanentTerrain.checking(event));
+        if (gate3063.accept()) return;
         if (event instanceof BlockMultiPlaceEvent multi) multi.getReplacedBlockStates().forEach(IceOrigin::placedCell);
         else placedCell(event.getBlockReplacedState());
     }
 
     private static void placedCell(BlockState before) {
         Block cell = before.getBlock();
-        if (!TempBlock.loaded(cell) || before.getType() == cell.getType()) return;
-        if (ordinary(cell.getType())) mark(cell, true);
-        else if (ordinary(before.getType()) || TempBlock.isTempBlock(cell)) mark(cell, false);
+        if (!TempBlock.loaded(cell)) return;
+        Material previous = before.getType(), current = cell.getType();
+        boolean wasIce = ordinary(previous), ice = ordinary(current);
+        int change = BloodRules.freeze_origin(false, false, previous == current, wasIce, ice,
+                previous != current && !ice && !wasIce && TempBlock.isTempBlock(cell));
+        if (change != 0) mark(cell, change > 0);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -93,13 +122,25 @@ public final class IceOrigin implements Listener {
     private void afterRemoval(Block cell) {
         if (!TempBlock.loaded(cell)) return;
         Material type = cell.getType();
-        if ((!ordinary(type) && !type.isAir()) || !data(cell).has(key(cell))) return;
+        boolean ice = ordinary(type);
+        var decision1453 = BloodGate.IceOrigin_afterRemoval_decision1.observe(ice);
+        if (decision1453.probe == 2) decision1453 = decision1453.observe(type.isAir());
+        boolean air = decision1453.accept();
+        if (!BloodRules.liquid_origin(false, ice, air, false, false,
+                (ice || air) && data(cell).has(key(cell)))) return;
         // One task per tick, including explosions affecting many placed blocks.
-        if (!removals.add(cell) || removals.size() != 1) return;
+        var liveBranch809 = BloodGate.IceOrigin_afterRemoval_branch1.observe(removals.add(cell));
+        if (liveBranch809.probe == 2) liveBranch809 = liveBranch809.observe(removals.size() != 1);
+        if (liveBranch809.accept()) return;
         Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, () -> {
             for (Block block : removals) {
-                if (TempBlock.loaded(block) && !ordinary(block.getType()) && !TempBlock.isTempBlock(block)
-                        && !TempBlock.hasRecoveryRecord(block)) mark(block, false);
+                if (!TempBlock.loaded(block)) continue;
+                boolean remaining = ordinary(block.getType());
+                var decision1454 = BloodGate.IceOrigin_afterRemoval_decision2.observe(remaining);
+                if (decision1454.probe == 2) decision1454 = decision1454.observe(TempBlock.isTempBlock(block));
+                boolean covered = decision1454.accept();
+                if (BloodRules.liquid_origin(true, remaining, false, covered,
+                        !remaining && !covered && TempBlock.hasRecoveryRecord(block), false)) mark(block, false);
             }
             removals.clear();
         });
@@ -117,14 +158,18 @@ public final class IceOrigin implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void melted(BlockFadeEvent event) {
-        if (TempBlock.loaded(event.getBlock()) && ordinary(event.getBlock().getType())
-                && !ordinary(event.getNewState().getType())) mark(event.getBlock(), false);
+        var liveBranch810 = BloodGate.IceOrigin_melted_branch1.observe(TempBlock.loaded(event.getBlock()));
+        if (liveBranch810.probe == 2) liveBranch810 = liveBranch810.observe(ordinary(event.getBlock().getType()));
+        if (liveBranch810.probe == 3) liveBranch810 = liveBranch810.observe(BloodRules.liquid_origin_change(true, ordinary(event.getNewState().getType()), false) < 0);
+        if (liveBranch810.accept()) mark(event.getBlock(), false);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void formed(BlockFormEvent event) {
-        if (ordinary(event.getNewState().getType()) && TempBlock.loaded(event.getBlock())
-                && !ordinary(event.getBlock().getType())) mark(event.getBlock(), false);
+        var liveBranch811 = BloodGate.IceOrigin_formed_branch1.observe(ordinary(event.getNewState().getType()));
+        if (liveBranch811.probe == 2) liveBranch811 = liveBranch811.observe(TempBlock.loaded(event.getBlock()));
+        if (liveBranch811.probe == 3) liveBranch811 = liveBranch811.observe(BloodRules.liquid_origin_change(ordinary(event.getBlock().getType()), true, false) < 0);
+        if (liveBranch811.accept()) mark(event.getBlock(), false);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -139,8 +184,15 @@ public final class IceOrigin implements Listener {
 
     private static void shifted(List<Block> blocks, BlockFace direction) {
         // Clear all sources first so a later source cannot erase its neighbor's destination.
-        for (Block block : blocks) if (TempBlock.loaded(block) && ordinary(block.getType())) mark(block, false);
-        for (Block block : blocks) if (TempBlock.loaded(block) && ordinary(block.getType())) mark(block.getRelative(direction), true);
+        for (int pass = 0; pass < 2; pass++) {
+            int change = BloodRules.liquid_origin_change(pass == 0, pass == 1, true);
+            for (Block block : blocks) {
+                var gate3064 = BloodGate.IceOrigin_shifted_gate1.observe(TempBlock.loaded(block));
+                if (gate3064.probe == 2) gate3064 = gate3064.observe(ordinary(block.getType()));
+                if (gate3064.accept()) continue;
+                mark(change > 0 ? block.getRelative(direction) : block, change > 0);
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

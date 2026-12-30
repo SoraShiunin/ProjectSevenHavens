@@ -44,6 +44,18 @@ public class Config {
 	static void read(File file, FileConfiguration target) throws IOException, InvalidConfigurationException {
 		target.loadFromString(Files.readString(file.toPath()));
 		if ("config.yml".equals(file.getName())) {
+			// Earlier defaults spelled the passive Hydrosink. Normalize before defaults
+			// are copied on startup, and on reload when an older file is supplied.
+			String legacy = "Abilities.Water.Passive.Hydrosink";
+			String current = "Abilities.Water.Passive.HydroSink";
+			ConfigurationSection old = target.getConfigurationSection(legacy);
+			if (old != null && old.contains("Enabled", true) && old.get("Enabled") instanceof Boolean enabled
+					&& (!target.contains(current, true) || target.isConfigurationSection(current))
+					&& !target.contains(current + ".Enabled", true)) {
+				target.set(current + ".Enabled", enabled);
+				old.set("Enabled", null);
+				if (old.getKeys(false).isEmpty()) target.set(legacy, null);
+			}
 			for (String key : java.util.List.of("Stamina", "AvatarState", "Spirits")) {
 				if (target.contains(key, true) && !target.isConfigurationSection(key)) {
 					throw new InvalidConfigurationException("Expected a mapping for " + key);

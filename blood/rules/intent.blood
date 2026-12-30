@@ -1,0 +1,142 @@
+// Event handlers must query state at the point of use: a listener, guard or
+// cast may reenter the plugin and change the next answer. Return the ordered
+// operations in one word (low nibble first) and let the host stop on a claim.
+priv fn intent_four(a: i64, b: i64, c: i64, d: i64) -> i64 {
+    a + 16 * (b + 16 * (c + 16 * d))
+}
+
+// An accepted release logically closes holds before MONITOR retires them.
+// SelfScale, LightForm, RapidPunch and Spirit retain priority on both edges.
+// Air never claims a release. Reserved finishes bypass only its usual guard.
+pub fn intent_reservations(releasing: bool, reserved_air: bool) -> i64 {
+    let modes = intent_four(2, 3, 4, 5)
+    let families = intent_four(8, 10, 11, 12)
+    if releasing { return modes + 65536 * families }
+    let air: i64 = if reserved_air { 13 } else { 9 }
+    let holds = intent_four(6, 7, 8, air)
+    let remaining = intent_four(10, 11, 12, 0)
+    1 + 16 * (modes + 65536 * (holds + 65536 * remaining))
+}
+
+// 1-5 movement lock, blood control, blood hold, breath lock, Primal lease.
+// Chi blocks even a release. Only an attack permits AvatarState to break
+// blood control. Contact has already passed the attack lock at HIGHEST.
+pub fn intent_restrictions(gesture: i32) -> i64 {
+    match gesture {
+        0 => intent_four(1, 2, 4, 0),
+        1 => intent_four(1, 2, 3, 4) + 65536 * 5,
+        2 => intent_four(1, 2, 3, 6),
+        3 => 6,
+        4 => intent_four(6, 4, 7, 0),
+        5 => intent_four(4, 7, 8, 6),
+        _ => 0
+    }
+}
+
+// The wave has first refusal. A maintained shield consumes even a failed
+// AirStream finish. Tornado keeps only AirBlast or an allowed debug Twister.
+pub fn intent_reserved_punch(wave: bool, shield: bool, tornado: bool, blast: bool, debug_twister: bool, debug_wave: bool) -> i32 {
+    if wave { return if debug_wave { 4 } else { 3 } }
+    if shield { return 1 }
+    if tornado && (blast || debug_twister) { return 2 }
+    0
+}
+
+// Right-click after native target checks. Accept a carry before checking
+// weapons, then offer IceBullet the gesture before any new carry request.
+// A denied combo on a block also suppresses its standalone EarthSmash.
+// Air and entity uses still check their standalone moves independently.
+pub fn intent_use(entity: bool, block: bool, player_target: bool) -> i64 {
+    if entity && player_target {
+        let carry = intent_four(1, 2, 3, 4)
+        return carry + 65536 * intent_four(5, 8, 11, 0)
+    }
+    if entity { return intent_four(1, 3, 4, 8) + 65536 * 11 }
+    if block { return intent_four(1, 3, 6, 4) + 65536 * intent_four(7, 9, 12, 0) }
+    intent_four(1, 3, 4, 7) + 65536 * intent_four(8, 10, 0, 0)
+}
+
+// Source selection and passive activations still happen under a reservation.
+// Read the bound move after combo and Wilds callbacks, before the passives.
+// The release callback offers the recipe first and never starts another cast.
+pub fn intent_sneak(pressed: bool, overlay: bool, reserved: bool) -> i64 {
+    let available = overlay || !reserved
+    let recipe: i64 = if available { 3 } else { 10 }
+    if !pressed { return intent_four(recipe, 5, 0, 0) }
+    let passives = intent_four(5, 6, 7, 0)
+    if !available { return intent_four(2, recipe, 5, 6) + 65536 * intent_four(7, 9, 0, 0) }
+    let selection = intent_four(1, 2, 3, 4)
+    selection + 65536 * (passives + 4096 * intent_four(8, 9, 0, 0))
+}
+
+// A mode label shadows a normal binding, including a same-named one. Wilds
+// gets first refusal on an overlay, but follows Chi aiming on an ordinary cast.
+pub fn intent_swing(bound: bool, addon: bool, chi: bool, missed: bool, overlay: bool, arms: bool, flight: bool) -> i64 {
+    if !bound {
+        if !overlay { return 3 }
+        let mode: i64 = if arms { 5 } else if flight { 6 } else { 0 }
+        return intent_four(3, 4, mode, 0)
+    }
+    if addon { return 0 }
+    if missed && chi { return intent_four(1, 2, 3, 7) }
+    intent_four(1, 3, 7, 0)
+}
+
+// Multi-slot mode selection comes before the disabled-world filter.
+// Negative values cancel, 0 ignores, 1..9 update an overlay, 11..19 preview.
+pub fn intent_slot(index: i32, scale: bool, disabled: bool, allowed: bool) -> i32 {
+    if index < 0 || index > 8 { return -1 }
+    if scale { return if index >= 7 { -1 } else { index + 1 } }
+    if disabled { return 0 }
+    if allowed { index + 11 } else { -1 }
+}
+
+// Suppress duplicate FireBurst scaling before any player or world access.
+// Damage and mob damage share the same blue-fire boost, but only the ordinary
+// damage and range values are inherited by child projectiles.
+pub fn intent_attribute(inherited: bool, damage: bool, mob_damage: bool, cooldown: bool, range_attr: bool) -> i32 {
+    if inherited && (damage || range_attr) { return -1 }
+    if damage || mob_damage { return 1 }
+    if cooldown { return 2 }
+    if range_attr { return 3 }
+    0
+}
+
+// Night and day are mutually exclusive. Return 1 for water, 2 for fire.
+// Bit 4 selects division and bit 8 requests the owner's default factor.
+pub fn intent_celestial(time: i64, fixed_day: bool, water: bool, fire: bool, factor: f64, invert: bool) -> i32 {
+    let phase = element_phase(time, fixed_day)
+    let operation: i32 = 0
+    if water && phase == 2 { operation = 1 }
+    if fire && phase == 0 { operation = 2 }
+    if operation == 0 { return 0 }
+    if invert { operation += 4 }
+    if factor == -1.0 { operation += 8 }
+    operation
+}
+
+// Keep timed refreshes after the ability clock advances and lighting is
+// flushed, before potion effects, then process cleanup in dependency order.
+pub fn intent_tick(tick: i64) -> i64 {
+    let status: i64 = if tick % 10 == 0 { 1 } else { 0 }
+    let updates = intent_four(2, 3, 4, 5)
+    let cleanup = intent_four(6, 7, 8, 9)
+    let work = updates + 65536 * cleanup
+    if status == 0 { work } else { status + 16 * work }
+}
+
+// The deadline itself is still valid. Re-read the heap after each expiry
+// because recalculation can insert an earlier record.
+pub fn intent_temp_expiry(now: i64, deadline: i64) -> bool {
+    now > deadline
+}
+
+// A pending break respects the first claim, including a failed thaw or
+// removal. A confirmed explosion instead clears every affected water cast
+// and retires the earth restore record. The same sequence serves all cells.
+pub fn intent_terrain(explosion: bool) -> i64 {
+    if explosion { return intent_four(9, 10, 11, 12) }
+    let elements = intent_four(1, 2, 3, 4)
+    let recovery = intent_four(5, 6, 7, 8)
+    elements + 65536 * recovery
+}

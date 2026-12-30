@@ -1,0 +1,120 @@
+// Awakening already chooses the work for this tick. Insert cancellation
+// points immediately after terrain and summoning, before later field hooks.
+// Each candidate consumes its own sample even when outside the sphere.
+pub fn soulpatch_garden(schedule: i32, work: [i32], frame: [f64], cells: [i32], mut steps: [i32]) -> i32 {
+    if schedule < 0 || schedule > 5 || work.len() < 5 || steps.len() < 72 || frame.len() < 8 || cells.len() < 48 { return 0 }
+    let count: u64 = 0
+    for i in 0..schedule.to_u64() {
+        let operation = work[i]
+        steps[count] = operation
+        count += 1
+        if operation == 1 || operation == 2 {
+            steps[count] = 6
+            count += 1
+        }
+    }
+    let samples = std.num.clamp(frame[3].to_i32(), 0, 16)
+    for i in 0..samples.to_u64() {
+        let row = 8+4*i
+        let x = cells[3*i]
+        steps[row] = if x <= frame[1].to_i32() { 1 } else { 0 }
+        steps[row+1] = x
+        steps[row+2] = cells[3*i+1]+1
+        steps[row+3] = cells[3*i+2]
+    }
+    count.to_i32()
+}
+
+// A paired plant is validated before either write. Every tentative layer
+// is checked before the next write, and a failed pair rolls back in reverse.
+pub fn soulpatch_hide(paired: bool, top: bool, occupied: i32, frame: [f64], particles: bool, mut steps: [i32]) -> i32 {
+    if steps.len() < 7 || frame.len() < 8 || occupied >= frame[4].to_i32() { return 0 }
+    let n: u64 = 0
+    if paired {
+        if occupied > frame[7].to_i32() { return 0 }
+        steps[n] = if top { 1 } else { 2 }
+        n += 1
+    }
+    steps[n] = 3
+    n += 1
+    if paired {
+        steps[n] = 4
+        steps[n+1] = 5
+        n += 2
+    }
+    steps[n] = 6
+    n += 1
+    if particles {
+        steps[n] = 7
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Retirement, projectile advancement and attribution use separate live
+// snapshots. A lease closure can retire shots. A hit callback can queue
+// another hit, which must wait until the following tick.
+pub fn soulpatch_maintenance(shutdown: bool, unload: bool, epoch: i64, mut steps: [i32]) -> i64 {
+    if steps.len() < 4 { return epoch }
+    if shutdown {
+        steps[0] = 1
+        steps[1] = 2
+        steps[2] = 3
+        steps[3] = 4
+        return epoch.wrapping_add(1)
+    }
+    if unload {
+        steps[0] = 5
+        steps[1] = 6
+        steps[2] = 0
+    } else {
+        steps[0] = 7
+        steps[1] = 8
+        steps[2] = 9
+    }
+    steps[3] = 0
+    epoch
+}
+
+// Conversion holds its reservation until the synchronous start event has
+// returned and the target, gesture and whole charge have been revalidated.
+pub fn soulpatch_prepare(mut checks: [i32]) -> i32 {
+    if checks.len() < 10 { return 0 }
+    checks[0] = 1
+    checks[1] = 2
+    checks[2] = 3
+    checks[3] = 4
+    checks[4] = 1
+    checks[5] = 5
+    checks[6] = 1
+    checks[7] = 6
+    checks[8] = 7
+    checks[9] = 8
+    10
+}
+
+// A consumed site advances the visual index even if its chunk is unloaded.
+// Scan only to the first solid cell with a passable top. A veto at that
+// surface cannot redirect the tile to a lower floor.
+pub fn soulpatch_tile(cursor: i32, sites: i32, occupied: i32, field: [i32], mut levels: [i32], mut shape: [f64]) -> i32 {
+    if cursor < 0 || cursor >= sites || field.len() < 4 || occupied >= field[1] { return -1 }
+    if shape.len() < 3 || levels.len() < 7 { return -1 }
+    let n = std.num.clamp(field[2]-field[3]+1, 0, 6)
+    levels[0] = n
+    for i in 0..n.to_u64() { levels[1+i] = field[2]-i.to_i32() }
+    shape[0] = 0.5
+    shape[1] = 0.001
+    shape[2] = 0.01
+    cursor+1
+}
+
+// Manual release already paid its cooldown. Forced close pays only for
+// a still-held field, then retires the core, tiles and summons in order.
+pub fn soulpatch_retire(released: i32, started: bool, mut steps: [i32]) -> i32 {
+    if steps.len() < 4 { return 0 }
+    steps[0] = 1
+    steps[1] = 2
+    steps[2] = 3
+    steps[3] = 4
+    if released < 0 && started { 0 } else { 1 }
+}

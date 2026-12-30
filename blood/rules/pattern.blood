@@ -1,0 +1,215 @@
+// Recipe parsing uses Java UTF-16 offsets. Like String.split(":"),
+// drop empty trailing fields before checking the number of separators.
+// Trimming must happen after splitting, so a space after a colon counts.
+pub fn pattern_fields(line: [i32], mut row: [i32]) -> bool {
+    if row.len() < 4 { return false }
+    let end = line.len()
+    while end > 0 && line[end - 1] == 58 { end -= 1 }
+    let colon = end
+    for i in 0..end {
+        if line[i] == 58 {
+            if colon != end { return false }
+            colon = i
+        }
+    }
+    if colon == end { return false }
+    let first: u64 = 0
+    let last = colon
+    let click = colon + 1
+    while first < last && line[first] <= 32 { first += 1 }
+    while last > first && line[last - 1] <= 32 { last -= 1 }
+    while click < end && line[click] <= 32 { click += 1 }
+    while end > click && line[end - 1] <= 32 { end -= 1 }
+    row[0] = first.to_i32()
+    row[1] = last.to_i32()
+    row[2] = click.to_i32()
+    row[3] = end.to_i32()
+    true
+}
+
+// Refused rows leave the previous shift unchanged. Unknown clicks still
+// generate a left click. Keep impossible shift edges with a diagnostic.
+pub fn pattern_step(known: bool, nested: bool, passive: bool, key: [i32], mut row: [i32]) -> i32 {
+    if !known || row.len() < 7 { return -1 }
+    if nested { return -2 }
+    if passive { return -3 }
+    let code = combo_click(key)
+    let click: i32 = if code < 0 { 1 } else { code }
+    let edge = combo_sneak(row[4], click)
+    row[4] = if edge < 0 { -edge } else { edge }
+    row[5] = if code < 0 { 1 } else { 0 }
+    row[6] = if edge < 0 { 1 } else { 0 }
+    click
+}
+
+// Exact stock recipes only. Never reorder custom Twister combinations.
+pub fn pattern_twister(count: i32, entries: [i32], alternate: bool) -> bool {
+    if count != 4 { return false }
+    if alternate { return combo_word(entries, "AirShield:SNEAK_DOWN|AirShield:SNEAK_UP|Tornado:SNEAK_DOWN|Tornado:LEFT_CLICK") }
+    combo_word(entries, "AirShield:SNEAK_DOWN|AirShield:SNEAK_UP|Tornado:SNEAK_DOWN|AirBlast:LEFT_CLICK")
+}
+
+// WaterArms slots carry a signed, one-based label identifier. Negative
+// entries use the ice element for the corresponding mode.
+pub fn pattern_modes(mut slots: [i32]) -> i32 {
+    if slots.len() < 8 { return 0 }
+    slots[0] = 1
+    slots[1] = 2
+    slots[2] = 3
+    slots[3] = 4
+    slots[4] = -5
+    slots[5] = -6
+    slots[6] = 7
+    slots[7] = 8
+    8
+}
+
+// The overlay transaction has three live barriers. Recheck the session
+// after the bind event, after preparing all the labels, and after closing
+// a different overlay. A repeated bind must never close its own session.
+pub fn pattern_overlay(mut plan: [i32]) -> i32 {
+    if plan.len() < 84 { return 0 }
+    gestures_edge(mut plan, 1, 0, 2)   // owner, registration and connection
+    gestures_edge(mut plan, 2, 0, 3)   // valid selection and mode list
+    gestures_edge(mut plan, 3, 5, 4)   // stale owner
+    gestures_edge(mut plan, 4, 5, 5)   // discard old session
+    gestures_edge(mut plan, 5, 0, 6)   // new overlay usable
+    gestures_edge(mut plan, 6, 0, 7)   // event accepted
+    gestures_edge(mut plan, 7, 0, 8)   // same session
+    gestures_edge(mut plan, 8, 0, 9)   // first barrier
+    gestures_edge(mut plan, 9, 0, 10)  // label snapshot and second barrier
+    gestures_edge(mut plan, 10, 0, 11) // unchanged session, saved bar and new mode
+    gestures_edge(mut plan, 11, 14, 12) // replacing an overlay
+    gestures_edge(mut plan, 12, 13, 13) // close before checking restored slot
+    gestures_edge(mut plan, 13, 0, 41)  // third barrier
+    gestures_edge(mut plan, 41, 14, 0)  // callback cannot steal the session
+    gestures_edge(mut plan, 14, 0, 0)   // publish and select first mode
+
+    // Readiness barriers. Never read a saved bar on the wrong connection.
+    gestures_edge(mut plan, 15, 0, 16)
+    gestures_edge(mut plan, 16, 0, 17)
+    gestures_edge(mut plan, 17, 0, 18)
+    gestures_edge(mut plan, 18, 0, 19)
+    gestures_edge(mut plan, 19, 0, 20)
+    gestures_edge(mut plan, 20, 0, -1)
+
+    // Closing first detaches this exact session, then restores even if
+    // offline. Slot updates and unbind events require the live owner.
+    gestures_edge(mut plan, 21, 0, 22)
+    gestures_edge(mut plan, 22, 0, 23)
+    gestures_edge(mut plan, 23, 0, 24)
+    gestures_edge(mut plan, 24, 0, 25)
+    gestures_edge(mut plan, 25, 0, 26)
+    gestures_edge(mut plan, 26, 0, 27)
+    gestures_edge(mut plan, 27, 0, 28)
+    gestures_edge(mut plan, 28, 29, 0) // suppress board during shutdown
+    gestures_edge(mut plan, 29, 0, 30)
+    gestures_edge(mut plan, 30, 31, 0) // listener may already have rebound
+    gestures_edge(mut plan, 31, 0, 0)
+
+    // A player in either spirit form has private controls. Check them
+    // only after confirming the player and the overlay's world.
+    gestures_edge(mut plan, 32, 0, 33)
+    gestures_edge(mut plan, 33, 0, 34)
+    gestures_edge(mut plan, 34, 0, 35)
+    gestures_edge(mut plan, 35, 0, 36)
+    gestures_edge(mut plan, 36, 37, 0)
+    gestures_edge(mut plan, 37, -1, 0)
+    // Slot permission hooks may close or replace the session.
+    gestures_edge(mut plan, 38, 0, 39)
+    gestures_edge(mut plan, 39, 0, 40)
+    gestures_edge(mut plan, 40, 0, -1)
+    1
+}
+
+// Pair discovery precedes the reservation and does not require an active
+// ability. Self-links use the explicit operator gate and skip visibility.
+// Explicit teammates() calls still require distinct UUIDs even if the
+// caller passes the same player twice.
+pub fn pattern_partner(request: i32, linked: bool, same: bool, mut plan: [i32]) -> i32 {
+    if request == 2 && !linked { return 0 }
+    let solo = request == 0 || (request == 2 && same)
+    let first = gestures_team(0, solo, false, false, false, mut plan)
+    if first != 1 { return 0 }
+    let start = plan[3]
+    if request != 2 { return start }
+    gestures_edge(mut plan, 9, start, start)
+    if solo { start } else { 9 }
+}
+
+// Release both reservations before asking the ability to tear itself down.
+// Shutdown snapshots can contain the same pair twice, or stale pairs
+// replaced during another cast's removal callback.
+pub fn pattern_reservation(request: i32, solo: bool, owner: bool, passenger: bool, cooperative: bool, mut plan: [i32]) -> i32 {
+    if request == 6 || request == 7 {
+        if plan.len() < 32 || (request == 7 && !owner) { return 0 }
+        gestures_edge(mut plan, 13, 14, 14)
+        gestures_edge(mut plan, 14, 15, -1)
+        gestures_edge(mut plan, 15, -1, -1)
+        return 13
+    }
+    gestures_team(request, solo, owner, passenger, cooperative, mut plan)
+}
+
+// One input transaction. Debounce only right clicks. Flight records the
+// parent rather than the label. Retaining an AirStream prefix appends to
+// history without entering the activation lock or consuming the punch.
+pub fn pattern_record(click: i32, overlay: bool, flight: bool, bound_combo: bool, block: bool, required: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 32 { return 0 }
+    let route = combo_route(click, overlay, flight, bound_combo)
+    if route == 0 { return 0 }
+    if route == 2 { return -1 }
+    let preview: i32 = if required { 6 } else { 9 }
+    let capture: i32 = if route == 5 && block { 4 } else { preview }
+    gestures_edge(mut plan, 1, 0, 2)   // fresh click
+    gestures_edge(mut plan, 2, capture, capture)
+    gestures_edge(mut plan, 3, preview, preview)
+    gestures_edge(mut plan, 4, preview, 5) // world and loaded chunk
+    gestures_edge(mut plan, 5, preview, preview)
+    gestures_edge(mut plan, 6, 7, 8)   // prefix
+    gestures_edge(mut plan, 7, 0, 9)   // complete
+    gestures_edge(mut plan, 8, 0, 0)   // store only
+    gestures_edge(mut plan, 9, 0, 10)  // append and acquire history
+    gestures_edge(mut plan, 10, 0, 11) // recursion guard
+    gestures_edge(mut plan, 11, 0, 12) // candidate available
+    gestures_edge(mut plan, 12, 13, 11) // automatic ability
+    gestures_edge(mut plan, 13, 11, 14) // matched recipe
+    gestures_edge(mut plan, 14, 11, 15) // stop on consumed or aborted
+    gestures_edge(mut plan, 15, 0, -2)
+    if route == 3 || route == 5 { return 1 }
+    if route == 4 { return 3 }
+    2
+}
+
+// Retest the original block and the combination separately. Region
+// callbacks can change the next step, so no blocks are prefetched.
+pub fn pattern_source(ice: bool, crevice: bool, dome: bool, mut plan: [i32]) -> i32 {
+    if !ice && !crevice && !dome { return -1 }
+    if plan.len() < 24 { return 0 }
+    gestures_edge(mut plan, 1, -1, 2) // more recipe steps
+    gestures_edge(mut plan, 2, 1, 3)  // requires a block
+    gestures_edge(mut plan, 3, 0, 4)  // history still has the step
+    gestures_edge(mut plan, 4, 0, 5)  // same block, usable by input
+    let material: i32 = if ice { 6 } else if crevice { 8 } else { 1 }
+    gestures_edge(mut plan, 5, material, 0) // protected against combo
+    gestures_edge(mut plan, 6, 1, 7) // require ice
+    gestures_edge(mut plan, 7, 0, 1)
+    gestures_edge(mut plan, 8, 0, 1)
+    1
+}
+
+// Block reach and protection order are common to operator and recipe
+// casts. Give the sight ray and the center distance the same range.
+pub fn pattern_block(mut plan: [i32]) -> i32 {
+    if plan.len() < 14 { return 0 }
+    let reach: i32 = 6
+    plan[0] = reach
+    plan[1] = reach * reach
+    gestures_edge(mut plan, 1, 0, 2) // world
+    gestures_edge(mut plan, 2, 0, 3) // chunk
+    gestures_edge(mut plan, 3, 0, 4) // saved data
+    gestures_edge(mut plan, 4, 5, 0) // empty shape
+    gestures_edge(mut plan, 5, 0, 6) // reach
+    gestures_edge(mut plan, 6, -1, 0) // protection
+    1
+}

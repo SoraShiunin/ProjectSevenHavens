@@ -1,0 +1,193 @@
+// Lightning and LightningStream. Plans end at the next live world check or
+// cancellable callback. No victim, receiver or branch is reserved in advance.
+
+// A hand release requires a ready bolt, a catch ignores the charge threshold.
+// A paid catch is consumed once. Release of a paid charge skips the debit.
+pub fn flash_charge(age: i64, duration: f64, charged: bool, mode: i32, sneaking: bool, paid: bool) -> i32 {
+    if mode == 0 { return bolt_charge(age, duration, charged, true, sneaking) }
+    if mode == 1 { return bolt_charge(age, duration, charged, false, false) }
+    if mode == 2 && age > 1200 { return -1 }
+    if mode == 2 { return 1 }
+    if paid { 3 } else { 2 }
+}
+
+// A frame is a snapshot of contiguous arc runs. Each run owns a separate
+// contact cursor, a longer visual stroke and one newly active front. A live
+// cancellation vetoes the remainder of that run before any hit is applied.
+pub fn flash_frame(now: i64, duration: i32, positions: [f64], mut clocks: [i64], mut links: [i32]) -> i32 {
+    if positions.len() != 3 * clocks.len() || links.len() != 3 * clocks.len() { return -1 }
+    let visible = bolt_frame(now, duration, mut clocks)
+    let prior: i32 = -1
+    let stroke: i32 = -1
+    let active = false
+    for i in 0..clocks.len() {
+        let p = i * 3
+        if links[p] != 0 {
+            prior = -1
+            stroke = -1
+            active = false
+        }
+        if clocks[i] <= 0 { continue }
+        links[p] = prior
+        links[p+1] = -1
+        links[p+2] = -1
+        if stroke < 0 {
+            stroke = i.to_i32()
+        } else {
+            let q = stroke.to_u64() * 3
+            let length = contact_norm(positions[q] - positions[p], positions[q+1] - positions[p+1], positions[q+2] - positions[p+2])
+            if length >= 0.55 * 0.55 {
+                links[p+1] = stroke
+                stroke = i.to_i32()
+            } else if length >= 0.015 * 0.015 {
+                links[p+2] = stroke
+            }
+        }
+        if clocks[i] == 2 && !active {
+            clocks[i] = 3
+            active = true
+        }
+        prior = i.to_i32()
+    }
+    visible
+}
+
+// Cancellations apply to all samples of an arc. New samples appended during
+// collision processing carry no frame clock and survive until the next tick.
+pub fn flash_survivors(clocks: [i64], mut slots: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..slots.len() {
+        if slots[i] != 0 || (i < clocks.len() && clocks[i] < 0) { continue }
+        slots[count] = i.to_i32()
+        count += 1
+    }
+    count.to_i32()
+}
+
+// Compute the unit tangent and perpendicular before generating any random
+// displacement. Marked primary bolts never drift off the warned segment.
+pub fn flash_arc(dx: f64, dy: f64, dz: f64, marked: bool, cloud: bool, queued: i32, depth: i32, chance: f64, reach: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 9 { return 0 }
+    let length = volt_distance(dx, dy, dz)
+    let count = volt_arc(length, (marked || cloud) && queued == 0, depth, chance, reach, mut plan)
+    if count == 0 { return 0 }
+    let x = dx / length
+    let y = dy / length
+    let z = dz / length
+    plan[2] = x
+    plan[3] = y
+    plan[4] = z
+    let vertical = y < -0.9 || y > 0.9
+    let rx = if vertical { 0.0 } else { -z }
+    let ry = if vertical { z } else { 0.0 }
+    let rz = if vertical { -y } else { x }
+    let scale = volt_distance(rx, ry, rz)
+    plan[5] = rx / scale
+    plan[6] = ry / scale
+    plan[7] = rz / scale
+    plan[8] = if cloud || depth >= 3 { 0.0 } else { (count + 1).to_f64() }
+    count
+}
+
+// A contact can either hit a wall, charge a rod, or continue through it.
+// Live power hooks precede grounding, and the Torrent hook precedes wetness.
+pub fn flash_surface(passable: bool, copper: bool, rod: bool, near: f64, backlash: bool, hand: bool, advancing: bool, primary: bool, linked: bool, at_link: bool) -> i32 {
+    if !passable && !copper && !rod {
+        if backlash && near < 9.0 { return 3 }
+        return 1
+    }
+    let action: i32 = 0
+    if rod {
+        action |= 4
+        if !linked || at_link { action |= 8 }
+    }
+    if hand && advancing && passable && primary { action |= 16 }
+    action
+}
+
+// Wet propagation takes precedence over linked copper. The first generation
+// reserves at most four edges per configured arc, within the global budget.
+pub fn flash_conduction(wet: bool, copper: bool, linked: bool, at_link: bool, hit_metal: bool, arcs: i32, free: i32) -> i32 {
+    if wet {
+        let budget = std.num.clamp(arcs, 0, 12) * 4
+        return 1 + std.num.min(budget, free)
+    }
+    if copper && ((!linked && !hit_metal) || at_link) { return -1 }
+    0
+}
+
+// Shared charged and streaming channels use distinct pulse timers. A beam
+// still draws between pulses and does not reset struck victims as it grows.
+pub fn flash_channel(age: i64, started: i64, charge: i32, duration: i32, last: i64, period: i32, pulses: i32, reach: f64, mut beam: [f64], mut timers: [i64]) -> i32 {
+    if timers.len() < 2 || beam.len() < 1 { return -1 }
+    let phase = volt_stream(age, started, charge, duration, last, period, pulses == 0, reach, mut beam)
+    if phase < 0 { return -1 }
+    if started < 0 { return phase }
+    // Rod retirement may re-enter the cast. Increment the live counter only after that hook.
+    timers[0] = if (phase & 2) != 0 { 1 } else { 0 }
+    timers[1] = if (phase & 4) != 0 { age } else { last }
+    if beam[0] == 0.0 { return 64 }
+    phase
+}
+
+// Apply the same body sweep as ProjectileContact, including its finite-entry
+// guard. Only direct segments need the extra sightline to the body center.
+pub fn flash_segment(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, radius: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, infinity: f64, conductive: bool, self_hit: bool, water: bool) -> i32 {
+    if self_hit && (!conductive || !water) { return 0 }
+    let entry = damage_entry(x, y, z, tx, ty, tz, radius, lx, ly, lz, hx, hy, hz, infinity)
+    if !entry.is_finite() { return 0 }
+    if conductive { 1 } else { 2 }
+}
+
+// A grounded rod absorbs the channel before self shock. Otherwise an exhausted
+// hop can still hit the caster but cannot visit or redirect to the next rod.
+pub fn flash_hop(grounded: bool, self_water: bool, distance: f64, hop: i32, limit: i32, remaining: f64) -> i32 {
+    if grounded { return 0 }
+    let actions: i32 = 0
+    if self_water && distance <= 6.25 { actions |= 1 }
+    if hop < limit && remaining > 0.0 { actions |= 2 }
+    actions
+}
+
+pub fn flash_channel_limits(period: i32, water: i32, metal: i32, cooldown: i64, mut limits: [i32]) -> i64 {
+    if limits.len() < 3 { return 0 }
+    limits[0] = std.num.clamp(period, 2, 60)
+    limits[1] = std.num.clamp(water, 0, 12)
+    limits[2] = std.num.clamp(metal, 0, 12)
+    if cooldown < 0 { 0 } else { cooldown }
+}
+
+// The legacy Arc API subdivides every existing segment simultaneously.
+// Keep Java's exact trigonometric evaluations and its per-segment draw order.
+pub fn flash_angles(maximum: f64, mut angles: [f64]) -> i32 {
+    for i in 0..angles.len() {
+        let angle = (angles[i] - 0.5) * maximum
+        angles[i] = if angle >= 0.0 { angle + 10.0 } else { angle - 10.0 }
+    }
+    angles.len().to_i32()
+}
+
+pub fn flash_midpoints(x: f64, y: f64, z: f64, mut segments: [f64]) -> i32 {
+    let count = segments.len() / 7
+    for i in 0..count {
+        let p = i * 7
+        let cosine = segments[p+4]
+        let sine = segments[p+5]
+        let scale = (segments[p+3] / 2.0) / cosine
+        let dx = x * cosine - z * sine
+        let dz = x * sine + z * cosine
+        let norm = volt_distance(dx, y, dz)
+        segments[p] = segments[p] + dx / norm * scale
+        segments[p+1] = segments[p+1] + y / norm * scale + (segments[p+6] - 0.5) / 2.0
+        segments[p+2] = segments[p+2] + dz / norm * scale
+    }
+    count.to_i32()
+}
+
+// A channel is free before the first punch. Once active it can no longer
+// re-enter the payment path, even from a concurrent input callback.
+pub fn flash_stream_input(age: i64, started: i64, charge: i32, paying: bool, removed: bool) -> i32 {
+    if removed || paying { return 0 }
+    if started >= 0 { return 2 }
+    if age >= charge.to_i64() { 1 } else { 0 }
+}

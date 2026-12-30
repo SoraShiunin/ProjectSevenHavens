@@ -1,0 +1,124 @@
+// Team contact, sustained saw pressure and DragonDance.
+// Cache the branches, never the results of a world, supply or player query.
+// Each row holds its next operation on failure then on success. Zero stops
+// with rejection, -1 accepts. A successful fusion consumes both trails.
+pub fn teamwork_contacts(mut gates: [i32]) -> bool {
+    if gates.len() < 110 || !finalresonance_trail(mut gates) { return false }
+    // An AirBlast can join AirNation even when its caster has no partner.
+    gestures_edge(mut gates, 38, 0, 39)
+    gestures_edge(mut gates, 39, 0, 40)
+    gestures_edge(mut gates, 40, 41, 0)
+    gestures_edge(mut gates, 41, 0, 42)
+    gestures_edge(mut gates, 42, 0, 43)
+    gestures_edge(mut gates, 43, 44, -1)
+    gestures_edge(mut gates, 44, 0, 45)
+    gestures_edge(mut gates, 45, 46, 0)
+    gestures_edge(mut gates, 46, 48, 47)
+    gestures_edge(mut gates, 47, 48, 0)
+    gestures_edge(mut gates, 48, 49, -1)
+    gestures_edge(mut gates, 49, 0, 0)
+    // Only try fusion after a live contact was found. Reserve the tick
+    // before creating the move, including for a cancelled start event.
+    gestures_edge(mut gates, 7, 0, 50)
+    // No trail means no fusion attempt.
+    gestures_edge(mut gates, 54, 0, 1)
+    // Check the captured mark in start hooks. Forget the pair only after success.
+    gestures_edge(mut gates, 50, 0, 51)
+    gestures_edge(mut gates, 51, 0, 52)
+    gestures_edge(mut gates, 52, 53, -1)
+    gestures_edge(mut gates, 53, -1, -1)
+    true
+}
+
+// Publish the inlet search order, range and live vetoes together.
+pub fn teamwork_inlets(range: i32, mut xyz: [i32], mut limits: [f64], mut gates: [i32]) -> i32 {
+    if gates.len() < 72 || limits.len() < 2 { return 0 }
+    limits[0] = (range * range).to_f64()
+    limits[1] = 0.035
+    // Reject closed corners before asking the partner to trace the inlet.
+    gestures_edge(mut gates, 1, 0, 2)
+    gestures_edge(mut gates, 2, 0, 3)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, 0, 5)
+    gestures_edge(mut gates, 5, 6, 0)
+    gestures_edge(mut gates, 6, -1, 0)
+    // Check both halves of a plant, then verify the original layer around the feed probe.
+    gestures_edge(mut gates, 7, 8, 0)
+    gestures_edge(mut gates, 8, 0, 9)
+    gestures_edge(mut gates, 9, 10, 0)
+    gestures_edge(mut gates, 10, 0, 11)
+    gestures_edge(mut gates, 11, 12, 13)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 0, 14)
+    gestures_edge(mut gates, 14, 18, 15)
+    gestures_edge(mut gates, 15, 18, 16)
+    gestures_edge(mut gates, 16, 18, 17)
+    gestures_edge(mut gates, 17, 0, 18)
+    gestures_edge(mut gates, 18, 0, 19)
+    gestures_edge(mut gates, 19, 0, 20)
+    gestures_edge(mut gates, 20, 0, 21)
+    gestures_edge(mut gates, 21, 0, -1)
+    // Between paid draws check only the connection. Change source only when due.
+    gestures_edge(mut gates, 22, 23, 0)
+    gestures_edge(mut gates, 23, 25, 24)
+    gestures_edge(mut gates, 24, 0, -1)
+    gestures_edge(mut gates, 25, 26, 27)
+    gestures_edge(mut gates, 26, 0, 28)
+    gestures_edge(mut gates, 27, 0, 28)
+    gestures_edge(mut gates, 28, 0, 29)
+    gestures_edge(mut gates, 29, 0, 30)
+    gestures_edge(mut gates, 30, 0, 31)
+    gestures_edge(mut gates, 31, -1, -1)
+    // A region or draw callback may end the channel. Reread the live inlet.
+    gestures_edge(mut gates, 32, 0, 33)
+    gestures_edge(mut gates, 33, 0, 34)
+    gestures_edge(mut gates, 34, 0, 35)
+    gestures_edge(mut gates, 35, 0, -1)
+    joint_inlets(range, mut xyz)
+}
+
+// Nozzle admission, launch path and sustained pressure.
+pub fn teamwork_nozzle(spans: i32, pi: f64, mut profile: [f64], mut gates: [i32]) -> i32 {
+    if gates.len() < 44 { return 0 }
+    // A solo channel skips the second region query.
+    gestures_edge(mut gates, 1, 0, 2)
+    gestures_edge(mut gates, 2, 3, 4)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, -1, 0)
+    // Both players must remain within reach of a passable, unshielded nozzle.
+    gestures_edge(mut gates, 5, 0, 6)
+    gestures_edge(mut gates, 6, 0, 7)
+    gestures_edge(mut gates, 7, 8, 0)
+    gestures_edge(mut gates, 8, 0, 9)
+    gestures_edge(mut gates, 9, 0, 10)
+    gestures_edge(mut gates, 10, -1, 0)
+    // Do not search for an inlet before both incoming streams have a clear route.
+    gestures_edge(mut gates, 11, 0, 12)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 14, 0)
+    gestures_edge(mut gates, 14, 0, 15)
+    gestures_edge(mut gates, 15, 0, -1)
+    // Check the nozzle before charging and wait for the leading pulse before firing.
+    gestures_edge(mut gates, 16, 20, 17)
+    gestures_edge(mut gates, 17, 20, -1)
+    gestures_edge(mut gates, 18, 0, 19)
+    gestures_edge(mut gates, 19, -1, 0)
+    gestures_edge(mut gates, 20, 0, 0)
+    gestures_edge(mut gates, 21, 18, 18)
+    flowing_nozzle(spans, pi, mut profile)
+}
+
+// Display ownership is checked per part. A spawn hook may remove the
+// cast, or invalidate another part before its turn in this same frame.
+pub fn teamwork_dragon(mut gates: [i32]) -> bool {
+    if gates.len() < 50 || !finalresonance_course(mut gates) { return false }
+    // Respawn missing parts. A failed movement retires a part until the next frame.
+    gestures_edge(mut gates, 18, 19, 0)
+    gestures_edge(mut gates, 19, 20, 22)
+    gestures_edge(mut gates, 20, 0, 21)
+    gestures_edge(mut gates, 21, 24, 24)
+    gestures_edge(mut gates, 22, 23, 24)
+    gestures_edge(mut gates, 23, 0, 0)
+    gestures_edge(mut gates, 24, 0, 0)
+    true
+}

@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.darkspirit.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 
 import org.bukkit.Particle;
@@ -37,22 +42,29 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
 	
 	private double size;
 	private int rotation;
+    private final double[] frame = new double[14], contact = new double[5];
+    private double[] points = new double[54];
+    private final int[] settings = new int[8];
 
 	public SinisterAura(Player player) {
 		super(player);
 		
-		if (bPlayer == null || !bPlayer.hasElement(SpiritElement.DARK)) {
+		var gate1783 = BloodGate.SinisterAura_SinisterAura_gate1.observe(bPlayer == null);
+		if (gate1783.probe == 2) gate1783 = gate1783.observe(bPlayer.hasElement(SpiritElement.DARK));
+		if (gate1783.accept()) {
 			return;
 		}
 		
 		cooldown = config.getLong(path + "Cooldown");
-		power = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 15);
-		origin = player.getLocation();
-		range = Math.clamp(config.getDouble(path + "Range"), .1, 12);
-		
-		duration = (int) Math.clamp(config.getDouble(path + "EffectDuration") * 20, 1, 1200);
-		
-		if (isEnabled() && Double.isFinite(range)) {
+		int level = config.getInt(path + "EffectAmplifier");
+        origin = player.getLocation();
+        range = BloodRules.finalmalady_aura_setup(config.getDouble(path + "Range"), config.getDouble(path + "EffectDuration"), level, settings);
+        power = settings[0];
+        duration = settings[1];
+
+		var gate1784 = BloodGate.SinisterAura_SinisterAura_gate2.observe(isEnabled());
+		if (gate1784.probe == 2) gate1784 = gate1784.observe(Double.isFinite(range));
+		if (gate1784.accept()) {
 			start(false);
 		}
 	}
@@ -79,41 +91,56 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
 
 	@Override
 	public boolean isExplosiveAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.SinisterAura.isExplosiveAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.SinisterAura.isHarmlessAbility;
 	}
 
 	@Override
 	public boolean isIgniteAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.SinisterAura.isIgniteAbility;
 	}
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.SinisterAura.isSneakAbility;
 	}
 
 	@Override
 	public void progress() {
         Location center = player.getLocation();
-        if (center.getWorld() != origin.getWorld() || center.distanceSquared(origin) > 1024
-                || !player.isOnline() || player.isDead()
-                || !bPlayer.canBendPassive(this) || !bPlayer.canUsePassive(this)) {
+        var gate1785 = BloodGate.SinisterAura_progress_gate1.observe(center.getWorld() != origin.getWorld());
+        if (gate1785.probe == 2) gate1785 = gate1785.observe(center.distanceSquared(origin) > settings[2]);
+        if (gate1785.probe == 3) gate1785 = gate1785.observe(player.isOnline());
+        if (gate1785.probe == 4) gate1785 = gate1785.observe(player.isDead());
+        if (gate1785.probe == 5) gate1785 = gate1785.observe(bPlayer.canBendPassive(this));
+        if (gate1785.probe == 6) gate1785 = gate1785.observe(bPlayer.canUsePassive(this));
+        if (gate1785.accept()) {
             remove();
             return;
         }
-        double speed = config.getDouble(path + "ExpansionSpeed", .5);
-        size = Math.min(range, size + (Double.isFinite(speed) ? Math.clamp(speed, .05, 2) : .5));
-        rotation++;
-        for (int angle = -180; angle < 180; angle += 40) {
-            double theta = Math.toRadians(angle) + rotation;
+        double speed = config.getDouble(path + "ExpansionSpeed", BloodTuning.Read_SinisterAura_ExpansionSpeed);
+        boolean finished = BloodRules.finalmalady_aura(size, range, speed, center.distance(origin), rotation,
+                Math.toRadians(1), frame);
+        size = frame[0];
+        rotation = (int) frame[13];
+        for (int i = 2; i < 11; i++) {
+            double theta = frame[i];
             Location point = center.clone().add(size * Math.cos(theta), 0, size * Math.sin(theta));
             if (!com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, point)) continue;
-            if (locations.size() < 2304) locations.add(point);
+            if (locations.size() < (int) frame[11]) {
+                // Keep coordinates packed for native contact scans. Keep the
+                // original Location too, including its world and orientation.
+                int offset = locations.size() * 3;
+                if (offset == points.length) points = java.util.Arrays.copyOf(points, offset * 2);
+                points[offset] = point.getX();
+                points[offset + 1] = point.getY();
+                points[offset + 2] = point.getZ();
+                locations.add(point);
+            }
             Methods.spawnParticle(Particle.SMOKE, point, 1, .16F, .16F, .16F, 0);
             Methods.spawnParticle(Particle.WITCH, point, 1, .16F, .16F, .16F, 0);
         }
@@ -123,46 +150,46 @@ public class SinisterAura extends DarkAbility implements PassiveAbility {
             return;
         }
 
-        double extent = Math.min(48, center.distance(origin) + range + 3);
+        double extent = frame[1];
         int checked = 0;
         for (Entity entity : origin.getWorld().getNearbyEntities(origin, extent, extent, extent)) {
             if (isRemoved()) return;
             if (!(entity instanceof LivingEntity target) || !DarkInputs.opponent(this, target)) continue;
-            if (++checked > 128) break;
-            Location contact = null;
-            double closest = 4;
+            if (++checked > (int) frame[12]) break;
             Location targetCenter = target.getBoundingBox().getCenter().toLocation(target.getWorld());
             if (GeneralMethods.isRegionProtectedFromBuild(this, targetCenter)) continue;
-            for (Location point : locations) {
-                double distance = point.distanceSquared(targetCenter);
-                if (distance <= closest) {
-                    closest = distance;
-                    contact = point;
-                }
-            }
-            if (contact == null) continue;
-            Location rayOrigin = contact.clone().add(0, .2, 0);
-            var ray = targetCenter.toVector().subtract(rayOrigin.toVector());
-            if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(this, rayOrigin, ray, .05)) continue;
-            for (PotionEffectType effect : new PotionEffectType[]{PotionEffectType.SLOWNESS,
-                    PotionEffectType.MINING_FATIGUE, PotionEffectType.WEAKNESS,
-                    PotionEffectType.BLINDNESS, PotionEffectType.NAUSEA}) {
-                if (player.getWorld() != origin.getWorld() || !DarkInputs.opponent(this, target)) break;
+            int index = BloodRules.haunt_contact(points, locations.size(), targetCenter.getX(), targetCenter.getY(), targetCenter.getZ(), contact);
+            if (index < 0) continue;
+            Location rayOrigin = locations.get(index).clone().add(0, contact[0], 0);
+            var ray = new org.bukkit.util.Vector(contact[1], contact[2], contact[3]);
+            if (!com.projectsevenhavens.airbending.AirMovementRoute.clear(this, rayOrigin, ray, contact[4])) continue;
+            for (int i = 3; i < settings.length; i++) {
+                PotionEffectType effect = switch (settings[i]) {
+                    case BloodRules.GLOOM_OP_SLOWNESS -> PotionEffectType.SLOWNESS;
+                    case BloodRules.GLOOM_OP_FATIGUE -> PotionEffectType.MINING_FATIGUE;
+                    case BloodRules.GLOOM_OP_WEAKNESS -> PotionEffectType.WEAKNESS;
+                    case BloodRules.GLOOM_OP_BLINDNESS -> PotionEffectType.BLINDNESS;
+                    case BloodRules.GLOOM_OP_NAUSEA -> PotionEffectType.NAUSEA;
+                    default -> throw new IllegalStateException("Unknown SinisterAura effect");
+                };
+                var gate1786 = BloodGate.SinisterAura_progress_gate2.observe(player.getWorld() != origin.getWorld());
+                if (gate1786.probe == 2) gate1786 = gate1786.observe(DarkInputs.opponent(this, target));
+                if (gate1786.accept()) break;
                 target.addPotionEffect(new PotionEffect(effect, duration, power));
             }
         }
-        if (size >= range) {
+        if (finished) {
             remove();
         }
     }
 	@Override
 	public boolean isInstantiable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.SinisterAura.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.SinisterAura.isProgressable;
 	}
 
 	@Override

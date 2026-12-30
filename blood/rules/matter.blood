@@ -1,0 +1,169 @@
+// Shared element actions. The host samples current blocks at each transition,
+// including after a layer reverts or a velocity callback changes the world.
+pub fn matter_breath(held: bool, channeling: bool) -> i32 {
+    if held { return 1 }
+    if channeling { return 2 }
+    0
+}
+
+// A pillar always reserves through the tail, including the two cells ahead.
+// 0..2 are the chain cursor, last probe and vertical direction. Slots 3..7
+// hold the reservation start, head, launch, lift and detach instructions.
+priv fn matter_probe(mut state: [i32]) {
+    state[7] = if state[0] < state[1] { 1 } else { 0 }
+}
+
+pub fn matter_pillar(length: i32, vertical: i32, launch: bool, mut state: [i32]) -> f64 {
+    if state.len() < 8 || !elementals_chain_start(length, vertical, mut state) { return 0.0 }
+    state[3] = -2
+    state[4] = -1
+    state[5] = if launch { 1 } else { 0 }
+    state[6] = if vertical == 1 { 1 } else { 0 }
+    matter_probe(mut state)
+    1.75
+}
+
+// Resolve the head first, then sample the cover *after* launching entities.
+// A blocked face releases only this pillar's own reservations.
+pub fn matter_head(transparent: bool, state: [i32]) -> i32 {
+    if !transparent || state.len() < 8 { return 0 }
+    if state[5] == 1 { 2 } else { 1 }
+}
+
+// Return the write operation on this step. Set the next probe independently,
+// so a downward drag may still be followed by the terminal cover probe.
+pub fn matter_follow(bendable: bool, transparent: bool, liquid: bool, air: bool, mut state: [i32]) -> i32 {
+    if state.len() < 8 { return 0 }
+    let step = elementals_chain_step(bendable, transparent, liquid, air, mut state)
+    if step == 0 || step == 4 {
+        state[7] = -1
+    } else {
+        matter_probe(mut state)
+    }
+    if step == 1 { return 1 }
+    if step == 3 || step == 4 { return 2 }
+    0
+}
+
+// Existing journal entries travel with their installed block only. Clearing a
+// replacement must leave it untouched. Moving one starts a fresh history.
+// 0 leave, 1 defer and leave, 2 reuse, 3 capture, 4 defer and recapture.
+pub fn matter_shift(recorded: bool, replaced: bool, at_origin: bool, clearing: bool) -> i32 {
+    if !recorded { return 3 }
+    if !replaced { return 2 }
+    if !clearing { return 4 }
+    if at_origin { 0 } else { 1 }
+}
+
+// A moved cell that changed while its source was restored must survive.
+// Otherwise the destination becomes air or the weakest flowing water.
+pub fn matter_vacate(present: bool, neighbors_loaded: bool, adjacent_sources: bool) -> i32 {
+    if !present { return -2 }
+    if neighbors_loaded && adjacent_sources { return 7 }
+    -1
+}
+
+pub fn matter_lava(licensed: bool, kind: i32, level: i32) -> bool {
+    licensed && (kind & 4) != 0 && level == 0
+}
+
+// Draw requirements are distinct from passage. Waterlogged hosts yield water
+// before their material is considered. Grass and logs can supply a plant draw
+// without providing passage. Only ordinary draws re-check the live cell.
+pub fn matter_draw(kind: i32, waterlogged: bool, plant: bool, ice: bool, powder_pot: bool, mud: bool) -> i32 {
+    if waterlogged { return 1 }
+    if plant { return 3 }
+    if !elementals_water_material(kind, ice, false, false, mud) { return 0 }
+    if ice || (kind & 8) != 0 || powder_pot { return 4 }
+    2
+}
+
+// Full source water bypasses overlapping skill tags. Otherwise ice and plant
+// tags both apply, even when a server owner configured the same block twice.
+pub fn matter_passage(kind: i32, ice: bool, plant: bool, log: bool, mud: bool) -> i32 {
+    if !elementals_water_material(kind, ice, plant, log, mud) { return 0 }
+    let foliage = plant && (kind & 64) == 0 && !log
+    if ice { return if foliage { 4 } else { 2 } }
+    if foliage { 3 } else { 1 }
+}
+
+pub fn matter_drain(kind: i32, transform: bool, mud: bool, level: i32, mut remaining: [i32]) -> i32 {
+    let action = element_drain((kind & 16) != 0, transform, mud, (kind & 32) != 0)
+    if action == 1 {
+        if remaining.len() < 1 { return 0 }
+        remaining[0] = level - 1
+    }
+    action
+}
+
+// Revert lifetime uses a fresh host random sample, with Java long addition.
+@overflow(wrap)
+priv fn matter_lifetime(base: i64, spread: i64, sample: f64) -> i64 {
+    base + (sample * spread.to_f64()).to_i64()
+}
+
+pub fn matter_flame_ticks(base: i64, sample: f64, spread: i64) -> i64 {
+    matter_lifetime(base, spread, sample)
+}
+
+pub fn matter_flame_lease(kind: i32, temporary: bool, passable: bool, tile: bool, ticks: i64) -> i64 {
+    if !elementals_contact(kind, false, temporary, passable, tile) { return 0 }
+    if ticks < 1 { return 1 }
+    ticks
+}
+
+pub fn matter_flame_state(ignitable: bool, solid: bool, blue: bool) -> i32 {
+    if !ignitable || !solid { return 0 }
+    if blue { 2 } else { 1 }
+}
+
+pub fn matter_fire_target(immune: bool, stand: bool, invulnerable: bool, teammate: bool, player: bool) -> i32 {
+    if immune || stand || invulnerable || teammate { return 0 }
+    if player { 2 } else { 1 }
+}
+
+// Projectile snow and sponge leases outlive the projectile. Direct hits
+// additionally thaw ice and play feedback for snow and wet sponge only.
+// 0 ignore, 1 remember thaw, 2 remember sponge, 3 thaw silently,
+// 4 thaw with snow sound and smoke, 5 dry a live wet block with smoke.
+pub fn matter_heat(projectile: bool, count: i32, snow: bool, frozen: bool, sponge: bool) -> i32 {
+    let action = element_dry(projectile, count, snow, frozen, sponge)
+    if action == 0 || projectile { return action }
+    if action == 2 { return 5 }
+    if snow { 4 } else { 3 }
+}
+
+pub fn matter_heat_ray(x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64, mut ray: [f64]) -> bool {
+    let dx = x - sx
+    let dy = y - sy
+    let dz = z - sz
+    let square = dx * dx + dy * dy + dz * dz
+    if ray.len() < 4 || !(square > 0.0001) { return false }
+    let distance = std.f64.sqrt(square)
+    ray[0] = dx / distance
+    ray[1] = dy / distance
+    ray[2] = dz / distance
+    ray[3] = distance
+    true
+}
+
+// Freshly sampled after protection. Never take a second sponge lease.
+pub fn matter_dry(sponge: bool, temporary: bool, pending: bool, snow: bool, sound: bool) -> i32 {
+    if sponge {
+        if temporary || pending { return 0 }
+        return if sound { 2 } else { 1 }
+    }
+    if snow { return if sound { 4 } else { 3 } }
+    0
+}
+
+@overflow(wrap)
+priv fn matter_burst_size(count: i32, repeats: i32) -> i32 {
+    count * repeats
+}
+
+pub fn matter_bursts(count: i32, repeats: i32, rainbow: bool, mut plan: [i32]) -> i32 {
+    if count < 1 || repeats < 1 || plan.len() < 1 { return 0 }
+    plan[0] = if rainbow { count } else { matter_burst_size(count, repeats) }
+    if rainbow { repeats } else { 1 }
+}

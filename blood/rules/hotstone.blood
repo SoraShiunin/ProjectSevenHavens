@@ -1,0 +1,150 @@
+// Resolve the exact bound name and produce both sides of the lookup before
+// querying a live cast. The gesture semantics are shared with EarthInput.
+priv const hotstone_op_fissure: i32 = 4
+priv const hotstone_op_flux: i32 = 5
+priv const hotstone_op_disc: i32 = 6
+priv const hotstone_op_throw: i32 = 7
+priv const hotstone_op_tap: i32 = 8
+priv const hotstone_op_recall: i32 = 9
+priv const hotstone_op_release: i32 = 10
+priv const hotstone_op_strike: i32 = 11
+
+priv fn hotstone_intent(id: i32, gesture: i32, active: bool) -> i32 {
+    let intent = shell_gesture(id, gesture, active, false)
+    if intent == shell_start { return id }
+    if intent == shell_tap { return hotstone_op_tap }
+    if intent == shell_recall { return hotstone_op_recall }
+    if intent == shell_release { return hotstone_op_release }
+    if intent == shell_strike { return hotstone_op_strike }
+    0
+}
+
+pub fn hotstone_input(name: [i32], punch: bool, down: bool, up: bool) -> i64 {
+    let gesture: i32 = if punch { 1 } else if down { 2 } else if up { 3 } else { 0 }
+    let id: i32 = 0
+    if general_exact(name, "Fissure") { id = hotstone_op_fissure }
+    else if general_exact(name, "LavaFlux") { id = hotstone_op_flux }
+    else if general_exact(name, "LavaDisc") { id = hotstone_op_disc }
+    else if general_exact(name, "LavaThrow") { id = hotstone_op_throw }
+    else { return 0 }
+    let lookup = id == hotstone_op_disc || (id == hotstone_op_fissure && down) || (id == hotstone_op_throw && punch)
+    let choices = players_first(hotstone_intent(id, gesture, false), hotstone_intent(id, gesture, true).to_i64())
+    players_first(if lookup { id } else { 0 }, choices)
+}
+
+priv const hotstone_op_lava: i32 = 1
+priv const hotstone_op_magma: i32 = 2
+priv const hotstone_op_owner: i32 = 3
+priv const hotstone_op_cancel: i32 = 4
+priv const hotstone_op_contact: i32 = 5
+
+// Suppress the genuine world hit even when the owner has been covered.
+// Only a currently exposed layer may charge a living victim with damage.
+pub fn hotstone_heat(lava: bool, floor_hit: bool) -> i64 {
+    if !lava && !floor_hit { return 0 }
+    let plan = players_first(hotstone_op_cancel, hotstone_op_contact.to_i64())
+    plan = players_first(hotstone_op_owner, plan)
+    players_first(if lava { hotstone_op_lava } else { hotstone_op_magma }, plan)
+}
+
+// Check the vertical source line from the cauldron upwards. Stop at
+// the first lava, including natural lava that permits the vanilla fill.
+pub fn hotstone_drip(natural: bool, lava: bool, mut offsets: [i32]) -> i32 {
+    if !natural || !lava || offsets.len() < 24 { return 0 }
+    for i in 0..24 { offsets[i] = i.to_i32()+1 }
+    24
+}
+
+priv const hotstone_op_retire: i32 = 1
+priv const hotstone_op_stone: i32 = 2
+priv const hotstone_op_settle: i32 = 3
+priv const hotstone_op_clear: i32 = 4
+priv const hotstone_op_smoke: i32 = 5
+
+// Try to solidify an exposed pool. A rejected stone must leave an air
+// pocket unless the temporary layer was already replaced by a callback.
+pub fn hotstone_cool(exposed: bool, lava: bool) -> i64 {
+    if !exposed || !lava { return hotstone_op_retire.to_i64() }
+    let plan = players_first(hotstone_op_clear, hotstone_op_smoke.to_i64())
+    plan = players_first(hotstone_op_settle, plan)
+    players_first(hotstone_op_stone, plan)
+}
+
+// Solid starts climb to the last solid cell. Air starts descend and take
+// the first non-air cell. The two rows reuse the precomputed flow probes.
+priv const hotstone_op_step: i32 = 1
+priv const hotstone_op_take: i32 = 2
+priv const hotstone_op_leave: i32 = 3
+
+pub fn hotstone_profile(mut descend: [i32], mut ascend: [i32], mut links: [i32], mut dry: [i32], mut wet: [i32], mut bed: [i32]) -> i32 {
+    if bed.len() < 8 { return -1 }
+    bed[0] = 3
+    bed[1] = 1
+    bed[2] = hotstone_op_step
+    bed[3] = hotstone_op_leave
+    bed[4] = 2
+    bed[5] = -1
+    bed[6] = hotstone_op_take
+    bed[7] = hotstone_op_step
+    lavabed_profile(mut descend, mut ascend, mut links, mut dry, mut wet)
+}
+
+// Append rim cant and display lighting to the batch of plate transforms.
+pub fn hotstone_plates(r: f32, radius: f64, old: f32, returning: bool, flying: bool, paid: bool, draw: bool, rim: i32, mut pose: [f64]) -> f32 {
+    let spin = molten_plates(r, radius, old, returning, flying, paid, draw, mut pose)
+    if draw && pose.len() >= 144 {
+        for i in 0..16 {
+            let k = 96+i*3
+            pose[k] = if i.to_i32() < rim { 0.12 } else { 0.0 }
+            pose[k+1] = if i.to_i32() < rim { 10.0 } else { 13.0 }
+            pose[k+2] = 6.0
+        }
+    }
+    spin
+}
+
+priv const hotstone_op_loaded: i32 = 1
+priv const hotstone_op_allowed: i32 = 2
+priv const hotstone_op_live: i32 = 3
+priv const hotstone_op_vacant: i32 = 4
+priv const hotstone_op_untracked: i32 = 5
+priv const hotstone_op_replaceable: i32 = 6
+priv const hotstone_op_react: i32 = 7
+priv const hotstone_op_place: i32 = 8
+priv const hotstone_op_validate: i32 = 9
+priv const hotstone_op_track: i32 = 10
+priv const hotstone_op_wave: i32 = 11
+priv const hotstone_op_wall: i32 = 12
+priv const hotstone_op_affected: i32 = 13
+
+// Protection and terrain reactions can execute listeners. Check vacancy
+// again after reaction, then validate the placed layer before publishing.
+pub fn hotstone_install(wave: bool, wall: bool) -> i64 {
+    let registry = if wave { hotstone_op_wave } else if wall { hotstone_op_wall } else { hotstone_op_affected }
+    let plan = players_first(hotstone_op_track, registry.to_i64())
+    plan = players_first(hotstone_op_validate, plan)
+    plan = players_first(hotstone_op_place, plan)
+    plan = players_first(hotstone_op_vacant, plan)
+    plan = players_first(hotstone_op_react, plan)
+    plan = players_first(hotstone_op_replaceable, plan)
+    plan = players_first(hotstone_op_untracked, plan)
+    plan = players_first(hotstone_op_vacant, plan)
+    plan = players_first(hotstone_op_live, plan)
+    plan = players_first(hotstone_op_allowed, plan)
+    players_first(hotstone_op_loaded, plan)
+}
+
+// Rim classifiers yield the matching index in the surge material table.
+// A covered layer or a foreign temporary cell always stops classification.
+priv const hotstone_op_existing: i32 = 5
+priv const hotstone_op_foreign: i32 = 3
+priv const hotstone_op_air: i32 = 1
+priv const hotstone_op_fire: i32 = 2
+priv const hotstone_op_bendable: i32 = 4
+
+pub fn hotstone_rim() -> i64 {
+    let plan = players_first(hotstone_op_fire, hotstone_op_bendable.to_i64())
+    plan = players_first(hotstone_op_air, plan)
+    plan = players_first(hotstone_op_foreign, plan)
+    players_first(hotstone_op_existing, plan)
+}

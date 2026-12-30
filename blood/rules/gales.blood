@@ -1,0 +1,389 @@
+// WaterSpoutWave launch, source acquisition and validation, paid pull, travel and ice.
+// Low nibble first. Repeating an operation is intentional when a callback in between
+// can revoke permission, change the selected cell or replace the owner.
+priv const gales_op_bend: i32 = 1
+priv const gales_op_ready: i32 = 2
+priv const gales_op_prepare: i32 = 3
+priv const gales_op_conflict: i32 = 4
+priv const gales_op_start: i32 = 5
+priv const gales_op_immediate: i32 = 6
+
+pub fn gales_launch(click: bool) -> i64 {
+    let plan: i64 = if click { gales_op_immediate.to_i64() } else { 0 }
+    plan = players_first(gales_op_start, plan)
+    if click { plan = players_first(gales_op_conflict, plan) }
+    plan = players_first(gales_op_prepare, plan)
+    plan = players_first(gales_op_ready, plan)
+    plan = players_first(gales_op_bend, plan)
+    plan
+}
+
+pub fn gales_busy(gesture: i32) -> bool {
+    gesture == 1 || gesture == 2
+}
+
+pub fn gales_frame(last_tick: i64, tick: i64) -> bool {
+    last_tick != tick
+}
+
+priv fn gales_limit(value: f64, lower: f64, upper: f64) -> f64 {
+    if value < lower { lower } else if value > upper { upper } else { value }
+}
+
+pub fn gales_config(mut tuning: [f64]) -> bool {
+    if tuning.len() < 3 { return false }
+    tuning[0] = gales_limit(tuning[0], 1.0, 8.0)
+    tuning[1] = gales_limit(tuning[1], 1.0, 3.0)
+    tuning[2] = gales_limit(tuning[2], 0.05, 2.0)
+    true
+}
+
+priv const gales_op_replace: i32 = 1
+priv const gales_op_lookup: i32 = 2
+priv const gales_op_loaded: i32 = 3
+priv const gales_op_open: i32 = 4
+priv const gales_op_capture: i32 = 5
+priv const gales_op_source: i32 = 6
+priv const gales_op_build: i32 = 7
+priv const gales_op_cold: i32 = 8
+priv const gales_op_match: i32 = 9
+priv const gales_op_reach: i32 = 10
+priv const gales_op_plant: i32 = 11
+
+pub fn gales_source(fresh: bool) -> i64 {
+    let plan: i64 = players_first(gales_op_build, 0)
+    plan = players_first(gales_op_source, plan)
+    plan = players_first(gales_op_cold, plan)
+    plan = players_first(gales_op_plant, plan)
+    plan = players_first(gales_op_reach, plan)
+    plan = players_first(gales_op_match, plan)
+    if !fresh { return plan }
+    plan = players_first(gales_op_cold, plan)
+    plan = players_first(gales_op_build, plan)
+    plan = players_first(gales_op_source, plan)
+    plan = players_first(gales_op_capture, plan)
+    plan = players_first(gales_op_open, plan)
+    plan = players_first(gales_op_loaded, plan)
+    plan = players_first(gales_op_lookup, plan)
+    plan = players_first(gales_op_replace, plan)
+    plan
+}
+
+pub fn gales_plant_miss(plants: bool, ice_only: bool) -> bool {
+    plants && !ice_only
+}
+
+priv const gales_op_sneak: i32 = 1
+priv const gales_op_active: i32 = 2
+priv const gales_op_alive: i32 = 3
+priv const gales_op_world: i32 = 4
+priv const gales_op_permission: i32 = 5
+priv const gales_op_slot: i32 = 6
+priv const gales_op_bending: i32 = 7
+priv const gales_op_cooldown: i32 = 8
+priv const gales_op_pay: i32 = 9
+
+pub fn gales_access(debit: bool, held: bool) -> i64 {
+    if debit && !held { return 0 }
+    let plan: i64 = 0
+    if debit { plan = players_first(gales_op_cooldown, gales_op_pay.to_i64()) }
+    plan = players_first(gales_op_active, plan)
+    plan = players_first(gales_op_bending, plan)
+    plan = players_first(gales_op_slot, plan)
+    plan = players_first(gales_op_permission, plan)
+    plan = players_first(gales_op_world, plan)
+    plan = players_first(gales_op_alive, plan)
+    plan = players_first(gales_op_active, plan)
+    if debit { plan = players_first(gales_op_sneak, plan) }
+    plan
+}
+
+pub fn gales_slot(binding: bool, click: bool, paid: bool, selected: i32, edited: i32) -> bool {
+    if binding { return edited == -1 || selected == edited }
+    click && !paid && selected != edited
+}
+
+// Keep the original repeated angle addition across window boundaries.
+// Window slot zero is the next angle. The host supplies exact Java trig.
+pub fn gales_ring_window(extent: f64, step: f64, mut window: [f64]) -> i32 {
+    if window.len() < 2 { return 0 }
+    // Public drawCircle callers can supply a step that never advances the cursor.
+    if !extent.is_finite() || !step.is_finite() || step <= 0.0 { return -1 }
+    let i: u64 = 1
+    let angle = window[0]
+    while i < window.len() && angle < extent {
+        window[i] = angle - extent / 2.0
+        let next = angle + step
+        if next <= angle { return -1 }
+        angle = next
+        i += 1
+    }
+    window[0] = angle
+    (i - 1).to_i32()
+}
+
+pub fn gales_pull(rising: bool, radius: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    if rising {
+        point[0] = 0.5
+        point[1] = 2.5
+        point[2] = 0.5
+    } else {
+        for i in 0..3 { point[i] *= radius }
+    }
+    !rising
+}
+
+pub fn gales_offsets(ride: bool, radius: f64, mut xyz: [f64]) -> i32 {
+    let count = xyz.len() / 3
+    for i in 0..count {
+        let j = 3 * i
+        xyz[j] *= radius
+        xyz[j + 1] = if ride { xyz[j + 1] * 0.1 } else { 0.0 }
+        xyz[j + 2] *= radius
+    }
+    count.to_i32()
+}
+
+priv const gales_op_owner: i32 = 1
+priv const gales_op_target: i32 = 2
+priv const gales_op_dimension: i32 = 3
+priv const gales_op_nearby: i32 = 4
+priv const gales_op_immune: i32 = 5
+priv const gales_op_protect: i32 = 6
+priv const gales_op_online: i32 = 7
+priv const gales_op_creative: i32 = 8
+priv const gales_op_spectator: i32 = 9
+priv const gales_op_visible: i32 = 10
+priv const gales_op_pvp: i32 = 11
+priv const gales_op_allied: i32 = 12
+priv const gales_op_invincible: i32 = 13
+
+pub fn gales_victim(human: bool) -> i64 {
+    let plan: i64 = 0
+    if human {
+        plan = players_first(gales_op_invincible, plan)
+        plan = players_first(gales_op_allied, plan)
+        plan = players_first(gales_op_pvp, plan)
+        plan = players_first(gales_op_visible, plan)
+        plan = players_first(gales_op_spectator, plan)
+        plan = players_first(gales_op_creative, plan)
+        plan = players_first(gales_op_online, plan)
+    }
+    plan = players_first(gales_op_dimension, plan)
+    plan = players_first(gales_op_owner, plan)
+    plan = players_first(gales_op_protect, plan)
+    plan = players_first(gales_op_immune, plan)
+    plan = players_first(gales_op_nearby, plan)
+    plan = players_first(gales_op_dimension, plan)
+    plan = players_first(gales_op_target, plan)
+    plan = players_first(gales_op_owner, plan)
+    plan
+}
+
+pub fn gales_thaw(exposed: bool, sphere: bool, distance2: f64, range: f64) -> bool {
+    !exposed || (sphere && distance2 >= range * range)
+}
+
+pub fn gales_radius(radius: f64) -> f64 {
+    gales_limit(radius, 1.0, 4.0)
+}
+
+pub fn gales_cells(radius: f64) -> i32 {
+    if !radius.is_finite() { return 0 }
+    let side = 2 * std.f64.floor(radius).to_i32() + 1
+    side * side * side * 9
+}
+
+pub fn gales_pending(count: i32) -> bool {
+    count < 512
+}
+
+pub fn gales_trail_solid(distance: f64) -> bool {
+    distance >= 1.6
+}
+
+// A sphere can close through water. Trail ice can only occupy empty air,
+// and only for the lifetime of the ride. Check ownership on both sides
+// of material placement and release an invalidated lease immediately.
+priv const gales_op_vacant: i32 = 1
+priv const gales_op_dry: i32 = 2
+priv const gales_op_wet: i32 = 3
+priv const gales_op_snapshot: i32 = 4
+priv const gales_op_allowed: i32 = 5
+priv const gales_op_leader: i32 = 6
+priv const gales_op_mounted: i32 = 7
+priv const gales_op_unchanged: i32 = 8
+priv const gales_op_clear: i32 = 9
+priv const gales_op_place: i32 = 10
+priv const gales_op_surface: i32 = 11
+priv const gales_op_exposed: i32 = 12
+priv const gales_op_claim: i32 = 13
+
+pub fn gales_freeze(ice: bool, water: bool, sphere: bool, local_count: i32, total_count: i32) -> i64 {
+    if (!ice && !water) || local_count >= 1024 || total_count >= 1024 { return 0 }
+    let plan: i64 = 0
+    if ice { plan = players_first(gales_op_claim, plan) }
+    if !sphere { plan = players_first(gales_op_mounted, plan) }
+    plan = players_first(gales_op_leader, plan)
+    plan = players_first(gales_op_exposed, plan)
+    if ice { plan = players_first(gales_op_surface, plan) }
+    plan = players_first(gales_op_place, plan)
+    if ice { plan = players_first(gales_op_clear, plan) }
+    plan = players_first(gales_op_unchanged, plan)
+    if !sphere { plan = players_first(gales_op_mounted, plan) }
+    plan = players_first(gales_op_leader, plan)
+    plan = players_first(gales_op_allowed, plan)
+    plan = players_first(gales_op_snapshot, plan)
+    let medium = if sphere { gales_op_wet } else { gales_op_dry }
+    players_first(gales_op_vacant, players_first(medium, plan))
+}
+
+priv const gales_op_unique: i32 = 1
+priv const gales_op_passable: i32 = 2
+priv const gales_op_region: i32 = 3
+priv const gales_op_contact: i32 = 4
+priv const gales_op_temporary: i32 = 5
+priv const gales_op_create: i32 = 6
+priv const gales_op_glaze: i32 = 7
+priv const gales_op_retain: i32 = 8
+
+pub fn gales_water(count: i32, water: bool, ice: bool) -> i64 {
+    if count >= 128 { return 0 }
+    let plan = gales_op_retain.to_i64()
+    if ice { plan = players_first(gales_op_glaze, plan) }
+    plan = players_first(gales_op_create, plan)
+    plan = players_first(gales_op_temporary, plan)
+    if water { plan = players_first(gales_op_contact, plan) }
+    plan = players_first(gales_op_region, plan)
+    plan = players_first(gales_op_passable, plan)
+    plan = players_first(gales_op_unique, plan)
+    plan
+}
+
+priv const gales_op_penalty: i32 = 1
+priv const gales_op_revert: i32 = 2
+priv const gales_op_cancel: i32 = 3
+priv const gales_op_clear_hits: i32 = 4
+
+pub fn gales_cleanup(charged: bool) -> i64 {
+    let plan: i64 = players_first(gales_op_clear_hits, 0)
+    plan = players_first(gales_op_cancel, plan)
+    plan = players_first(gales_op_revert, plan)
+    if charged { plan = players_first(gales_op_penalty, plan) }
+    plan
+}
+
+// Advance one breadth-first row per host ownership check. An unloaded
+// neighbor is left unseen so another route can reach it after a callback.
+// Probes hold id/x/y/z and the host writes back -1 unloaded, 0 blocked,
+// 1 reachable. Queue entries align with Bukkit's list of accepted blocks.
+pub fn gales_frontier(cursor: i32, prior: i32, graph: [i32], mut seen: [i32], mut queue: [i32], mut probes: [i32]) -> i32 {
+    if probes.len() < 30 || cursor < 0 || prior < 0 || prior > 6 { return -1 }
+    if queue.len() < seen.len() + 1 || graph.len() < seen.len() * 9 { return -1 }
+    let count = queue[0].to_u64()
+    for i in 0..prior.to_u64() {
+        let p = i * 5
+        let status = probes[p + 4]
+        if status < 0 { continue }
+        let id = probes[p].to_u64()
+        if id >= seen.len() { return -1 }
+        seen[id] = 1
+        if status == 1 {
+            count += 1
+            if count >= queue.len() { return -1 }
+            queue[count] = id.to_i32()
+        }
+    }
+    queue[0] = count.to_i32()
+    if cursor.to_u64() >= count { return -1 }
+    let node = queue[cursor.to_u64() + 1].to_u64()
+    if node >= seen.len() { return -1 }
+    seen[node] = 1
+    let size: u64 = 0
+    let start: u64 = 3
+    let end: u64 = 9
+    for face in start..end {
+        let id = graph[node * 9 + face]
+        if id < 0 || id.to_u64() >= seen.len() || seen[id.to_u64()] != 0 { continue }
+        let p = size * 5
+        let row = id.to_u64() * 9
+        probes[p] = id
+        probes[p + 1] = graph[row]
+        probes[p + 2] = graph[row + 1]
+        probes[p + 3] = graph[row + 2]
+        probes[p + 4] = -1
+        size += 1
+    }
+    size.to_i32()
+}
+
+priv const gales_op_check_active: i32 = 1
+priv const gales_op_check_world: i32 = 2
+priv const gales_op_check_player: i32 = 3
+priv const gales_op_aim: i32 = 4
+priv const gales_op_destination: i32 = 5
+priv const gales_op_permission_to_move: i32 = 6
+priv const gales_op_eyes: i32 = 7
+priv const gales_op_feet: i32 = 8
+
+pub fn gales_motion(valid: bool, mut limits: [f64]) -> i64 {
+    if !valid || limits.len() < 3 { return 0 }
+    limits[0] = 0.3
+    limits[1] = 0.31
+    limits[2] = 0.25
+    let plan: i64 = players_first(gales_op_feet, 0)
+    plan = players_first(gales_op_eyes, plan)
+    plan = players_first(gales_op_check_world, plan)
+    plan = players_first(gales_op_check_active, plan)
+    plan = players_first(gales_op_permission_to_move, plan)
+    plan = players_first(gales_op_destination, plan)
+    plan = players_first(gales_op_aim, plan)
+    plan = players_first(gales_op_check_world, plan)
+    plan = players_first(gales_op_check_player, plan)
+    plan = players_first(gales_op_check_active, plan)
+    plan
+}
+
+priv const gales_op_verify: i32 = 1
+priv const gales_op_charged: i32 = 2
+priv const gales_op_face: i32 = 3
+priv const gales_op_release: i32 = 4
+priv const gales_op_shrink: i32 = 5
+
+pub fn gales_release() -> i64 {
+    let plan: i64 = players_first(gales_op_shrink, 0)
+    plan = players_first(gales_op_release, plan)
+    plan = players_first(gales_op_face, plan)
+    plan = players_first(gales_op_charged, plan)
+    plan = players_first(gales_op_verify, plan)
+    plan
+}
+
+pub fn gales_deadline(tick: i64, duration: i32) -> i64 {
+    tick.wrapping_add(duration.to_i64())
+}
+
+priv const gales_op_empty: i32 = 1
+priv const gales_op_quench: i32 = 2
+priv const gales_op_permitted: i32 = 3
+priv const gales_op_watch: i32 = 4
+priv const gales_op_trail_water: i32 = 5
+priv const gales_op_trail_ice: i32 = 6
+
+// The trail keeps its material choice for the frame. Abort on owner changes
+// after protection, but continue past unavailable or protected cells.
+pub fn gales_trail(radius: f64, ice: bool, mut delay: [i64]) -> i64 {
+    if !radius.is_finite() || radius < 0.0 || delay.len() < 1 { return 0 }
+    delay[0] = 2
+    let plan = if ice { gales_op_trail_ice.to_i64() } else { gales_op_trail_water.to_i64() }
+    plan = players_first(gales_op_watch, plan)
+    plan = players_first(gales_op_permitted, plan)
+    let probe = if ice { gales_op_empty } else { gales_op_quench }
+    players_first(probe, plan)
+}
+
+pub fn gales_in_range(distance2: f64) -> bool {
+    !(distance2 > 128.0 * 128.0)
+}
+

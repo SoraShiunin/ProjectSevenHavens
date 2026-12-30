@@ -1,0 +1,125 @@
+// Push and Pull share immutable decision tables. Each row selects the next
+// operation after a negative or positive reply. Zero refuses, -1 accepts.
+// Keep all live objects local to a single selection or handoff.
+
+// A face owns the entire attempt. Only an empty ray can use a mark or a dynamic source.
+// An armed mark must not repeat the last draw. After the nearby check (which can run
+// protection hooks), recheck visibility. A veto at that point is final.
+priv const patchrock_op_aimed: i32 = 1
+priv const patchrock_op_ground: i32 = 2
+priv const patchrock_op_mark: i32 = 3
+priv const patchrock_op_armed: i32 = 4
+priv const patchrock_op_last: i32 = 5
+priv const patchrock_op_sight: i32 = 6
+priv const patchrock_op_nearby: i32 = 7
+priv const patchrock_op_visible: i32 = 8
+priv const patchrock_op_next: i32 = 9
+priv const patchrock_op_center: i32 = 10
+
+priv fn patchrock_anchor(mut plan: [i32]) -> () {
+    plan[0] = patchrock_op_aimed
+    gestures_edge(mut plan,patchrock_op_aimed.to_u64(),patchrock_op_mark,patchrock_op_ground)
+    gestures_edge(mut plan,patchrock_op_ground.to_u64(),0,patchrock_op_center)
+    gestures_edge(mut plan,patchrock_op_mark.to_u64(),patchrock_op_next,patchrock_op_armed)
+    gestures_edge(mut plan,patchrock_op_armed.to_u64(),patchrock_op_visible,patchrock_op_last)
+    gestures_edge(mut plan,patchrock_op_last.to_u64(),patchrock_op_sight,patchrock_op_next)
+    gestures_edge(mut plan,patchrock_op_sight.to_u64(),patchrock_op_next,patchrock_op_nearby)
+    gestures_edge(mut plan,patchrock_op_nearby.to_u64(),patchrock_op_next,patchrock_op_visible)
+    gestures_edge(mut plan,patchrock_op_visible.to_u64(),0,patchrock_op_center)
+    gestures_edge(mut plan,patchrock_op_next.to_u64(),0,patchrock_op_center)
+    gestures_edge(mut plan,patchrock_op_center.to_u64(),0,-1)
+}
+
+// Both excavation and mining use these gates. A reusable layer obeys the reuse
+// switch exclusively. Do not retry a refused surface as ordinary temporary earth.
+priv const patchrock_op_block: i32 = 1
+priv const patchrock_op_world: i32 = 2
+priv const patchrock_op_loaded: i32 = 3
+priv const patchrock_op_earth: i32 = 4
+priv const patchrock_op_water: i32 = 5
+priv const patchrock_op_liquid: i32 = 6
+priv const patchrock_op_molten: i32 = 7
+priv const patchrock_op_tile: i32 = 8
+priv const patchrock_op_layer: i32 = 9
+priv const patchrock_op_vacant: i32 = 10
+priv const patchrock_op_surface: i32 = 11
+priv const patchrock_op_reuse: i32 = 12
+priv const patchrock_op_borrow: i32 = 13
+
+priv fn patchrock_supply(mut plan: [i32]) -> () {
+    plan[0] = patchrock_op_block
+    gestures_edge(mut plan,patchrock_op_block.to_u64(),0,patchrock_op_world)
+    gestures_edge(mut plan,patchrock_op_world.to_u64(),0,patchrock_op_loaded)
+    gestures_edge(mut plan,patchrock_op_loaded.to_u64(),0,patchrock_op_earth)
+    gestures_edge(mut plan,patchrock_op_earth.to_u64(),0,patchrock_op_water)
+    gestures_edge(mut plan,patchrock_op_water.to_u64(),patchrock_op_liquid,0)
+    gestures_edge(mut plan,patchrock_op_liquid.to_u64(),patchrock_op_tile,patchrock_op_molten)
+    gestures_edge(mut plan,patchrock_op_molten.to_u64(),0,patchrock_op_tile)
+    gestures_edge(mut plan,patchrock_op_tile.to_u64(),patchrock_op_layer,0)
+    gestures_edge(mut plan,patchrock_op_layer.to_u64(),patchrock_op_vacant,patchrock_op_surface)
+    gestures_edge(mut plan,patchrock_op_vacant.to_u64(),0,-1)
+    gestures_edge(mut plan,patchrock_op_surface.to_u64(),patchrock_op_borrow,patchrock_op_reuse)
+    gestures_edge(mut plan,patchrock_op_reuse.to_u64(),0,-1)
+    gestures_edge(mut plan,patchrock_op_borrow.to_u64(),0,-1)
+}
+
+// Check live ownership before opening the iterator. Validate every held stone,
+// then recheck the consumer, the patch owner and the held lease after callbacks.
+priv const patchrock_op_ready: i32 = 1
+priv const patchrock_op_enabled: i32 = 2
+priv const patchrock_op_held: i32 = 3
+priv const patchrock_op_caster: i32 = 4
+priv const patchrock_op_capacity: i32 = 5
+priv const patchrock_op_intact: i32 = 6
+priv const patchrock_op_stones: i32 = 7
+priv const patchrock_op_allowed: i32 = 8
+priv const patchrock_op_consumer: i32 = 9
+priv const patchrock_op_owner: i32 = 10
+priv const patchrock_op_lease: i32 = 11
+
+priv fn patchrock_loan(mut plan: [i32]) -> () {
+    plan[0] = patchrock_op_ready
+    gestures_edge(mut plan,patchrock_op_ready.to_u64(),0,patchrock_op_enabled)
+    gestures_edge(mut plan,patchrock_op_enabled.to_u64(),0,patchrock_op_held)
+    gestures_edge(mut plan,patchrock_op_held.to_u64(),0,patchrock_op_caster)
+    gestures_edge(mut plan,patchrock_op_caster.to_u64(),0,patchrock_op_capacity)
+    gestures_edge(mut plan,patchrock_op_capacity.to_u64(),0,patchrock_op_intact)
+    gestures_edge(mut plan,patchrock_op_intact.to_u64(),0,patchrock_op_stones)
+    gestures_edge(mut plan,patchrock_op_stones.to_u64(),patchrock_op_consumer,patchrock_op_allowed)
+    gestures_edge(mut plan,patchrock_op_allowed.to_u64(),0,patchrock_op_stones)
+    gestures_edge(mut plan,patchrock_op_consumer.to_u64(),0,patchrock_op_owner)
+    gestures_edge(mut plan,patchrock_op_owner.to_u64(),0,patchrock_op_lease)
+    gestures_edge(mut plan,patchrock_op_lease.to_u64(),0,-1)
+}
+
+// Check each applicable subelement independently, then both protected locations.
+// Overlapping material tags must satisfy every required permission.
+priv const patchrock_op_metal: i32 = 1
+priv const patchrock_op_metalbend: i32 = 2
+priv const patchrock_op_sand: i32 = 3
+priv const patchrock_op_sandbend: i32 = 4
+priv const patchrock_op_lava: i32 = 5
+priv const patchrock_op_lavabend: i32 = 6
+priv const patchrock_op_position: i32 = 7
+priv const patchrock_op_origin: i32 = 8
+
+priv fn patchrock_rights(mut plan: [i32]) -> () {
+    plan[0] = patchrock_op_metal
+    gestures_edge(mut plan,patchrock_op_metal.to_u64(),patchrock_op_sand,patchrock_op_metalbend)
+    gestures_edge(mut plan,patchrock_op_metalbend.to_u64(),0,patchrock_op_sand)
+    gestures_edge(mut plan,patchrock_op_sand.to_u64(),patchrock_op_lava,patchrock_op_sandbend)
+    gestures_edge(mut plan,patchrock_op_sandbend.to_u64(),0,patchrock_op_lava)
+    gestures_edge(mut plan,patchrock_op_lava.to_u64(),patchrock_op_position,patchrock_op_lavabend)
+    gestures_edge(mut plan,patchrock_op_lavabend.to_u64(),0,patchrock_op_position)
+    gestures_edge(mut plan,patchrock_op_position.to_u64(),0,patchrock_op_origin)
+    gestures_edge(mut plan,patchrock_op_origin.to_u64(),0,-1)
+}
+
+pub fn patchrock_paths(mut anchor_rows: [i32], mut supply_rows: [i32], mut loan_rows: [i32], mut rights_rows: [i32]) -> bool {
+    if anchor_rows.len() < 22 || supply_rows.len() < 28 || loan_rows.len() < 24 || rights_rows.len() < 18 { return false }
+    patchrock_anchor(mut anchor_rows)
+    patchrock_supply(mut supply_rows)
+    patchrock_loan(mut loan_rows)
+    patchrock_rights(mut rights_rows)
+    true
+}

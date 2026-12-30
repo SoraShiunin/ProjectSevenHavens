@@ -1,0 +1,165 @@
+// Ordered region queries, passive effects, profile reconciliation and statistics.
+// Each provider can veto immediately. Only ask the next protection question
+// after its predecessor has allowed the action.
+priv const records_op_ignite: i32 = 1
+priv const records_op_explosion: i32 = 2
+priv const records_op_tnt: i32 = 3
+priv const records_op_build: i32 = 4
+priv const records_op_deny: i32 = 5
+
+pub fn records_permission(previous: i32, allowed: bool, ignite: bool, explosive: bool, worldguard: bool) -> i32 {
+    if !allowed { return records_op_deny }
+    if previous < records_op_ignite && ignite { return records_op_ignite }
+    if explosive {
+        if previous < records_op_explosion { return records_op_explosion }
+        if previous < records_op_tnt && worldguard { return records_op_tnt }
+    }
+    records_op_build
+}
+
+pub fn records_region_check(known: bool, harmless: bool, permit_harmless: bool) -> bool {
+    // A generic build or damage query has no ability proving it is harmless.
+    !(permit_harmless && known && harmless)
+}
+
+pub fn records_faction(wild: bool, own: bool, ally: bool) -> bool {
+    !(wild || own || ally)
+}
+
+pub fn records_fire_region(build: bool, fire: bool, ignite: bool, explosive: bool) -> bool {
+    !build || (!fire && (ignite || explosive))
+}
+
+pub fn records_cache_period(period: f64) -> i64 {
+    if !period.is_finite() || period <= 0.0 { return 0 }
+    if period >= 9223372036854775808.0 { return std.i64.MAX }
+    period.to_i64()
+}
+
+pub fn records_passives(disabled_world: bool, toggled: bool, linked: bool) -> bool {
+    !disabled_world && !(toggled && linked)
+}
+
+// The exhaustion event takes the larger enabled factor. Hunger drain uses
+// the lower factor with its own normalization and a neutral default of one.
+pub fn records_factor(hunger: bool, air_active: bool, chi_active: bool, air: f64, chi: f64) -> f64 {
+    let neutral: f64 = if hunger { 1.0 } else { 0.0 }
+    let a = if air_active { air } else { neutral }
+    let c = if chi_active { chi } else { neutral }
+    if hunger { return terrain_hunger(a, c) }
+    if a != a || a > c { return a }
+    c
+}
+
+pub fn records_exhaustion(tracked: bool, previous: f32, current: f32, factor: f64) -> f32 {
+    if !tracked { return current }
+    terrain_exhaustion(previous, current, factor)
+}
+
+// A missing owner may read an existing record, but cannot create one.
+priv const records_op_create: i32 = 6
+priv const records_op_rename: i32 = 7
+priv const records_op_missing: i32 = 8
+
+pub fn records_profile(exists: bool, named: bool, unchanged: bool) -> i32 {
+    if !exists {
+        if named { return records_op_create }
+        return records_op_missing
+    }
+    if named && !unchanged { return records_op_rename }
+    0
+}
+
+pub fn records_slot(current: i32, explicit_slot: bool, digit: i32) -> i32 {
+    if explicit_slot { return std.num.clamp(digit, 1, 9) }
+    current.wrapping_add(1)
+}
+
+// Plan's compact display uses multi-element membership. Chat instead
+// recognizes avatar permission or mastery of all four classical elements.
+pub fn records_identity(plan: bool, count: i32, grant: bool, air: bool, earth: bool, fire: bool, water: bool) -> i32 {
+    let avatar = if plan { count > 1 } else { grant || (air && earth && fire && water) }
+    if avatar { return 2 }
+    if count > 0 { return 1 }
+    0
+}
+
+pub fn records_remaining(deadline: i64, now: i64) -> i64 {
+    if deadline <= now { return 0 }
+    deadline.wrapping_sub(now)
+}
+
+// Both maps store expiry timestamps. Show remaining time for parent grants
+// and independently timed children, keeping their original order.
+pub fn records_grants(mut times: [i64], parents: i32) -> i32 {
+    let used: u64 = 0
+    for i in 0..(times.len() / 2) {
+        let expiry = times[2 * i]
+        if i.to_i32() >= parents && expiry <= 0 { continue }
+        let remaining = records_remaining(expiry, times[2 * i + 1])
+        times[used] = i.to_i64()
+        times[used + 1] = remaining
+        used += 2
+    }
+    used.to_i32()
+}
+
+// A baseline arrives after gameplay has already started. Merge every pair
+// without changing the amount earned since login.
+pub fn records_baseline(mut pairs: [i64]) -> i32 {
+    let count = pairs.len() / 2
+    for i in 0..count {
+        pairs[i] = ledger_add(pairs[2 * i], pairs[2 * i + 1])
+    }
+    count.to_i32()
+}
+
+pub fn records_increment(mut counters: [i64], amount: i64) -> bool {
+    if counters.len() != 2 { return false }
+    counters[0] = ledger_add(counters[0], amount)
+    counters[1] = ledger_add(counters[1], amount)
+    true
+}
+
+// Each pending key appears once. A successful upsert removes only the
+// submitted amount, never points earned while its SQL future was running.
+// Input triples: completion (0 pending, 1 committed, 2 failed), delta, sent.
+pub fn records_acknowledge(mut rows: [i64]) -> bool {
+    let retry = false
+    for i in 0..(rows.len() / 3) {
+        let k = 3 * i
+        if rows[k] == 1 {
+            rows[k + 1] = rows[k + 1].wrapping_sub(rows[k + 2])
+        } else if rows[k] == 2 {
+            retry = true
+        }
+    }
+    retry
+}
+
+// Pending reads or writes postpone the entire batch so a baseline retry
+// cannot observe the player's own deltas twice. Otherwise compact key/value
+// pairs before issuing any SQL operations, in their original order.
+pub fn records_save(reading: bool, writing: bool, mut pairs: [i64]) -> i32 {
+    if reading || writing { return -1 }
+    let used: u64 = 0
+    for i in 0..(pairs.len() / 2) {
+        if pairs[i * 2 + 1] == 0 { continue }
+        pairs[used] = pairs[i * 2]
+        pairs[used + 1] = pairs[i * 2 + 1]
+        used += 2
+    }
+    used.to_i32()
+}
+
+priv const records_op_cancel: i32 = 9
+priv const records_op_save: i32 = 10
+priv const records_op_forget: i32 = 11
+
+pub fn records_logout(online: bool, tracked: bool, reading: bool, saved: bool, writing: bool, dirty: bool) -> i32 {
+    if online || !tracked { return records_op_cancel }
+    if reading { return 0 }
+    if !saved { return records_op_save }
+    if writing || dirty { return 0 }
+    records_op_forget
+}

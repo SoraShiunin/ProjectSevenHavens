@@ -1,0 +1,258 @@
+// EnergyBeam. Native contact programs are ordered triples of Bukkit operation,
+// duration or strength, amplifier. A veto before damage passes the beam through.
+// Losing contact after damage consumes the pulse and skips all later effects.
+priv fn elements_op(mut ops: [i32], pos: u64, code: i32, amount: i32, level: i32) -> u64 {
+    ops[pos] = code
+    ops[pos+1] = amount
+    ops[pos+2] = level
+    pos + 3
+}
+
+pub fn elements_contact(flags: i32, rounded: i64, mut ops: [i32]) -> i32 {
+    if ops.len() < 45 { return 0 }
+    let at: u64 = 0
+    if flags < 0 {
+        at = elements_op(mut ops, at, 0, 0, 0)
+        if flags == -1 { at = elements_op(mut ops, at, 1, 8, 0) } else if flags == -3 { at = elements_op(mut ops, at, 2, 30, 2) } else { at = elements_op(mut ops, at, 3, 4, 0) }
+        return at.to_i32()
+    }
+    at = elements_op(mut ops, at, 4, 0, 0)
+    if (flags & 1) != 0 {
+        at = elements_op(mut ops, at, 5, flags & 2, 0)
+        if (flags & 8) != 0 { at = elements_op(mut ops, at, 6, avatar_siphon(rounded), 0) }
+        at = elements_op(mut ops, at, 7, 0, 0)
+        if (flags & 4) != 0 { at = elements_op(mut ops, at, 8, 90, 0) }
+    }
+    if (flags & 16) != 0 {
+        at = elements_op(mut ops, at, 9, 30, 1)
+        at = elements_op(mut ops, at, 10, 30, 1)
+        at = elements_op(mut ops, at, 11, 80, 1)
+    }
+    if (flags & 32) != 0 { at = elements_op(mut ops, at, 12, 80, 9) }
+    if (flags & 64) != 0 {
+        at = elements_op(mut ops, at, 13, 80, 6)
+        at = elements_op(mut ops, at, 14, 80, 2)
+    }
+    if (flags & 128) != 0 { at = elements_op(mut ops, at, 15, 1, -20) }
+    if (flags & 256) != 0 { at = elements_op(mut ops, at, 16, 1, 2) }
+    if (flags & 512) != 0 { at = elements_op(mut ops, at, 17, 3, 1) }
+    if (flags & 257) != 0 { at = elements_op(mut ops, at, 18, 0, 0) }
+    at.to_i32()
+}
+
+// Complete or clipped segments can straddle a rainbow color boundary.
+// Travel always ends within [row, row+1], even when contact shortens the head.
+priv fn elements_hue(hue: i32, elapsed: i64, offset: i64) -> i32 {
+    if hue != 13 { return hue }
+    let index = (elapsed / 2 + offset) % 7
+    match index {
+        0 => 4,
+        1 => 2,
+        2 => 6,
+        3 => 1,
+        4 => 11,
+        5 => 0,
+        _ => 5,
+    }
+}
+
+pub fn elements_beam(reach: f64, age: i64, selected: i32, effects: bool, prior: i32, hues: [i32], mut plan: [i32], mut path: [f64]) -> i32 {
+    if plan.len() < 449 { return 0 }
+    let count = cosmic_pulses(reach, age, selected, effects, prior, hues, mut plan, mut path)
+    for i in 0..count.to_u64() {
+        let hue = plan[5*i]
+        plan[320+i*2] = elements_hue(hue, age, i.to_i64())
+        plan[321+i*2] = elements_hue(hue, age, i.to_i64()+1)
+    }
+    plan[448] = if age % 16 == 1 { 1 } else { 0 }
+    count
+}
+
+// A renewed clash or wall impact is silent until either the radius or the
+// six-tick window is left. Only an emitted burst advances the deadline.
+pub fn elements_debris(tick: i64, has_last: bool, squared: f64, mut deadline: [i64]) -> bool {
+    if deadline.len() < 1 { return false }
+    if has_last && tick < deadline[0] && squared < 1.0 { return false }
+    deadline[0] = tick.wrapping_add(6)
+    true
+}
+
+pub fn elements_channel(age: i64, duration: i32, paid: bool, closing: bool, crouching: bool, world: bool) -> bool {
+    paid && !closing && crouching && world && age < duration.to_i64()
+}
+
+// Sphere action streams. Opening brackets both the overlay bind and the
+// stamina debit with live controls. During maintenance the final projectiles
+// outlive the orbit, so an exhausted sphere keeps advancing shots.
+pub fn elements_open(requested: i64, mut limits: [f64], mut actions: [i32]) -> i32 {
+    if limits.len() < 5 || actions.len() < 8 { return 0 }
+    let duration = cosmic_orbit(requested, mut limits)
+    limits[2] = std.f64.ceil(limits[0]) + 5.0
+    limits[3] = 2.5
+    limits[4] = 32.0
+    actions[0] = 0
+    actions[1] = 1
+    actions[2] = 2
+    actions[3] = 3
+    actions[4] = 4
+    actions[5] = 5
+    actions[6] = 4
+    actions[7] = 6
+    duration
+}
+
+pub fn elements_tick(maintained: bool, ended: bool, owned: bool, requested: bool, slot: i32, age: i64, duration: i32, uses: [i32], mut actions: [i32]) -> i32 {
+    if actions.len() < 5 { return 0 }
+    if !maintained || (!ended && !owned) {
+        actions[0] = 7
+        return 1
+    }
+    let n: u64 = 0
+    if !ended {
+        if avatar_sphere_ended(requested, slot, age, duration, uses) {
+            actions[0] = 8
+            n = 1
+        } else {
+            actions[0] = 9
+            actions[1] = 10
+            actions[2] = 11
+            n = 3
+        }
+    }
+    actions[n] = 12
+    actions[n+1] = 13
+    n.to_i32()+2
+}
+
+// Stream and ordinary spend profiles. Recheck the overlay after payment,
+// then commit the timer and every affected reserve at the same instant.
+pub fn elements_punch(mode: i32, sneak: bool, tick: i64, last: i64, age: i64, duration: i32, ready: [i64], active: i32, uses: [i32], needed: i32, mut price: [i32]) -> i32 {
+    let choice = avatar_sphere_punch(mode,sneak,tick,last,age,duration,ready,active,uses,needed)
+    if price.len() < 3 { return 0 }
+    if choice != 1 { return choice }
+    price[0] = if mode == 4 { 1 } else { 0 }
+    price[1] = if mode == 4 { 25 } else { 5 }
+    price[2] = if mode == 4 { 2000 } else { 10 }
+    choice
+}
+
+// Acquire once, refresh when present, release at the upper limit or in
+// creative mode. The motion cap is evaluated separately after Bukkit grants.
+pub fn elements_hover(y: f64, ground: f64, height: f64, flying: bool, creative: bool) -> i32 {
+    if !(y - ground <= height) || creative { return 0 }
+    if flying { 1 } else { 2 }
+}
+
+// SphereShot mode contract. Terrain and targeting share penetration, while
+// water and fire keep separate rules for exposure and temporary layers.
+pub fn elements_shot(mode: i32, reach: f64, damage: f64, speed: f64, steer: bool, mut shot: [f64], mut rules: [i32]) -> bool {
+    if rules.len() < 7 || shot.len() < 4 { return false }
+    let stream = mode == 4
+    let rock = mode == 1
+    let wet = mode == 3
+    let fire = mode == 2
+    rules[0] = if stream || rock { 1 } else { 0 }
+    rules[1] = if wet { 2 } else if fire { 1 } else { 0 }
+    rules[2] = if wet || stream { 0 } else { 1 }
+    rules[3] = if mode == 0 { 2 } else if stream { 6 } else if fire { -1 } else { 0 }
+    rules[4] = if stream { 24 } else { 1 }
+    rules[5] = if stream { 6 } else { 3 }
+    rules[6] = if rock { 1 } else if stream { 2 } else { 0 }
+    avatar_shot(mode,reach,damage,speed,steer,mut shot)
+}
+
+pub fn elements_advance(age: i32, distance: f64, reach: f64, guided: bool, visual: i32) -> i32 {
+    if age > 1200 || distance >= reach { return -1 }
+    if visual == 1 { return 1 }
+    if !guided { return 0 }
+    if visual == 2 { 3 } else { 2 }
+}
+
+// Accumulate each step in order instead of multiplying an index by a stride.
+// The caller only publishes samples after the world and damage hooks permit it.
+pub fn elements_path(x: f64, y: f64, z: f64, distance: f64, steps: i32, frame: [f64], mut points: [f64]) -> i32 {
+    if frame.len() < 7 || steps <= 0 || points.len() < steps.to_u64()*4 { return 0 }
+    let px = x
+    let py = y
+    let pz = z
+    let traveled = distance
+    for i in 0..steps.to_u64() {
+        px += frame[3]
+        py += frame[4]
+        pz += frame[5]
+        traveled += frame[6]
+        points[4*i] = px
+        points[4*i+1] = py
+        points[4*i+2] = pz
+        points[4*i+3] = traveled
+    }
+    steps
+}
+
+pub fn elements_hit(kind: i32, strength: f64, burn: i32, mut aim: [f64]) -> i32 {
+    if kind < 0 { return std.num.clamp(burn,1,1200) }
+    if kind == 0 || aim.len() < 3 { return 0 }
+    let force = std.num.clamp(strength,0.0,8.0)
+    for i in 0..3 { aim[i] *= force }
+    -1
+}
+
+pub fn elements_explode(visual: i32, requested: i64, mut effects: [i32]) -> i32 {
+    if effects.len() < 2 { return 0 }
+    let radius = std.num.clamp(requested,0,6).to_i32()
+    effects[0] = if visual == 2 { 5 } else { 1 }
+    effects[1] = if visual == 2 && radius > 0 { 1 } else { 0 }
+    radius
+}
+
+// AvatarState. A second press switches the owned state off even during a
+// cooldown. A stale nonpositive deadline still blocks this activation attempt.
+pub fn elements_toggle(active: bool, recovering: bool, deadline: i64, now: i64, mut seconds: [i64]) -> i32 {
+    if active { return 1 }
+    if !recovering { return 0 }
+    let remaining = deadline.wrapping_sub(now)
+    if remaining <= 0 || seconds.len() == 0 { return 2 }
+    seconds[0] = remaining.wrapping_add(999) / 1000
+    3
+}
+
+// Clamp one-based levels first so even the minimum integer disables an effect.
+pub fn elements_potions(mut powers: [i32]) -> i32 {
+    let count: i32 = 0
+    for i in 0..powers.len() {
+        let power = std.num.clamp(powers[i], 0, 256) - 1
+        if power >= 0 { count += 1 }
+        powers[i] = power
+    }
+    count
+}
+
+// Negative states distinguish loss of eligibility from natural expiry.
+// Bit 2 requests glow acquisition without taking ownership of prior glow.
+pub fn elements_state(live: bool, age: i64, duration: i64, particles: bool, glow: bool) -> i32 {
+    if !live { return -2 }
+    let cues = avatar_state_tick(age, duration, particles)
+    if cues < 0 { return -1 }
+    if glow { cues + 4 } else { cues }
+}
+
+// Command values for one delayed boost: 1 restore red health, 2 preserve
+// prior absorption, 3 revive before touching absorption. Delay is one tick.
+pub fn elements_rescue(health: f64, damage: f64, threshold: f64, lethal: bool, prevent: bool, boost: bool, amount: i32, yellow: bool, mut schedule: [i32]) -> bool {
+    if schedule.len() < 3 { return false }
+    let policy = avatar_low_health(health,damage,threshold,lethal,prevent,boost,amount,yellow)
+    if policy == 0 { return false }
+    schedule[0] = policy & 2
+    schedule[1] = if (policy & 12) == 0 { 0 } else { 1 }
+    schedule[2] = if (policy & 8) == 0 { 1 } else if lethal { 3 } else { 2 }
+    true
+}
+
+pub fn elements_boost(action: i32, value: f64, limit: f64, amount: i32, lethal: bool) -> f64 {
+    if action == 2 { return std.f64.maximum(value, amount.to_f64()) }
+    avatar_boost(value,limit,amount,lethal,action == 3)
+}
+
+pub fn elements_scale(raw: f64, multiplier: f64) -> f64 {
+    raw * multiplier
+}

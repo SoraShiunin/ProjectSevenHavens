@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.DisplaySpawn;
@@ -59,21 +64,29 @@ public class Shackle extends DarkAbility {
     private final List<BlockDisplay> coil = new ArrayList<>();
     private double entryAngle;
     private int wrapTicks;
-    private Vector previousBody;
-    private Vector side = new Vector(1, 0, 0);
-    private final Vector lag = new Vector();
-    private final Vector swing = new Vector();
+    private final double[] tether = new double[16], knots = new double[96], tip = new double[7];
+    private final double[] spring = new double[6];
+    private final double[] joints = new double[66];
+    private final double[] segmentPlan = new double[13];
     private int flightSteps;
 
     public Shackle(Player player) {
         super(player);
-        if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Shackle.class) || getAbilities(Shackle.class).size() >= 256) return;
+        var decision856 = BloodGate.Shackle_Shackle_decision1.observe(bPlayer == null);
+        if (decision856.probe == 2) decision856 = decision856.observe(bPlayer.canBend(this));
+        if (decision856.probe == 3) decision856 = decision856.observe(hasAbility(player, Shackle.class));
+        if (decision856.probe == 4) decision856 = decision856.observe(BloodTuning.Quota_ShackleCasts.admit(getAbilities(Shackle.class).size()));
+        if (decision856.accept()) return;
         var cfg = SpiritModule.getConfig();
-        cooldown = Math.max(0, cfg.getLong(CONFIG + "Cooldown", 3500));
-        duration = Math.clamp(cfg.getLong(CONFIG + "Duration", 1800), 50, 60000);
-        range = cfg.getDouble(CONFIG + "Range", 16);
-        radius = cfg.getDouble(CONFIG + "Radius", 2);
-        if (!Double.isFinite(range) || !Double.isFinite(radius) || range <= 0 || radius <= 0) return;
+        long[] times = {cfg.getLong(CONFIG + "Cooldown", BloodTuning.Read_Shackle_Cooldown), 0};
+        long millis = cfg.getLong(CONFIG + "Duration", BloodTuning.Read_Shackle_Duration);
+        range = cfg.getDouble(CONFIG + "Range", BloodTuning.Read_Shackle_Range);
+        radius = cfg.getDouble(CONFIG + "Radius", BloodTuning.Read_Shackle_Radius);
+        boolean valid = BloodRules.demon_restraint(millis, range, radius, times);
+        cooldown = times[0];
+        duration = times[1];
+        if (!valid) return;
+        tether[3] = 1;
         origin = player.getLocation().add(0, 1, 0);
         location = origin.clone();
         direction = GeneralMethods.getBendingPosition(player).getDirection().normalize();
@@ -83,9 +96,19 @@ public class Shackle extends DarkAbility {
     }
 
     private boolean casterValid() {
-        return binding.valid(this) && player.isOnline() && !player.isDead() && player.getWorld() == origin.getWorld()
-                && bPlayer.canBendIgnoreBindsCooldowns(this)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
+        var policy = BloodGate.Shackle_casterValid;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> binding.valid(this);
+                case 2 -> player.isOnline();
+                case 3 -> player.isDead();
+                case 4 -> player.getWorld() == origin.getWorld();
+                case 5 -> bPlayer.canBendIgnoreBindsCooldowns(this);
+                case 6 -> GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean eligible(LivingEntity victim, Location at) {
@@ -99,53 +122,89 @@ public class Shackle extends DarkAbility {
     }
 
     @Override public void progress() {
-        if (!casterValid() || getRunningTicks() > 1300) { remove(); return; }
-        if (target == null) { advance(); return; }
+        int phase = casterValid() ? BloodRules.shadow_shackle(getRunningTicks(), target != null, captured, duration) : 0;
+        if (phase == 0) { remove(); return; }
+        if (phase == 1) { advance(); return; }
         Location at = target.getLocation();
-        if (!activeAt(at)) {
-            if (getRunningTicks() - captured >= durationTicks() && target.isValid() && at.getWorld() == player.getWorld())
+        var gate1725 = BloodGate.Shackle_progress_gate1.observe(phase == 3);
+        if (gate1725.probe == 2) gate1725 = gate1725.observe(activeAt(at));
+        if (gate1725.accept()) {
+            var effectGate301 = BloodGate.Shackle_progress_effect1.observe(phase == 3);
+            if (effectGate301.probe == 2) effectGate301 = effectGate301.observe(insideWindow());
+            if (effectGate301.probe == 3) effectGate301 = effectGate301.observe(target.isValid());
+            if (effectGate301.probe == 4) effectGate301 = effectGate301.observe(at.getWorld() == player.getWorld());
+            if (effectGate301.accept())
                 at.getWorld().playSound(at, Sound.BLOCK_IRON_TRAPDOOR_CLOSE, .5f, 1.5f);
             remove();
             return;
         }
         Vector velocity = target.getVelocity();
-        if (velocity.getX() != 0 || velocity.getZ() != 0 || velocity.getY() > 0) {
-            GeneralMethods.trySetVelocity(this, target, new Vector(0, Math.min(0, velocity.getY()), 0),
-                    (affected, actual) -> affected == target && actual.getX() == 0 && actual.getZ() == 0
-                            && actual.getY() <= 0 && actual.getY() >= Math.min(0, velocity.getY())
+        double[] limit = new double[1];
+        if (BloodRules.malice_velocity(velocity.getX(), velocity.getY(), velocity.getZ(), limit)) {
+            GeneralMethods.trySetVelocity(this, target, new Vector(0, limit[0], 0),
+                    (affected, actual) -> affected == target
+                            && BloodRules.demon_velocity(actual.getX(), actual.getY(), actual.getZ(), limit[0])
                             && !closing && activeAt(target.getLocation()) && !closing);
         }
         if (closing) return;
         drawTether(at, true);
     }
 
-    private long durationTicks() { return Math.clamp(Math.round(duration / 50.0), 1, 1200); }
+    private long durationTicks() { return BloodRules.shadow_duration(duration); }
+
+    private boolean insideWindow() {
+        return BloodRules.finalmalady_window(getRunningTicks(), captured, duration, tip);
+    }
 
     private boolean activeAt(Location at) {
-        return target != null && isStarted() && !isRemoved() && getRunningTicks() - captured < durationTicks()
-                && RESTRAINTS.get(target.getUniqueId()) == this && casterValid() && eligible(target, at)
-                && player.getLocation().distanceSquared(at) <= 128 * 128;
+        var policy = BloodGate.Shackle_activeAt;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> target != null;
+                case 2 -> isStarted();
+                case 3 -> isRemoved();
+                case 4 -> insideWindow();
+                case 5 -> RESTRAINTS.get(target.getUniqueId()) == this;
+                case 6 -> casterValid();
+                case 7 -> eligible(target, at);
+                case 8 -> !closing && player.getWorld() == at.getWorld()
+                        && player.getLocation().distanceSquared(at) <= tip[6];
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private void advance() {
         Location previous = location.clone();
-        location.add(direction);
-        if (origin.distanceSquared(location) > Math.pow(Math.min(48, range), 2)
-                || !com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, location)
-                || AirShield.blocksAttack(this, previous, location) || Shelter.blocksAttack(this, location)) { remove(); return; }
+        boolean moving = BloodRules.finalmalady_tip(location.getX(), location.getY(), location.getZ(),
+                direction.getX(), direction.getY(), direction.getZ(), origin.getX(), origin.getY(), origin.getZ(),
+                range, flightSteps, Math.toRadians(1), Math.PI, tip);
+        location.setX(tip[0]);
+        location.setY(tip[1]);
+        location.setZ(tip[2]);
+        var gate1726 = BloodGate.Shackle_advance_gate1.observe(moving);
+        if (gate1726.probe == 2) gate1726 = gate1726.observe(com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, location));
+        if (gate1726.probe == 3) gate1726 = gate1726.observe(AirShield.blocksAttack(this, previous, location));
+        if (gate1726.probe == 4) gate1726 = gate1726.observe(Shelter.blocksAttack(this, location));
+        if (gate1726.accept()) { remove(); return; }
         if (closing) return;
         // Keep the original expanding contact radius independent of the rope rendering.
-        double tipRadius = .04 * (4 * Math.PI + Math.toRadians(6 * ++flightSteps));
+        int contact = BloodRules.demon_capture(flightSteps, RESTRAINTS.size(), radius, tip);
+        flightSteps = (int) tip[4];
         // Resolve contact before publishing the frame. Otherwise the flying tip can spawn
         // past the victim, only to be deleted by the wrapping path in the very same tick.
-        if (RESTRAINTS.size() < 1024) {
-            target = ProjectileContact.between(this, previous, location, ProjectileContact.radius(radius, tipRadius)).stream()
+        if (contact == 1) {
+            target = ProjectileContact.between(this, previous, location, tip[3]).stream()
                     .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                     .filter(living -> !RESTRAINTS.containsKey(living.getUniqueId()) && eligible(living, living.getLocation()))
                     .findFirst().orElse(null);
         }
         if (closing) return;
-        if (target == null || RESTRAINTS.size() >= 1024 || RESTRAINTS.putIfAbsent(target.getUniqueId(), this) != null) {
+        var gate1727 = BloodGate.Shackle_advance_gate2.observe(target == null);
+        if (gate1727.probe == 2) gate1727 = gate1727.observe(RESTRAINTS.size() >= (int) tip[5]);
+        if (gate1727.probe == 3) gate1727 = gate1727.observe(RESTRAINTS.putIfAbsent(target.getUniqueId(), this) != null);
+        if (gate1727.accept()) {
             target = null;
             drawTether(location, false);
             return;
@@ -159,14 +218,18 @@ public class Shackle extends DarkAbility {
     public static final class RestraintListener implements Listener {
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onMove(PlayerMoveEvent event) {
-            if (event instanceof PlayerTeleportEvent || event.getTo() == null) return;
+            var gate1728 = BloodGate.Shackle_onMove_gate1.observe(event instanceof PlayerTeleportEvent);
+            if (gate1728.probe == 2) gate1728 = gate1728.observe(event.getTo() == null);
+            if (gate1728.accept()) return;
             Shackle effect = RESTRAINTS.get(event.getPlayer().getUniqueId());
             if (effect == null) return;
             Location from = event.getFrom(), to = event.getTo();
-            if (from.getWorld() != to.getWorld() || !effect.activeAt(to)) { effect.remove(); return; }
-            if (from.getX() == to.getX() && from.getZ() == to.getZ() && to.getY() <= from.getY()) return;
-            event.setTo(new Location(from.getWorld(), from.getX(), Math.min(from.getY(), to.getY()),
-                    from.getZ(), to.getYaw(), to.getPitch()));
+            var gate1729 = BloodGate.Shackle_onMove_gate2.observe(from.getWorld() != to.getWorld());
+            if (gate1729.probe == 2) gate1729 = gate1729.observe(effect.activeAt(to));
+            if (gate1729.accept()) { effect.remove(); return; }
+            double[] adjusted = new double[3];
+            if (BloodRules.malice_restraint(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), adjusted))
+                event.setTo(new Location(from.getWorld(), adjusted[0], adjusted[1], adjusted[2], to.getYaw(), to.getPitch()));
         }
 
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -183,73 +246,70 @@ public class Shackle extends DarkAbility {
     }
     private void drawTether(Location end, boolean captured) {
         Location body = DisplayOrigin.body(player);
-        double height = captured ? Math.min(2, target.getHeight()) : 0;
-        double width = captured ? Math.clamp(target.getWidth() * .65 + .08, .22, 3) : 0;
-        Location base = end.clone().add(0, height * .15, 0);
-        Location entry = base.clone().add(width * Math.cos(entryAngle), 0, width * Math.sin(entryAngle));
-        Vector delta = entry.toVector().subtract(body.toVector());
-        Vector bodyPosition = body.toVector();
-        if (previousBody != null) {
-            Vector movement = bodyPosition.clone().subtract(previousBody);
-            if (movement.lengthSquared() > 25) {
-                lag.zero();
-                swing.zero();
-            } else {
-                swing.multiply(.72).subtract(lag.clone().multiply(.16)).subtract(movement.multiply(.55));
-                lag.add(swing);
-                if (lag.lengthSquared() > 1.21) lag.normalize().multiply(1.1);
-            }
+        int pieces = BloodRules.shadow_tether(getRunningTicks(), captured, captured ? target.getHeight() : 0,
+                captured ? target.getWidth() : 0, Math.cos(entryAngle), Math.sin(entryAngle),
+                body.getX(), body.getY(), body.getZ(), end.getX(), end.getY(), end.getZ(), tether, spring, joints);
+        for (int i = 0; i + 1 < pieces; i++) {
+            knots[i * 3] = Math.sin(Math.PI * joints[2 + 2 * i]);
+            knots[i * 3 + 1] = Math.sin(joints[3 + 2 * i]);
+            knots[i * 3 + 2] = Math.cos(joints[3 + 2 * i]);
         }
-        previousBody = bodyPosition;
-        double visibleLength = delta.length();
-        if (visibleLength > .00001) {
-            Vector axis = delta.clone().multiply(1 / visibleLength);
-            side.subtract(axis.clone().multiply(side.dot(axis)));
-            if (side.lengthSquared() < .000001) {
-                side = axis.crossProduct(Math.abs(axis.getY()) > .9 ? new Vector(0, 0, 1) : new Vector(0, 1, 0));
-            }
-            side.normalize();
-        }
-        double linkLength = Math.max(.45, visibleLength / 32);
-        int pieces = Math.clamp((int) Math.ceil(visibleLength / linkLength), 1, 32);
+        BloodRules.shadow_knots(pieces, tether, spring, joints, knots);
         cordPath.put(0, body);
         for (int i = 0; i < pieces; i++) {
-            double t = visibleLength > 0 ? Math.min(1, (i + 1) * linkLength / visibleLength) : 1;
-            Location next = body.clone().add(delta.clone().multiply(t));
-            if (i + 1 < pieces) {
-                double envelope = Math.sin(Math.PI * t);
-                double phase = t * 5 - getRunningTicks() * .09;
-                next.add(side.clone().multiply(Math.sin(phase) * Math.min(.08, visibleLength * .025) * envelope))
-                        .add(0, (Math.cos(phase) * .03 - Math.min(.8, visibleLength * .085)) * envelope, 0)
-                        .add(lag.clone().multiply(envelope));
-            }
+            Location next = body.clone();
+            next.setX(knots[3 * i]);
+            next.setY(knots[3 * i + 1]);
+            next.setZ(knots[3 * i + 2]);
             cordPath.put(i + 1, next);
         }
-        boolean attaching = captured && wrapTicks == 0;
+        double height = tether[7], width = tether[8];
+        Location base = end.clone();
+        base.setY(tether[9]);
+        Location entry = base.clone();
+        entry.setX(tether[10]);
+        entry.setY(tether[11]);
+        entry.setZ(tether[12]);
+        var decision857 = BloodGate.Shackle_drawTether_decision1.observe(captured);
+        if (decision857.probe == 2) decision857 = decision857.observe(wrapTicks == 0);
+        boolean attaching = decision857.accept();
         drawPath(strand, cordPath, pieces, .12f, attaching);
         if (closing) return;
         if (!captured) return;
-        double extent = Math.min(18, 1 + wrapTicks++ * 1.5);
+        int turns = BloodRules.malice_wrap(wrapTicks++, entryAngle, height, Math.PI, joints);
         coilPath.put(0, entry);
-        for (int i = 0; i < Math.ceil(extent); i++) {
-            double t = Math.min(i + 1, extent) / 18;
-            double angle = entryAngle + t * Math.PI * 3;
-            Location next = base.clone().add(width * Math.cos(angle), height * .32 * t, width * Math.sin(angle));
+        for (int i = 0; i < turns; i++) {
+            double angle = joints[2 * i];
+            knots[3 * i] = Math.cos(angle);
+            knots[3 * i + 2] = Math.sin(angle);
+        }
+        turns = BloodRules.demon_coil(base.getX(), base.getY(), base.getZ(), width, turns, joints, knots);
+        for (int i = 0; i < turns; i++) {
+            Location next = base.clone();
+            next.setX(knots[3 * i]);
+            next.setY(knots[3 * i + 1]);
+            next.setZ(knots[3 * i + 2]);
             coilPath.put(i + 1, next);
         }
-        drawPath(coil, coilPath, (int) Math.ceil(extent), .075f, attaching);
+        drawPath(coil, coilPath, turns, .075f, attaching);
     }
 
     private void drawPath(List<BlockDisplay> pool, DisplayMotion.Path path, int pieces, float width, boolean attaching) {
-        boolean draw = (displayMotion.due() || attaching) && path.draw(pieces + 1, attaching);
+        int sample = BloodRules.bindspirit_path(displayMotion.due(), attaching, pieces, pool.size(), segmentPlan);
+        var decision858 = BloodGate.Shackle_drawPath_decision1.observe(sample != 0);
+        if (decision858.probe == 2) decision858 = decision858.observe(path.draw(sample, attaching));
+        boolean draw = decision858.accept();
         // A growing cord can add a link between motion samples. Start it at the visible
         // end of the last short link, not at the next full-length knot.
-        if (!draw && !pool.isEmpty() && pool.size() < pieces) {
+        var liveBranch550 = BloodGate.Shackle_drawPath_branch1.observe(draw);
+        if (liveBranch550.probe == 2) liveBranch550 = liveBranch550.observe(segmentPlan[0] != 0);
+        if (liveBranch550.accept()) {
             BlockDisplay last = pool.getLast();
             Location end = last.getLocation();
-            end.add(end.getDirection().multiply(last.getTransformation().getScale().z() - .025));
-            if (end.getWorld() == path.at(pool.size()).getWorld()
-                    && end.distanceSquared(path.at(pool.size())) < 1) path.put(pool.size(), end);
+            end.add(end.getDirection().multiply(last.getTransformation().getScale().z() - segmentPlan[1]));
+            var liveBranch551 = BloodGate.Shackle_drawPath_branch2.observe(end.getWorld() == path.at(pool.size()).getWorld());
+            if (liveBranch551.probe == 2) liveBranch551 = liveBranch551.observe(end.distanceSquared(path.at(pool.size())) < segmentPlan[2]);
+            if (liveBranch551.accept()) path.put(pool.size(), end);
         }
         for (int i = 0; i < pieces && !closing; i++)
             segment(pool, i, path.at(i), path.at(i + 1), width, path, draw);
@@ -258,17 +318,24 @@ public class Shackle extends DarkAbility {
 
     private void segment(java.util.List<org.bukkit.entity.BlockDisplay> pool, int i, Location from, Location to,
                          float width, DisplayMotion.Path path, boolean draw) {
-        Vector span = to.toVector().subtract(from.toVector());
-        if (closing || span.lengthSquared() < .000001) return;
-        if (!com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, from)
-                || !com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, to)) {
+        var decision859 = BloodGate.Shackle_segment_decision1.observe(closing);
+        if (decision859.probe == 2) decision859 = decision859.observe(BloodRules.bindspirit_span(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), segmentPlan));
+        if (decision859.accept()) return;
+        Vector span = new Vector(segmentPlan[9], segmentPlan[10], segmentPlan[11]);
+        float offset = (float) segmentPlan[3] * width;
+        float depth = (float) segmentPlan[12];
+        var gate1730 = BloodGate.Shackle_segment_gate1.observe(com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, from));
+        if (gate1730.probe == 2) gate1730 = gate1730.observe(com.projectsevenhavens.spirit.utilities.SpiritRelocation.allowed(this, to));
+        if (gate1730.accept()) {
             while (pool.size() > i) pool.removeLast().remove();
             return;
         }
         Location anchor = from.clone().setDirection(span);
-        if (pool.size() < i) return;
-        if (!draw && pool.size() > i) return;
-        if (pool.size() == i) {
+        // The relocation hooks can shrink the live pool. Consult the current
+        // gap / new / quiet / redraw entry only after both hooks return.
+        int action = (int) segmentPlan[pool.size() < i ? 5 : pool.size() == i ? 6 : draw ? 8 : 7];
+        if (action == 0) return;
+        if (action == 1) {
             var link = DisplaySpawn.pending(anchor);
             if (closing) { link.remove(); return; }
             link.setPersistent(false);
@@ -281,12 +348,14 @@ public class Shackle extends DarkAbility {
         path.interpolate(link);
         link.teleport(anchor);
         if (closing) return;
-        DisplayMotion.transform(link, new org.bukkit.util.Transformation(new org.joml.Vector3f(-width / 2, -width / 2, 0),
-                new org.joml.Quaternionf(), new org.joml.Vector3f(width, width, (float) span.length() + .025f),
+        DisplayMotion.transform(link, new org.bukkit.util.Transformation(new org.joml.Vector3f(offset, offset, 0),
+                new org.joml.Quaternionf(), new org.joml.Vector3f(width, width, depth),
                 new org.joml.Quaternionf()));
     }
     @Override public void remove() {
-        if (isRemoved() || closing) return;
+        var gate1731 = BloodGate.Shackle_remove_gate1.observe(isRemoved());
+        if (gate1731.probe == 2) gate1731 = gate1731.observe(closing);
+        if (gate1731.accept()) return;
         closing = true;
         if (isStarted()) bPlayer.addCooldown(this);
         if (target != null) RESTRAINTS.remove(target.getUniqueId(), this);
@@ -301,8 +370,8 @@ public class Shackle extends DarkAbility {
     @Override public double getCollisionRadius() { return radius; }
     @Override public String getName() { return "Shackle"; }
     @Override public String getAbilityType() { return DEFENSE; }
-    @Override public boolean isExplosiveAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isIgniteAbility() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
+    @Override public boolean isExplosiveAbility() { return com.projectsevenhavens.util.BloodCatalog.Shackle.isExplosiveAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Shackle.isHarmlessAbility; }
+    @Override public boolean isIgniteAbility() { return com.projectsevenhavens.util.BloodCatalog.Shackle.isIgniteAbility; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Shackle.isSneakAbility; }
 }

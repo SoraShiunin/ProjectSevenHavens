@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit;
 
+import com.projectsevenhavens.util.BloodRules;
+
 
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -45,17 +47,41 @@ public final class SpiritModule {
         reloadConfig();
     }
 
+    private enum Cleanup { FLASHES, SIZES, LINKS, SHIELDS, SUMMONS, REACTIONS, TETHERS, DEBRIS, SETTINGS, DEFAULTS, PLACEHOLDER }
+
+    private static void cleanup(boolean shutdown) {
+        int[] actions = new int[10];
+        int count = BloodRules.affinity_cleanup(shutdown, actions);
+        Cleanup[] steps = Cleanup.values();
+        for (int i = 0; i < count; i++) {
+            switch (steps[actions[i]]) {
+                case FLASHES -> LightShot.clearFlashes();
+                case SIZES -> {
+                    if (sizes != null) {
+                        sizes.closeAll();
+                        if (shutdown) sizes = null;
+                    }
+                }
+                case LINKS -> com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
+                case SHIELDS -> com.projectsevenhavens.spirit.utilities.WishShield.clear();
+                case SUMMONS -> com.projectsevenhavens.spirit.utilities.SpiritSummons.closeAll();
+                case REACTIONS -> com.projectsevenhavens.spirit.listeners.SpiritReactions.clear();
+                case TETHERS -> TetherAbility.cleanupAll();
+                case DEBRIS -> com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
+                case SETTINGS -> settings.reload();
+                case DEFAULTS -> new Config();
+                case PLACEHOLDER -> {
+                    if (unregisterPlaceholder != null) {
+                        unregisterPlaceholder.run();
+                        unregisterPlaceholder = null;
+                    }
+                }
+            }
+        }
+    }
+
     public static void reloadConfig() {
-        LightShot.clearFlashes();
-        if (sizes != null) sizes.closeAll();
-        com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
-        com.projectsevenhavens.spirit.utilities.WishShield.clear();
-        com.projectsevenhavens.spirit.utilities.SpiritSummons.closeAll();
-        com.projectsevenhavens.spirit.listeners.SpiritReactions.clear();
-        TetherAbility.cleanupAll();
-        com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
-        settings.reload();
-        new Config();
+        cleanup(false);
     }
 
     public static FileConfiguration getConfig() {
@@ -72,18 +98,23 @@ public final class SpiritModule {
 
     public static void configureCollisionGroups() {
         CollisionInitializer groups = ProjectSevenHavens.getCollisionInitializer();
-        groups.addSmallAbility(CoreAbility.getAbility(DarkBlast.class));
-        groups.addSmallAbility(CoreAbility.getAbility(Possess.class));
-        groups.addSmallAbility(CoreAbility.getAbility(Intoxicate.class));
-        groups.addSmallAbility(CoreAbility.getAbility(Shackle.class));
-        groups.addSmallAbility(CoreAbility.getAbility(Swap.class));
-        groups.addSmallAbility(CoreAbility.getAbility(Strike.class));
-        groups.addSmallAbility(CoreAbility.getAbility(LightBlast.class));
-        groups.addLargeAbility(CoreAbility.getAbility(Shelter.class));
+        var types = java.util.List.<Class<? extends CoreAbility>>of(DarkBlast.class, Possess.class,
+                Intoxicate.class, Shackle.class, Swap.class, Strike.class, LightBlast.class, Shelter.class);
+        int[] classes = new int[types.size()];
+        int count = BloodRules.affinity_collisions(classes);
+        for (int i = 0; i < count; i++) {
+            CoreAbility ability = CoreAbility.getAbility(types.get(i));
+            switch (classes[i]) {
+                case 1 -> groups.addSmallAbility(ability);
+                case 2 -> groups.addLargeAbility(ability);
+            }
+        }
     }
 
     public static void registerListeners() {
         var manager = plugin.getServer().getPluginManager();
+        int[] period = new int[7];
+        BloodRules.affinity_periods(period);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.light.LightBarrier.DamageListener(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.listeners.PredatorFeedingListener(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.listeners.OvertakeListener(), plugin);
@@ -91,17 +122,17 @@ public final class SpiritModule {
         manager.registerEvents(new Shelter.DamageWatch(), plugin);
         manager.registerEvents(new TetherHealthListener(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.primal.PrimalLink2.Controls(), plugin);
-        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.primal.PrimalLink2::cleanOffers, 1L, 1L);
-        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.primal.PrimalLink::pulse, 5L, 5L);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.primal.PrimalLink2::cleanOffers, period[0], period[0]);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.primal.PrimalLink::pulse, period[1], period[1]);
         manager.registerEvents(new com.projectsevenhavens.spirit.utilities.SpiritSummons(), plugin);
-        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.SpiritSummons::tick, 1L, 1L);
-        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.WishShield::tick, 1L, 1L);
-        Bukkit.getScheduler().runTaskTimer(plugin, LightShot::tickFlashes, 1L, 1L);
-        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections::pulse, 1L, 1L);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.SpiritSummons::tick, period[2], period[2]);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.utilities.WishShield::tick, period[3], period[3]);
+        Bukkit.getScheduler().runTaskTimer(plugin, LightShot::tickFlashes, period[4], period[4]);
+        Bukkit.getScheduler().runTaskTimer(plugin, com.projectsevenhavens.spirit.ability.spirit.combo.TrueConnections::pulse, period[5], period[5]);
         if (sizes == null) sizes = new com.projectsevenhavens.spirit.utilities.SpiritSizeLeases(plugin);
         // Reload unregisters all listeners and cancels all repeating tasks. Keep any outstanding restores.
         manager.registerEvents(sizes, plugin);
-        Bukkit.getScheduler().runTaskTimer(plugin, sizes::retry, 4L, 4L);
+        Bukkit.getScheduler().runTaskTimer(plugin, sizes::retry, period[6], period[6]);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.SelfScale.Controls(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.light.LightForm.Controls(), plugin);
         manager.registerEvents(new com.projectsevenhavens.spirit.ability.spirit.Scale.Controls(), plugin);
@@ -121,21 +152,7 @@ public final class SpiritModule {
     public static com.projectsevenhavens.spirit.utilities.SpiritSizeLeases getSizeLeases() { return sizes; }
 
     public static void shutdown() {
-        LightShot.clearFlashes();
-        if (sizes != null) {
-            sizes.closeAll();
-            sizes = null;
-        }
-        com.projectsevenhavens.spirit.ability.primal.PrimalLink2.closeAll();
-        com.projectsevenhavens.spirit.utilities.WishShield.clear();
-        com.projectsevenhavens.spirit.utilities.SpiritSummons.closeAll();
-        com.projectsevenhavens.spirit.listeners.SpiritReactions.clear();
-        TetherAbility.cleanupAll();
-        com.projectsevenhavens.spirit.ability.spirit.combo.Skyrocket.clearDebris();
-        if (unregisterPlaceholder != null) {
-            unregisterPlaceholder.run();
-            unregisterPlaceholder = null;
-        }
+        cleanup(true);
     }
 
     public static ParticleAdapter getParticleAdapter() {

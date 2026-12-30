@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.primal;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.Arrays;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
@@ -25,52 +30,85 @@ public class Exchange extends SpiritAbility {
 
     public Exchange(Player player) {
         super(player);
-        if (bPlayer == null || !inventoryReady() || !bPlayer.canBend(this)) return;
+        var gate1968 = BloodGate.Exchange_Exchange_gate1.observe(bPlayer == null);
+        if (gate1968.probe == 2) gate1968 = gate1968.observe(inventoryReady());
+        if (gate1968.probe == 3) gate1968 = gate1968.observe(bPlayer.canBend(this));
+        if (gate1968.accept()) return;
         var inventory = player.getInventory();
         var world = player.getWorld();
         int slot = inventory.getHeldItemSlot();
         ItemStack held = inventory.getItemInMainHand().clone();
-        if (held.hasItemMeta() || !held.isSimilar(new ItemStack(held.getType()))
-                || held.getAmount() < 1 || held.getAmount() > held.getMaxStackSize()) return;
-        ItemStack result;
-        if (held.getType() == Material.IRON_ORE) {
-            result = new ItemStack(Material.GOLD_ORE, held.getAmount());
-        } else if (held.getType() == Material.DIAMOND_ORE && held.getAmount() == 64) {
-            result = new ItemStack(Material.NETHER_STAR);
-        } else {
-            return;
-        }
+        int recipe = BloodRules.shade_exchange(held.getType() == Material.IRON_ORE,
+                held.getType() == Material.DIAMOND_ORE,
+                !held.hasItemMeta() && held.isSimilar(new ItemStack(held.getType())),
+                held.getAmount(), held.getMaxStackSize());
+        if (recipe == 0) return;
+        ItemStack result = recipe < 0 ? new ItemStack(Material.NETHER_STAR)
+                : new ItemStack(Material.GOLD_ORE, recipe);
 
         // Capture every storage slot and the offhand before firing any start or attribute hooks.
         var before = inventory.getStorageContents();
         for (int i = 0; i < before.length; i++) if (before[i] != null) before[i] = before[i].clone();
         var offhand = inventory.getItemInOffHand().clone();
-        cooldown = Math.max(0, SpiritModule.getConfig().getLong("Abilities.Spirits.Primal.Exchange.Cooldown", 1000));
+        int[] operations = new int[6];
+        cooldown = BloodRules.statechange_exchange(SpiritModule.getConfig().getLong("Abilities.Spirits.Primal.Exchange.Cooldown", BloodTuning.Read_Spirits_Primal_Exchange_Cooldown), operations);
         if (!beginSelection()) return;
         try {
-            if (!bPlayer.canBend(this) || !inventoryReady() || !selectedAtOrigin(world)
-                    || inventory.getHeldItemSlot() != slot || !held.equals(inventory.getItemInMainHand())
-                    || !offhand.equals(inventory.getItemInOffHand()) || !Arrays.equals(before, inventory.getStorageContents())
-                    || !Stamina.spend(this, false) || !selectedAtOrigin(world)
-                    || !held.equals(inventory.getItemInMainHand()) || !offhand.equals(inventory.getItemInOffHand())
-                    || !Arrays.equals(before, inventory.getStorageContents())) return;
-            inventory.setItem(slot, result);
-            if (result.equals(inventory.getItem(slot))) bPlayer.addCooldown(this);
+            for (int action : operations) {
+                switch (action) {
+                    case BloodRules.STATECHANGE_OP_READY -> {
+                        var gate1969 = BloodGate.Exchange_Exchange_gate2.observe(bPlayer.canBend(this));
+                        if (gate1969.probe == 2) gate1969 = gate1969.observe(inventoryReady());
+                        if (gate1969.probe == 3) gate1969 = gate1969.observe(selectedAtOrigin(world));
+                        if (gate1969.probe == 4) gate1969 = gate1969.observe(inventory.getHeldItemSlot() != slot);
+                        if (gate1969.accept()) return;
+                    }
+                    case BloodRules.STATECHANGE_OP_SNAPSHOT -> {
+                        var gate1970 = BloodGate.Exchange_Exchange_gate3.observe(held.equals(inventory.getItemInMainHand()));
+                        if (gate1970.probe == 2) gate1970 = gate1970.observe(offhand.equals(inventory.getItemInOffHand()));
+                        if (gate1970.probe == 3) gate1970 = gate1970.observe(Arrays.equals(before, inventory.getStorageContents()));
+                        if (gate1970.accept()) return;
+                    }
+                    case BloodRules.STATECHANGE_OP_SPEND -> {
+                        var gate1971 = BloodGate.Exchange_Exchange_gate4.observe(Stamina.spend(this, false));
+                        if (gate1971.probe == 2) gate1971 = gate1971.observe(selectedAtOrigin(world));
+                        if (gate1971.accept()) return;
+                    }
+                    case BloodRules.STATECHANGE_OP_INSTALL -> {
+                        inventory.setItem(slot, result);
+                        if (!result.equals(inventory.getItem(slot))) return;
+                    }
+                    case BloodRules.STATECHANGE_OP_COOL -> bPlayer.addCooldown(this);
+                    default -> { return; }
+                }
+            }
         } finally {
             if (!isRemoved()) remove();
         }
     }
 
     private boolean inventoryReady() {
-        return Bukkit.isPrimaryThread() && player.isOnline() && !player.isDead() && !player.hasMetadata("NPC")
-                && Bukkit.getPlayer(player.getUniqueId()) == player && !MultiAbilityManager.hasMultiAbilityBound(player)
-                && (player.getGameMode() == GameMode.SURVIVAL || player.getGameMode() == GameMode.ADVENTURE)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
+        var policy = BloodGate.Exchange_inventoryReady;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> Bukkit.isPrimaryThread();
+                case 2 -> player.isOnline();
+                case 3 -> player.isDead();
+                case 4 -> player.hasMetadata("NPC");
+                case 5 -> Bukkit.getPlayer(player.getUniqueId()) == player;
+                case 6 -> MultiAbilityManager.hasMultiAbilityBound(player);
+                case 7 -> player.getGameMode() == GameMode.SURVIVAL;
+                case 8 -> player.getGameMode() == GameMode.ADVENTURE;
+                case 9 -> GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override
     public boolean isEnabled() {
-        return SpiritModule.getConfig().getBoolean("Abilities.Spirits.Primal.Exchange.Enabled", true);
+        return SpiritModule.getConfig().getBoolean("Abilities.Spirits.Primal.Exchange.Enabled", BloodTuning.Read_Spirits_Primal_Exchange_Enabled);
     }
 
     @Override
@@ -98,21 +136,21 @@ public class Exchange extends SpiritAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Exchange.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Exchange.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Exchange.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Exchange.isSneakAbility;
     }
 }

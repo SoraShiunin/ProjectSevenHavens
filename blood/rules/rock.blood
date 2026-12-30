@@ -1,0 +1,279 @@
+// Earth projectiles, boulder timing and armor. World queries and callback ordering stay on the server.
+priv fn rock_clamp(x: f64, low: f64, high: f64) -> f64 {
+    if x < low { return low }
+    if x > high { return high }
+    if x == 0.0 && low == 0.0 { return 0.0 }
+    x
+}
+
+priv fn rock_min(a: f64, b: f64) -> f64 {
+    if a <= b || a != a { return a }
+    b
+}
+
+priv fn rock_ceil(x: f64) -> i32 {
+    let n = x.to_i32()
+    if n < 2147483647 && n.to_f64() < x { return n + 1 }
+    n
+}
+
+// Zero aborts the cast, -1 means the hovering source has reached the hand.
+// Otherwise the result is the sweep count, with step and clearance radius in plan.
+pub fn rock_blast(direct: bool, fired: bool, distance: f64, squared: f64, range: f64, travelled: f64, selection: f64, speed: f64, width: f64, block_radius: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return 0 }
+    if !fired && distance <= 0.3 { return -1 }
+    if squared < 0.0001 || (fired && travelled >= range) || (!fired && distance > selection + 2.0) { return 0 }
+    let stride: f64 = if direct { 1.0 } else { rock_clamp(speed / 20.0, 0.05, 8.0) }
+    let allowance: f64 = if fired { rock_min(range - travelled, stride) } else { 0.55 }
+    let step = rock_min(distance, allowance)
+    if !std.f64.is_finite(step) || step <= 0.0 { return 0 }
+    plan[0] = step
+    plan[1] = if direct { block_radius } else { rock_clamp(width, 0.0, 8.0) }
+    std.num.max(rock_ceil(step / 0.2), 1)
+}
+
+// Decide the first waypoint of the original physical-block style before extraction.
+pub fn rock_lift_height(y: f64, destination: f64, eye: f64, above: bool, second: bool, mut point: [f64]) -> bool {
+    if point.len() < 1 { return false }
+    if destination - y > 2.0 {
+        point[0] = destination - 1.0
+    } else if y > eye && above {
+        point[0] = y - 2.0
+    } else if above && second {
+        point[0] = y + 2.0
+    } else {
+        return false
+    }
+    true
+}
+
+pub fn rock_impulse(x: f64, y: f64, z: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    motion[0] = rock_clamp(x, -4.0, 4.0)
+    motion[1] = rock_clamp(y, -4.0, 4.0)
+    motion[2] = rock_clamp(z, -4.0, 4.0)
+    motion[0] != 0.0 || motion[1] != 0.0 || motion[2] != 0.0
+}
+
+// Decide whether to retire, wait or advance a ridden boulder. Releasing sneak dismounts first.
+@overflow(wrap)
+pub fn rock_ride(sneaking: bool, ticks: i64, boarded: i64, duration: i64, delay: i64, interval: i64) -> i32 {
+    if !sneaking { return -2 }
+    if (ticks - boarded) * 50 > duration { return -1 }
+    if ticks * 50 - delay >= interval { return 1 }
+    0
+}
+
+// Carry the fraction of a tick on every shot frame. Delay is in milliseconds.
+@overflow(wrap)
+pub fn rock_throw(ticks: i64, delay: i64, interval: i64, mut schedule: [i64]) -> bool {
+    if schedule.len() < 1 { return false }
+    let now = ticks * 50
+    if now - delay < interval { return false }
+    schedule[0] = if interval > 0 { std.num.max(now - 49, delay + interval) } else { now }
+    true
+}
+
+pub fn rock_ground(current: f64, ahead: f64, height: f64, mut floor: [f64]) -> i32 {
+    if floor.len() < 1 { return 0 }
+    let top = if current >= ahead || current != current { current } else { ahead }
+    let rise = top - height
+    if !std.f64.is_finite(rise) || rise > 2.01 { return 0 }
+    if rise < -0.05 || rise > 0.05 {
+        floor[0] = rock_clamp(rise, -0.35, 0.35)
+        return 1
+    }
+    floor[0] = top
+    2
+}
+
+pub fn rock_boulder_hit(pieces: i32, minimum: f64, maximum: f64) -> f64 {
+    let damage = pieces.to_f64() / 13.0 * maximum
+    if damage < minimum { return minimum }
+    damage
+}
+
+pub fn rock_ward(damage: f64, multiplier: f64, shield: bool, mut pool: [f64]) -> f64 {
+    if pool.len() < 1 { return damage }
+    let reduced = damage * multiplier
+    if shield { return reduced }
+    let debit = rock_min(pool[0], reduced)
+    pool[0] = pool[0] - debit
+    reduced - debit
+}
+
+@overflow(wrap)
+pub fn rock_shield(hearts: f64, remaining: i64, mut effect: [i32]) -> i32 {
+    if effect.len() < 1 { return 0 }
+    effect[0] = rock_ceil(hearts / 4.0) - 1
+    std.num.clamp(remaining, 1, 2147483646).to_i32()
+}
+
+// Three aligned columns, with a tie in orientation resolved along Z.
+pub fn rock_wall(x: f64, z: f64, mut cells: [i32]) -> i32 {
+    if cells.len() < 6 { return 0 }
+    let dx: i32 = 0
+    let dz: i32 = 0
+    let ax = if x < 0.0 { -x } else { x }
+    let az = if z < 0.0 { -z } else { z }
+    if ax > az {
+        dx = if x < 0.0 { -1 } else { 1 }
+    } else {
+        dz = if z < 0.0 { -1 } else { 1 }
+    }
+    let index: u64 = 0
+    while index < 3 {
+        let side = index.to_i32() - 1
+        cells[2 * index] = dx * 2 + dz * side
+        cells[2 * index + 1] = dz * 2 - dx * side
+        index += 1
+    }
+    3
+}
+
+// The patch spends one whole update on ascent even if there is distance left over.
+pub fn rock_push(lift: f64, travelled: f64, speed: f64, range: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 3 { return false }
+    let rising = lift > 0.0
+    let available = if rising { lift } else { range - travelled }
+    let step = rock_min(speed, available)
+    plan[0] = step
+    plan[1] = if rising { lift - step } else { lift }
+    plan[2] = if rising { travelled } else { travelled + step }
+    rising
+}
+
+// Retain Bukkit's addition order. An outside lane floats a little higher.
+pub fn rock_hands(x: f64, y: f64, z: f64, fx: f64, fz: f64, lane: i32, mut goals: [f64]) -> i32 {
+    if goals.len() < 9 { return 0 }
+    let cross = lane.to_f64() * 0.94
+    let rise: f64 = if lane == 0 { 0.0 } else { 0.18 }
+    let i: u64 = 0
+    while i < 9 {
+        let reach: f64 = if i == 0 { 1.7 } else if i == 3 { 1.18 } else { 0.76 }
+        goals[i] = x + fx * reach + (-fz) * cross
+        goals[i + 1] = y - 0.56 + rise
+        goals[i + 2] = z + fz * reach + fx * cross
+        i += 3
+    }
+    3
+}
+
+@overflow(wrap)
+pub fn rock_hold(ready: bool, ticks: i64, since: i64, duration: i32) -> bool {
+    if ready { return ticks - since >= duration.to_i64() }
+    ticks >= 100
+}
+
+// The footprint samples the center, then negative and positive edges in both axes.
+pub fn rock_footprint(width: f64, x: f64, y: f64, z: f64, mut cells: [f64]) -> i32 {
+    if cells.len() < 27 { return 0 }
+    let edge = rock_min(2.0, width * 0.4)
+    let i: u64 = 0
+    while i < 9 {
+        let dx: f64 = if i < 3 { 0.0 } else if i < 6 { -edge } else { edge }
+        let dz: f64 = if i % 3 == 0 { 0.0 } else if i % 3 == 1 { -edge } else { edge }
+        cells[i * 3] = x + dx
+        cells[i * 3 + 1] = y - 0.06
+        cells[i * 3 + 2] = z + dz
+        i += 1
+    }
+    9
+}
+
+// Pass the Math.pow drag coefficient from the host, computed once per class.
+pub fn rock_fall(x: f64, y: f64, z: f64, age: i32, pace: f64, drag: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 6 { return false }
+    let down = y - 0.04 * pace
+    frame[0] = x * pace
+    frame[1] = down * pace
+    frame[2] = z * pace
+    frame[3] = x * drag
+    frame[4] = down * drag
+    frame[5] = z * drag
+    age <= 50
+}
+
+pub fn rock_volley(distance: f64, x: f64, y: f64, z: f64, damage: f64, rapid: bool, mut step: [f64]) -> i32 {
+    if step.len() < 4 { return 0 }
+    let samples = std.num.max(rock_ceil(distance / 0.18), 1)
+    let scale = 1.0 / samples.to_f64()
+    step[0] = x * scale
+    step[1] = y * scale
+    step[2] = z * scale
+    step[3] = if damage > 0.0 || !rapid { 1.0 } else { 0.0 }
+    samples
+}
+
+pub fn rock_shard(range: f64, travelled: f64, speed: f64, pace: f64, vy: f64, metal: bool, metal_damage: f64, damage: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 4 { return 0 }
+    let remaining = rock_clamp(range, 1.0, 64.0) - travelled
+    let stride = rock_min(remaining, speed * pace)
+    if stride <= 0.0 { return 0 }
+    frame[0] = vy - 0.035 * pace
+    frame[1] = stride
+    frame[2] = travelled + stride
+    let hit = if metal { metal_damage } else { damage }
+    frame[3] = rock_clamp(hit, 0.0, 100.0)
+    if stride < remaining { return 1 }
+    2
+}
+
+// An origin contact is accepted without requiring a nonzero direction to normalize.
+pub fn rock_fracture(squared: f64, reached: f64, x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64) -> bool {
+    squared <= reached * reached && (squared < 0.01 || x * fx + y * fy + z * fz >= 0.78)
+}
+
+// One native pass computes the visible count, smooth formation and publication threshold.
+pub fn rock_shell(ticks: i64, formation: i32, count: i32, health: f64, maximum: f64, radius: f64, stride_squared: f64, mut plates: [f64]) -> i32 {
+    if count < 2 || plates.len() < 1 + count.to_u64() * 3 { return 0 }
+    let intact = rock_ceil(count.to_f64() * rock_clamp(health / maximum, 0.0, 1.0))
+    let time = rock_min(1.0, (ticks.to_f64() + 1.0) / std.num.max(formation, 1).to_f64())
+    plates[0] = if time >= 1.0 && stride_squared < 0.0000000001 { 1.0 } else { 0.0 }
+    let i: i32 = 0
+    while i < intact {
+        let phase = rock_clamp((time - 0.65 * i.to_f64() / (count - 1).to_f64()) / 0.35, 0.0, 1.0)
+        let growth = phase * phase * (3.0 - 2.0 * phase)
+        let k = i.to_u64() * 3
+        plates[k + 1] = growth
+        plates[k + 2] = 0.45 + 0.55 * growth
+        let size = radius * 0.39 * growth
+        plates[k + 3] = if size < 0.015 { 0.015 } else { size }
+        i += 1
+    }
+    intact
+}
+
+// A projectile that breaks through continues with its original native damage.
+pub fn rock_intercept(arrow: bool, small_fire: bool, blast: f64) -> f64 {
+    if arrow { return rock_clamp(blast, 1.0, 12.0) }
+    if small_fire { return 4.0 }
+    1.0
+}
+
+// Range, positive projection and lateral miss distance are distinct constraints.
+pub fn rock_deflect(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, squared: f64, limit: f64, radius: f64) -> bool {
+    if squared <= 0.0001 || squared > limit || dx * x + dy * y + dz * z <= 0.0 { return false }
+    let cx = dy * z - dz * y
+    let cy = dz * x - dx * z
+    let cz = dx * y - dy * x
+    let miss = std.f64.sqrt(cx * cx + cy * cy + cz * cz) / std.f64.sqrt(x * x + y * y + z * z)
+    !(miss > radius)
+}
+
+// Fracture probes a vertical plane in row order before checking the actual settled layers.
+pub fn rock_patch(x: f64, z: f64, mut offsets: [i32]) -> i32 {
+    if offsets.len() < 27 { return 0 }
+    let ax = if x < 0.0 { -x } else { x }
+    let az = if z < 0.0 { -z } else { z }
+    let along_z = az >= ax
+    let i: u64 = 0
+    while i < 9 {
+        let w = (i % 3).to_i32() - 1
+        offsets[i * 3] = if along_z { w } else { 0 }
+        offsets[i * 3 + 1] = (i / 3).to_i32() - 1
+        offsets[i * 3 + 2] = if along_z { 0 } else { w }
+        i += 1
+    }
+    9
+}

@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +38,7 @@ import com.projectsevenhavens.interaction.TerrainReactions;
 public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 
 	private int damageTick;
+	private int targetBudget;
 	private int intervalTick;
 	@Attribute(Attribute.RANGE) @DayNightFactor
 	private double range;
@@ -57,6 +64,7 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 	private final List<Block> pending = new ArrayList<>();
 	private EffectTravel.Flight spark;
 	private long openedAt;
+	private final double[] wallSettings = new double[2];
 
 	public WallOfFire(final Player player) {
 		super(player);
@@ -74,8 +82,11 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 		this.random = new Random();
 		this.blocks = new ArrayList<>();
 
-		if (this.bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, WallOfFire.class)
-				|| getAbilities(WallOfFire.class).size() >= 128) {
+		var decision732 = BloodGate.WallOfFire_WallOfFire_decision1.observe(this.bPlayer == null);
+		if (decision732.probe == 2) decision732 = decision732.observe(bPlayer.canBend(this));
+		if (decision732.probe == 3) decision732 = decision732.observe(hasAbility(player, WallOfFire.class));
+		if (decision732.probe == 4) decision732 = decision732.observe(BloodTuning.Quota_WallOfFireCasts.admit(getAbilities(WallOfFire.class).size()));
+		if (decision732.accept()) {
 			return;
 		} else if (this.bPlayer.isOnCooldown(this)) {
 			return;
@@ -84,50 +95,74 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 		this.origin = GeneralMethods.getBendingEye(player);
 		if (!allowedWallPoint(this.origin)) return;
 		Vector facing = origin.getDirection();
-		for (double distance = 0; distance < Math.clamp(range, .1, 32); distance += .2) {
-			Location next = origin.clone().add(facing.clone().multiply(.2));
-			if (!allowedWallPoint(next) || !next.getBlock().getType().isAir()
-					|| origin.getWorld().rayTraceBlocks(origin, facing, .2, org.bukkit.FluidCollisionMode.ALWAYS, true) != null) break;
+		double[] march = new double[4 + 161];
+		double plannedRange = range;
+		int end = BloodRules.oven_aim(0, plannedRange, facing.getX(), facing.getY(), facing.getZ(), march);
+		for (int i = 4; i < end; i++) {
+			Location next = origin.clone().add(march[0], march[1], march[2]);
+			var gate1374 = BloodGate.WallOfFire_WallOfFire_gate1.observe(allowedWallPoint(next));
+			if (gate1374.probe == 2) gate1374 = gate1374.observe(next.getBlock().getType().isAir());
+			if (gate1374.probe == 3) gate1374 = gate1374.observe(origin.getWorld().rayTraceBlocks(origin, facing, march[3], org.bukkit.FluidCollisionMode.ALWAYS, true) != null);
+			if (gate1374.accept()) break;
 			origin = next;
+			if (range != plannedRange) {
+				plannedRange = range;
+				end = BloodRules.oven_aim(march[i], plannedRange, facing.getX(), facing.getY(), facing.getZ(), march);
+				i = 3;
+			}
 		}
 
 		this.time = System.currentTimeMillis();
-		if (!allowedWallPoint(this.origin) || !loadedWallPoint(this.origin)) return;
+		var gate1375 = BloodGate.WallOfFire_WallOfFire_gate2.observe(allowedWallPoint(this.origin));
+		if (gate1375.probe == 2) gate1375 = gate1375.observe(loadedWallPoint(this.origin));
+		if (gate1375.accept()) return;
 		final Block block = this.origin.getBlock();
-		if (block.isLiquid() || isWater(block.getBlockData()) || GeneralMethods.isSolid(block)) {
+		var gate1376 = BloodGate.WallOfFire_WallOfFire_gate3.observe(block.isLiquid());
+		if (gate1376.probe == 2) gate1376 = gate1376.observe(isWater(block.getBlockData()));
+		if (gate1376.probe == 3) gate1376 = gate1376.observe(GeneralMethods.isSolid(block));
+		if (gate1376.accept()) {
 			return;
 		}
 
-		if (!player.isSneaking() && Math.abs(player.getEyeLocation().getPitch()) > this.maxAngle) {
-			return;
-		}
+		boolean horizontal = player.isSneaking();
+		if (!BloodRules.fury_cast(horizontal, horizontal ? 0 : player.getEyeLocation().getPitch(), maxAngle, wallSettings)) return;
 
 		this.recalculateAttributes();
 		this.initializeBlocks();
 		if (this.blocks.isEmpty()) return;
 		pending.addAll(blocks);
 		blocks.clear();
-		spark = new EffectTravel.Flight(GeneralMethods.getBendingEye(player), 1.25);
+		spark = new EffectTravel.Flight(GeneralMethods.getBendingEye(player), wallSettings[0]);
 		this.start();
 	}
 
 	private void publishCells() {
-		if (!isStarted() || isRemoved()) return;
-		ContactFields.publish(this, blocks.stream().map(b -> b.getLocation().add(.5,.5,.5)).toList(), .87);
+		var gate1377 = BloodGate.WallOfFire_publishCells_gate1.observe(isStarted());
+		if (gate1377.probe == 2) gate1377 = gate1377.observe(isRemoved());
+		if (gate1377.accept()) return;
+		ContactFields.publish(this, blocks.stream().map(b -> b.getLocation().add(.5,.5,.5)).toList(), wallSettings[1]);
 	}
 
 	@Override public ElementalPart elementAt(Location point) { return ElementalPart.FLAME; }
 
 	@Override public boolean accepts(Reaction reaction, com.projectsevenhavens.ability.CoreAbility source, Location where) {
 		Block cell = where.getBlock();
-		return (reaction == Reaction.FIRE_ABSORPTION || reaction == Reaction.WATER_EXTINGUISHES_FIRE
-				|| reaction == Reaction.AIR_EXTINGUISHES_FIRE) && blocks.contains(cell) && availableCell(cell)
-				&& cell.isPassable() && !cell.isLiquid();
+		var decision733 = BloodGate.WallOfFire_accepts_decision1.observe(wallReaction(reaction) != 0);
+		if (decision733.probe == 2) decision733 = decision733.observe(blocks.contains(cell));
+		if (decision733.probe == 3) decision733 = decision733.observe(availableCell(cell));
+		if (decision733.probe == 4) decision733 = decision733.observe(cell.isPassable());
+		if (decision733.probe == 5) decision733 = decision733.observe(cell.isLiquid());
+		return decision733.accept();
+	}
+
+	private static int wallReaction(Reaction reaction) {
+		return BloodRules.fury_reaction(reaction == Reaction.FIRE_ABSORPTION, reaction == Reaction.WATER_EXTINGUISHES_FIRE,
+				reaction == Reaction.AIR_EXTINGUISHES_FIRE);
 	}
 
 	@Override public boolean receive(Reaction reaction, com.projectsevenhavens.ability.CoreAbility source, Location where) {
 		if (!blocks.remove(where.getBlock())) return false;
-		if (reaction == Reaction.WATER_EXTINGUISHES_FIRE)
+		if (wallReaction(reaction) == 2)
 			where.getWorld().spawnParticle(org.bukkit.Particle.CLOUD, where, 6, .2, .2, .2, .015);
 		if (blocks.isEmpty()) remove();
 		else publishCells();
@@ -136,31 +171,53 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 
 	private boolean loadedWallPoint(final Location point) {
 		final World world = point.getWorld();
-		return world != null && world == player.getWorld() && point.getBlockY() >= world.getMinHeight()
-				&& point.getBlockY() < world.getMaxHeight() && world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+		var decision734 = BloodGate.WallOfFire_loadedWallPoint_decision1.observe(world != null);
+		if (decision734.probe == 2) decision734 = decision734.observe(world == player.getWorld());
+		if (decision734.probe == 3) decision734 = decision734.observe(point.getBlockY() >= world.getMinHeight());
+		if (decision734.probe == 4) decision734 = decision734.observe(point.getBlockY() < world.getMaxHeight());
+		if (decision734.probe == 5) decision734 = decision734.observe(world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4));
+		return decision734.accept();
 	}
 
 	private boolean allowedWallPoint(final Location point) {
-		return loadedWallPoint(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point);
+		var policy = BloodGate.WallOfFire_allowedWallPoint;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> loadedWallPoint(point);
+		        case 2 -> GeneralMethods.isRegionProtectedFromBuild(this, point);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean availableCell(final Block block) {
 		final Location point = block.getLocation();
-		return allowedWallPoint(point) && !com.projectsevenhavens.airbending.AirShield.blocksAttack(this, point)
-				&& !FireShield.isWithinShield(point, player);
+		var decision735 = BloodGate.WallOfFire_availableCell_decision1.observe(allowedWallPoint(point));
+		if (decision735.probe == 2) decision735 = decision735.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(this, point));
+		if (decision735.probe == 3) decision735 = decision735.observe(FireShield.isWithinShield(point, player));
+		return decision735.accept();
 	}
 
 	private boolean clearWallContact(final Location end) {
-		if (end.getWorld() != origin.getWorld() || !loadedWallPoint(origin) || !loadedWallPoint(end)) return false;
-		final Vector delta = end.toVector().subtract(origin.toVector());
-		final double length = delta.length();
-		if (!Double.isFinite(length)) return false;
-		if (length <= .01) return true;
-		final int steps = (int) Math.ceil(length / .2);
-		for (int i = 1; i <= steps; i++) {
-			if (!loadedWallPoint(origin.clone().add(delta.clone().multiply((double) i / steps)))) return false;
-		}
-		return origin.getWorld().rayTraceBlocks(origin, delta.normalize(), length, org.bukkit.FluidCollisionMode.NEVER, true) == null;
+		var gate1378 = BloodGate.WallOfFire_clearWallContact_gate1.observe(end.getWorld() != origin.getWorld());
+		if (gate1378.probe == 2) gate1378 = gate1378.observe(loadedWallPoint(origin));
+		if (gate1378.probe == 3) gate1378 = gate1378.observe(loadedWallPoint(end));
+		if (gate1378.accept()) return false;
+		final Vector delta = end.toVector();
+		final Vector startPoint = origin.toVector();
+		double[] ray = new double[5 + 64 * 3];
+		int start = 1;
+		do {
+			int endIndex = BloodRules.finalburning_trace(delta.getX(), delta.getY(), delta.getZ(),
+					startPoint.getX(), startPoint.getY(), startPoint.getZ(), start, ray);
+			if (endIndex <= 0) return endIndex == 0;
+			for (int i = 5; i < endIndex; i += 3)
+				if (!loadedWallPoint(origin.clone().add(ray[i], ray[i + 1], ray[i + 2]))) return false;
+			start = (int) ray[4];
+		} while (start != 0);
+		delta.setX(ray[1]).setY(ray[2]).setZ(ray[3]);
+		return origin.getWorld().rayTraceBlocks(origin, delta, ray[0], org.bukkit.FluidCollisionMode.NEVER, true) == null;
 	}
 
 	private void affect(final LivingEntity target) {
@@ -168,31 +225,44 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 		if (!loadedWallPoint(eyes)) return;
 		final Location contact = target.getLocation();
 		final Block block = eyes.getBlock();
-		if (TempBlock.isTempBlock(block) && isIce(block)) return;
-		final double healthBefore = target.getHealth() + target.getAbsorptionAmount();
-		DamageHandler.damageEntity(target, damage, this);
-		if (isRemoved() || !loadedWallPoint(origin) || target.getHealth() + target.getAbsorptionAmount() >= healthBefore
-				|| !canAffectTarget(this, target) || target.getLocation().distanceSquared(contact) > .000001) return;
+		var gate1379 = BloodGate.WallOfFire_affect_gate1.observe(TempBlock.isTempBlock(block));
+		if (gate1379.probe == 2) gate1379 = gate1379.observe(isIce(block));
+		if (gate1379.accept()) return;
+		final double healthBefore = target.getHealth(), extraBefore = target.getAbsorptionAmount();
+		if (!DamageHandler.damageEntityConfirmed(target, damage, this)) return;
+		var gate1380 = BloodGate.WallOfFire_affect_gate2.observe(isRemoved());
+		if (gate1380.probe == 2) gate1380 = gate1380.observe(loadedWallPoint(origin));
+		if (gate1380.accept()) return;
+		double tolerance = BloodRules.finalburning_hit(healthBefore, extraBefore, target.getHealth(), target.getAbsorptionAmount());
+		var gate1381 = BloodGate.WallOfFire_affect_gate3.observe(tolerance < 0);
+		if (gate1381.probe == 2) gate1381 = gate1381.observe(canAffectTarget(this, target));
+		if (gate1381.probe == 3) gate1381 = gate1381.observe(target.getLocation().distanceSquared(contact) > tolerance);
+		if (gate1381.accept()) return;
 		if (!target.hasMetadata("BendingImmunity")) {
 			GeneralMethods.trySetVelocity(this, target, new Vector(), (affected, applied) ->
 					affected == target && !isRemoved() && loadedWallPoint(origin) && canAffectTarget(this, target)
-							&& target.getLocation().distanceSquared(contact) < .000001
+							&& target.getLocation().distanceSquared(contact) < tolerance
 							&& com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(this, target, applied));
 		}
-		if (isRemoved() || !loadedWallPoint(origin) || !canAffectTarget(this, target)
-				|| target.getLocation().distanceSquared(contact) > .000001) return;
+		var gate1382 = BloodGate.WallOfFire_affect_gate4.observe(isRemoved());
+		if (gate1382.probe == 2) gate1382 = gate1382.observe(loadedWallPoint(origin));
+		if (gate1382.probe == 3) gate1382 = gate1382.observe(canAffectTarget(this, target));
+		if (gate1382.probe == 4) gate1382 = gate1382.observe(target.getLocation().distanceSquared(contact) > tolerance);
+		if (gate1382.accept()) return;
 		AirAbility.breakBreathbendingHold(target);
-		FireDamageTimer.ignite(this, target, Math.clamp((int) (fireTicks * 20), 1, 1200));
+		FireDamageTimer.ignite(this, target, BloodRules.fire_burn_ticks(fireTicks));
 	}
 
 	private void damage(final List<Block> active) {
-		if (active.isEmpty() || !loadedWallPoint(origin)) return;
-		double radius = Math.max(height, width) + 1;
+		var gate1383 = BloodGate.WallOfFire_damage_gate1.observe(active.isEmpty());
+		if (gate1383.probe == 2) gate1383 = gate1383.observe(loadedWallPoint(origin));
+		if (gate1383.accept()) return;
+		double radius = BloodRules.oven_targets(height, width);
 		int seen = 0;
-		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, origin, Math.min(40, radius * 2 + 1))) {
+		for (final Entity entity : GeneralMethods.getEntitiesAroundPoint(this, origin, radius)) {
 			if (isRemoved()) return;
 			if (entity == player || !(entity instanceof LivingEntity target)) continue;
-			if (++seen > 128) break;
+			if (++seen > targetBudget) break;
 			if (!canAffectTarget(this, target)) continue;
 			final Location feet = target.getLocation();
 			final var body = target.getBoundingBox();
@@ -204,22 +274,39 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 		}
 	}
 
+	private static final class WallPulse {
+		static final int[] NODES = new int[12];
+		static final double[] SETTINGS = new double[4];
+		static final int FIRST = BloodRules.firecharge_cells(true, NODES, SETTINGS);
+	}
+
 	private void display(final List<Block> active) {
 		for (final Block block : active) {
-			if (isRemoved()) return;
-			if (!availableCell(block)) continue;
-			Location contact = block.getLocation().add(.5,.5,.5);
-			ContactFields.intercept(this, contact);
-			TerrainReactions.touch(this, contact);
-			if (!block.isPassable()) {
-				dryContactedBlock(block, origin, this);
-				continue;
-			}
-
-			playFirebendingParticles(contact, 3, .25, .25, .25);
-			emitFirebendingLight(block.getLocation());
-			if (this.random.nextInt(7) == 0) {
-				playFirebendingSound(block.getLocation());
+			int cursor = WallPulse.FIRST;
+			double[] settings = WallPulse.SETTINGS;
+			Location contact = null;
+			while (cursor != 0) {
+				int node = WallPulse.NODES[cursor];
+				boolean ok = true;
+				switch (node & 15) {
+					case BloodRules.FIRECHARGE_OP_LIVE -> ok = !isRemoved();
+					case BloodRules.FIRECHARGE_OP_AVAILABLE -> ok = availableCell(block);
+					case BloodRules.FIRECHARGE_OP_INTERCEPT -> {
+						contact = block.getLocation().add(settings[0], settings[0], settings[0]);
+						ContactFields.intercept(this, contact);
+					}
+					case BloodRules.FIRECHARGE_OP_TOUCH -> TerrainReactions.touch(this, contact);
+					case BloodRules.FIRECHARGE_OP_PASSABLE -> ok = block.isPassable();
+					case BloodRules.FIRECHARGE_OP_DRY -> dryContactedBlock(block, origin, this);
+					case BloodRules.FIRECHARGE_OP_PARTICLES -> playFirebendingParticles(contact,
+							(int) settings[1], settings[2], settings[2], settings[2]);
+					case BloodRules.FIRECHARGE_OP_LIGHT -> emitFirebendingLight(block.getLocation());
+					case BloodRules.FIRECHARGE_OP_ROLL -> ok = this.random.nextInt((int) settings[3]) == 0;
+					case BloodRules.FIRECHARGE_OP_SOUND -> playFirebendingSound(block.getLocation());
+					case BloodRules.FIRECHARGE_OP_STOP -> { return; }
+					default -> throw new IllegalStateException("Unknown fire wall operation");
+				}
+				cursor = (node >>> (ok ? 4 : 8)) & 15;
 			}
 		}
 	}
@@ -230,23 +317,15 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 		final Location facing = GeneralMethods.getBendingEye(this.player);
 		facing.setPitch(0);
 		final Vector forward = facing.getDirection();
-		final Vector ortholr = new Vector(-forward.getZ(), 0, forward.getX());
-		final Vector orthoud = this.player.isSneaking() ? forward : new Vector(0, 1, 0);
-		final int w = Math.max(0, Math.min(16, (int) this.width));
-		final int h = Math.max(0, Math.min(8, (int) this.height));
-
-		for (double i = -w; i <= w; i++) {
-			for (double j = -h; j <= h; j++) {
-				Location location = this.origin.clone().add(orthoud.clone().multiply(j));
-				location = location.add(ortholr.clone().multiply(i));
-				if (!allowedWallPoint(location)) {
-					continue;
-				}
-				final Block block = location.getBlock();
-				if (!this.blocks.contains(block)) {
-					this.blocks.add(block);
-				}
-			}
+		double[] offsets = new double[33 * 17 * 5];
+		int end = BloodRules.oven_layout((int) width, (int) height, forward.getX(), forward.getY(),
+				forward.getZ(), player.isSneaking(), offsets);
+		for (int i = 0; i < end; i += 5) {
+			Location location = origin.clone().add(offsets[i], offsets[i + 1], offsets[i + 2])
+					.add(offsets[i + 3], 0, offsets[i + 4]);
+			if (!allowedWallPoint(location)) continue;
+			final Block block = location.getBlock();
+			if (!blocks.contains(block)) blocks.add(block);
 		}
 	}
 
@@ -254,44 +333,84 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 	public void progress() {
 		this.time = System.currentTimeMillis();
 
+		double[] frame = new double[1];
 		if (spark != null) {
-			if (!player.isOnline() || player.isDead() || !allowedWallPoint(origin)
-					|| !bPlayer.canBendIgnoreBindsCooldowns(this) || !spark.advance(this, origin)) { remove(); return; }
+			var gate1384 = BloodGate.WallOfFire_progress_gate1.observe(maintainWall());
+			if (gate1384.probe == 2) gate1384 = gate1384.observe(spark.advance(this, origin));
+			if (gate1384.accept()) { remove(); return; }
 			playFirebendingParticles(spark.head(), 4, .065, .065, .065);
-			if (!spark.arrived()) return;
+			if (BloodRules.oven_wall(true, true, spark.arrived(), 0, 0, false, frame) == 0) return;
 			openedAt = getRunningTicks();
 			spark = null;
 		}
-		final long age = getRunningTicks() - openedAt + 1;
-		if (!player.isOnline() || player.isDead() || !allowedWallPoint(origin)
-				|| !bPlayer.canBendIgnoreBindsCooldowns(this) || age > Math.clamp(Math.round(duration / 50.0), 1L, 1200L)) {
-			this.remove();
-			return;
-		}
-		if (!pending.isEmpty()) {
-			double reach = EffectTravel.reach(age, 1, 32);
+		long tick = getRunningTicks(), opened = openedAt;
+		long[] clock = new long[1];
+		int stage = BloodRules.fury_wall(maintainWall(), tick, opened, duration, !pending.isEmpty(), frame, clock);
+		if (stage < 0) { remove(); return; }
+		if (stage == 3) {
 			int oldSize = blocks.size();
-			for (var it = pending.iterator(); it.hasNext();) {
-				Block block = it.next();
-				if (block.getLocation().add(.5, .5, .5).distanceSquared(origin) > reach * reach) continue;
-				it.remove();
-				if (allowedWallPoint(block.getLocation())) blocks.add(block);
-			}
+			openPending(frame[0]);
 			if (blocks.isEmpty()) { remove(); return; }
 			if (oldSize != blocks.size()) publishCells();
 			if (isRemoved()) return;
 		}
-		final boolean paint = age > this.intervalTick * Math.clamp(Math.round(this.interval / 50.0), 0L, 1200L);
-		final boolean hit = age > this.damageTick * Math.clamp(Math.round(this.damageInterval / 50.0), 0L, 1200L);
-		if (!paint && !hit) return;
-		final List<Block> active = this.blocks.stream().filter(this::availableCell).toList();
-		if (paint) {
-			this.intervalTick++;
-			this.display(active);
+		int[] actions = new int[3];
+		if (BloodRules.fury_pulses(clock[0], intervalTick, damageTick, interval, damageInterval, actions) == 0) return;
+		final List<Block> active = blocks.stream().filter(this::availableCell).toList();
+		if (actions[0] != 0) {
+			intervalTick += actions[0];
+			display(active);
 		}
-		if (hit && !isRemoved()) {
-			this.damageTick++;
-			this.damage(active);
+		var gate1385 = BloodGate.WallOfFire_progress_gate2.observe(actions[1] != 0);
+		if (gate1385.probe == 2) gate1385 = gate1385.observe(isRemoved());
+		if (gate1385.accept()) {
+			targetBudget = actions[2];
+			damageTick += actions[1];
+			damage(active);
+		}
+	}
+
+	private boolean maintainWall() {
+		var policy = BloodGate.WallOfFire_maintainWall;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> player.isOnline();
+		        case 2 -> player.isDead();
+		        case 3 -> allowedWallPoint(origin);
+		        case 4 -> bPlayer.canBendIgnoreBindsCooldowns(this);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
+	}
+
+	private void openPending(double square) {
+		int count = pending.size();
+		int[] xyz = new int[3 * count], ready = new int[count];
+		int index = 0;
+		for (Block block : pending) {
+			xyz[index++] = block.getX();
+			xyz[index++] = block.getY();
+			xyz[index++] = block.getZ();
+		}
+		double x = origin.getX(), y = origin.getY(), z = origin.getZ();
+		BloodRules.oven_open(x, y, z, square, count, xyz, ready);
+		index = 0;
+		for (var it = pending.iterator(); it.hasNext();) {
+			Block block = it.next();
+			if (block.getWorld() != origin.getWorld()) throw new IllegalArgumentException("Cannot measure wall distance across worlds");
+			var gate1386 = BloodGate.WallOfFire_openPending_gate1.observe(x != origin.getX());
+			if (gate1386.probe == 2) gate1386 = gate1386.observe(y != origin.getY());
+			if (gate1386.probe == 3) gate1386 = gate1386.observe(z != origin.getZ());
+			if (gate1386.accept()) {
+				x = origin.getX();
+				y = origin.getY();
+				z = origin.getZ();
+				BloodRules.oven_open(x, y, z, square, count, xyz, ready);
+			}
+			if (ready[index++] == 0) continue;
+			it.remove();
+			if (allowedWallPoint(block.getLocation())) blocks.add(block);
 		}
 	}
 
@@ -319,12 +438,12 @@ public class WallOfFire extends FireAbility implements ContactFields.Receiver {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WallOfFire.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WallOfFire.isHarmlessAbility;
 	}
 
 	@Override

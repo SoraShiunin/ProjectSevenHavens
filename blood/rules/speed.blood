@@ -1,0 +1,130 @@
+// FireKick and FireSpin share the fan lifetime. Kick updates its common
+// heading even while winding up. Finish only after the last branch retires.
+priv const speed_op_remove: i32 = 1
+priv const speed_op_validate: i32 = 2
+priv const speed_op_steer: i32 = 3
+priv const speed_op_windup: i32 = 4
+priv const speed_op_emit: i32 = 5
+priv const speed_op_drain: i32 = 6
+
+pub fn speed_fan(kick: bool, due: i32, emitted: i32, branches: f64) -> i64 {
+    if due < 0 { return speed_op_remove.to_i64() }
+    let plan: i64 = 0
+    if due == 0 {
+        plan = speed_op_windup.to_i64()
+    } else {
+        if std.num.max(due, emitted).to_f64() == branches {
+            plan = speed_op_drain.to_i64()
+        }
+        if emitted < due { plan = players_first(speed_op_emit, plan) }
+    }
+    if kick { plan = players_first(speed_op_steer, plan) }
+    players_first(speed_op_validate, plan)
+}
+
+// Flatten the launch heading before normalizing. Retain the vertical
+// component of the multiplication for non-finite Bukkit vectors.
+pub fn speed_launch(x: f64, z: f64, mut next: [f64]) -> bool {
+    let square = x*x + 0.0 + z*z
+    if square < 0.00000001 || next.len() < 6 { return false }
+    let norm = std.f64.sqrt(square)
+    next[0] = x / norm
+    next[1] = 0.0 / norm
+    next[2] = z / norm
+    for i in 0..3 { next[i+3] = next[i] * 1.2 }
+    true
+}
+
+// The host supplies exact trigonometric samples for the rim oscillation
+// and tail. Resolve all 52 positions together, leaving each live region
+// and particle hook in order.
+pub fn speed_embers(x: f64, y: f64, z: f64, radius: f64, edge: f64, mut trig: [f64], mut frame: [f64]) -> f64 {
+    let count = std.num.min(frame.len()/4, trig.len()/3)
+    for i in 0..count {
+        let p = i*4
+        let lift = frame[p+2]
+        let scale = if lift == 0.0 { 1.0 + 0.025 * trig[i*3+2] } else { frame[p+1] }
+        let size = radius * scale
+        let forward = trig[i*3] * size
+        trig[3*i] = trig[3*i+1] * size + lift
+        frame[p] = x * forward
+        frame[p+1] = y * forward
+        frame[p+2] = z * forward
+    }
+    radius + edge
+}
+
+pub fn speed_step(x: f64, y: f64, z: f64, step: f64, radius: f64, mut next: [f64]) -> bool {
+    if next.len() < 4 { return false }
+    next[0] = x * step
+    next[1] = y * step
+    next[2] = z * step
+    next[3] = -radius
+    true
+}
+
+pub fn speed_breath_config(mut clock: [i64], mut amounts: [f64]) -> bool {
+    if clock.len() != 3 || amounts.len() != 2 { return false }
+    clock[0] = std.num.clamp(clock[0], 1, 1200)
+    clock[1] = std.num.clamp(clock[1], 1, 100)
+    clock[2] = std.num.max(clock[2], 0)
+    for i in 0..2 {
+        if amounts[i] <= 0.0 { amounts[i] = 0.0 }
+    }
+    true
+}
+
+// Return one bit per eligible re-hit in iteration order. Preserve signed
+// tick wrap and leave the UUID map in the adapter.
+pub fn speed_expire(tick: i64, interval: i64, mut times: [i64]) -> i32 {
+    let expired: i32 = 0
+    for i in 0..times.len() {
+        if tick.wrapping_sub(times[i]) >= interval {
+            times[i] = 1
+            expired += 1
+        } else {
+            times[i] = 0
+        }
+    }
+    expired
+}
+
+pub fn speed_breath_reach(square: f64, reach: f64, human: bool) -> i32 {
+    if square >= reach * reach { return 0 }
+    if human { 2 } else { 1 }
+}
+
+priv const speed_op_verify: i32 = 1
+priv const speed_op_record: i32 = 2
+priv const speed_op_check_burn: i32 = 3
+priv const speed_op_ignite: i32 = 4
+
+// A wheel consumes a victim immediately after damage. Breath requires a
+// second eligibility and position check before reserving its hit interval.
+pub fn speed_hit(wheel: bool, before: f64, after: f64, absorption: f64) -> i64 {
+    if after + absorption >= before { return 0 }
+    let plan = players_first(speed_op_check_burn, speed_op_ignite.to_i64())
+    if wheel { return players_first(speed_op_record, plan) }
+    players_first(speed_op_verify, players_first(speed_op_record, plan))
+}
+
+pub fn speed_still(wheel: bool, distance2: f64) -> bool {
+    if wheel { return distance2 < 0.000001 }
+    !(distance2 > 0.000001)
+}
+
+// A melt pulse samples at most 32 distinct cells, including blocked tries.
+pub fn speed_melt_budget(cadence: i32) -> i32 {
+    if (cadence & 2) != 0 { 32 } else { 0 }
+}
+
+// Prefer a one-block step up, then level ground, then successively
+// lower floors. The launch probe may descend one block deeper.
+pub fn speed_support(drop: i32, mut levels: [i32]) -> i32 {
+    let count = std.num.min(levels.len(), (drop + 2).to_u64())
+    for i in 0..count {
+        levels[i] = 1 - i.to_i32()
+    }
+    count.to_i32()
+}
+

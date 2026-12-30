@@ -1,0 +1,165 @@
+// Torrent input arbitration. An existing selection is replaced on punch but
+// survives release. Paid arcs, queued launches and an active throw differ.
+pub fn whirl_input(release: bool, selected: bool, raising: bool, formed: bool, queued: bool, flying: bool) -> i32 {
+    if release {
+        if selected { return 0 }
+        if queued || flying || raising { return -1 }
+        return 2
+    }
+    if selected { return -1 }
+    if formed || flying { return 1 }
+    0
+}
+
+// Frozen masses use their own clock. Open terrain intake advances every
+// server tick. The other phases request attack or utility cadence.
+pub fn whirl_clock(tick: i64, frozen: i64, revert: bool, delay: i64, timeout: i64, charge_ticks: i64, layer: i32, limit: i32, raising: bool, portable: bool, throwing: bool) -> i32 {
+    if frozen != 0 {
+        let age = tick.wrapping_add(1).wrapping_sub(frozen).wrapping_mul(50)
+        if revert && age >= std.num.max(delay, 50) { return -1 }
+        if layer < limit { return 1 }
+        return 0
+    }
+    if timeout > 0 && tick >= std.num.max(charge_ticks, 1) { return -1 }
+    if raising && !portable { return 2 }
+    if throwing { 3 } else { 4 }
+}
+
+// Re-enter after drawing the frame. Formation and contact callbacks can
+// change the input or ring state before the throw is committed.
+pub fn whirl_action(before_frame: bool, forming: bool, formed: bool, queued: bool, flying: bool, sneaking: bool) -> i32 {
+    if before_frame {
+        if forming && !sneaking { return -1 }
+        if forming || (formed && !queued) { return 1 }
+    }
+    if formed && !queued && !sneaking { return 2 }
+    if queued && formed { return 3 }
+    if flying { return 4 }
+    0
+}
+
+// Plan a portable draw including the zero and end samples. Keep the final
+// head separate from the protection probe so a hook cannot move the head.
+pub fn whirl_intake(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, level: bool, reach: f64, mut points: [f64]) -> i32 {
+    let count = torrent_gather(tx-x, ty-y, tz-z, level, reach, mut points)
+    if count < 1 { return -1 }
+    let size = count.to_u64()+1
+    if points.len() < 4+3*size { return -1 }
+    let dx = points[0]
+    let dy = points[1]
+    let dz = points[2]
+    points[0] = x+dx
+    points[1] = y+dy
+    points[2] = z+dz
+    let a = points[0]-tx
+    let b = points[1]-ty
+    let c = points[2]-tz
+    points[3] = if a*a+b*b+c*c <= 1.0 { 1.0 } else { 0.0 }
+    for i in 0..size {
+        let fraction = i.to_f64()/count.to_f64()
+        points[4+3*i] = x+dx*fraction
+        points[5+3*i] = y+dy*fraction
+        points[6+3*i] = z+dz*fraction
+    }
+    (4+3*size).to_i32()
+}
+
+// A collapsing train keeps the launch direction at its head. Interior
+// samples push along their predecessor even if that segment was clipped.
+pub fn whirl_train(x: f64, y: f64, z: f64, mut path: [f64]) -> bool {
+    if path.len()%3 != 0 { return false }
+    let px: f64 = 0.0
+    let py: f64 = 0.0
+    let pz: f64 = 0.0
+    let count = path.len()/3
+    for i in 0..count {
+        let cx = path[3*i]
+        let cy = path[3*i+1]
+        let cz = path[3*i+2]
+        let dx = if i == 0 { x } else { px-cx }
+        let dy = if i == 0 { y } else { py-cy }
+        let dz = if i == 0 { z } else { pz-cz }
+        let d2 = dx*dx+dy*dy+dz*dz
+        let scale = if d2 > 0.0 { std.f64.sqrt(d2) } else { 1.0 }
+        path[3*i] = dx/scale
+        path[3*i+1] = dy/scale
+        path[3*i+2] = dz/scale
+        px = cx
+        py = cy
+        pz = cz
+    }
+    true
+}
+
+// Ice guards retreat inward on the same ray when the outer rim is blocked.
+// The host probes each offset until it finds a clear line of sight.
+pub fn whirl_orbit(x: f64, y: f64, z: f64, radius: f64, mut offsets: [f64]) -> i32 {
+    if offsets.len() < 3 { return 0 }
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    offsets[0] = x/length
+    offsets[1] = y/length
+    offsets[2] = z/length
+    let distance = radius
+    let i: u64 = 3
+    while distance >= 0.25 && i+4 <= offsets.len() {
+        offsets[i] = x*distance
+        offsets[i+1] = y*distance
+        offsets[i+2] = z*distance
+        offsets[i+3] = distance*length
+        distance -= 0.25
+        i += 4
+    }
+    i.to_i32()
+}
+
+// Stable closest-first ordering for launches and interceptions. Tied
+// portions must retain reserve order and non-numeric distances sort last.
+pub fn whirl_rank(distances: [f64], mut order: [i32]) -> i32 {
+    if distances.len() > order.len() { return 0 }
+    for i in 0..distances.len() {
+        let next = distances[i]
+        let j = i
+        while j > 0 {
+            let previous = order[j-1]
+            let d = distances[previous.to_u64()]
+            if std.f64.is_nan(next) || (!std.f64.is_nan(d) && d <= next) { break }
+            order[j] = previous
+            j -= 1
+        }
+        order[j] = i.to_i32()
+    }
+    distances.len().to_i32()
+}
+
+// Only the first block must be clear when leaving the ring. Later
+// collisions belong to the independently advancing paid portion.
+pub fn whirl_departure(x: f64, y: f64, z: f64, spacing: f64, mut step: [f64]) -> i32 {
+    let d2 = x*x+y*y+z*z
+    if d2 < 0.001 || step.len() < 3 { return -1 }
+    let length = std.f64.sqrt(d2)
+    if std.f64.is_nan(length) { return 0 }
+    let distance = std.f64.minimum(1.0, length)
+    let samples = std.f64.ceil(distance/spacing).to_i32()
+    let stride = distance/samples.to_f64()
+    step[0] = x/length*stride
+    step[1] = y/length*stride
+    step[2] = z/length*stride
+    samples
+}
+
+// Lock liquid guard points inside their own cells, including the optional
+// previous cell. Keep detours in their original order for live terrain checks.
+pub fn whirl_anchors(x: f64, z: f64, orbit: f64, width: f64, side: i32, previous: bool, px: i32, pz: i32, mut points: [f64]) -> bool {
+    if points.len() < 12 { return false }
+    let keep = torrent_anchors(x, z, orbit, width, side, previous, px, pz, mut points)
+    if keep {
+        points[10] = torrent_limit(points[0], px.to_f64()+0.2, px.to_f64()+0.8)
+        points[11] = torrent_limit(points[1], pz.to_f64()+0.2, pz.to_f64()+0.8)
+    }
+    for i in 0..10 {
+        let desired = points[i]
+        let cell = std.f64.floor(desired)
+        points[i] = torrent_limit(desired, cell+0.2, cell+0.8)
+    }
+    keep
+}

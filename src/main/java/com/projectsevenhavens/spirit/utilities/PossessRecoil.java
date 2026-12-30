@@ -16,7 +16,7 @@ public class PossessRecoil extends SpiritAbility {
 
     @Override
     public boolean isHiddenAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.PossessRecoil.isHiddenAbility;
     }
 
     @Override
@@ -29,27 +29,27 @@ public class PossessRecoil extends SpiritAbility {
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PossessRecoil.isSneakAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PossessRecoil.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PossessRecoil.isIgniteAbility;
     }
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PossessRecoil.isExplosiveAbility;
     }
 
     @Override
     public long getCooldown() {
-        return 0;
+        return com.projectsevenhavens.util.BloodCatalog.PossessRecoil.getCooldown;
     }
 
     @Override

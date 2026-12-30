@@ -1,0 +1,193 @@
+// Stamina ledger. The host owns per-player storage, permissions, passive queries,
+// effects and persistence. Durations stay in integer ticks throughout a session.
+// The third deadline is set only when a final-point spend crossed a logout
+// before the following tick could apply its penalty.
+priv fn stamina_later(clock: i64, old: i64, delay: i64) -> i64 {
+    std.num.max(old, clock + std.num.clamp(delay, 0, 2147483647))
+}
+
+priv fn stamina_ticks_until(clock: i64, now: i64, deadline: i64) -> i64 {
+    if deadline <= now { return clock }
+    clock + 1 + (deadline - now - 1) / 50
+}
+
+pub fn stamina_deadline(clock: i64, now: i64, until: i64, exhaustion: bool) -> i64 {
+    // At zero stamina a missing penalty is still due on the next tick.
+    // Regeneration always needs a wall-clock anchor for offline gains.
+    if exhaustion && until == 0 { return 0 }
+    let left = if until > clock { until - clock } else { 0 }
+    let room = (std.i64.MAX - now) / 50
+    now + std.num.min(left, room) * 50
+}
+
+pub fn stamina_owes_penalty(balance: f64, until: i64, dead: bool) -> bool {
+    balance <= 0.000000001 && until == 0 && !dead
+}
+
+pub fn stamina_pending_deadline(clock: i64, now: i64, prior: i64, duration: i64) -> i64 {
+    // Like a live exact spend, start on the next tick. A second logout
+    // before that tick must not restart the entire penalty.
+    let end = if prior > 0 { prior } else { clock + 1 + std.num.clamp(duration, 1, 2147483647) }
+    stamina_deadline(clock, now, end, false)
+}
+
+// Match the JVM's subtraction for corrupt persisted timestamps as well.
+@overflow(wrap)
+priv fn stamina_elapsed(now: i64, last: i64) -> i64 {
+    now - last
+}
+
+pub fn stamina_restore(clock: i64, now: i64, recovery: i64, exhausted: i64, pending: i64, saved: f64, regen: f64, capacity: f64, mut gates: [i64]) -> f64 {
+    if gates.len() < 3 { return capacity }
+    // Exhaustion replaces the ordinary spend delay in stamina_exhaust.
+    // Count offline time against that deadline before awarding any gains.
+    let owed = pending > 0 && stamina_owes_penalty(saved, exhausted, false)
+    let resume = if owed { pending } else { recovery }
+    gates[0] = stamina_ticks_until(clock, now, resume)
+    gates[1] = if exhausted > now { stamina_ticks_until(clock, now, exhausted) } else { 0 }
+    gates[2] = if owed && pending > now { gates[0] } else { 0 }
+    if !saved.is_finite() { return capacity }
+    let last = std.num.max(resume, exhausted)
+    let elapsed = std.num.max(stamina_elapsed(now, last), 0).to_f64() / 1000.0
+    let balance = std.num.clamp(saved + elapsed * regen, 0.0, capacity)
+    // A sprint can delay recovery beyond a served penalty. Mark that
+    // penalty as expired even on tick zero until a positive balance returns.
+    let served = (exhausted > 0 && exhausted <= now) || (owed && pending <= now)
+    if balance <= 0.000000001 && served { gates[1] = -1 }
+    balance
+}
+
+pub fn stamina_price(raw: f64, units: f64) -> f64 {
+    if !raw.is_finite() || raw <= 0.0 { return 0.0 }
+    raw * units
+}
+
+// Lowering the configured cap clips reads immediately, without mutating a
+// partially depleted pool until the next debit or recovery.
+pub fn stamina_limit(configured: f64, has_pool: bool, balance: f64) -> f64 {
+    let capacity = std.num.max(1.0, stamina_price(configured, 1.0))
+    if has_pool { std.num.min(balance, capacity) } else { capacity }
+}
+
+pub fn stamina_budget(remaining: f64, price: f64, multiplier: f64, exhausted: bool) -> bool {
+    !exhausted && remaining + 0.000000001 >= price * multiplier
+}
+
+// A solo player can claim both distinct component credits. Partners each
+// receive only their own credit. Preflight both roles before debiting either.
+pub fn stamina_team(total: f64, first: f64, second: f64, solo: bool, mut due: [f64]) -> bool {
+    if due.len() < 2 { return false }
+    let credit = if solo { second } else { 0.0 }
+    due[0] = std.num.max(0.0, total - first - credit)
+    due[1] = std.num.max(0.0, total - second)
+    true
+}
+
+// 0 blocks while exhausted, 1 is free, 2 commits payment, -1 starts a penalty.
+// Spending the last point is legal. The next tick initiates its penalty.
+pub fn stamina_debit(clock: i64, cost: f64, multiplier: f64, capacity: f64, delay: i64, mut pool: [f64], mut gates: [i64]) -> i32 {
+    if pool.len() < 1 || gates.len() < 2 || gates[1] > clock { return 0 }
+    let price = cost * multiplier
+    if cost == 0.0 || price == 0.0 { return 1 }
+    let available = std.num.min(pool[0], capacity)
+    if available + 0.000000001 < price { return -1 }
+    pool[0] = std.num.max(0.0, available - price)
+    gates[0] = stamina_later(clock, gates[0], delay)
+    2
+}
+
+pub fn stamina_exhaust(clock: i64, duration: i64, mut pool: [f64], mut gates: [i64]) -> i32 {
+    if pool.len() < 1 || gates.len() < 3 { return 0 }
+    let remaining = if gates[2] > clock { gates[2] - clock } else { duration }
+    let ticks = std.num.clamp(remaining, 1, 2147483647)
+    gates[2] = 0
+    pool[0] = 0.0
+    gates[1] = clock + ticks
+    gates[0] = clock + ticks
+    ticks.to_i32()
+}
+
+pub fn stamina_valid_offer(distance_sq: f64, offered: f64, efficiency: f64, reserve: f64) -> bool {
+    if distance_sq > 1024.0 || !reserve.is_finite() || reserve < 1.0 { return false }
+    offered > 0.0 && offered <= 50.0 && efficiency > 0.0 && efficiency <= 1.0
+}
+
+// Charge activation only if a useful amount can pass. Neither party's
+// exhaustion is changed. Only the donor gets a new recovery delay.
+pub fn stamina_transfer(clock: i64, delay: i64, capacity: f64, source: f64, target: f64, offered: f64, efficiency: f64, reserve: f64, opening: f64, multiplier: f64, minimum_gain: f64, mut balances: [f64], mut gates: [i64]) -> f64 {
+    if balances.len() < 2 || gates.len() < 2 { return -1.0 }
+    let activation = opening * multiplier
+    let spare = std.num.max(0.0, source - reserve - activation)
+    let room = std.num.max(0.0, capacity - target) / efficiency
+    let cost = std.num.min(offered, std.num.min(spare, room))
+    if !cost.is_finite() || cost <= 0.000000001 { return -1.0 }
+    let gain = cost * efficiency
+    if !minimum_gain.is_finite() || minimum_gain < 0.0 || gain <= minimum_gain { return -1.0 }
+    let remaining = std.num.max(reserve, source - cost - activation)
+    let received = std.num.min(capacity, target + gain)
+    if remaining >= source || received <= target { return -1.0 }
+    balances[0] = remaining
+    balances[1] = received
+    gates[0] = stamina_later(clock, gates[0], delay)
+    gain
+}
+
+// Split the tick around Bukkit calls. A zero balance asks for a permission
+// check once, before applying sprint delay or looking up low-health recovery.
+// -1 = check for penalty, 0 = idle, 1 = rage only, 2 = ordinary recovery ready.
+pub fn stamina_step(clock: i64, delay: i64, balance: f64, capacity: f64, regen: f64, dead: bool, sprint: bool, checked_empty: bool, mut gates: [i64]) -> i32 {
+    if gates.len() < 3 { return 0 }
+    if gates[2] > 0 && clock >= gates[2] {
+        gates[2] = 0
+        gates[1] = -1
+    }
+    if !checked_empty && stamina_owes_penalty(balance, gates[1], dead) { return -1 }
+    if sprint { gates[0] = stamina_later(clock, gates[0], delay) }
+    if dead || balance >= capacity || regen / 20.0 <= 0.0 { return 0 }
+    if clock >= gates[0] && clock >= gates[1] { return 2 }
+    1
+}
+
+// FieryRage replaces both ordinary modifiers and can act before either
+// deadline. Never shorten an active exhaustion or repeatedly exhaust at zero.
+pub fn stamina_recover(clock: i64, phase: i32, capacity: f64, regen: f64, rage: f64, training: f64, hunt: f64, mut pool: [f64], mut gates: [i64]) -> bool {
+    if pool.len() < 1 || gates.len() < 3 { return false }
+    let balance = pool[0]
+    if phase > 0 {
+        let factor = if rage >= 0.0 { rage } else if phase == 2 { training * hunt } else { 0.0 }
+        balance = std.num.min(capacity, balance + (regen / 20.0) * factor)
+        pool[0] = balance
+    }
+    if balance > 0.000000001 && clock >= gates[1] {
+        gates[1] = 0
+        gates[2] = 0
+    }
+    balance >= capacity && clock >= gates[1] && clock >= gates[0]
+}
+
+pub fn stamina_color(fraction: f64, exhausted: bool) -> i32 {
+    if exhausted || fraction <= 0.2 { return 0 }
+    if fraction <= 0.5 { return 1 }
+    2
+}
+
+priv fn stamina_ceil(value: f64) -> i32 {
+    if value >= 2147483647.0 { return 2147483647 }
+    let whole = value.to_i32()
+    if whole.to_f64() < value { return whole + 1 }
+    whole
+}
+
+// Boss-bar frame [eased progress, rounded balance, rounded capacity, seconds].
+// Tint tracks actual balance, even while the bar is easing.
+pub fn stamina_meter(current: f64, capacity: f64, tired_ticks: i64, previous: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 4 { return -1 }
+    let target = std.num.min(current, capacity) / capacity
+    let delta = target - previous
+    let snap = target == 0.0 || (delta > -0.001 && delta < 0.001)
+    frame[0] = if snap { target } else { previous + delta * 0.4 }
+    frame[1] = stamina_ceil(std.num.min(current, capacity)).to_f64()
+    frame[2] = stamina_ceil(capacity).to_f64()
+    frame[3] = tired_ticks.to_f64() / 20.0
+    stamina_color(target, tired_ticks > 0)
+}

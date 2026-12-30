@@ -5,7 +5,6 @@ const { setTimeout: wait } = require('node:timers/promises');
 const { vi, byte, short, double, float, utf, offlineId, frame, Decoder, component } = require('./wire.cjs');
 
 const HOST = '127.0.0.1';
-const PROTOCOL = 777;
 // Decimal IDs from 26.3 GameProtocols in local BuildTools. The bundle delimiter occupies ID 0.
 const play = {
   acceptTeleport: 0, attack: 1, command: 7, chunks: 11, tickEnd: 13, configAck: 16,
@@ -22,8 +21,10 @@ function angles(yaw, pitch) {
 }
 
 class Client extends EventEmitter {
-  constructor({ port, name, timeout = 45000, host = HOST }) {
+  constructor({ port, name, timeout = 45000, host = HOST, protocol = 777 }) {
     super();
+    if (![777, 779].includes(protocol)) throw Error('Unsupported fixture protocol');
+    this.protocol = protocol;
     if (host !== HOST || !Number.isInteger(port) || port < 1 || port > 65535)
       throw Error('Specify an explicit throwaway loopback server port');
     if (!['AuditOne', 'AuditTwo'].includes(name)) throw Error('Unknown fixture identity');
@@ -38,6 +39,7 @@ class Client extends EventEmitter {
     if (this.phase !== 'closed') throw Error('Client still connected');
     this.phase = 'login';
     this.decoder = new Decoder();
+    this.pendingCompression = -1;
     this.entityId = null;
     this.position = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
     this.health = null;
@@ -70,7 +72,7 @@ class Client extends EventEmitter {
       socket.once('connect', () => {
         if (this.closing || !socket.writable) return;
         if (socket.remoteAddress !== HOST) return this.fail('Unexpected endpoint');
-        this.send(0, vi(PROTOCOL), utf(HOST), short(this.port), vi(2));
+        this.send(0, vi(this.protocol), utf(HOST), short(this.port), vi(2));
         this.send(0, utf(this.name), offlineId(this.name));
       });
       socket.on('error', err => { this.reason ??= err.message; });
@@ -146,10 +148,17 @@ class Client extends EventEmitter {
         case 0: return this.fail(r.utf());
         case 1: return this.fail('Encryption requested. This helper supports offline loopback only.');
         case 2:
+          // 779 acknowledges the negotiated options in an uncompressed frame.
+          if (this.protocol === 779 && r.buffer.at(-1) !== (this.pendingCompression < 0 ? 0 : 2))
+            return this.fail('Unexpected offline login options');
           this.send(3);
+          if (this.protocol === 779) this.decoder.threshold = this.pendingCompression;
           this.configure();
           return;
-        case 3: this.decoder.threshold = r.vi(); return;
+        case 3:
+          if (this.protocol === 779) this.pendingCompression = r.vi();
+          else this.decoder.threshold = r.vi();
+          return;
         case 4: return this.send(2, vi(r.vi()), byte(0)); // No login plugin payload.
         case 5: return this.send(4, utf(r.utf()), byte(0));
         default: return this.fail('Unknown login packet ' + id);
@@ -157,6 +166,11 @@ class Client extends EventEmitter {
     }
 
     const config = this.phase === 'configuration';
+    // Map 779 play IDs back to 777. ADD_ENTITY_MOTION is a separate impulse.
+    if (!config && this.protocol === 779 && id >= 2) {
+      if (id === 2) return;
+      id--;
+    }
     if (id === (config ? 2 : 32)) return this.fail(component(r) || 'Disconnected by server');
     if (id === (config ? 4 : 45)) {
       this.keepAlives++;
@@ -218,7 +232,8 @@ class Client extends EventEmitter {
           r.take(2);
           return this.emit('dust', { rgb, size, point: [r.double(), r.double(), r.double()] });
         }
-        const type = particle === 11 ? 'cloud' : particle === 13 ? 'crit' : null;
+        const type = particle === 11 ? 'cloud' : particle === 13 ? 'crit'
+          : particle === (this.protocol === 779 ? 38 : 37) ? 'firework' : particle === 117 ? 'dustPlume' : null;
         if (!type || !this.listenerCount(type)) return;
         r.take(2);
         const point = [r.double(), r.double(), r.double()];
@@ -304,6 +319,7 @@ class Client extends EventEmitter {
       const absolute = id === 35;
       const steps = absolute ? (r.vi() === 0 ? 0 : r.vi()) : r.vi() >>> 1;
       if (steps < 0 || steps > 128) throw Error('Invalid display path length');
+      if (this.protocol === 779 && !absolute && steps) r.byte(); // startImmediately
       for (let i = 0; i < (steps || 1); i++) {
         if (absolute) {
           position = point();

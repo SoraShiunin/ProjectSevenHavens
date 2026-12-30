@@ -1,0 +1,367 @@
+// Earth and ice shaping share a bounded source graph and a swept unit-cube path.
+// Rows carry local source xyz followed by the destination relative to that source.
+priv fn stone_abs(n: f64) -> f64 {
+    if n < 0.0 { -n } else { n }
+}
+
+priv fn stone_ceil(n: f64) -> i32 {
+    let v = n.to_i32()
+    if v < 2147483647 && n > v.to_f64() { v + 1 } else { v }
+}
+
+priv fn stone_floor(n: f64) -> i32 {
+    let v = n.to_i32()
+    if v > -2147483647 - 1 && n < v.to_f64() { v - 1 } else { v }
+}
+
+pub fn stone_shape(mode: i32, face: i32, raise: bool, look_x: f64, look_z: f64, mut cells: [i32]) -> i32 {
+    if cells.len() < 54 { return 0 }
+    let fx: i32 = 0
+    let fz: i32 = 0
+    if stone_abs(look_x) > stone_abs(look_z) {
+        fx = if look_x < 0.0 { -1 } else { 1 }
+    } else {
+        fz = if look_z < 0.0 { -1 } else { 1 }
+    }
+    let sign: i32 = if raise { 1 } else { -1 }
+    let p: u64 = 0
+    let side: i32 = -1
+    while side <= 1 {
+        let row: i32 = 0
+        while row < 3 {
+            if (mode != 0 || (side == 0 && row == 0)) && (mode != 3 || side == 0) {
+                let vertical = if face == 1 { -row } else if face == -1 { row } else { row - 1 }
+                let ahead = if mode == 2 { row - 1 } else if mode == 4 { row } else { 0 }
+                cells[p] = fx * ahead - fz * side
+                cells[p + 1] = if mode == 1 || mode == 3 || mode == 5 { vertical } else { 0 }
+                cells[p + 2] = fz * ahead + fx * side
+                cells[p + 3] = if mode == 5 { sign * fx } else { 0 }
+                cells[p + 4] = if mode == 5 { 0 } else if mode == 4 { sign * (row + 1) } else { sign }
+                cells[p + 5] = if mode == 5 { sign * fz } else { 0 }
+                p += 6
+            }
+            row += 1
+        }
+        side += 1
+    }
+    (p / 6).to_i32()
+}
+
+// The host supplies only cells with a loaded, in-range source material. Keep the
+// original breadth-first face order so access checks and the edit journal agree.
+pub fn stone_connected(cells: [i32], n: i32, mut order: [i32]) -> i32 {
+    if n <= 0 || n > 9 || order.len() < 9 || cells.len() < n.to_u64() * 6 { return 0 }
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < n.to_u64() {
+        let p = i * 6
+        if cells[p] == 0 && cells[p + 1] == 0 && cells[p + 2] == 0 {
+            order[0] = i.to_i32()
+            count = 1
+            break
+        }
+        i += 1
+    }
+    let cursor: u64 = 0
+    while cursor < count {
+        let center = order[cursor].to_u64() * 6
+        let face: i32 = 0
+        while face < 6 {
+            i = 0
+            while i < n.to_u64() {
+                let p = i * 6
+                let dx = cells[p].to_i64() - cells[center].to_i64()
+                let dy = cells[p + 1].to_i64() - cells[center + 1].to_i64()
+                let dz = cells[p + 2].to_i64() - cells[center + 2].to_i64()
+                let neighbor = if face < 2 {
+                    dx == 0 && dy == 0 && dz == (if face == 0 { -1 } else { 1 })
+                } else if face < 4 {
+                    dy == 0 && dz == 0 && dx == (if face == 2 { 1 } else { -1 })
+                } else {
+                    dx == 0 && dz == 0 && dy == (if face == 4 { 1 } else { -1 })
+                }
+                if neighbor {
+                    let k: u64 = 0
+                    while k < count && order[k] != i.to_i32() { k += 1 }
+                    if k == count {
+                        order[count] = i.to_i32()
+                        count += 1
+                    }
+                    break
+                }
+                i += 1
+            }
+            face += 1
+        }
+        cursor += 1
+    }
+    count.to_i32()
+}
+
+// Merge three ordered crossing streams using exact integer comparisons. Each
+// open interval touches one or two cells per axis, in ascending x/y/z order.
+pub fn stone_sweep(dx: i32, dy: i32, dz: i32, mut points: [i32]) -> i32 {
+    if dx < -20 || dx > 20 || dy < -20 || dy > 20 || dz < -20 || dz > 20 { return -1 }
+    let ax = if dx < 0 { -dx } else { dx }
+    let ay = if dy < 0 { -dy } else { dy }
+    let az = if dz < 0 { -dz } else { dz }
+    let ix: i32 = 0
+    let iy: i32 = 0
+    let iz: i32 = 0
+    let p: u64 = 0
+    while ix < ax || iy < ay || iz < az {
+        let low_x = if dx < 0 { -ix - 1 } else { ix }
+        let low_y = if dy < 0 { -iy - 1 } else { iy }
+        let low_z = if dz < 0 { -iz - 1 } else { iz }
+        let x = low_x
+        while x <= low_x + (if dx == 0 { 0 } else { 1 }) {
+            let y = low_y
+            while y <= low_y + (if dy == 0 { 0 } else { 1 }) {
+                let z = low_z
+                while z <= low_z + (if dz == 0 { 0 } else { 1 }) {
+                    if p + 3 > points.len() { return -1 }
+                    points[p] = x
+                    points[p + 1] = y
+                    points[p + 2] = z
+                    p += 3
+                    z += 1
+                }
+                y += 1
+            }
+            x += 1
+        }
+        let num: i32 = 1
+        let den: i32 = 1
+        if ix < ax {
+            num = ix + 1
+            den = ax
+        }
+        if iy < ay && (iy + 1) * den < num * ay {
+            num = iy + 1
+            den = ay
+        }
+        if iz < az && (iz + 1) * den < num * az {
+            num = iz + 1
+            den = az
+        }
+        if (ix + 1) * den == num * ax { ix += 1 }
+        if (iy + 1) * den == num * ay { iy += 1 }
+        if (iz + 1) * den == num * az { iz += 1 }
+    }
+    p.to_i32()
+}
+
+// Block, wall, platform, pillar, ramp, push/pull, control, undo and exit.
+// Cancellation and exit are allowed during placement lockout.
+pub fn stone_gesture(mode: i32, punch: bool, held: bool, now: i64, next_change: i64) -> i32 {
+    if mode == 8 { return 1 }
+    if mode == 6 && !punch { return 2 }
+    if now < next_change { return 0 }
+    if mode == 7 { return 3 }
+    if mode == 6 { return if held { 4 } else { 5 } }
+    6
+}
+
+// Columns share the same swept passenger volume and event-adjusted lift limits.
+pub fn stone_rider(lift: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, bottom: i32, top: i32, mut bounds: [i32]) -> bool {
+    if bounds.len() < 6 || max_x - min_x > 8.0 || max_z - min_z > 8.0 || max_y - min_y > 16.0 { return false }
+    let drop: f64 = if lift > 0.0 { 0.0 } else { lift }
+    let rise: f64 = if lift > 0.0 { lift } else { 0.0 }
+    bounds[0] = stone_floor(min_x + 0.0000001)
+    bounds[1] = stone_floor(max_x - 0.0000001)
+    bounds[2] = stone_floor(min_y + drop + 0.0000001)
+    bounds[3] = stone_floor(max_y + rise - 0.0000001)
+    bounds[4] = stone_floor(min_z + 0.0000001)
+    bounds[5] = stone_floor(max_z - 0.0000001)
+    bounds[2] >= bottom && bounds[3] < top
+}
+
+pub fn stone_lift(x: f64, y: f64, z: f64, sign: i32, moved_squared: f64) -> bool {
+    let vertical = y * sign.to_f64()
+    moved_squared < 0.000001 && x == 0.0 && z == 0.0 && vertical > 0.0 && vertical <= 0.75
+}
+
+// Snap nearest with ties away from zero, then center the requested width.
+priv fn stone_snap(v: f64, increment: f64) -> f64 {
+    let index = (v / increment).to_i32().to_f64()
+    let lower = index * increment
+    let upper = (index + (if v >= 0.0 { 1.0 } else { -1.0 })) * increment
+    if stone_abs(v - lower) < stone_abs(v - upper) { lower } else { upper }
+}
+
+pub fn stone_wall(x: f64, y: f64, z: f64, increment: f64, width: i32, mut offsets: [f64]) -> i32 {
+    let count = std.num.clamp(width, 1, 16)
+    if offsets.len() < count.to_u64() * 3 { return 0 }
+    let sx = stone_snap(x, increment)
+    let sy = stone_snap(y, increment)
+    let sz = stone_snap(z, increment)
+    let i: i32 = 0
+    while i < count {
+        let t = i.to_f64() - count.to_f64() / 2.0
+        let p = i.to_u64() * 3
+        offsets[p] = sx * t
+        offsets[p + 1] = sy * t
+        offsets[p + 2] = sz * t
+        i += 1
+    }
+    count
+}
+
+// The search order matters when the host reaches its 128-column budget.
+pub fn stone_collapse(radius: f64, mut cells: [i32]) -> i32 {
+    let extent = std.num.clamp(stone_ceil(radius), 1, 8)
+    let p: u64 = 0
+    let x = -extent
+    while x <= extent {
+        let y: i32 = 0
+        while y <= extent {
+            let z = -extent
+            while z <= extent {
+                if (x * x + y * y + z * z).to_f64() <= radius * radius {
+                    if p + 3 > cells.len() { return 0 }
+                    cells[p] = x
+                    cells[p + 1] = y
+                    cells[p + 2] = z
+                    p += 3
+                }
+                z += 1
+            }
+            y += 1
+        }
+        x += 1
+    }
+    p.to_i32()
+}
+
+pub fn stone_column_interval(speed: f64) -> i64 {
+    let limited = if speed < 0.1 { 0.1 } else { speed }
+    stone_ceil(1000.0 / limited).to_i64()
+}
+
+@overflow(wrap)
+pub fn stone_column_due(ticks: i64, last: i64, interval: i64, speed: f64, rising: bool) -> bool {
+    let elapsed = ticks * 50 - last
+    if rising { return elapsed >= interval }
+    let limited = if speed < 0.1 { 0.1 } else { speed }
+    elapsed.to_f64() >= 1000.0 / limited
+}
+
+// Ground following uses the measured slab surface, never the integer cell top.
+// Brake response is deliberately faster than acceleration after release.
+pub fn stone_surf(feet: f64, floor_y: f64, max_rise: f64, speed: f64, backward: bool, brake: f64, width: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 4 || feet < floor_y - 0.12 || feet > floor_y + max_rise + 0.12 { return false }
+    let drag = if backward { std.num.min(1.0, brake + 0.25) } else { std.num.max(0.0, brake - 1.0 / 6.0) }
+    let stride = std.num.clamp(speed, 0.1, 1.25) * (1.0 - 0.65 * drag)
+    let reach = stride + width / 2.0
+    plan[0] = drag
+    plan[1] = stride
+    plan[2] = reach
+    plan[3] = stone_ceil(reach / 0.16).to_f64()
+    true
+}
+
+// Return ascending, level or descending. Downward motion is optional when
+// the back of the rider still overlaps the edge of a higher block.
+pub fn stone_surf_motion(rise: f64, stride: f64, forward_x: f64, forward_y: f64, forward_z: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 4 { return 0 }
+    if rise > 0.025 {
+        plan[0] = 0.0
+        plan[1] = std.num.min(0.58, rise + 0.01)
+        plan[2] = 0.0
+        plan[3] = rise + 0.01
+        return 1
+    }
+    plan[0] = forward_x * stride
+    plan[1] = forward_y * stride
+    plan[2] = forward_z * stride
+    if rise < -0.05 {
+        plan[3] = std.num.max(-0.48, rise + 0.01)
+        return -1
+    }
+    0
+}
+
+pub fn stone_surf_lead(velocity: f64, travelled: f64, brake: f64, ticks: i32) -> f64 {
+    let blended = if travelled > 0.0 && brake == 0.0 { velocity + 0.5 * (travelled - velocity) } else { velocity }
+    std.num.min(1.25, blended) * ticks.to_f64()
+}
+
+// Shockwave emits evenly spaced headings. Terrain density follows circumference,
+// while a purely visual wave has a fixed number of rays. Include both cone edges.
+@overflow(wrap)
+pub fn stone_headings(terrain: bool, cone: bool, radius: f64, angle: f64, degrees: f64, facing: f64, pi: f64, fixed_count: i32, start: i32, mut angles: [f64]) -> i32 {
+    let count: i32 = if cone { 7 } else { 32 }
+    if fixed_count > 0 {
+        count = fixed_count
+    } else if terrain {
+        let span = std.num.clamp(radius, 0.1, 128.0)
+        let step = 360.0 / (2.0 * pi * span) - 1.0
+        let spacing = if step < 1.0 { 1.0 } else { step }
+        count = if cone { std.num.max(2, stone_ceil(2.0 * degrees / spacing) + 1) } else { stone_ceil(360.0 / spacing) }
+    }
+    let i = start
+    while i < count && (i - start).to_u64() < angles.len() {
+        angles[(i - start).to_u64()] = if cone {
+            facing - angle + (i * 2).to_f64() * angle / (count - 1).to_f64()
+        } else {
+            (i * 2).to_f64() * pi / count.to_f64()
+        }
+        i += 1
+    }
+    count
+}
+
+// Clip to Spigot's velocity cap first. An event may have redirected the
+// impulse, so provide the host with every point of the actual swept path.
+pub fn stone_impulse(x: f64, y: f64, z: f64, length: f64, mut points: [f64]) -> i32 {
+    let samples = std.num.max(1, stone_ceil(length / 0.2))
+    if samples > 35 || points.len() < (samples.to_u64() + 1) * 3 { return 0 }
+    let i: i32 = 0
+    while i <= samples {
+        let t = i.to_f64() / samples.to_f64()
+        let p = i.to_u64() * 3
+        points[p] = x * t
+        points[p + 1] = y * t
+        points[p + 2] = z * t
+        i += 1
+    }
+    i * 3
+}
+
+// A terrain ripple travels three columns every four ticks. Existing crests
+// continue to age on the fourth tick and drain even after travel has ended.
+@overflow(wrap)
+pub fn stone_ripple(step: i32, limit: i32, travel: i32, mut state: [i32]) -> bool {
+    if state.len() < 2 { return false }
+    let next_tick = if step < limit { travel + 1 } else { travel }
+    let advance = step < limit && next_tick % 4 != 0
+    state[0] = if advance { step + 1 } else { step }
+    state[1] = next_tick
+    advance
+}
+
+// A crest rises twice, retaining both staged layers for reverse rollback.
+// Positive values name the next face. A negative value unwinds a layer.
+pub fn stone_crest(source_count: i32, phase: i32) -> i32 {
+    if source_count == 0 { return 0 }
+    if phase >= 2 { return -1 }
+    phase + 1
+}
+
+// Resolve horizontal displacement, vertical lift and damage from the same
+// charge sample. A target at the epicenter receives vertical lift only.
+pub fn stone_launch(charge: f64, horizontal: f64, vertical: f64, damage: f64, squared: f64, length: f64, x: f64, z: f64, mut motion: [f64]) -> f64 {
+    if motion.len() < 3 { return 0.0 }
+    let power = 0.2 + 0.8 * charge
+    if squared > 0.01 {
+        let scale = std.num.clamp(horizontal, 0.0, 4.0) * power
+        motion[0] = (x / length) * scale
+        motion[2] = (z / length) * scale
+    } else {
+        motion[0] = 0.0
+        motion[2] = 0.0
+    }
+    motion[1] = std.num.clamp(vertical, 0.0, 3.0) * (0.25 + 0.75 * charge)
+    std.num.clamp(damage, 0.0, 100.0) * power
+}
+

@@ -1,0 +1,214 @@
+// Recovery transactions. Each stage consumes observations from Bukkit and
+// emits the next permitted action. Never cache a decision across a world
+// write, an inventory exchange, or a call to a user-provided cleanup hook.
+priv const recover_op_retry: i32 = 1
+priv const recover_op_deadlines: i32 = 2
+priv const recover_op_earth: i32 = 3
+
+// Retry queues cannot spend the same cell twice in one pass. The deadline
+// and Earth queues may gain more entries during an earlier restoration.
+pub fn recover_budget(queue: i32, size: i32, enabled: bool, clock: i64, first_due: i64) -> i32 {
+    if !enabled || size <= 0 { return 0 }
+    if queue == recover_op_retry { return std.num.min(16, size) }
+    if queue == recover_op_deadlines && clock >= first_due { return 1024 }
+    if queue == recover_op_earth { return 256 }
+    0
+}
+
+// A moved block has two endpoints. A temporary air cell has just one.
+// The queued identity and timestamp are both required, even when both
+// endpoints have remained available throughout the waiting period.
+priv const recover_op_origin: i32 = 1
+priv const recover_op_moved: i32 = 2
+pub fn recover_shift(same: bool, queued: i64, actual: i64, moved: bool) -> i32 {
+    if !same || queued != actual { return 0 }
+    if moved { return recover_op_moved | (recover_op_origin << 4) }
+    recover_op_origin
+}
+
+// Initial placement flags: 1 suffocates, 2 cannot install, 4 normal fire
+// state and 8 soul fire state. Flow is handled separately.
+pub fn recover_initial(has_owner: bool, water: bool, readable: bool, grief: bool, flame: bool, soul: bool) -> i32 {
+    let flags: i32 = if has_owner && !water { 1 } else { 0 }
+    if !readable { return flags | 2 }
+    if !grief && soul { return flags | 8 }
+    if !grief && flame { return flags | 4 }
+    flags
+}
+
+// A solid cell's faces alone do not count as entity intersections.
+pub fn recover_bounds(x: i32, y: i32, z: i32, mut bounds: [f64]) -> bool {
+    if bounds.len() < 6 { return false }
+    let edge: f64 = 0.0000001
+    bounds[0] = x.to_f64() + edge
+    bounds[1] = y.to_f64() + edge
+    bounds[2] = z.to_f64() + edge
+    bounds[3] = x.wrapping_add(1).to_f64() - edge
+    bounds[4] = y.wrapping_add(1).to_f64() - edge
+    bounds[5] = z.wrapping_add(1).to_f64() - edge
+    true
+}
+
+// On a failed write only a stack still topped by the expected lower layer
+// may be reopened. An unreadable cell can be retried but never displaced.
+priv const recover_op_reopen: i32 = 1
+priv const recover_op_check_lower: i32 = 2
+priv const recover_op_forget: i32 = 3
+pub fn recover_rejected(has_lower: bool, same_head: bool, readable: bool, matches_installed: bool) -> i32 {
+    if same_head && (!readable || matches_installed) { return recover_op_reopen }
+    if !has_lower { return recover_op_forget }
+    if same_head { return recover_op_check_lower }
+    0
+}
+
+pub fn recover_handoff(unloading: bool, reverted: bool, waiting: bool, durable: bool, same_head: bool, depth: i32) -> bool {
+    unloading && !reverted && waiting && durable && same_head && depth == 1
+}
+
+// Mutable leases keep a covered layer's own proof without updating the
+// visible one. A stale exposed lease must retire instead of writing.
+priv const recover_op_retire: i32 = 1
+priv const recover_op_hidden: i32 = 2
+priv const recover_op_visible: i32 = 3
+pub fn recover_retype(exposed: bool, readable: bool, superseded: bool, identical: bool, tile: bool, same_kind: bool) -> i32 {
+    if tile && !same_kind { return 0 }
+    if exposed && !readable { return 0 }
+    if exposed && superseded { return recover_op_retire }
+    if identical { return 0 }
+    if exposed { recover_op_visible } else { recover_op_hidden }
+}
+
+pub fn recover_restore_flags(changed: bool, melt: bool, physics: bool, split: bool) -> i32 {
+    let flags: i32 = 0
+    if changed {
+        flags = 1
+        if melt || (physics && !split) { flags |= 2 }
+    }
+    flags
+}
+
+// Native chunk records have a generation token. A missing or malformed
+// previous proof fences all changes, including attempts to clear a cell.
+priv const recover_op_unchanged: i32 = 1
+priv const recover_op_erase: i32 = 2
+priv const recover_op_insert: i32 = 3
+priv const recover_op_update: i32 = 4
+pub fn recover_proof(previous: bool, exists: bool, matches_proof: bool, identical: bool, next: bool) -> i32 {
+    if previous != exists || (previous && !matches_proof) { return 0 }
+    if identical { return recover_op_unchanged }
+    if !next { return recover_op_erase }
+    if previous { recover_op_update } else { recover_op_insert }
+}
+
+pub fn recover_record_cell(x: i32, y: i32, z: i32, chunk_x: i32, chunk_z: i32, bottom: i32, top: i32, same_key: bool) -> bool {
+    same_key && (x >> 4) == chunk_x && (z >> 4) == chunk_z && y >= bottom && y < top
+}
+
+// A load callback admits explicit edits but cannot trigger a physics probe.
+// 0 rejects, 1 reads a single saved key, 2 checks the pending generation.
+pub fn recover_probe(pending: bool, queued: bool, announced: bool, edit: bool) -> i32 {
+    if pending { return 2 }
+    if queued && (edit || !announced) { return 1 }
+    0
+}
+
+pub fn recover_admit(live: bool, size: i32, pending: bool) -> i32 {
+    if live { return 0 }
+    if size >= 65536 && !pending { return -1 }
+    1
+}
+
+// Saved cells get the same stale-write protection as live leases.
+// Invalid originals remain fenced. An obstructed cell must wait.
+priv const recover_op_warn: i32 = 1
+priv const recover_op_wait: i32 = 2
+priv const recover_op_write: i32 = 3
+pub fn recover_saved(valid: bool, tile: bool, occupied: bool) -> i32 {
+    if !valid || tile { return recover_op_warn }
+    if occupied { return recover_op_wait }
+    recover_op_write
+}
+
+// Slot ownership follows visible layers, not expiry order. Each mask
+// describes the nonempty slots of a layer, oldest first. Resolve the
+// two highest owners per slot together, before the next callback.
+pub fn recover_owners(masks: [i32], mut owners: [i32]) -> bool {
+    if owners.len() < 8 { return false }
+    for i in 0..8 { owners[i] = -1 }
+    let missing: i32 = 4
+    let at = masks.len()
+    while at > 0 && missing > 0 {
+        at -= 1
+        let bits = masks[at]
+        let unit: i32 = 1
+        for slot in 0..4 {
+            if (bits & (unit << slot.to_i32())) == 0 { continue }
+            if owners[slot] < 0 {
+                owners[slot] = at.to_i32()
+            } else if owners[slot + 4] < 0 {
+                owners[slot + 4] = at.to_i32()
+                missing -= 1
+            }
+        }
+    }
+    true
+}
+
+// Prepare the entire equipment transaction before committing its first
+// slot. Keep originals only on first acquisition. Retain the identity of
+// an already-owned piece when its components change.
+priv const recover_op_capture: i32 = 1
+priv const recover_op_new_token: i32 = 2
+priv const recover_op_reuse_token: i32 = 4
+pub fn recover_preflight(visible: bool, matches_item: bool, borrowed: bool, receipt: bool, duplicate: bool, incoming: bool, owned: bool) -> i32 {
+    if visible && !matches_item { return -1 }
+    if !visible && borrowed { return -1 }
+    if !receipt || (visible && duplicate) { return -1 }
+    let action: i32 = if visible { 0 } else { recover_op_capture }
+    if !incoming { return action }
+    if owned { return action | recover_op_reuse_token }
+    action | recover_op_new_token
+}
+
+// Inventory receipts switch generation before an equip. If a callback
+// leaves the old item untouched, roll back only the receipt we installed.
+// 0 no change, 1 remove the receipt, 2 put the previous receipt back.
+pub fn recover_exchange(has_before: bool, has_after: bool, proof_matches: bool, unchanged: bool, wanted: bool) -> i32 {
+    if !has_after { return if proof_matches && wanted { 1 } else { 0 } }
+    if !proof_matches { return 0 }
+    if !unchanged { return 0 }
+    if has_before { 2 } else { 1 }
+}
+
+// Drop settlement and ordinary expiration share a slot policy. Player
+// deaths use terrain_death_armor for exact receipt checks. Mobs release
+// borrowed gear without manufacturing an original from a missing drop.
+priv const recover_op_player_death: i32 = 1
+priv const recover_op_player_exchange: i32 = 2
+priv const recover_op_mob_restore: i32 = 3
+priv const recover_op_mob_drop: i32 = 4
+priv const recover_op_mob_clear: i32 = 8
+pub fn recover_retire_slot(player: bool, death: bool, keep: bool, equipped: bool, ours: bool, empty: bool, dropped: i32, original: bool) -> i32 {
+    if player {
+        if death { return recover_op_player_death }
+        if ours { return recover_op_player_exchange }
+        return 0
+    }
+    if death && !keep {
+        let actions: i32 = if ours { recover_op_mob_clear } else { 0 }
+        if dropped == 1 && original { actions |= recover_op_mob_drop }
+        return actions
+    }
+    if equipped && (ours || empty) { return recover_op_mob_restore }
+    0
+}
+
+// Prevent replacing a foreign piece or accepting two drops with the
+// same token. Receipts for other pieces never authorize this slot.
+pub fn recover_filter_drop(dropped: i32, original: bool, displaced: bool, valid: bool, duplicate: bool) -> bool {
+    dropped == 1 && original && !displaced && valid && !duplicate
+}
+
+pub fn recover_session(online: bool, current: bool, dead: bool, death: bool) -> bool {
+    online && current && (death || !dead)
+}

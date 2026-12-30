@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.List;
 
@@ -13,6 +17,7 @@ import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.interaction.CastChecks;
@@ -24,56 +29,76 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** Each tap lifts one real source. Only ready shards with a clear exit join the paid volley. */
 public final class EarthShard extends StoneVolley {
-    private static final double RADIUS = .35;
-    private static final double SPEED = .9;
+    private static final double RADIUS = BloodTuning.Constant_EarthShard_RADIUS;
+    private static final double SPEED = BloodTuning.Constant_EarthShard_SPEED;
     @Attribute(Attribute.COOLDOWN) private long cooldown;
     @Attribute(Attribute.RANGE) private double range;
     @Attribute(Attribute.DAMAGE) private double damage;
     @Attribute("MetalDamage") private double metalDamage;
     private final int limit;
     private int drawn;
+    private final double[] rays = new double[3];
 
     public EarthShard(Player player) {
         super(player);
-        cooldown = Wilds.cooldown(this, 700);
-        range = Wilds.number(this, "range", 30);
-        damage = Wilds.number(this, "damage", .5);
-        metalDamage = Wilds.number(this, "metal-damage", 2.5);
-        limit = Math.clamp(Wilds.ticks(this, "shards", 9), 1, 9);
+        cooldown = Wilds.cooldown(this, BloodTuning.Wilds_EarthShard_Cooldown);
+        range = Wilds.number(this, "range", BloodTuning.Wilds_EarthShard_Range);
+        damage = Wilds.number(this, "damage", BloodTuning.Wilds_EarthShard_Damage);
+        metalDamage = Wilds.number(this, "metal-damage", BloodTuning.Wilds_EarthShard_MetalDamage);
+        limit = BloodRules.finallandscape_shards(Wilds.ticks(this, "shards", BloodTuning.Wilds_EarthShard_Shards), rays);
         open(() -> draw(true));
     }
 
     void addSource() {
         input(() -> {
-            if (!committed && selected() && drawn < limit && bPlayer.canBend(this)) draw(false);
+            var effectGate124 = BloodGate.EarthShard_addSource_effect1.observe(committed);
+            if (effectGate124.probe == 2) effectGate124 = effectGate124.observe(BloodRules.flyrock_shard_input(false, selected(), 0, true, drawn, limit) == 1);
+            if (effectGate124.probe == 3) effectGate124 = effectGate124.observe(bPlayer.canBend(this));
+            if (effectGate124.accept()) draw(false);
         });
     }
 
     void returnShard() {
         input(() -> {
-            if (committed || !selected() || getRunningTicks() >= 400) return;
+            var decision450 = BloodGate.EarthShard_returnShard_decision1.observe(committed);
+            if (decision450.probe == 2) decision450 = decision450.observe(BloodRules.flyrock_shard_input(false, selected(), getRunningTicks(), false, drawn, limit) != 1);
+            if (decision450.accept()) return;
             Location eye = GeneralMethods.getBendingEye(player);
             Vector look = eye.getDirection();
             Piece chosen = null;
-            double nearest = 6;
+            double nearest = rays[1];
+            double[] local = new double[6];
             for (Piece shard : List.copyOf(pieces)) {
-                if (shard.velocity != null || !shard.display.isValid() || shard.display.getWorld() != eye.getWorld()) continue;
+                var gate719 = BloodGate.EarthShard_returnShard_gate1.observe(shard.velocity != null);
+                if (gate719.probe == 2) gate719 = gate719.observe(shard.display.isValid());
+                if (gate719.probe == 3) gate719 = gate719.observe(shard.display.getWorld() != eye.getWorld());
+                if (gate719.accept()) continue;
                 // The rising display samples less often than the simulation. Aim at its published, rotated cube.
                 Location center = shard.display.getLocation();
                 var spin = shard.display.getTransformation().getLeftRotation();
-                double inverseYaw = -2 * Math.atan2(spin.y(), spin.w());
-                Vector from = eye.toVector().subtract(center.toVector()).rotateAroundY(inverseYaw);
+                double inverseYaw = rays[2] * Math.atan2(spin.y(), spin.w());
+                BloodRules.flyrock_local(eye.getX() - center.getX(), eye.getY() - center.getY(), eye.getZ() - center.getZ(),
+                        look.getX(), look.getY(), look.getZ(), Math.cos(inverseYaw), Math.sin(inverseYaw), local);
+                Vector from = new Vector(local[0], local[1], local[2]);
                 var hit = BoundingBox.of(new Vector(), RADIUS, RADIUS, RADIUS)
-                        .rayTrace(from, look.clone().rotateAroundY(inverseYaw), nearest);
+                        .rayTrace(from, new Vector(local[3], local[4], local[5]), nearest);
                 if (hit == null) continue;
                 nearest = hit.getHitPosition().distance(from);
                 chosen = shard;
             }
-            if (chosen == null || !BlockSource.clearAim(eye, look, nearest, null)
-                    || !AirMovementRoute.permitted(this, eye, look.clone().multiply(nearest))
-                    || !intact(chosen) || !selected() || committed || !pieces.contains(chosen)) return;
+            var gate720 = BloodGate.EarthShard_returnShard_gate2.observe(chosen == null);
+            if (gate720.probe == 2) gate720 = gate720.observe(BlockSource.clearAim(eye, look, nearest, null));
+            if (gate720.probe == 3) gate720 = gate720.observe(AirMovementRoute.permitted(this, eye, look.clone().multiply(nearest)));
+            if (gate720.probe == 4) gate720 = gate720.observe(intact(chosen));
+            if (gate720.probe == 5) gate720 = gate720.observe(selected());
+            if (gate720.probe == 6) gate720 = gate720.observe(committed);
+            if (gate720.probe == 7) gate720 = gate720.observe(pieces.contains(chosen));
+            if (gate720.accept()) return;
             Location at = chosen.display.getLocation();
-            if (!CastChecks.permitted(this, at) || !chosen.display.isValid() || !pieces.contains(chosen)) return;
+            var gate721 = BloodGate.EarthShard_returnShard_gate3.observe(CastChecks.permitted(this, at));
+            if (gate721.probe == 2) gate721 = gate721.observe(chosen.display.isValid());
+            if (gate721.probe == 3) gate721 = gate721.observe(pieces.contains(chosen));
+            if (gate721.accept()) return;
             var data = chosen.display.getBlock();
             retire(chosen);
             if (CastChecks.permitted(this, at)) {
@@ -92,9 +117,14 @@ public final class EarthShard extends StoneVolley {
         Location center = block.getLocation().add(.5, .5, .5);
         double rise = GeneralMethods.getBendingEye(player).getY() - center.getY();
         if (!AirMovementRoute.permitted(this, center, new Vector(0, rise, 0))) return false;
-        int steps = Math.max(1, (int) Math.ceil(Math.abs(rise) / .18));
-        for (int i = 1; i <= steps; i++) {
-            Vector at = center.toVector().setY(center.getY() + rise * i / steps);
+        double[] samples = new double[64];
+        int steps = BloodRules.rocks_lift(center.getY(), rise, samples);
+        if (steps < 0) {
+            samples = new double[-steps];
+            steps = BloodRules.rocks_lift(center.getY(), rise, samples);
+        }
+        for (int i = 0; i < steps; i++) {
+            Vector at = center.toVector().setY(samples[i]);
             if (!GeneralMethods.projectileClear(center.getWorld(), at, RADIUS,
                     cell -> cell.equals(block) || cover.before() != null && cell.equals(cover.cell()))) return false;
         }
@@ -102,7 +132,7 @@ public final class EarthShard extends StoneVolley {
     }
 
     private boolean draw(boolean first) {
-        Block block = choose(8, this::clearLift);
+        Block block = choose(rays[0], this::clearLift);
         if (block == null) return false;
         var snapshot = new EarthLayers.Source(block);
         var cover = EarthLayers.snowOver(this, block);
@@ -110,7 +140,9 @@ public final class EarthShard extends StoneVolley {
         if (first) {
             origin = block.getLocation().add(.5, .5, .5);
             start(false);
-            if (!selected() || !block.equals(choose(8, this::clearLift))) return false;
+            var gate722 = BloodGate.EarthShard_draw_gate1.observe(selected());
+            if (gate722.probe == 2) gate722 = gate722.observe(block.equals(choose(rays[0], this::clearLift)));
+            if (gate722.accept()) return false;
         }
         if (!snapshot.matches(block)) return false;
         Piece shard = piece(block, block.getLocation().add(.5, .5, .5));
@@ -120,8 +152,12 @@ public final class EarthShard extends StoneVolley {
             shard.height = GeneralMethods.getBendingEye(player).getY();
             Location high = shard.at.clone();
             high.setY(shard.height);
-            if (!selected() || !shard.display.isValid() || !cover.borrow(this, shard.layers)
-                    || !snapshot.take(this, block, shard.layers) || !SourceExit.clear(this, shard.at, high, RADIUS)) return false;
+            var gate723 = BloodGate.EarthShard_draw_gate2.observe(selected());
+            if (gate723.probe == 2) gate723 = gate723.observe(shard.display.isValid());
+            if (gate723.probe == 3) gate723 = gate723.observe(cover.borrow(this, shard.layers));
+            if (gate723.probe == 4) gate723 = gate723.observe(snapshot.take(this, block, shard.layers));
+            if (gate723.probe == 5) gate723 = gate723.observe(SourceExit.clear(this, shard.at, high, RADIUS));
+            if (gate723.accept()) return false;
             accepted = true;
             drawn++;
             return true;
@@ -134,22 +170,37 @@ public final class EarthShard extends StoneVolley {
         var type = shard.data.getMaterial();
         return (!isMetal(type) || bPlayer.canMetalbend()) && (!isSand(type) || bPlayer.canSandbend())
                 && (!isLava(type) || bPlayer.canLavabend()) && shard.display.isValid() && CastChecks.permitted(this, shard.at)
-                && shard.layers.stream().allMatch(layer -> layer.isExposed() && CastChecks.permitted(this, layer.getBlock().getLocation()))
-                && !shard.layers.isEmpty() && !isRemoved();
+                && layersIntact(shard) && !isRemoved();
+    }
+
+    private boolean layersIntact(Piece shard) {
+        // A protection callback may retire the shard and drain its layers.
+        int count = shard.layers.size();
+        for (int i = 0; i < count; i++) {
+            var layer = shard.layers.get(i);
+            if (!layer.isExposed() || !CastChecks.permitted(this, layer.getBlock().getLocation())
+                    || shard.layers.size() != count) return false;
+        }
+        return count != 0;
     }
 
     private boolean ready(Piece shard) {
-        return Math.abs(shard.at.getY() - shard.height) < .001;
+        return BloodRules.flyrock_raise(shard.height, shard.at.getY(), shard.age, frame);
     }
 
     private boolean raise(Piece shard) {
         if (!intact(shard)) return false;
-        double rise = Math.clamp(shard.height - shard.at.getY(), -.25, .25);
+        BloodRules.flyrock_raise(shard.height, shard.at.getY(), shard.age, frame);
+        double rise = frame[0];
         Location next = shard.at.clone().add(0, rise, 0);
         boolean sample = displayMotion.due();
-        var spin = sample ? new Quaternionf().rotateY((shard.age + 1) * .025f) : null;
-        boolean draw = sample && shard.travel.pose(0, shard.display, next, .7f, .7f, .7f, spin);
-        if (!SourceExit.clear(this, shard.at, next, RADIUS) || !MovingBlock.move(this, shard.display, next, draw)) return false;
+        var spin = sample ? new Quaternionf().rotateY((float) frame[1]) : null;
+        var decision451 = BloodGate.EarthShard_raise_decision1.observe(sample);
+        if (decision451.probe == 2) decision451 = decision451.observe(shard.travel.pose(0, shard.display, next, .7f, .7f, .7f, spin));
+        boolean draw = decision451.accept();
+        var gate724 = BloodGate.EarthShard_raise_gate1.observe(SourceExit.clear(this, shard.at, next, RADIUS));
+        if (gate724.probe == 2) gate724 = gate724.observe(MovingBlock.move(this, shard.display, next, draw));
+        if (gate724.accept()) return false;
         shard.at = next;
         shard.age++;
         if (draw) MovingBlock.pose(shard.display, .7f, .7f, .7f, spin);
@@ -159,23 +210,31 @@ public final class EarthShard extends StoneVolley {
     void release() {
         input(() -> {
             if (committed) return;
-            if (!selected() || getRunningTicks() >= 400) { remove(); return; }
+            if (BloodRules.flyrock_shard_input(false, selected(), getRunningTicks(), false, drawn, limit) < 0) { remove(); return; }
             if (pieces.stream().noneMatch(this::ready)) return;
             Location eye = GeneralMethods.getBendingEye(player);
-            Vector direction = eye.getDirection().normalize();
-            double reach = Math.clamp(range, 1, 64);
+            Vector direction = eye.getDirection();
+            double[] launch = new double[6];
+            double reachSquared = BloodRules.flyrock_release(direction.getX(), direction.getY(), direction.getZ(),
+                    range, SPEED, PACE, launch);
             for (Piece shard : List.copyOf(pieces)) {
-                if (!ready(shard) || !intact(shard) || eye.getWorld() != shard.at.getWorld()
-                        || eye.distanceSquared(shard.at) > reach * reach || !unobstructed(eye, shard.at)
-                        || !SourceExit.clear(this, shard.at,
-                        shard.at.clone().add(direction.clone().multiply(SPEED * PACE)), RADIUS)) retire(shard);
+                var liveBranch314 = BloodGate.EarthShard_release_branch1.observe(ready(shard));
+                if (liveBranch314.probe == 2) liveBranch314 = liveBranch314.observe(intact(shard));
+                if (liveBranch314.probe == 3) liveBranch314 = liveBranch314.observe(eye.getWorld() != shard.at.getWorld());
+                if (liveBranch314.probe == 4) liveBranch314 = liveBranch314.observe(eye.distanceSquared(shard.at) > reachSquared);
+                if (liveBranch314.probe == 5) liveBranch314 = liveBranch314.observe(unobstructed(eye, shard.at));
+                if (liveBranch314.probe == 6) liveBranch314 = liveBranch314.observe(SourceExit.clear(this, shard.at,
+                        shard.at.clone().add(launch[0], launch[1], launch[2]), RADIUS));
+                if (liveBranch314.accept()) retire(shard);
             }
-            if (pieces.isEmpty() || !pay()) { remove(); return; }
+            var gate725 = BloodGate.EarthShard_release_gate1.observe(pieces.isEmpty());
+            if (gate725.probe == 2) gate725 = gate725.observe(pay());
+            if (gate725.accept()) { remove(); return; }
             for (Piece shard : List.copyOf(pieces)) {
                 if (isRemoved()) return;
                 DynamicSources.remember(this, shard.source, shard.data.getMaterial());
                 EarthLayers.recoverSources(shard.layers);
-                shard.velocity = direction.clone().multiply(SPEED);
+                shard.velocity = new Vector(launch[3], launch[4], launch[5]);
                 shard.travel.forget(0);
                 DisplayMotion.smooth(shard.display);
                 MovingBlock.pose(shard.display, .7f, .7f, .7f, new Quaternionf());
@@ -186,18 +245,22 @@ public final class EarthShard extends StoneVolley {
     }
 
     private boolean fly(Piece shard) {
-        double remaining = Math.clamp(range, 1, 64) - shard.distance;
-        double stride = Math.min(remaining, SPEED * PACE);
-        if (stride <= 0) return false;
-        shard.velocity.setY(shard.velocity.getY() - .035 * PACE);
-        Vector motion = shard.velocity.clone().normalize().multiply(stride);
-        double hit = isMetal(shard.data.getMaterial()) ? metalDamage : damage;
-        shard.distance += stride;
-        return advance(shard, motion, Math.clamp(hit, 0, 100), false) && stride < remaining;
+        int state = BloodRules.flyrock_shard(range, shard.distance, SPEED, PACE,
+                shard.velocity.getX(), shard.velocity.getY(), shard.velocity.getZ(),
+                isMetal(shard.data.getMaterial()), metalDamage, damage, frame);
+        if (state == 0) return false;
+        shard.velocity.setY(frame[0]);
+        Vector motion = new Vector(frame[4], frame[5], frame[6]);
+        shard.distance = frame[2];
+        var decision452 = BloodGate.EarthShard_fly_decision1.observe(advance(shard, motion, frame[3], false));
+        if (decision452.probe == 2) decision452 = decision452.observe(state == 1);
+        return decision452.accept();
     }
 
     @Override public void progress() {
-        if (committed ? !CastChecks.maintain(this, false) : !selected() || getRunningTicks() >= 400) {
+        boolean fired = committed;
+        boolean eligible = fired ? CastChecks.maintain(this, false) : selected();
+        if (BloodRules.flyrock_shard_input(fired, eligible, fired ? 0 : getRunningTicks(), false, drawn, limit) < 0) {
             remove();
             return;
         }

@@ -1,5 +1,9 @@
 package com.projectsevenhavens.team;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -38,7 +42,11 @@ import com.projectsevenhavens.waterbending.WaterManipulation;
 public final class TeamContact {
     private TeamContact() {}
 
-    private static final int SOLO_LIFE = 120;
+    private static final int[] GATES = new int[110];
+    static {
+        if (!BloodRules.teamwork_contacts(GATES)) throw new IllegalStateException("Invalid team contact plan");
+    }
+
     private static final Map<UUID, EnumMap<TeamRecipe, Trail>> TRAILS = new HashMap<>();
 
     private record Cell(int x, int y, int z) {
@@ -56,6 +64,7 @@ public final class TeamContact {
         final TeamRecipe recipe;
         final boolean solo;
         final Particle particle;
+        final double depth, lift;
         final BlockData projectile;
         final LinkedHashMap<Cell, Mark> marks = new LinkedHashMap<>();
         long tried = -1;
@@ -67,15 +76,23 @@ public final class TeamContact {
             this.partner = partner;
             this.slot = slot;
             this.recipe = recipe;
-            solo = caster == partner && TeamLinks.solo(caster);
-            particle = !solo ? null : switch (recipe) {
-                case DragonDance -> cast instanceof FireAbility fire && fire.getFireType() == Material.SOUL_FIRE
-                        ? Particle.SOUL_FIRE_FLAME : Particle.SMALL_FLAME;
-                case TidalFault, BreakingPoint, MoltenSiege, PalaceBreach, SiegePillar, Colossus -> Particle.BLOCK;
-                case Cloudburst, Thunderstorm, WaterSaw, CloudBending, Slurry -> Particle.SPLASH;
-                case AirNation, CycloneShield -> Particle.CLOUD;
-                case BeifongAssault -> null;
-                case Eclipse -> SpiritPalette.DARK.particle;
+            var decision1065 = BloodGate.TeamContact_Mark_decision1.observe(caster == partner);
+            if (decision1065.probe == 2) decision1065 = decision1065.observe(TeamLinks.solo(caster));
+            solo = decision1065.accept();
+            double[] settings = new double[2];
+            int palette = BloodRules.responses_palette(recipe.id, solo, solo && recipe == TeamRecipe.DragonDance
+                    && cast instanceof FireAbility fire && fire.getFireType() == Material.SOUL_FIRE, settings);
+            depth = settings[0];
+            lift = settings[1];
+            particle = switch (palette) {
+                case 0 -> null;
+                case 1 -> Particle.SOUL_FIRE_FLAME;
+                case 2 -> Particle.SMALL_FLAME;
+                case 3 -> Particle.BLOCK;
+                case 4 -> Particle.SPLASH;
+                case 5 -> Particle.CLOUD;
+                case 6 -> SpiritPalette.DARK.particle;
+                default -> throw new IllegalStateException("Unknown team particle");
             };
             if (solo && cast instanceof EarthBlast earth) {
                 Material type = earth.getSourcetype();
@@ -85,74 +102,129 @@ public final class TeamContact {
         }
 
         private BlockData ground(Location at) {
-            if (particle != Particle.BLOCK || projectile != null) return projectile;
+            var gate2259 = BloodGate.TeamContact_ground_gate1.observe(particle != Particle.BLOCK);
+            if (gate2259.probe == 2) gate2259 = gate2259.observe(projectile != null);
+            if (gate2259.accept()) return projectile;
             // Save the surface before a raised crest retracts or the launch block changes.
-            Location floor = at.clone().subtract(0, recipe == TeamRecipe.TidalFault ? .2 : .05, 0);
-            if (BlockSource.loaded(floor) && floor.getBlock().getType().isSolid()) return floor.getBlock().getBlockData();
+            Location floor = at.clone().subtract(0, depth, 0);
+            var gate2260 = BloodGate.TeamContact_ground_gate2.observe(BlockSource.loaded(floor));
+            if (gate2260.probe == 2) gate2260 = gate2260.observe(floor.getBlock().getType().isSolid());
+            if (gate2260.accept()) return floor.getBlock().getBlockData();
             return Material.STONE.createBlockData();
         }
 
         boolean current() {
-            return cast.getPlayer() == caster && caster.isOnline() && !caster.isDead()
-                    && BendingPlayer.getBendingPlayer(caster) == cast.getBendingPlayer()
-                    && TeamComboManager.partner(caster) == partner
-                    && (solo ? TeamLinks.solo(caster) : caster != partner && (cast instanceof RaiseEarth || CastChecks.active(cast)))
-                    && (previous == null || previous.getWorld() == caster.getWorld());
+            int op = 20;
+            while (op > 0) {
+                boolean result = switch (op) {
+                    case 20 -> cast.getPlayer() == caster;
+                    case 21 -> caster.isOnline();
+                    case 22 -> caster.isDead();
+                    case 23 -> BendingPlayer.getBendingPlayer(caster) == cast.getBendingPlayer();
+                    case 24 -> TeamComboManager.partner(caster) == partner;
+                    case 25 -> solo;
+                    case 26 -> TeamLinks.solo(caster);
+                    case 27 -> caster != partner;
+                    case 28 -> cast instanceof RaiseEarth;
+                    case 29 -> CastChecks.active(cast);
+                    case 30 -> previous == null;
+                    case 31 -> previous.getWorld() == caster.getWorld();
+                    default -> throw new IllegalStateException("Unknown team contact check");
+                };
+                op = GATES[op * 2 + (result ? 1 : 0)];
+            }
+            return op == -1;
         }
 
         void add(Location point, Vector direction, long now) {
             // Rays use their actual outward heading. A projectile uses its last travelled segment.
-            Vector travel = direction != null ? direction.clone() : previous == null ? null
-                    : point.toVector().subtract(previous.toVector());
-            if (travel == null || travel.lengthSquared() < 1e-8) travel = point.toVector().subtract(caster.getEyeLocation().toVector());
-            if (travel.lengthSquared() < 1e-8) travel = caster.getEyeLocation().getDirection();
+            double[] unit = new double[4];
+            boolean ready = direction != null
+                    ? BloodRules.responses_heading(direction.getX(), direction.getY(), direction.getZ(), 0, 0, 0, false, false, unit)
+                    : previous != null && segment(point, previous, unit);
+            var gate2261 = BloodGate.TeamContact_add_gate1.observe(ready);
+            if (gate2261.probe == 2) gate2261 = gate2261.observe(segment(point, caster.getEyeLocation(), unit));
+            if (gate2261.accept()) {
+                Vector eye = caster.getEyeLocation().getDirection();
+                BloodRules.responses_heading(eye.getX(), eye.getY(), eye.getZ(), 0, 0, 0, false, true, unit);
+            }
+            Vector travel = new Vector(unit[0], unit[1], unit[2]);
             previous = point.clone();
             // Replace the previous frame as soon as the opener advances. A slow block shot
             // publishes only on movement, so its last frame must remain while the head is there.
-            if (!solo && !marks.isEmpty() && marks.lastEntry().getValue().tick != now
-                    && !(cast instanceof RaiseEarth || cast instanceof Shockwave wave && wave.movesTerrain())) marks.clear();
+            long last = marks.isEmpty() ? now : marks.lastEntry().getValue().tick;
+            int[] key = new int[3];
+            if (BloodRules.linked_mark(point.getX(), point.getY(), point.getZ(), solo, cast instanceof RaiseEarth,
+                    !solo && last != now && cast instanceof Shockwave wave && wave.movesTerrain(), last, now, key))
+                marks.clear();
             TempBlock stone = !solo && cast instanceof EarthBlast && BlockSource.loaded(point)
                     ? TempBlock.get(point.getBlock()) : null;
-            Cell cell = new Cell(point);
+            Cell cell = new Cell(key[0], key[1], key[2]);
             marks.remove(cell);
-            marks.put(cell, new Mark(previous, travel.normalize(), now, stone, ground(point),
+            marks.put(cell, new Mark(previous, travel, now, stone, ground(point),
                     cast instanceof EarthBlast rock && rock.liveLegacyStone(point.getBlock())));
-            if (marks.size() > (recipe == TeamRecipe.TidalFault ? 768 : 160)) marks.pollFirstEntry();
+            if (marks.size() > recipe.markLimit) marks.pollFirstEntry();
+        }
+
+        private static boolean segment(Location point, Location from, double[] unit) {
+            return BloodRules.responses_heading(point.getX(), point.getY(), point.getZ(),
+                    from.getX(), from.getY(), from.getZ(), true, false, unit);
         }
 
         private boolean present(Mark mark, long now) {
-            long age = now - mark.tick;
-            if (solo && age > SOLO_LIFE) return false;
-            if (mark.legacy && !solo && !((EarthBlast) cast).liveLegacyStone(mark.point.getBlock())) return false;
-            if (solo && !(cast instanceof RaiseEarth)) return true;
-            if (recipe == TeamRecipe.AirNation || recipe == TeamRecipe.CycloneShield) return age <= 1;
-            if (cast instanceof RaiseEarth column)
-                return BlockSource.loaded(mark.point) && column.liveRaisedCell(mark.point.getBlock());
-            // DarkBeam is sampled before LightBeam. Other casts may progress in either order.
-            if (recipe == TeamRecipe.Eclipse) return age == 0;
-            if (recipe == TeamRecipe.DragonDance) return age <= 1;
-            if (cast instanceof Catapult) return true; // The cast tracks its one launch surface.
+            var gate2262 = BloodGate.TeamContact_present_gate1.observe(mark.legacy);
+            if (gate2262.probe == 2) gate2262 = gate2262.observe(solo);
+            if (gate2262.probe == 3) gate2262 = gate2262.observe(((EarthBlast) cast).liveLegacyStone(mark.point.getBlock()));
+            if (gate2262.accept()) return false;
+            int status = BloodRules.finalresonance_presence(recipe.id, solo, cast instanceof RaiseEarth,
+                    cast instanceof Catapult, cast instanceof Shockwave, cast instanceof WaterSpout || cast instanceof SurgeWave,
+                    cast instanceof Torrent, now, mark.tick);
+            switch (status) {
+                case 0 -> { return false; }
+                case 1 -> { return true; }
+                case 2 -> { return BlockSource.loaded(mark.point) && ((RaiseEarth) cast).liveRaisedCell(mark.point.getBlock()); }
+            }
             if (!BlockSource.loaded(mark.point)) return false;
             Block cell = mark.point.getBlock();
-            if (cast instanceof Shockwave wave) {
+            var gate2263 = BloodGate.TeamContact_present_gate2.observe(status == 4);
+            if (gate2263.probe == 2) gate2263 = gate2263.observe(status == 5);
+            if (gate2263.accept()) {
+                Shockwave wave = (Shockwave) cast;
                 // Display crests publish every second tick. Terrain crests own a real raised cell.
-                if (!wave.movesTerrain()) return age <= 2;
+                if (!wave.movesTerrain()) return status == 4;
                 if (cell.getY() <= cell.getWorld().getMinHeight()) return false;
                 TempBlock crest = TempBlock.get(cell.getRelative(0, -1, 0));
                 return crest != null && crest.getAbility().orElse(null) instanceof Ripple ripple
                         && ripple.belongsTo(wave) && !ripple.isRemoved() && crest.isExposed() && cell.isPassable();
             }
             TempBlock layer = TempBlock.get(cell);
-            if (layer != null && (layer.getAbility().orElse(null) != cast || !layer.isExposed())) return false;
-            if (cast instanceof WaterSpout || cast instanceof SurgeWave)
+            var gate2264 = BloodGate.TeamContact_present_gate3.observe(layer != null);
+            if (gate2264.probe == 2) gate2264 = gate2264.observe(layer.getAbility().orElse(null) != cast);
+            if (gate2264.probe == 3) gate2264 = gate2264.observe(layer.isExposed());
+            if (gate2264.accept()) return false;
+            if (status == 6)
                 return layer != null && cell.getType() == Material.WATER;
-            if (cast instanceof Torrent torrent) {
-                return layer != null && cell.getType() == Material.WATER
-                        && (torrent.isFormed() && torrent.getBlocks().contains(layer)
-                            || torrent.isLaunching() && torrent.getLaunchedBlocks().contains(layer));
+            if (status == 7) {
+                Torrent torrent = (Torrent) cast;
+                int op = 14;
+                while (op > 0) {
+                    boolean result = switch (op) {
+                        case 14 -> layer != null;
+                        case 15 -> cell.getType() == Material.WATER;
+                        case 16 -> torrent.isFormed();
+                        case 17 -> torrent.getBlocks().contains(layer);
+                        case 18 -> torrent.isLaunching();
+                        case 19 -> torrent.getLaunchedBlocks().contains(layer);
+                        default -> throw new IllegalStateException("Unknown team contact check");
+                    };
+                    op = GATES[op * 2 + (result ? 1 : 0)];
+                }
+                return op == -1;
             }
             Location head = cast.getLocation();
-            if (!BlockSource.loaded(head) || !cell.equals(head.getBlock())) return false;
+            var gate2265 = BloodGate.TeamContact_present_gate4.observe(BlockSource.loaded(head));
+            if (gate2265.probe == 2) gate2265 = gate2265.observe(cell.equals(head.getBlock()));
+            if (gate2265.accept()) return false;
             if (cast instanceof WaterManipulation water)
                 return water.isProgressing() && !water.isSettingUp() && !water.isFalling()
                         && cell.equals(water.getSourceBlock()) && cell.getType() == Material.WATER;
@@ -166,35 +238,46 @@ public final class TeamContact {
                     : !CastChecks.permitted(cast, mark.point))
                     || cast instanceof Catapult launch && !launch.liveTakeoff(hit))) return false;
             var entries = TRAILS.get(caster.getUniqueId());
-            return entries != null && entries.get(recipe) == this && marks.get(new Cell(mark.point)) == mark
-                    && current() && present(mark, CoreAbility.getCurrentTick()) && BlockSource.loaded(mark.point);
+            var decision1066 = BloodGate.TeamContact_valid_decision1.observe(entries != null);
+            if (decision1066.probe == 2) decision1066 = decision1066.observe(entries.get(recipe) == this);
+            if (decision1066.probe == 3) decision1066 = decision1066.observe(marks.get(new Cell(mark.point)) == mark);
+            if (decision1066.probe == 4) decision1066 = decision1066.observe(current());
+            if (decision1066.probe == 5) decision1066 = decision1066.observe(present(mark, CoreAbility.getCurrentTick()));
+            if (decision1066.probe == 6) decision1066 = decision1066.observe(BlockSource.loaded(mark.point));
+            return decision1066.accept();
         }
 
         Mark nearest(Location hit, CoreAbility incoming, long now) {
-            double limit = switch (recipe) {
-                case DragonDance, Eclipse -> .74;
-                case TidalFault -> 1.08;
-                case MoltenSiege, Cloudburst, Thunderstorm, CloudBending, WaterSaw, Slurry -> .98;
-                case AirNation, CycloneShield -> 1.25;
-                case PalaceBreach -> 1.001;
-                case Colossus, SiegePillar, BeifongAssault -> .5;
-                case BreakingPoint -> solo ? 1.08 : Math.sqrt(2); // Any part of the same top face.
-            };
-            double best = limit * limit;
+            double best = solo ? recipe.soloRadiusSquared : recipe.pairedRadiusSquared;
+            if (marks.isEmpty()) return null;
             Mark chosen = null;
-            for (Mark mark : marks.values()) {
-                if (hit.getWorld() != mark.point.getWorld()) continue;
-                double d = hit.distanceSquared(mark.point);
-                if (d > best || !BlockSource.loaded(mark.point) || !present(mark, now)) continue;
-                // The exposed cells of the two ingredients may contain their own temporary blocks.
+            Mark[] ordered = marks.values().toArray(Mark[]::new);
+            double[] data = new double[ordered.length * 7];
+            for (int i = 0; i < ordered.length; i++) {
+                Location point = ordered[i].point;
+                if (hit.getWorld() != point.getWorld()) continue;
+                data[7*i] = point.getX();
+                data[7*i + 1] = point.getY();
+                data[7*i + 2] = point.getZ();
+                data[7*i + 3] = 1;
+            }
+            int end = BloodRules.linked_candidates(recipe.id, best, hit.getX(), hit.getY(), hit.getZ(), data);
+            for (int i = 0; i < end; i += 7) {
+                Mark mark = ordered[(int) data[i]];
+                double d = data[i + 1];
+                var gate2266 = BloodGate.TeamContact_nearest_gate1.observe(d > best);
+                if (gate2266.probe == 2) gate2266 = gate2266.observe(BlockSource.loaded(mark.point));
+                if (gate2266.probe == 3) gate2266 = gate2266.observe(present(mark, now));
+                if (gate2266.accept()) continue;
                 boolean stoneFace = mark.legacy && recipe == TeamRecipe.MoltenSiege && cast instanceof EarthBlast rock
-                        && rock.liveLegacyStone(mark.point.getBlock())
-                        && Math.max(Math.abs(hit.getX() - mark.point.getX()), Math.max(Math.abs(hit.getY() - mark.point.getY()),
-                            Math.abs(hit.getZ() - mark.point.getZ()))) <= .5001;
-                if (!stoneFace && recipe != TeamRecipe.PalaceBreach && d > 1e-8 && !BlockSource.clearAim(hit, mark.point.toVector().subtract(hit.toVector()).normalize(),
-                        Math.sqrt(d), layer -> {
+                        && rock.liveLegacyStone(mark.point.getBlock());
+                if (data[i + 6] != 0 && !(data[i + 6] == 2 && stoneFace)
+                        && !BlockSource.clearAim(hit, new Vector(data[i + 2], data[i + 3], data[i + 4]), data[i + 5], layer -> {
                             CoreAbility owner = layer.getAbility().orElse(null);
-                            return owner == cast || incoming != null && owner == incoming;
+                            var decision1067 = BloodGate.TeamContact_nearest_decision1.observe(owner == cast);
+                            if (decision1067.probe == 2) decision1067 = decision1067.observe(incoming != null);
+                            if (decision1067.probe == 3) decision1067 = decision1067.observe(owner == incoming);
+                            return decision1067.accept();
                         })) continue;
                 best = d;
                 chosen = mark;
@@ -208,21 +291,31 @@ public final class TeamContact {
                 marks.values().removeIf(mark -> !present(mark, now));
                 return !marks.isEmpty();
             }
-            while (!marks.isEmpty() && now - marks.firstEntry().getValue().tick > SOLO_LIFE) marks.pollFirstEntry();
             if (marks.isEmpty()) return false;
-            if ((now + cast.getId()) % 6 != 0) return true;
+            long[] ticks = new long[marks.size()];
+            int order = 0;
+            for (Mark mark : marks.values()) ticks[order++] = mark.tick;
+            int[] sample = new int[1 + recipe.sampleBudget];
+            int count = BloodRules.responses_wake(now, cast.getId(), recipe.sampleBudget, ticks, sample);
+            for (int i = 0; i < sample[0]; i++) marks.pollFirstEntry();
+            if (marks.isEmpty()) return false;
+            if (count == 0) return true;
             // A shared opener may advertise multiple recipes on the same solo trail.
             var siblings = TRAILS.get(caster.getUniqueId());
             if (siblings != null) for (Trail sibling : siblings.values()) {
                 if (sibling == this) break;
-                if (sibling.cast == cast && sibling.particle == particle && !sibling.marks.isEmpty()) return true;
+                var gate2267 = BloodGate.TeamContact_tick_gate1.observe(sibling.cast == cast);
+                if (gate2267.probe == 2) gate2267 = gate2267.observe(sibling.particle == particle);
+                if (gate2267.probe == 3) gate2267 = gate2267.observe(sibling.marks.isEmpty());
+                if (gate2267.accept()) return true;
             }
             // Rotate the visible sample across large waves. No world-wide particle broadcasts.
-            int stride = Math.max(1, Math.ceilDiv(marks.size(), recipe == TeamRecipe.TidalFault ? 18 : 8));
-            int index = (int) (now / 6 % stride);
+            int index = 0, selected = 1;
             for (Mark mark : marks.values()) {
-                if (index++ % stride != 0 || !BlockSource.loaded(mark.point)) continue;
-                double lift = recipe == TeamRecipe.BreakingPoint ? .09 : .025;
+                if (selected > count) break;
+                if (index++ != sample[selected]) continue;
+                selected++;
+                if (!BlockSource.loaded(mark.point)) continue;
                 caster.spawnParticle(particle, mark.point, 2, .055, lift, .055, 0, mark.ground);
             }
             return true;
@@ -235,22 +328,42 @@ public final class TeamContact {
 
     public static boolean sample(CoreAbility cast, Location point, Vector direction) {
         Player actor = cast.getPlayer();
-        if (actor == null || !cast.isStarted() || cast.isRemoved() || point == null
-                || actor.getWorld() != point.getWorld()) return false;
-        if (cast instanceof AirBlast blast && AirNation.contribute(blast, point)) return true;
-        UUID id = actor.getUniqueId(), other = TeamLinks.partner(id);
-        if (other == null || TeamComboManager.busy(actor)) return false;
-        String name = cast.getName();
-        // Ignore the shared hand origin. Two shots aimed apart must not fuse at the caster.
-        if (("FireBlast".equals(name) || "AirSwipe".equals(name) || "DarkBeam".equals(name)
-                || "LightBeam".equals(name) || "AirBlast".equals(name))
-                && actor.getEyeLocation().distanceSquared(point) < 1.44) return false;
-        var finishes = TeamRecipe.FINISHERS.get(name);
-        if (finishes != null) for (TeamRecipe finish : finishes)
-            if (touch(actor, other, finish, cast, point)) return true;
-        var starts = TeamRecipe.OPENERS.get(name);
-        if (starts != null) for (TeamRecipe start : starts) record(cast, point, direction, start);
-        return false;
+        UUID other = null;
+        String name = null;
+        Double clearance = null;
+        int op = 38;
+        while (op > 0) {
+            boolean passed = switch (op) {
+                case 38 -> actor != null;
+                case 39 -> cast.isStarted();
+                case 40 -> cast.isRemoved();
+                case 41 -> point != null;
+                case 42 -> actor.getWorld() == point.getWorld();
+                case 43 -> cast instanceof AirBlast blast && AirNation.contribute(blast, point);
+                case 44 -> (other = TeamLinks.partner(actor.getUniqueId())) != null;
+                case 45 -> TeamComboManager.busy(actor);
+                case 46 -> {
+                    name = cast.getName();
+                    clearance = TeamRecipe.HAND_CLEARANCE.get(name);
+                    yield clearance != null;
+                }
+                case 47 -> actor.getEyeLocation().distanceSquared(point) < clearance;
+                case 48 -> {
+                    var finishes = TeamRecipe.FINISHERS.get(name);
+                    if (finishes != null) for (TeamRecipe finish : finishes)
+                        if (touch(actor, other, finish, cast, point)) yield true;
+                    yield false;
+                }
+                case 49 -> {
+                    var starts = TeamRecipe.OPENERS.get(name);
+                    if (starts != null) for (TeamRecipe start : starts) record(cast, point, direction, start);
+                    yield false;
+                }
+                default -> throw new IllegalStateException("Unknown team operation");
+            };
+            op = GATES[op * 2 + (passed ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     private static boolean record(CoreAbility cast, Location point, Vector direction, TeamRecipe start) {
@@ -259,20 +372,44 @@ public final class TeamContact {
         String name = cast.getName();
         var entries = TRAILS.get(id);
         Trail trail = entries == null ? null : entries.get(start);
-        if (trail == null || !sameCast(trail.cast, cast)) {
+        var gate2268 = BloodGate.TeamContact_record_gate1.observe(trail == null);
+        if (gate2268.probe == 2) gate2268 = gate2268.observe(sameCast(trail.cast, cast));
+        if (gate2268.accept()) {
             // A second cast may take several ticks to reach the first cast's solo trace.
-            if (trail != null && trail.solo && start.first.equals(start.second) && trail.current()
-                    && !trail.marks.isEmpty() && CoreAbility.getCurrentTick() - trail.marks.lastEntry().getValue().tick <= SOLO_LIFE)
-                return false;
-            if (trail != null && trail.cast.getStartTick() > cast.getStartTick()) return false;
+            if (trail != null) {
+                int op = 32;
+                while (op > 0) {
+                    boolean result = switch (op) {
+                        case 32 -> trail.solo;
+                        case 33 -> start.first.equals(start.second);
+                        case 34 -> trail.current();
+                        case 35 -> !trail.marks.isEmpty();
+                        case 36 -> trail.cast.getStartTick() > cast.getStartTick();
+                        case 37 -> BloodRules.responses_retain(CoreAbility.getCurrentTick(), trail.marks.lastEntry().getValue().tick);
+                        default -> throw new IllegalStateException("Unknown team contact check");
+                    };
+                    op = GATES[op * 2 + (result ? 1 : 0)];
+                }
+                if (op == 0) return false;
+            }
             Player partner = TeamComboManager.partner(actor);
             BendingPlayer profile = cast.getBendingPlayer();
             BendingPlayer mate = partner == null ? null : BendingPlayer.getBendingPlayer(partner);
-            if (profile == null || mate == null || profile.isOnCooldown(start.name()) || mate.isOnCooldown(start.name())
-                    || !mate.getAbilities().containsValue(start.second) && start != TeamRecipe.CloudBending && start != TeamRecipe.SiegePillar
-                    || !actor.hasPermission("bending.ability." + start.name())
-                    || !partner.hasPermission("bending.ability." + start.name())
-                    || !CoreAbility.getConfig().getBoolean("TeamCombos." + start.name() + ".Enabled", true)) return false;
+            if (profile == null || mate == null) return false;
+            int op = 8;
+            while (op > 0) {
+                boolean result = switch (op) {
+                    case 8 -> profile.isOnCooldown(start.name());
+                    case 9 -> mate.isOnCooldown(start.name());
+                    case 10 -> BloodRules.responses_partner(start.id, mate.getAbilities().containsValue(start.second));
+                    case 11 -> actor.hasPermission("bending.ability." + start.name());
+                    case 12 -> partner.hasPermission("bending.ability." + start.name());
+                    case 13 -> CoreAbility.getConfig().getBoolean("TeamCombos." + start.name() + ".Enabled", true);
+                    default -> throw new IllegalStateException("Unknown team contact check");
+                };
+                op = GATES[op * 2 + (result ? 1 : 0)];
+            }
+            if (op == 0) return false;
             int slot = profile.getCurrentSlot();
             if (!name.equalsIgnoreCase(profile.getAbilities().get(slot + 1))) {
                 slot = -1;
@@ -280,7 +417,9 @@ public final class TeamContact {
                     if (name.equalsIgnoreCase(bind.getValue())) { slot = bind.getKey() - 1; break; }
                 }
             }
-            if (slot < 0 || slot > 8) return false;
+            var gate2269 = BloodGate.TeamContact_record_gate2.observe(slot < 0);
+            if (gate2269.probe == 2) gate2269 = gate2269.observe(slot > 8);
+            if (gate2269.accept()) return false;
             trail = new Trail(cast, partner, slot, start);
             TRAILS.computeIfAbsent(id, key -> new EnumMap<>(TeamRecipe.class)).put(start, trail);
         }
@@ -297,8 +436,13 @@ public final class TeamContact {
         UUID other = TeamLinks.partner(actor.getUniqueId());
         var entries = other == null ? null : TRAILS.get(other);
         Trail trail = entries == null ? null : entries.get(TeamRecipe.SiegePillar);
-        if (trail == null || trail.partner != actor || !trail.current() || !BlockSource.loaded(point)
-                || TeamComboManager.busy(actor) || TeamComboManager.busy(trail.caster)) return false;
+        var gate2270 = BloodGate.TeamContact_awaitingSlam_gate1.observe(trail == null);
+        if (gate2270.probe == 2) gate2270 = gate2270.observe(trail.partner != actor);
+        if (gate2270.probe == 3) gate2270 = gate2270.observe(trail.current());
+        if (gate2270.probe == 4) gate2270 = gate2270.observe(BlockSource.loaded(point));
+        if (gate2270.probe == 5) gate2270 = gate2270.observe(TeamComboManager.busy(actor));
+        if (gate2270.probe == 6) gate2270 = gate2270.observe(TeamComboManager.busy(trail.caster));
+        if (gate2270.accept()) return false;
         Mark mark = trail.nearest(point, null, CoreAbility.getCurrentTick());
         return mark != null && trail.valid(mark, point);
     }
@@ -315,37 +459,64 @@ public final class TeamContact {
     public static boolean hitSurge(EarthBlast shot, Location point) {
         Player actor = shot.getPlayer();
         UUID other = TeamLinks.partner(actor.getUniqueId());
-        return other != null && touch(actor, other, TeamRecipe.Slurry, shot, point);
+        var decision1068 = BloodGate.TeamContact_hitSurge_decision1.observe(other != null);
+        if (decision1068.probe == 2) decision1068 = decision1068.observe(touch(actor, other, TeamRecipe.Slurry, shot, point));
+        return decision1068.accept();
     }
 
     /** Keep Catapult active only for a partner who can actually use this launch. */
     public static boolean awaitingStrike(Catapult launch) {
         var entries = TRAILS.get(launch.getPlayer().getUniqueId());
         Trail trail = entries == null ? null : entries.get(TeamRecipe.BreakingPoint);
-        return trail != null && trail.cast == launch && !trail.solo && trail.current();
+        var decision1069 = BloodGate.TeamContact_awaitingStrike_decision1.observe(trail != null);
+        if (decision1069.probe == 2) decision1069 = decision1069.observe(trail.cast == launch);
+        if (decision1069.probe == 3) decision1069 = decision1069.observe(trail.solo);
+        if (decision1069.probe == 4) decision1069 = decision1069.observe(trail.current());
+        return decision1069.accept();
     }
 
     /** QuickStrike also has a physical contact with the launch ground, without an entity target. */
     public static boolean strike(Player actor, Location point) {
         UUID other = TeamLinks.partner(actor.getUniqueId());
-        return other != null && touch(actor, other, TeamRecipe.BreakingPoint, null, point);
+        var decision1070 = BloodGate.TeamContact_strike_decision1.observe(other != null);
+        if (decision1070.probe == 2) decision1070 = decision1070.observe(touch(actor, other, TeamRecipe.BreakingPoint, null, point));
+        return decision1070.accept();
     }
 
     private static boolean touch(Player actor, UUID other, TeamRecipe recipe, CoreAbility incoming, Location point) {
         var entries = TRAILS.get(other);
         Trail trail = entries == null ? null : entries.get(recipe);
         long now = CoreAbility.getCurrentTick();
-        if (trail == null || sameCast(trail.cast, incoming) || trail.partner != actor || trail.tried == now || TeamComboManager.busy(actor)
-                || TeamComboManager.busy(trail.caster) || !trail.current() || !BlockSource.loaded(point)) return false;
-        Mark mark = trail.nearest(point, incoming, now);
-        if (mark == null) return false;
-        trail.tried = now;
-        CooperativeMove move = recipe.create.apply(trail.caster);
-        if (!move.fuse(trail.cast, trail.slot, actor, incoming, mark.point, point, mark.direction,
-                () -> trail.valid(mark, point))) return false;
-        forget(actor);
-        if (!trail.cast.isRemoved()) trail.cast.remove();
-        return true;
+        Mark mark = null;
+        int op = 54;
+        while (op > 0) {
+            boolean passed = switch (op) {
+                case 1 -> sameCast(trail.cast, incoming);
+                case 2 -> trail.partner == actor;
+                case 3 -> trail.tried == now;
+                case 4 -> TeamComboManager.busy(actor);
+                case 5 -> TeamComboManager.busy(trail.caster);
+                case 6 -> trail.current();
+                case 7 -> BlockSource.loaded(point);
+                case 54 -> trail != null;
+                case 50 -> (mark = trail.nearest(point, incoming, now)) != null;
+                case 51 -> {
+                    trail.tried = now;
+                    Mark held = mark;
+                    CooperativeMove move = recipe.create.apply(trail.caster);
+                    yield move.fuse(trail.cast, trail.slot, actor, incoming, held.point, point, held.direction,
+                            () -> trail.valid(held, point));
+                }
+                case 52 -> {
+                    forget(actor);
+                    yield trail.cast.isRemoved();
+                }
+                case 53 -> { trail.cast.remove(); yield true; }
+                default -> throw new IllegalStateException("Unknown team operation");
+            };
+            op = GATES[op * 2 + (passed ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     public static void tick() {

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.region;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import com.massivecraft.factions.FLocation;
 import com.massivecraft.factions.FPlayer;
 import com.massivecraft.factions.FPlayers;
@@ -25,9 +27,7 @@ class FactionsUUID extends RegionProtectionBase {
         //This cast is important as it lets us use the correct implementation class instead of the version-differing interface
         Relation relation = ((MemoryFaction) faction).getRelationTo(fPlayer.getFaction());
 
-        if (!(faction.isWilderness() || fPlayer.getFaction().equals(faction) || relation == Relation.ALLY)) {
-            return true;
-        }
-        return false;
+        boolean wild = faction.isWilderness();
+        return BloodRules.records_faction(wild, !wild && fPlayer.getFaction().equals(faction), relation == Relation.ALLY);
     }
 }

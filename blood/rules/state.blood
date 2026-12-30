@@ -1,0 +1,144 @@
+// Live casts. A start event can end the cast, revoke access, retire the
+// session or move its owner. Run every check against the live object before
+// entering the commit sequence. Afterglow samples death but may start there.
+priv const state_op_cancel_notice: i32 = 6
+priv const state_op_present: i32 = 7
+priv const state_op_accepted: i32 = 8
+priv const state_op_online: i32 = 9
+priv const state_op_access: i32 = 10
+priv const state_op_alive: i32 = 11
+priv const state_op_afterglow: i32 = 12
+priv const state_op_origin: i32 = 13
+priv const state_op_session: i32 = 14
+priv const state_op_permanent: i32 = 15
+
+pub fn state_after_event(started: bool, passive: bool, charge: bool, afterglow: bool) -> i64 {
+    // Operations 1..5 are the ordinary commit sequence, reachable only
+    // after all the admission predicates below have succeeded.
+    let commit = runtime_activation(false, true, false, false, afterglow, true, true, false, started, passive, charge)
+    let steps = players_first(state_op_permanent, commit.to_i64())
+    steps = players_first(state_op_session, steps)
+    steps = players_first(state_op_origin, steps)
+    steps = players_first(if afterglow { state_op_afterglow } else { state_op_alive }, steps)
+    steps = players_first(state_op_access, steps)
+    steps = players_first(state_op_online, steps)
+    steps = players_first(state_op_accepted, steps)
+    steps = players_first(state_op_present, steps)
+    if !started { steps = players_first(state_op_cancel_notice, steps) }
+    steps
+}
+
+// End and redirect share the same owner index. Retire a cast before its
+// callbacks, but keep the owner and class indexes visible until they end.
+// Redirection must leave class membership, cached modifiers and fields alone.
+priv const state_op_retire: i32 = 1
+priv const state_op_contacts: i32 = 2
+priv const state_op_water: i32 = 3
+priv const state_op_end: i32 = 4
+priv const state_op_unlink: i32 = 5
+priv const state_op_cache: i32 = 6
+priv const state_op_class: i32 = 7
+priv const state_op_global: i32 = 8
+priv const state_op_redirect: i32 = 9
+priv const state_op_owner: i32 = 10
+priv const state_op_profile: i32 = 11
+
+pub fn state_transition(redirect: bool, same: bool, owned: bool, retired: bool) -> i64 {
+    if redirect {
+        if same { return 0 }
+        let bind = players_first(state_op_owner, state_op_profile.to_i64())
+        return players_first(state_op_unlink, players_first(state_op_redirect, bind))
+    }
+    if !owned || retired { return 0 }
+    let drop = players_first(state_op_class, state_op_global.to_i64())
+    let detach = players_first(state_op_unlink, players_first(state_op_cache, drop))
+    let release = players_first(state_op_water, players_first(state_op_end, detach))
+    players_first(state_op_retire, players_first(state_op_contacts, release))
+}
+
+priv const state_op_remove_instances: i32 = 1
+priv const state_op_stop_addons: i32 = 2
+priv const state_op_unload_class: i32 = 3
+priv const state_op_unload_passive: i32 = 4
+priv const state_op_unload_name: i32 = 5
+
+// Bulk shutdown is best effort. Unloading one class instead snapshots its
+// active casts, deindexes the prototype and leaves all other add-ons alone.
+pub fn state_unload(all: bool, passive: bool) -> i32 {
+    if all { return fatigue_then(state_op_remove_instances, state_op_stop_addons) }
+    let steps = state_op_unload_name
+    if passive { steps = fatigue_then(state_op_unload_passive, steps) }
+    fatigue_then(state_op_remove_instances, fatigue_then(state_op_unload_class, steps))
+}
+
+priv const state_op_load: i32 = 1
+priv const state_op_publish: i32 = 2
+priv const state_op_combination: i32 = 3
+priv const state_op_roles: i32 = 4
+priv const state_op_permission: i32 = 5
+priv const state_op_cooldown: i32 = 6
+priv const state_op_visibility: i32 = 7
+
+// The low nibble holds the role mask. The remaining nibbles prescribe the
+// actions after resolving a non-empty name. Passive visibility hooks still
+// run even though passives are excluded from cooldown completion.
+pub fn state_register(external: bool, addon: bool, helper: bool, enabled: bool, combo: bool, multi: bool, passive: bool) -> i32 {
+    let roles = runtime_registration(external, addon, helper, enabled, combo, multi, passive)
+    if roles <= 0 { return roles }
+    let steps = if passive { state_op_visibility } else { state_op_cooldown }
+    if external { steps = fatigue_then(state_op_permission, steps) }
+    if (roles & (runtime_op_multi + runtime_op_passive)) != 0 { steps = fatigue_then(state_op_roles, steps) }
+    if (roles & runtime_op_combo) != 0 { steps = fatigue_then(state_op_combination, steps) }
+    steps = fatigue_then(state_op_publish, steps)
+    if external { steps = fatigue_then(state_op_load, steps) }
+    fatigue_then(roles, steps)
+}
+
+// Listener-only effects participate in queries but never get constructed.
+// Both query paths resolve the parent element before checking eligibility.
+// A registration ignores non-passive prototypes before the profile lookup.
+priv const state_op_lookup: i32 = 7
+priv const state_op_element: i32 = 8
+priv const state_op_eligible: i32 = 9
+priv const state_op_decline: i32 = 12
+priv const state_op_parent: i32 = 10
+priv const state_op_direct: i32 = 11
+
+pub fn state_dispatch(present: bool, passive: bool, registration: bool) -> i64 {
+    if !present || (registration && !passive) { return 0 }
+    let steps = fatigue_passive(true, passive, registration)
+    let gate = players_first(if passive { state_op_eligible } else { state_op_decline }, steps.to_i64())
+    return players_first(state_op_lookup, players_first(state_op_element, gate))
+}
+
+pub fn state_element() -> i32 {
+    fatigue_then(state_op_direct, state_op_parent)
+}
+
+// Cache both paths for the collision hot loop. The check following a field
+// interception is mandatory even when the field reports no interception.
+priv const state_op_removed: i32 = 1
+priv const state_op_intercept: i32 = 2
+priv const state_op_touch: i32 = 3
+priv const state_op_status: i32 = 4
+
+pub fn state_contact(physical: bool) -> i32 {
+    if !physical { return state_op_status }
+    let terrain = fatigue_then(state_op_touch, state_op_status)
+    let field = fatigue_then(state_op_intercept, fatigue_then(state_op_status, terrain))
+    fatigue_then(state_op_removed, field)
+}
+
+// Attribute refresh is a per-cast critical section. An attribute listener
+// may refresh a different cast but must not recursively snapshot this one.
+priv const state_op_busy: i32 = 1
+priv const state_op_capture: i32 = 2
+priv const state_op_refresh: i32 = 3
+priv const state_op_idle: i32 = 4
+
+pub fn state_attributes(busy: bool, cached: bool) -> i32 {
+    if busy { return 0 }
+    let steps = fatigue_then(state_op_refresh, state_op_idle)
+    if !cached { steps = fatigue_then(state_op_capture, steps) }
+    fatigue_then(state_op_busy, steps)
+}

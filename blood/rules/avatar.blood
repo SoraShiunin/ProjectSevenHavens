@@ -1,0 +1,209 @@
+// AvatarState and SpiritAvatar. Return flags for the caller's tick-local effects.
+// Expiry uses elapsed game ticks, including the final tick of a full duration.
+pub fn avatar_state_tick(age: i64, duration: i64, particles: bool) -> i32 {
+    if age > std.num.max(0, duration / 50) { return -1 }
+    let cues: i32 = 0
+    if particles && age % 4 == 0 { cues += 1 }
+    if particles && age % 6 == 0 { cues += 2 }
+    cues
+}
+
+// Return zero to leave the hit alone. The low bit requests activation, the
+// next bit cancels lethal damage and the upper bits select red or yellow hearts.
+pub fn avatar_low_health(health: f64, damage: f64, threshold: f64, lethal: bool, prevent: bool, boost: bool, amount: i32, yellow: bool) -> i32 {
+    if !(health - damage <= threshold) || (lethal && !prevent) { return 0 }
+    let plan: i32 = if lethal { 3 } else { 1 }
+    if !boost || amount <= 0 { return plan }
+    if yellow { plan + 8 } else { plan + 4 }
+}
+
+pub fn avatar_boost(health: f64, maximum: f64, amount: i32, lethal: bool, absorb: bool) -> f64 {
+    if absorb { return std.num.min(0.5, maximum) }
+    let restored = if lethal { amount.to_f64() } else { health + amount.to_f64() }
+    std.num.min(restored, maximum)
+}
+
+// Keep the JVM's saturating f64 -> long final cast for extreme config values.
+pub fn avatar_recovery(age: i64, duration: i64, cooldown: i64) -> f64 {
+    std.num.clamp(age.to_f64() * 50.0 / duration.to_f64(), 0.0, 1.0) * cooldown.to_f64()
+}
+
+// Re-arm on recovery, otherwise distinguish a spent dip from a fresh one.
+// A lost link may release an owned state but cannot re-arm a low-health dip.
+pub fn avatar_spirit(health: f64, maximum: f64, fraction: f64, armed: bool) -> i32 {
+    if health >= maximum * std.num.clamp(fraction, 0.01, 1.0) { return 2 }
+    if armed { 1 } else { 0 }
+}
+
+// EnergySeal and EnergySever share range and charge bounds. The diagnostic
+// progress percentage only runs on successfully delivered pulses.
+pub fn avatar_channel_limits(reach: f64, charge: i32, duration: i32, mut settings: [i32]) -> f64 {
+    if settings.len() < 2 { return 0.0 }
+    settings[0] = std.num.clamp(charge, 1, 2400)
+    settings[1] = std.num.max(1, duration)
+    std.num.clamp(reach, 1.0, 6.0)
+}
+
+pub fn avatar_channel(age: i64, charge: i32, width: f64, mut orbit: [f64]) -> i64 {
+    if orbit.len() < 2 { return -1 }
+    if age >= charge.to_i64() { return 100 }
+    orbit[0] = age.to_f64() * 0.16
+    orbit[1] = width * 0.5 + 0.55 - 0.35 * age.to_f64() / charge.to_f64()
+    if age % 4 == 0 { age * 100 / charge.to_i64() } else { -1 }
+}
+
+// A permanent sever may replace a temporary lock. A seal cannot replace either.
+pub fn avatar_lock_accepts(writable: bool, sever: bool, until: i64, now: i64) -> bool {
+    writable && (if sever { until != std.i64.MAX } else { until <= now })
+}
+
+pub fn avatar_lock_deadline(sever: bool, now: i64, duration: i32) -> i64 {
+    if sever { std.i64.MAX } else { now + 50 * duration.to_i64() }
+}
+
+// Sphere reserve indices 0..3 follow Air/Earth/Fire/Water. Stream costs
+// the same number of units from every reserve, even if a mode is disabled.
+priv fn avatar_remaining(uses: [i32], mode: i32, needed: i32) -> i32 {
+    if mode != 4 { return uses[mode.to_u64()] }
+    let lowest = std.num.min(std.num.min(uses[0], uses[1]), std.num.min(uses[2], uses[3]))
+    lowest / needed
+}
+
+priv fn avatar_empty(uses: [i32]) -> bool {
+    uses[0] <= 0 && uses[1] <= 0 && uses[2] <= 0 && uses[3] <= 0
+}
+
+pub fn avatar_sphere_open(mut uses: [i32], requested: i32) -> i32 {
+    if uses.len() < 4 { return -1 }
+    for i in 0..4 { uses[i] = std.num.clamp(uses[i], 0, 128) }
+    let cost = std.num.clamp(requested, 1, 128)
+    if avatar_remaining(uses, 4, cost) > 0 { cost } else { -cost }
+}
+
+// 0 ignore, 1 fire, 2 record first exit punch, 3 end now.
+pub fn avatar_sphere_punch(mode: i32, sneak: bool, tick: i64, last: i64, age: i64, duration: i32, ready: [i64], active: i32, uses: [i32], needed: i32) -> i32 {
+    if uses.len() < 4 || ready.len() < 5 || needed <= 0 { return 0 }
+    if mode == 5 { return 3 }
+    if sneak { return if tick - last < 10 { 3 } else { 2 } }
+    if mode < 0 || mode >= 5 || age < 1 || age >= duration.to_i64() { return 0 }
+    if tick < ready[mode.to_u64()] || active >= 16 { return 0 }
+    if avatar_remaining(uses, mode, needed) > 0 { 1 } else { 0 }
+}
+
+// Only commit after the host confirms energy payment and fresh overlay ownership.
+pub fn avatar_sphere_spend(mut uses: [i32], mode: i32, needed: i32) -> i32 {
+    if uses.len() < 4 || mode < 0 || mode > 4 || needed <= 0 { return -1 }
+    if mode == 4 {
+        for i in 0..4 { uses[i] -= needed }
+    } else {
+        uses[mode.to_u64()] -= 1
+    }
+    if avatar_empty(uses) { -1 } else { avatar_remaining(uses, mode, needed) }
+}
+
+pub fn avatar_sphere_ended(requested: bool, slot: i32, age: i64, duration: i32, uses: [i32]) -> bool {
+    uses.len() < 4 || requested || slot == 5 || age >= duration.to_i64() || avatar_empty(uses)
+}
+
+pub fn avatar_flight(y: f64, floor: f64, height: f64, vy: f64) -> f64 {
+    if y + vy > floor + 1.0 + height { std.num.min(-0.08, vy) } else { vy }
+}
+
+// Range, damage, initial velocity and full sweep radius for a released shot.
+pub fn avatar_shot(mode: i32, reach: f64, damage: f64, velocity: f64, steer_fire: bool, mut shot: [f64]) -> bool {
+    if shot.len() < 4 { return false }
+    shot[0] = std.num.clamp(reach, 0.1, 128.0)
+    shot[1] = std.num.clamp(damage, 0.0, 100.0)
+    let speed = std.num.clamp(velocity, 0.05, 8.0)
+    shot[2] = if mode == 1 { speed * 0.75 } else if mode == 3 { speed * 16.0 / 20.0 } else { speed }
+    shot[3] = match mode {
+        1 => 0.5,
+        3 => 0.18,
+        4 => 0.28,
+        _ => 0.25,
+    }
+    mode == 3 || mode == 4 || (mode == 2 && steer_fire)
+}
+
+// Compute all crater offsets in the original x/y/z tie order. The host
+// revalidates physical cover and permissions before and after each break event.
+pub fn avatar_crater(radius: i32, mut cells: [i32]) -> i32 {
+    if radius < 1 || radius > 6 { return 0 }
+    let side = (2 * radius + 1).to_u64()
+    if side * side * side * 3 > cells.len() { return 0 }
+    let count: u64 = 0
+    for i in 0..side {
+        let x = i.to_i32() - radius
+        for j in 0..side {
+            let y = j.to_i32() - radius
+            let limit = radius * radius - x * x - y * y
+            for k in 0..side {
+                let z = k.to_i32() - radius
+                if z * z > limit { continue }
+                cells[count] = x
+                cells[count + 1] = y
+                cells[count + 2] = z
+                count += 3
+            }
+        }
+    }
+    count.to_i32()
+}
+
+// Closest points on two finite EnergyBeam spans. Parallel, opposed beams
+// may meet. Reproject onto the first segment after clipping the second.
+pub fn avatar_clash(uu: f64, vv: f64, uv: f64, uw: f64, vw: f64, mut spans: [f64]) -> bool {
+    if spans.len() < 2 { return false }
+    if uu < 0.0000000001 || vv < 0.0000000001 { return false }
+    let det = uu * vv - uv * uv
+    let t: f64 = if det < 0.0000000001 { 0.0 } else { std.num.clamp((uv * vw - vv * uw) / det, 0.0, 1.0) }
+    let s = std.num.clamp((t * uv + vw) / vv, 0.0, 1.0)
+    spans[0] = std.num.clamp((s * uv - uw) / uu, 0.0, 1.0)
+    spans[1] = s
+    true
+}
+
+// EnergyBeam.Hue order. Negative plans are non-blocking support contacts.
+// Damage 1, rapid 2, ignite 4, siphon 8, disorient 16, levitate 32,
+// wither 64, drain air 128, pull 256, push 512.
+pub fn avatar_beam(effects: bool, hue: i32) -> i32 {
+    if !effects { return 1 }
+    match hue {
+        0 => 1,
+        1 => -1,
+        2 => 1 + 4,
+        3 => 1 + 8,
+        4 => 1 + 2,
+        5 => 16,
+        6 => 32,
+        7 => 256,
+        8 => 64,
+        10 => -2,
+        11 => 128,
+        12 => -3,
+        13 => 1 + 2 + 4 + 8 + 16 + 32 + 512,
+        _ => 0,
+    }
+}
+
+pub fn avatar_siphon(rounded: i64) -> i32 {
+    if rounded <= 1 { 4 } else if rounded == 2 { 8 } else if rounded == 3 { 16 } else { 20 }
+}
+
+// WildsInput.Action order. A release always reaches every input family.
+pub fn avatar_input(world: bool, dead: bool, removed: bool, all_off: bool, enabled: bool, blocked: bool) -> bool {
+    world && !dead && !removed && !all_off && enabled && !blocked
+}
+
+// 1 create, 2 additional punch, 3 release. Only a held preparation
+// receives a follow-up. LandingDraft starts and punches while crouching.
+pub fn avatar_technique(action: i32, start: i32, active: bool, held: bool, landing: bool, sneak: bool) -> i32 {
+    if action == 2 { return if held { 3 } else { 0 } }
+    if action == 0 && landing && !sneak { return 0 }
+    if !active && action == start { return 1 }
+    if action == 0 && held { 2 } else { 0 }
+}
+
+pub fn avatar_hostile(online: bool, pvp: bool, visible: bool, creative: bool, spectator: bool, protected_player: bool) -> bool {
+    online && pvp && visible && !creative && !spectator && !protected_player
+}

@@ -1,0 +1,245 @@
+// Surge launch, intake and flight. Plans stop before each paid or vetoable
+// operation. A dropped cast never recalls water that was not acquired.
+priv const tsunami_op_cancel: i32 = 1
+priv const tsunami_op_recall: i32 = 2
+priv const tsunami_op_portable: i32 = 3
+priv const tsunami_op_draw: i32 = 4
+priv const tsunami_op_gather: i32 = 5
+priv const tsunami_op_focus: i32 = 6
+priv const tsunami_op_lift: i32 = 7
+priv const tsunami_op_crest: i32 = 8
+priv const tsunami_op_fly: i32 = 9
+priv const tsunami_op_launch: i32 = 10
+priv const tsunami_op_wall: i32 = 11
+priv const tsunami_op_form: i32 = 12
+priv const tsunami_op_left: i32 = 13
+priv const tsunami_op_right: i32 = 14
+priv const tsunami_op_close: i32 = 15
+
+pub fn tsunami_source(selected: bool, age: i64, portable: bool) -> i32 {
+    if !selected || age >= 1200 { return 0 }
+    if portable { tsunami_op_portable } else { tsunami_op_draw }
+}
+
+// A wall draws terrain only on delivery. A wave draws before the lift.
+pub fn tsunami_launch(wall: bool, portable: bool, distance2: f64, mut anchor: [f64]) -> i32 {
+    if distance2 <= 1.0 || anchor.len() < 4 { return 0 }
+    anchor[0] = 0.5
+    anchor[1] = if wall && !portable { 0.92 } else { 0.5 }
+    anchor[2] = 0.5
+    anchor[3] = 1.06
+    if portable { return tsunami_op_portable }
+    if wall { tsunami_op_gather } else { tsunami_op_draw }
+}
+
+pub fn tsunami_wave(mut credit: [i64], age: i64, interval: i64, moving: bool, rising: bool, ice: bool, empty: bool, distance2: f64, reach: f64, mut level: [f64]) -> i32 {
+    let phase = surge_wave_step(mut credit, age, interval, moving, rising, ice, empty, distance2, reach, mut level)
+    if phase < 0 { return tsunami_op_cancel }
+    if phase == 1 { return tsunami_op_focus }
+    if phase == 2 { return tsunami_op_lift }
+    if phase == 3 { return tsunami_op_crest }
+    if phase == 4 { return tsunami_op_wall }
+    if phase == 5 { return tsunami_op_recall }
+    if phase == 6 { return tsunami_op_fly }
+    0
+}
+
+// A dry patch is crossed without placing a temporary layer. A collision
+// with solid terrain returns water, but protection and reactions retire it.
+pub fn tsunami_cross(allowed: bool, dry: bool, passable: bool, reacted: bool) -> i32 {
+    if !allowed || reacted { return tsunami_op_cancel }
+    if dry { return 0 }
+    if !passable { return tsunami_op_recall }
+    tsunami_op_fly
+}
+
+pub fn tsunami_advance(moving: bool, distance2: f64, radius: f64, maximum: f64, mut next: [f64]) -> i32 {
+    if !moving { return tsunami_op_cancel }
+    if !torrent_surge_frame(distance2, radius, maximum, mut next) { return tsunami_op_recall }
+    tsunami_op_fly
+}
+
+// Grid contains the radius cap, the raw radius used to detect a changed
+// attribute, an angular sample count, 13 ring radii, 36 angles and 36 cues.
+// The same angular sound pattern repeats on every ring.
+pub fn tsunami_grid(radius: f64, start: i64, age: i64, sound: bool, mut grid: [f64]) -> i32 {
+    if grid.len() < 88 { return 0 }
+    grid[0] = if radius > 6.0 { 6.0 } else { radius }
+    grid[1] = radius
+    grid[2] = 36.0
+    let rings: u64 = 0
+    while rings < 13 && rings.to_f64() * 0.5 <= grid[0] {
+        grid[3+rings] = rings.to_f64() * 0.5
+        rings += 1
+    }
+    let period: i64 = 0
+    if sound && radius == radius {
+        let span = (radius*radius + 3.0)*3.0
+        period = std.f64.minimum(span, 2147483647.0).to_i64()
+    }
+    for i in 0..36 {
+        grid[16+i] = i.to_f64()*10.0
+        grid[52+i] = 0.0
+        if period > 0 && start.wrapping_add(i.to_i64()).wrapping_add(age) % period == 0 {
+            grid[52+i] = 1.0
+        }
+    }
+    rings.to_i32()
+}
+
+pub fn tsunami_radius(radius: f64, maximum: f64, freeze: bool) -> f64 {
+    if !freeze { return radius*2.0 + 2.0 }
+    if radius > maximum { maximum } else { radius }
+}
+
+// Eligibility is checked before expiration, the selected source and slots.
+// Delivery crosses both decision points in one tick without consuming credit.
+pub fn tsunami_wall_life(eligible: bool, active: bool, now: i64, started: i64, duration: i64, ticks: i64) -> i32 {
+    let state = surge_lifetime(eligible, true, active, now.wrapping_sub(started), duration, ticks)
+    if state < 0 { return tsunami_op_cancel }
+    if state > 0 { return tsunami_op_recall }
+    if !active { return tsunami_op_focus }
+    0
+}
+
+pub fn tsunami_wall_tick(mut credit: [i64], loaded: bool, slot: i32, owner: i32, bound: bool, gathering: bool, age: i64, interval: i64) -> i32 {
+    if !loaded || slot.wrapping_add(1) != owner || !bound { return tsunami_op_cancel }
+    if gathering { return tsunami_op_gather }
+    if !wave_due(mut credit, age, interval, 17) { return 0 }
+    tsunami_op_wall
+}
+
+pub fn tsunami_wall(active: bool, sneak: bool, enabled: bool, formed: bool) -> i32 {
+    let action = torrent_wall_action(active, sneak, enabled, formed)
+    if action == 0 { return tsunami_op_focus }
+    if action == 1 { return tsunami_op_launch }
+    if action == 2 { return tsunami_op_recall }
+    if action == 3 { return tsunami_op_wall }
+    tsunami_op_fly
+}
+
+// Resolve a per-cell phase override first, then the global switch. An
+// occupied cell is checked by the host only for actual water-to-ice changes.
+pub fn tsunami_phase(water: bool, ice: bool, override_water: bool, override_ice: bool, frozen: bool) -> i32 {
+    let wanted = override_ice || (!override_water && frozen)
+    if water && wanted { return 1 }
+    if ice && !wanted { return -1 }
+    0
+}
+
+pub fn tsunami_wall_arrival(distance2: f64, formed: bool) -> bool {
+    formed || distance2 < 1.0
+}
+
+// IceBullet keeps its projectiles after the shell closes. Only living,
+// attached fields may reserve supply or spend a shot.
+pub fn tsunami_field(ended: bool, attached: bool, shots: f64, maximum: f64, ready: i64, acquired: bool) -> i32 {
+    let check = flood_cavern(ended, attached, shots, maximum, ready)
+    if check < 0 { return tsunami_op_close }
+    if check == 1 { return tsunami_op_wall }
+    if !acquired { return tsunami_op_focus }
+    0
+}
+
+pub fn tsunami_select(cooling: bool, radius: f64, speed: f64, duration: f64) -> bool {
+    !cooling && flood_shell(radius, speed) >= 0.0 && !(duration <= 0.0)
+}
+
+pub fn tsunami_intake(failed: bool, drawn: i64, portable: bool, age: i64) -> i32 {
+    if failed { return tsunami_op_cancel }
+    if drawn >= 0 { return 0 }
+    if portable { return tsunami_op_draw }
+    if age > 300 { return tsunami_op_cancel }
+    tsunami_op_gather
+}
+
+// A prepaid field just verifies ownership. Fresh payments are deferred
+// until the entire shell has been planned and the owner rechecked.
+pub fn tsunami_payment(drawn: i64, held: bool, portable: bool, finite: bool, matches: bool) -> i32 {
+    if !held { return tsunami_op_cancel }
+    if drawn >= 0 { return 0 }
+    if portable { return tsunami_op_portable }
+    if !matches { return tsunami_op_cancel }
+    if finite { tsunami_op_gather } else { tsunami_op_draw }
+}
+
+pub fn tsunami_cavern(forming: bool, now: i64, ready: i64, duration: f64, millis: i64, left: i32, right: i32, rate: i32, mut credit: [i64], mut cells: [i32]) -> i32 {
+    let stage = hail_field(forming, now, ready, duration, millis, left, right)
+    if stage < 0 { return tsunami_op_close }
+    if stage == 1 {
+        cells[0] = wave_budget(mut credit, std.num.clamp(rate, 1, 16), 16)
+        return tsunami_op_form
+    }
+    if stage == 2 { return tsunami_op_left }
+    if stage == 3 { return tsunami_op_right }
+    if stage == 4 { return tsunami_op_wall }
+    0
+}
+
+pub fn tsunami_shell_end(empty: bool, ice: bool, now: i64, ready: i64) -> i64 {
+    if !empty { return ready }
+    if !ice { return -1 }
+    now
+}
+
+pub fn tsunami_attached(distance2: f64, radius: f64, leases: i32) -> bool {
+    let inside = radius - 1.0
+    distance2 <= inside*inside && leases > 0
+}
+
+pub fn tsunami_arm(firing: bool, ended: bool, removed: bool, count: i32) -> bool {
+    !firing && !ended && !removed && count < 32
+}
+
+pub fn tsunami_muzzle(radius: f64, x: f64, y: f64, z: f64, mut offset: [f64]) -> bool {
+    if offset.len() >= 3 {
+        let span = radius + 1.0
+        offset[0] = x*span
+        offset[1] = y*span
+        offset[2] = z*span
+    }
+    true
+}
+
+// Distances refer to the current world only. Negative entries belong to
+// other worlds or non-pellet tasks and must remain in their original order.
+pub fn tsunami_collisions(reach: f64, mut distances: [f64]) -> i32 {
+    let square = reach*reach
+    let count: i32 = 0
+    for i in 0..distances.len() {
+        let distance = distances[i]
+        if distance < 0.0 || distance > square {
+            distances[i] = 0.0
+        } else {
+            distances[i] = 1.0
+            count += 1
+        }
+    }
+    count
+}
+
+// A spent pellet renders its last step before expiring. A duplicate tick
+// leaves the pellet alone, including its previous contact state.
+pub fn tsunami_pellet(cancelled: bool, last: i64, tick: i64, x: f64, y: f64, z: f64, velocity: f64, remaining: f64, mut plan: [f64]) -> i32 {
+    if cancelled || last == tick { return -2 }
+    let count = hail_sweep(true, x, y, z, velocity, remaining, 0.0, mut plan)
+    plan[9] = if plan[8] <= 0.0 { 1.0 } else { 0.0 }
+    count
+}
+
+pub fn tsunami_impact(surface: bool, cancelled: bool, removed: bool, damage: f64) -> i32 {
+    if cancelled || removed { return 0 }
+    if surface { return 1 }
+    if damage > 0.0 { 2 } else { 1 }
+}
+
+// Cleanup is split around release callbacks, which can close the owner or
+// remove the last travelling pellet.
+pub fn tsunami_retire(ended: bool, drawn: i64, count: i32, closing: bool) -> i32 {
+    if !ended {
+        if drawn >= 0 { return tsunami_op_close }
+        return tsunami_op_recall
+    }
+    if count == 0 && !closing { return tsunami_op_cancel }
+    0
+}

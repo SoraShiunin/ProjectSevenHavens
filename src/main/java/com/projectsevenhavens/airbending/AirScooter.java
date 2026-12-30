@@ -1,6 +1,10 @@
 package com.projectsevenhavens.airbending;
 
-import java.util.ArrayList;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 
 import org.bukkit.Difficulty;
 import org.bukkit.Location;
@@ -40,7 +44,6 @@ public class AirScooter extends AirAbility {
 	private int preparedSlots;
 	private World ridingWorld;
 	private boolean closing;
-	private ArrayList<Double> angles;
 	private Slime slime;
 	private Boolean useslime;
 
@@ -49,18 +52,25 @@ public class AirScooter extends AirAbility {
 	public AirScooter(final Player player) {
 		super(player);
 
-		if (bPlayer == null || check(player) || player.isInsideVehicle() || player.isOnGround() || !player.isSprinting()) {
+		var decision117 = BloodGate.AirScooter_AirScooter_decision1.observe(bPlayer == null);
+		if (decision117.probe == 2) decision117 = decision117.observe(check(player));
+		if (decision117.probe == 3) decision117 = decision117.observe(BloodRules.glide_scooter_open(player.isInsideVehicle(), player.isOnGround(), player.isSprinting()));
+		if (decision117.accept()) {
 			return;
 		}
 		final Block eye = loadedBlock(player.getEyeLocation());
 		final Block below = loadedBlock(player.getLocation().add(0, -.5, 0));
-		if (eye == null || below == null || supportsScooter(eye) || GeneralMethods.isSolid(below)
-				|| this.bPlayer.isOnCooldown(this)) {
+		var gate170 = BloodGate.AirScooter_AirScooter_gate1.observe(eye == null);
+		if (gate170.probe == 2) gate170 = gate170.observe(below == null);
+		if (gate170.probe == 3) gate170 = gate170.observe(supportsScooter(eye));
+		if (gate170.probe == 4) gate170 = gate170.observe(GeneralMethods.isSolid(below));
+		if (gate170.probe == 5) gate170 = gate170.observe(this.bPlayer.isOnCooldown(this));
+		if (gate170.accept()) {
 			return;
 		}
 
-		this.speed = Math.clamp(getConfig().getDouble("Abilities.Air.AirScooter.Speed"), .05, 3);
-		this.stepLift = CastChecks.number("Abilities.Air.AirScooter.StepLift", .25, 0, .25);
+		this.speed = BloodRules.glide_scooter_speed(getConfig().getDouble("Abilities.Air.AirScooter.Speed"));
+		this.stepLift = CastChecks.number("Abilities.Air.AirScooter.StepLift", BloodTuning.Limit_Air_AirScooter_StepLift_Initial, BloodTuning.Limit_Air_AirScooter_StepLift_Min, BloodTuning.Limit_Air_AirScooter_StepLift_Max);
 		this.interval = getConfig().getDouble("Abilities.Air.AirScooter.Interval");
 		this.radius = getConfig().getDouble("Abilities.Air.AirScooter.Radius");
 		this.cooldown = getConfig().getLong("Abilities.Air.AirScooter.Cooldown");
@@ -69,30 +79,32 @@ public class AirScooter extends AirAbility {
 		this.useslime = getConfig().getBoolean("Abilities.Air.AirScooter.ShowSitting");
 		this.preparedSlots = AirInput.slots(this);
 		this.getFloor();
-		if (this.floorblock == null || !this.bPlayer.canBend(this)) return;
-		this.angles = new ArrayList<>();
+		var gate171 = BloodGate.AirScooter_AirScooter_gate2.observe(this.floorblock == null);
+		if (gate171.probe == 2) gate171 = gate171.observe(this.bPlayer.canBend(this));
+		if (gate171.accept()) return;
 		this.ridingWorld = player.getWorld();
 
 		this.start();
-		if (!isStarted() || isRemoved()) return;
-		if (!this.ridingWorld.equals(player.getWorld()) || player.isInsideVehicle() || !AirInput.retains(this, preparedSlots)) {
-			this.remove();
+		var gate172 = BloodGate.AirScooter_AirScooter_gate3.observe(isStarted());
+		if (gate172.probe == 2) gate172 = gate172.observe(isRemoved());
+		if (gate172.accept()) return;
+		boolean world = ridingWorld.equals(player.getWorld());
+		var decision118 = BloodGate.AirScooter_AirScooter_decision2.observe(world);
+		if (decision118.probe == 2) decision118 = decision118.observe(player.isInsideVehicle());
+		boolean riding = decision118.accept();
+		int[] flags = new int[5];
+		if (!BloodRules.glide_scooter_start(world, riding, world && !riding && AirInput.retains(this, preparedSlots), flags)) {
+			remove();
 			return;
 		}
-		this.flightHandler.createInstance(player, this.getName());
-		player.setAllowFlight(true);
-		player.setFlying(true);
+		flightHandler.createInstance(player, getName());
+		player.setAllowFlight(flags[0] != 0);
+		player.setFlying(flags[0] != 0);
+		player.setSprinting(flags[1] != 0);
+		player.setSneaking(flags[1] != 0);
 
-		player.setSprinting(false);
-		player.setSneaking(false);
-
-		for (int i = 0; i < 5; i++) {
-			this.angles.add((double) (60 * i));
-		}
-		if (player.getWorld().getDifficulty() == Difficulty.PEACEFUL) {
-			this.useslime = false;
-		}
-		if (this.useslime) {
+		useslime = BloodRules.glide_scooter_seat(useslime, player.getWorld().getDifficulty() == Difficulty.PEACEFUL, flags);
+		if (useslime) {
 			var seat = player.getWorld().spawnEntity(player.getLocation(), EntityType.SLIME);
 			if (!(seat instanceof Slime spawned) || !spawned.isValid() || isRemoved()
 					|| player.getWorld() != ridingWorld || player.isInsideVehicle()) {
@@ -102,11 +114,15 @@ public class AirScooter extends AirAbility {
 			}
 			this.slime = spawned;
 			spawned.setPersistent(false);
-			spawned.setSize(1);
-			spawned.setSilent(true);
-			spawned.setInvulnerable(true);
-			spawned.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, Integer.MAX_VALUE, 1, true, false));
-			if (isRemoved() || !spawned.addPassenger(player) || isRemoved() || player.getVehicle() != spawned) {
+			spawned.setSize(flags[0]);
+			spawned.setSilent(flags[1] != 0);
+			spawned.setInvulnerable(flags[2] != 0);
+			spawned.addPotionEffect(new PotionEffect(PotionEffectType.INVISIBILITY, flags[3], flags[4], true, false));
+			var gate173 = BloodGate.AirScooter_AirScooter_gate4.observe(isRemoved());
+			if (gate173.probe == 2) gate173 = gate173.observe(spawned.addPassenger(player));
+			if (gate173.probe == 3) gate173 = gate173.observe(isRemoved());
+			if (gate173.probe == 4) gate173 = gate173.observe(player.getVehicle() != spawned);
+			if (gate173.accept()) {
 				remove();
 				return;
 			}
@@ -130,13 +146,23 @@ public class AirScooter extends AirAbility {
 	private static Block loadedBlock(final Location location) {
 		final World world = location.getWorld();
 		final int y = location.getBlockY();
-		if (y < world.getMinHeight() || y >= world.getMaxHeight()
-				|| !world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) return null;
+		var gate174 = BloodGate.AirScooter_loadedBlock_gate1.observe(y < world.getMinHeight());
+		if (gate174.probe == 2) gate174 = gate174.observe(y >= world.getMaxHeight());
+		if (gate174.probe == 3) gate174 = gate174.observe(!world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4));
+		if (gate174.accept()) return null;
 		return location.getBlock();
 	}
 
 	private static boolean supportsScooter(final Block block) {
-		return GeneralMethods.isSolid(block) || AirSpout.waterLike(block);
+		var policy = BloodGate.AirScooter_supportsScooter;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> GeneralMethods.isSolid(block);
+		        case 2 -> AirSpout.waterLike(block);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/*
@@ -149,11 +175,14 @@ public class AirScooter extends AirAbility {
 		var world = eye.getWorld();
 		int x = eye.getBlockX(), y = eye.getBlockY(), z = eye.getBlockZ();
 		if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
-		for (int i = 0; i <= Math.clamp(this.maxHeightFromGround, 0, 32) && y - i >= world.getMinHeight(); i++) {
-			if (y - i >= world.getMaxHeight()) continue;
-			final Block block = world.getBlockAt(x, y - i, z);
+		int[] levels = new int[33];
+		int count = BloodRules.glide_floor(y, world.getMinHeight(), world.getMaxHeight(), maxHeightFromGround, levels);
+		for (int i = 0; i < count; i++) {
+			final Block block = world.getBlockAt(x, levels[i], z);
 			this.waterRide = AirSpout.waterLike(block);
-			if (!this.waterRide && !GeneralMethods.isSolid(block)) continue;
+			var gate175 = BloodGate.AirScooter_getFloor_gate1.observe(this.waterRide);
+			if (gate175.probe == 2) gate175 = gate175.observe(GeneralMethods.isSolid(block));
+			if (gate175.accept()) continue;
 			this.surfaceY = this.waterRide ? block.getY() + 1 : GeneralMethods.collisionTop(block, eye);
 			if (!Double.isFinite(this.surfaceY)) continue;
 			this.floorblock = block;
@@ -163,45 +192,59 @@ public class AirScooter extends AirAbility {
 
 	private boolean hover(Vector velocity) {
 		Location feet = player.getLocation();
-		double gap = feet.getY() - surfaceY;
-		velocity.setY(gap > 1.75 ? -.25 : gap < 1 ? .25 : 0);
-		Vector forward = velocity.clone().setY(0).multiply(1.2);
+		Location ahead = waterRide ? floorblock.getLocation() : feet.clone();
+		double[] probe = {ahead.getX(), floorblock.getY(), ahead.getZ()};
+		double gap = BloodRules.glide_probe(waterRide, feet.getY(), surfaceY, velocity.getX(), velocity.getZ(), probe);
+		ahead.setX(probe[0]);
+		ahead.setY(probe[1]);
+		ahead.setZ(probe[2]);
 		if (waterRide) {
-			// Retain the original waterline and shoreline transitions.
-			Block next = loadedBlock(floorblock.getLocation().add(.5, 0, .5).add(forward));
-			if (next == null || next.getY() + 1 >= ridingWorld.getMaxHeight()) return false;
-			if (!supportsScooter(next)) velocity.setY(velocity.getY() - .1);
-			else if (supportsScooter(next.getRelative(BlockFace.UP))) velocity.setY(velocity.getY() + .7);
+			Block next = loadedBlock(ahead);
+			var liveBranch32 = BloodGate.AirScooter_hover_branch1.observe(next == null);
+			if (liveBranch32.probe == 2) liveBranch32 = liveBranch32.observe(next.getY() + 1 >= ridingWorld.getMaxHeight());
+			if (liveBranch32.accept()) return false;
+			boolean lower = supportsScooter(next);
+			var decision119 = BloodGate.AirScooter_hover_decision1.observe(lower);
+			if (decision119.probe == 2) decision119 = decision119.observe(supportsScooter(next.getRelative(BlockFace.UP)));
+			boolean upper = decision119.accept();
+			velocity.setY(BloodRules.glide_lift(gap, stepLift, surfaceY, true, lower, upper, 0, 0));
 			return true;
 		}
-		Location ahead = feet.clone().add(forward);
-		ahead.setY(floorblock.getY());
-		if (!CastChecks.permitted(this, ahead) || ahead.getBlockY() + 1 >= ridingWorld.getMaxHeight()) return false;
+		var gate176 = BloodGate.AirScooter_hover_gate1.observe(CastChecks.permitted(this, ahead));
+		if (gate176.probe == 2) gate176 = gate176.observe(ahead.getBlockY() + 1 >= ridingWorld.getMaxHeight());
+		if (gate176.accept()) return false;
 		Block low = ahead.getBlock(), high = low.getRelative(BlockFace.UP);
-		// A floating ledge or ceiling is not a step. Descents follow the surface under the rider.
-		if (!GeneralMethods.isSolid(low)) return true;
-		double next = GeneralMethods.collisionTop(low, ahead);
-		if (!Double.isFinite(next)) return true;
-		if (GeneralMethods.isSolid(high) && next >= high.getY() - .0001) {
-			if (!CastChecks.permitted(this, high.getLocation())) return false;
-			next = Math.max(next, GeneralMethods.collisionTop(high, ahead));
-		}
-		double rise = next - surfaceY;
-		if (rise <= .0001 || rise > 1.0001) return true;
-		if (rise <= .5001) {
-			if (gap - rise < 1) velocity.setY(Math.max(velocity.getY(), Math.min(stepLift, 1 + rise - gap)));
-			else if (gap - rise <= 1.75) velocity.setY(0);
-		} else {
-			velocity.setY(velocity.getY() + .7);
-		}
+		boolean lower = GeneralMethods.isSolid(low);
+		double top = lower ? GeneralMethods.collisionTop(low, ahead) : Double.NaN;
+		var decision120 = BloodGate.AirScooter_hover_decision2.observe(Double.isFinite(top));
+		if (decision120.probe == 2) decision120 = decision120.observe(BloodRules.glide_ledge(top, high.getY(), GeneralMethods.isSolid(high)));
+		boolean upper = decision120.accept();
+		var gate177 = BloodGate.AirScooter_hover_gate2.observe(upper);
+		if (gate177.probe == 2) gate177 = gate177.observe(CastChecks.permitted(this, high.getLocation()));
+		if (gate177.accept()) return false;
+		double ledge = upper ? GeneralMethods.collisionTop(high, ahead) : 0;
+		velocity.setY(BloodRules.glide_lift(gap, stepLift, surfaceY, false, lower, upper, top, ledge));
 		return true;
 	}
 
 	private boolean clearLift(Vector motion) {
-		if (waterRide || motion.getY() <= 0) return true;
-		int steps = (int) Math.ceil(motion.length() / .25);
-		for (int i = 1; i <= steps; i++) {
-			var box = player.getBoundingBox().shift(motion.clone().multiply(i / (double) steps)).expand(-.0001);
+		double[] path = new double[28 * 3];
+		double x = motion.getX(), y = motion.getY(), z = motion.getZ();
+		int steps = BloodRules.finalfunnel_lift(waterRide, x, y, z, 0, 0, path);
+		if (steps < 0) return false;
+		for (int i = 0; i < steps; i++) {
+			var box = player.getBoundingBox();
+			var gate178 = BloodGate.AirScooter_clearLift_gate1.observe(i > 0);
+			if (gate178.probe == 2) gate178 = gate178.observe(x != motion.getX());
+			if (gate178.probe == 3) gate178 = gate178.observe(y != motion.getY());
+			if (gate178.probe == 4) gate178 = gate178.observe(z != motion.getZ());
+			if (gate178.accept()) {
+				x = motion.getX();
+				y = motion.getY();
+				z = motion.getZ();
+				BloodRules.finalfunnel_lift(waterRide, x, y, z, i, steps, path);
+			}
+			box.shift(path[3*i], path[3*i+1], path[3*i+2]).expand(-.0001);
 			if (!CastChecks.clearBody(this, player, box, null)) return false;
 		}
 		return true;
@@ -209,9 +252,19 @@ public class AirScooter extends AirAbility {
 
 	@Override
 	public void progress() {
-		if (!this.ridingWorld.equals(this.player.getWorld()) || this.player.isSneaking()
-				|| !AirInput.retains(this, preparedSlots) || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| (this.duration > 0 && getRunningTicks() > this.duration / 50)) {
+		boolean world = ridingWorld.equals(player.getWorld());
+		var decision121 = BloodGate.AirScooter_progress_decision1.observe(world);
+		if (decision121.probe == 2) decision121 = decision121.observe(player.isSneaking());
+		boolean sneaking = decision121.accept();
+		var decision122 = BloodGate.AirScooter_progress_decision2.observe(world);
+		if (decision122.probe == 2) decision122 = decision122.observe(sneaking);
+		if (decision122.probe == 3) decision122 = decision122.observe(AirInput.retains(this, preparedSlots));
+		boolean retained = decision122.accept();
+		var decision123 = BloodGate.AirScooter_progress_decision3.observe(retained);
+		if (decision123.probe == 2) decision123 = decision123.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		boolean allowed = decision123.accept();
+		if (!BloodRules.glide_scooter_live(world, sneaking, retained, allowed, duration,
+				allowed && duration > 0 ? getRunningTicks() : 0)) {
 			this.remove();
 			return;
 		}
@@ -222,61 +275,77 @@ public class AirScooter extends AirAbility {
 			return;
 		}
 
-		if (this.useslime && (this.slime == null || !this.slime.getPassengers().contains(this.player))) {
+		var gate179 = BloodGate.AirScooter_progress_gate1.observe(this.useslime);
+		if (gate179.probe == 2) gate179 = gate179.observe(this.slime == null);
+		if (gate179.probe == 3) gate179 = gate179.observe(this.slime.getPassengers().contains(this.player));
+		if (gate179.accept()) {
 			this.remove();
 			return;
 		}
 
-		Vector velocity = GeneralMethods.getBendingEye(this.player).getDirection().clone().normalize();
-		velocity = velocity.clone().normalize().multiply(this.speed);
-		/*
-		 * checks the players speed and ends the move if they are going too slow
-		 */
-		if (getRunningTicks() * 50.0 > Math.max(0, this.interval)) {
-			if (this.useslime) {
-				if (this.slime.getVelocity().length() < this.speed * 0.3) {
-					this.remove();
-					return;
+        Vector eyeDirection = GeneralMethods.getBendingEye(player).getDirection();
+        double[] ride = {eyeDirection.getX(), eyeDirection.getY(), eyeDirection.getZ()};
+        Vector measured = useslime ? slime.getVelocity() : player.getVelocity();
+        long plan = BloodRules.finalfunnel_ride(getRunningTicks(), interval, speed,
+                measured.getX(), measured.getY(), measured.getZ(), ride);
+		if (plan == 0) { remove(); return; }
+		Vector velocity = new Vector(ride[0], ride[1], ride[2]);
+		for (; plan != 0; plan >>>= 5) {
+			boolean pass = true;
+			switch ((int) (plan & 15)) {
+				case BloodRules.ARCBREEZE_OP_REACT -> pass = !reactAt(player.getLocation());
+				case BloodRules.ARCBREEZE_OP_SPIN -> spinScooter();
+				case BloodRules.ARCBREEZE_OP_HOVER -> pass = hover(velocity);
+				case BloodRules.ARCBREEZE_OP_ROUTE -> {
+					Location eye = player.getEyeLocation();
+					Location next = player.getLocation().add(velocity);
+					var decision124 = BloodGate.AirScooter_progress_decision4.observe(com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, next));
+					if (decision124.probe == 2) decision124 = decision124.observe(AirMovementRoute.clear(this, eye, velocity, .3));
+					pass = decision124.accept();
 				}
-			} else {
-				if (this.player.getVelocity().length() < this.speed * 0.3) {
-					this.remove();
-					return;
+				case BloodRules.ARCBREEZE_OP_SPRINT -> player.setSprinting(false);
+				case BloodRules.ARCBREEZE_OP_MOVE -> {
+					org.bukkit.entity.Entity vehicle = useslime ? slime : player;
+					pass = GeneralMethods.tryDirectMotion(this, vehicle, velocity, (affected, actual) ->
+							BloodRules.glide_scooter_commit(affected == vehicle, closing, isRemoved(), vehicle.isValid(),
+									player.isOnline(), player.getWorld() == ridingWorld, player.isSneaking())
+									&& permitsRide(actual));
 				}
+				case BloodRules.ARCBREEZE_OP_LAND -> player.setFallDistance(0);
+				case BloodRules.ARCBREEZE_OP_SOUND -> {
+					var liveBranch33 = BloodGate.AirScooter_progress_branch1.observe(BloodRules.glide_scooter_sound(++rideTicks));
+					if (liveBranch33.probe == 2) liveBranch33 = liveBranch33.observe(getConfig().getBoolean("Properties.Air.PlaySound"));
+					if (liveBranch33.accept()) {
+						player.getWorld().playSound(player.getLocation(), org.bukkit.Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
+					}
+				}
+				default -> throw new IllegalStateException("Unknown ride operation");
 			}
-			if (reactAt(player.getLocation())) return;
-			this.spinScooter();
+			if (!pass) {
+				if ((plan & 16) != 0) remove();
+				return;
+			}
 		}
-		if (!hover(velocity)) {
-			remove();
-			return;
-		}
+	}
 
-		Location eye = player.getEyeLocation();
-		Location next = player.getLocation().add(velocity);
-		if (com.projectsevenhavens.region.RegionProtection.isRegionProtected(this, next)
-				|| !AirMovementRoute.clear(this, eye, velocity, .3)) {
-			remove();
-			return;
-		}
+	private static final class Ride {
+		static final int GUARD = BloodRules.arcbreeze_guard();
+	}
 
-		this.player.setSprinting(false);
-		org.bukkit.entity.Entity vehicle = useslime ? slime : player;
-		if (!GeneralMethods.tryDirectMotion(this, vehicle, velocity, (affected, actual) ->
-				affected == vehicle && !closing && !isRemoved() && vehicle.isValid()
-						&& player.isOnline() && player.getWorld() == ridingWorld && !player.isSneaking()
-						&& AirInput.retains(this, preparedSlots) && (useslime ? player.getVehicle() == slime : !player.isInsideVehicle()) && bPlayer.canBendIgnoreBindsCooldowns(this)
-						&& AirMovementRoute.permitted(this, player.getLocation(), actual)
-						&& AirMovementRoute.clear(this, player.getEyeLocation(), actual, .3)
-						&& clearLift(actual))) {
-			remove();
-			return;
+	private boolean permitsRide(Vector actual) {
+		for (int plan = Ride.GUARD; plan != 0; plan >>>= 4) {
+			boolean pass = switch (plan & 15) {
+				case BloodRules.ARCBREEZE_OP_SLOTS -> AirInput.retains(this, preparedSlots);
+				case BloodRules.ARCBREEZE_OP_MOUNT -> useslime ? player.getVehicle() == slime : !player.isInsideVehicle();
+				case BloodRules.ARCBREEZE_OP_ALLOWED -> bPlayer.canBendIgnoreBindsCooldowns(this);
+				case BloodRules.ARCBREEZE_OP_FEET -> AirMovementRoute.permitted(this, player.getLocation(), actual);
+				case BloodRules.ARCBREEZE_OP_HEAD -> AirMovementRoute.clear(this, player.getEyeLocation(), actual, .3);
+				case BloodRules.ARCBREEZE_OP_LIFT -> clearLift(actual);
+				default -> throw new IllegalStateException("Unknown motion check");
+			};
+			if (!pass) return false;
 		}
-		player.setFallDistance(0);
-
-		if (++rideTicks % 4 == 0 && getConfig().getBoolean("Properties.Air.PlaySound")) {
-			player.getWorld().playSound(player.getLocation(), org.bukkit.Sound.ENTITY_BREEZE_IDLE_AIR, .5f, 1f);
-		}
+		return true;
 	}
 
 	/*
@@ -295,31 +364,41 @@ public class AirScooter extends AirAbility {
 		this.bPlayer.addCooldown(this);
 	}
 
-	/*
-	 * The particles used for AirScooter phi = how many rings of particles the
-	 * sphere has. theta = how dense the rings are. r = Radius of the sphere
-	 */
+	private static final double[] ANGLES = new double[42];
+	static {
+		double theta = 0;
+		for (int i = 0; i < ANGLES.length; i += 2, theta += Math.PI / 10) {
+			ANGLES[i] = Math.cos(theta);
+			ANGLES[i+1] = Math.sin(theta);
+		}
+	}
+
 	private void spinScooter() {
 		final Location origin = this.player.getLocation();
 		final Location origin2 = this.player.getLocation();
 		this.phi += Math.PI / 10 * 4;
-		for (double theta = 0; theta <= 2 * Math.PI; theta += Math.PI / 10) {
-			final double r = 0.6;
-			final double x = r * Math.cos(theta) * Math.sin(this.phi);
-			final double y = r * Math.cos(this.phi);
-			final double z = r * Math.sin(theta) * Math.sin(this.phi);
-			origin.add(x, y, z);
+		double[] points = new double[63];
+		double angle = phi;
+		int count = BloodRules.glide_scooter_ring(Math.sin(angle), Math.cos(angle), ANGLES, points);
+		for (int i = 0; i < count * 3; i += 3) {
+			if (angle != phi) {
+				// A protection listener may have run a nested tick.
+				angle = phi;
+				BloodRules.glide_scooter_ring(Math.sin(angle), Math.cos(angle), ANGLES, points);
+			}
+			origin.add(points[i], points[i+1], points[i+2]);
 			if (!GeneralMethods.isRegionProtectedFromBuild(this, origin)) playAirbendingParticles(origin, 1, 0F, 0F, 0F);
-			origin.subtract(x, y, z);
+			origin.subtract(points[i], points[i+1], points[i+2]);
 		}
-		for (double theta = 0; theta <= 2 * Math.PI; theta += Math.PI / 10) {
-			final double r = 0.6;
-			final double x = r * Math.cos(theta) * Math.sin(this.phi);
-			final double y = r * Math.cos(this.phi);
-			final double z = r * Math.sin(theta) * Math.sin(this.phi);
-			origin2.subtract(x, y, z);
+		for (int i = 0; i < count * 3; i += 3) {
+			if (angle != phi) {
+				// A protection listener may have run a nested tick.
+				angle = phi;
+				BloodRules.glide_scooter_ring(Math.sin(angle), Math.cos(angle), ANGLES, points);
+			}
+			origin2.subtract(points[i], points[i+1], points[i+2]);
 			if (!GeneralMethods.isRegionProtectedFromBuild(this, origin2)) playAirbendingParticles(origin2, 1, 0F, 0F, 0F);
-			origin2.add(x, y, z);
+			origin2.add(points[i], points[i+1], points[i+2]);
 		}
 	}
 
@@ -340,12 +419,12 @@ public class AirScooter extends AirAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.AirScooter.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.AirScooter.isHarmlessAbility;
 	}
 
 	@Override

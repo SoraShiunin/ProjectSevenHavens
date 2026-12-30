@@ -1,0 +1,202 @@
+// Water intake, return to inventory and two-handed WaterArms actions.
+
+// A new mark under the crosshair wins outright. A cached mark has to
+// satisfy the whole request. Leave predicate calls to the world adapter.
+pub fn aqua_follow(aimed: bool, previous: bool) -> i32 {
+    if aimed && !previous { return 2 }
+    if aimed || !previous { 1 } else { 0 }
+}
+
+// A return already inside pickup distance may be collected even while
+// waiting for the next movement interval. Never collect after a lost lease.
+pub fn aqua_return(distance2: f64, range: f64, now: i64, last: i64, interval: i64, alive: bool, advanced: bool) -> i32 {
+    if !advanced && (!alive || distance2 > range * range) { return -1 }
+    if distance2 <= 2.25 { return 2 }
+    if advanced || (interval > 50 && now < last.wrapping_add(interval)) { return 0 }
+    1
+}
+
+// Split vertical pickup and transit so the host can validate the two legs
+// independently. A completed waypoint still occupies its cell until handoff.
+// Bits 0 and 1 retain vine_intake's arrival and movement flags, 2 releases.
+pub fn aqua_intake(origin: bool, source_y: i32, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, finish: bool, mut segment: [f64]) -> i32 {
+    let status = vine_intake(origin, source_y, y, ty, tx-x, tz-z, mut segment)
+    if finish && (status == 1 || status == 3) { return status + 4 }
+    status
+}
+
+// Move an existing lease to the front, or advance through a deliberate
+// gap. Only vacant, unclaimed air can take a new temporary water layer.
+// -2 keep, -1 abort, 0 gap, 1 place, 2 or 3 promote a tail cell.
+pub fn aqua_wake(index: i32, source: bool, vacant: bool, claimed: bool) -> i32 {
+    if index == 0 { return -2 }
+    if index > 0 { return index + 1 }
+    if source || !vacant { return 0 }
+    if claimed { -1 } else { 1 }
+}
+
+// Freeze and spear share the attack pace. Compute distances, not world
+// points, so an accepted redirect during a contact changes the next sample.
+pub fn aqua_shot(speed: f64, remaining: f64, radius: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 67 { return 0 }
+    let usable = if speed.is_finite() { std.num.clamp(speed, 0.1, 16.0) } else { 2.0 }
+    let count = frost_sweep(wave_scale(usable, 16), remaining, 0.0, 0.2, mut plan)
+    plan[2] = 0.5 + radius
+    for i in 0..count.to_u64() {
+        plan[3+i] = (i+1).to_f64() * plan[0] / count.to_f64()
+    }
+    count
+}
+
+// A block-wide contact can still leave a gap between the aiming ray and
+// the target box. Trace that remaining distance from the actual shot point.
+pub fn aqua_contact(x: f64, y: f64, z: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, mut ray: [f64]) -> f64 {
+    ray[0] = std.num.clamp(x, x0, x1)
+    ray[1] = std.num.clamp(y, y0, y1)
+    ray[2] = std.num.clamp(z, z0, z1)
+    let dx = ray[0]-x
+    let dy = ray[1]-y
+    let dz = ray[2]-z
+    let distance = std.f64.sqrt(limbs_square(dx, dy, dz))
+    if distance < 0.00001 { return 0.0 }
+    ray[3] = dx / distance
+    ray[4] = dy / distance
+    ray[5] = dz / distance
+    distance
+}
+
+// A terrain hit ends Freeze immediately. Spear hardens its clear segment.
+// A blocked step never deals damage. A live target is rechecked on both
+// sides of a damage event, including zero-damage control effects.
+// -1 remove, 0 travel, 1 terrain, 2 resolve live target.
+pub fn aqua_impact(freeze: bool, blocked: bool, terrain: bool, removed: bool, target: bool) -> i32 {
+    if blocked || removed { return -1 }
+    if terrain {
+        if freeze { return -1 }
+        return 1
+    }
+    if target { 2 } else { 0 }
+}
+
+// Positive integer milliseconds round to the nearest 50 ms tick.
+// Clamp before adding the half-tick to avoid overflowing long durations.
+pub fn aqua_trap(now: i64, millis: i64) -> i64 {
+    let ticks = (std.num.clamp(millis, 0, 60000) + 25) / 50
+    now.wrapping_add(std.num.max(1, ticks))
+}
+
+// Process the existing pair before deciding which mode may consume input.
+// Sneak always takes precedence. An exhausted pair can still be surrendered.
+pub fn aqua_input(sneak: bool, slot: i32, uses: i32, punches: i32, blasts: i32, left: bool, right: bool) -> i32 {
+    if sneak { return -2 }
+    if slot != 7 && frost_arms(uses, punches, blasts, left, right, false, false) >= 2 { return -1 }
+    slot
+}
+
+// The first sneak punch may throw a Grab. A second punch inside the
+// window cancels instead. Legacy timestamp setters restore a partial window.
+pub fn aqua_cancel(tick: i64, until: i64, legacy: bool, now: i64, previous: i64, slot: i32, mut deadline: [i64]) -> i32 {
+    if !legacy && tick < until { return -1 }
+    let age: i64 = if legacy { std.num.clamp(now.wrapping_sub(previous), 0, 500) } else { 0 }
+    deadline[0] = tick.wrapping_add((500 - age + 49) / 50)
+    if !legacy && slot == 3 { 1 } else { 0 }
+}
+
+// The held target does not take extension credit. A grapple uses the
+// utility cadence, even on a tick where its head starts retracting.
+pub fn aqua_whip(held: bool, grapple: bool, grab: bool, length: i32, initial: i32, limit: i32, speed: i32, retract: bool, mut clock: [i64], mut frame: [i32]) -> i32 {
+    if held { return 2 }
+    let rate: i32 = if grapple { 17 } else { 16 }
+    let step = wave_budget(mut clock, speed, rate)
+    if !frost_whip(length, initial, limit, step, retract, grab, mut frame) { return 0 }
+    1
+}
+
+// Pull accelerates toward the shoulder, Punch away from it. The final
+// throw follows the caster's live gaze rather than the held target.
+pub fn aqua_impulse(pull: bool, throwing: bool, amount: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    if throwing {
+        let scale = wave_scale(1.2, 16)
+        motion[0] = x * scale
+        motion[1] = y * scale
+        motion[2] = z * scale
+    } else if pull {
+        let scale = wave_scale(amount, 16)
+        motion[0] = (x-tx) * scale
+        motion[1] = (y-ty) * scale
+        motion[2] = (z-tz) * scale
+    } else {
+        motion[0] = (tx-x) * amount
+        motion[1] = (ty-y) * amount
+        motion[2] = (tz-z) * amount
+    }
+    true
+}
+
+// Keep the uncapped crosshair destination while dragging. Losing focus
+// freezes that destination but the moving shoulder still limits the pull.
+pub fn aqua_drag(focused: bool, distance: f64, dx: f64, dy: f64, dz: f64, rx: f64, ry: f64, rz: f64, reach: i32, cx: f64, cy: f64, cz: f64, mut goal: [f64]) -> bool {
+    if focused {
+        goal[0] += dx * distance
+        goal[1] += dy * distance
+        goal[2] += dz * distance
+    }
+    goal[3] = goal[0]
+    goal[4] = goal[1]
+    goal[5] = goal[2]
+    limbs_grab(rx, ry, rz, reach.to_f64(), true, cx, cy, cz, wave_scale(0.65, 16), mut goal)
+}
+
+// Opposing inputs cancel before diagonal normalization. A missing input
+// sample still permits an attached hand to hold its previous position.
+pub fn aqua_cling(forward: bool, back: bool, right: bool, left: bool, jump: bool, nx: f64, ny: f64, nz: f64, speed: f64, anchor: [f64], mut slide: [f64]) -> bool {
+    let along: i32 = if forward == back { 0 } else if forward { 1 } else { -1 }
+    let across: i32 = if right == left { 0 } else if right { 1 } else { -1 }
+    let step = if speed.is_finite() { std.num.clamp(speed, 0.0, 0.5) } else { 0.2 }
+    limbs_cling(along, across, jump, nx, ny, nz, wave_scale(step, 17), wave_scale(0.4, 17), anchor, mut slide)
+}
+
+// Index the reconnect neighborhood once. Offsets in each squared-distance
+// bucket retain their original x, z, y order for deterministic tie breaks.
+pub fn aqua_neighborhood(mut rows: [i32], mut ends: [i32]) -> i32 {
+    let count = vine_offsets(true, mut rows)
+    if count <= 0 || ends.len() != 626 { return -1 }
+    let at: u64 = 0
+    for i in 0..ends.len() {
+        while at < count.to_u64() && rows[4*at+3] <= i.to_i32() {
+            at += 1
+        }
+        ends[i] = at.to_i32()
+    }
+    count
+}
+
+// The cell-center check uses the exact reach, but gather candidates from
+// one extra shell to account for the caster's sub-block position.
+pub fn aqua_nearest(range: f64, mut plan: [i32]) -> i32 {
+    let edge = range + 1.0
+    let d2 = edge * edge
+    plan[0] = 128
+    if !(d2 < 625.0) { return 625 }
+    std.f64.floor(d2).to_i32()
+}
+
+// A tread covers two parallel rows. Record the four columns for later
+// exclusion and only search for a replacement if the source is inside.
+pub fn aqua_tread(x: i32, z: i32, dx: i32, dz: i32, low: i32, high: i32, sx: i32, sy: i32, sz: i32, mut columns: [i32]) -> bool {
+    if columns.len() < 8 || sy < low || sy > high { return false }
+    let covered = false
+    for i in 0..2 {
+        let a = if i == 0 { x } else { x.wrapping_add(dx) }
+        let b = if i == 0 { z } else { z.wrapping_add(dz) }
+        let c = a.wrapping_sub(dz)
+        let d = b.wrapping_add(dx)
+        columns[4*i] = a
+        columns[4*i+1] = b
+        columns[4*i+2] = c
+        columns[4*i+3] = d
+        if (sx == a && sz == b) || (sx == c && sz == d) { covered = true }
+    }
+    covered
+}

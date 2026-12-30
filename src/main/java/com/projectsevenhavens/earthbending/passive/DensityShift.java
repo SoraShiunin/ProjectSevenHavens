@@ -1,5 +1,10 @@
 package com.projectsevenhavens.earthbending.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -27,65 +32,100 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 	}
 
 	public static boolean softenLanding(final Player player) {
-		if (Commands.isToggledForAll && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) {
+		var gate1127 = BloodGate.DensityShift_softenLanding_gate1.observe(Commands.isToggledForAll);
+		if (gate1127.probe == 2) gate1127 = gate1127.observe(ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending"));
+		if (gate1127.accept()) {
 			return false;
 		}
 
 		final Block block = player.getLocation().getBlock().getRelative(BlockFace.DOWN);
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null || !loaded(block) || GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", block.getLocation())) {
+		var gate1128 = BloodGate.DensityShift_softenLanding_gate2.observe(bPlayer == null);
+		if (gate1128.probe == 2) gate1128 = gate1128.observe(loaded(block));
+		if (gate1128.probe == 3) gate1128 = gate1128.observe(GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", block.getLocation()));
+		if (gate1128.accept()) {
 			return false;
 		}
 		if (isPassiveSand(block)) return true;
 		if (!block.getType().isSolid()) return true;
-		if (TempBlock.isTempBlock(block) || block.getState() instanceof org.bukkit.block.TileState) return false;
+		var gate1129 = BloodGate.DensityShift_softenLanding_gate3.observe(TempBlock.isTempBlock(block));
+		if (gate1129.probe == 2) gate1129 = gate1129.observe(block.getState() instanceof org.bukkit.block.TileState);
+		if (gate1129.accept()) return false;
 		if (ElementalAbility.isMetalBlock(block)) return bPlayer.canMetalbend();
 		if (!ElementalAbility.isEarth(block)) return EarthAbility.isEarthbendable(block.getType(), false, true, false);
 
 		double height = player.getLocation().getY();
-		if (player.getFallDistance() <= 3 || height != Math.floor(height)) return true;
+		int[] offsets = new int[33 * 3];
+		int used = BloodRules.sand_soften(player.getFallDistance(), height, Math.floor(height), offsets);
+		if (used == 0) return true;
 
 		int remaining = 64 - (int) SAND_BLOCKS.stream().filter(tb -> player.getUniqueId().equals(OWNERS.get(tb))).count();
-		for (int x = -2; x <= 2; x++) {
-			for (int y = -2; y <= 2; y++) {
-				for (int z = -2; z <= 2; z++) {
-					if (remaining <= 0 || SAND_BLOCKS.size() >= 4096) return true;
-					if (x * x + y * y + z * z > 4) continue;
-					Block cell = block.getRelative(x, y, z);
-					if (softenCell(player, cell)) remaining--;
-				}
-			}
+		for (int i = 0; i < used; i += 3) {
+			var decision631 = BloodGate.DensityShift_softenLanding_decision1.observe(remaining <= 0);
+			if (decision631.probe == 2) decision631 = decision631.observe(BloodTuning.Quota_DensityShift_SAND_BLOCKS.admit(SAND_BLOCKS.size()));
+			if (decision631.accept()) return true;
+			Block cell = block.getRelative(offsets[i], offsets[i + 1], offsets[i + 2]);
+			if (softenCell(player, cell)) remaining--;
 		}
 		return true;
 	}
 
 	private static boolean softenCell(Player player, Block cell) {
 		Block support = cell.getRelative(BlockFace.DOWN);
-		if (!loaded(cell) || !loaded(support) || !ElementalAbility.isEarth(cell) || ElementalAbility.isMetalBlock(cell)
-				|| cell.isLiquid() || !GeneralMethods.isSolid(support) || TempBlock.isTempBlock(cell)
-				|| getMovedEarth().containsKey(cell) || cell.getState() instanceof org.bukkit.block.TileState) return false;
+		var gate1130 = BloodGate.DensityShift_softenCell_gate1.observe(loaded(cell));
+		if (gate1130.probe == 2) gate1130 = gate1130.observe(loaded(support));
+		if (gate1130.probe == 3) gate1130 = gate1130.observe(ElementalAbility.isEarth(cell));
+		if (gate1130.probe == 4) gate1130 = gate1130.observe(ElementalAbility.isMetalBlock(cell));
+		if (gate1130.probe == 5) gate1130 = gate1130.observe(cell.isLiquid());
+		if (gate1130.probe == 6) gate1130 = gate1130.observe(GeneralMethods.isSolid(support));
+		if (gate1130.probe == 7) gate1130 = gate1130.observe(TempBlock.isTempBlock(cell));
+		if (gate1130.probe == 8) gate1130 = gate1130.observe(getMovedEarth().containsKey(cell));
+		if (gate1130.probe == 9) gate1130 = gate1130.observe(cell.getState() instanceof org.bukkit.block.TileState);
+		if (gate1130.accept()) return false;
 		var before = cell.getBlockData();
-		Material sand = cell.getType() == Material.RED_SANDSTONE ? Material.RED_SAND : Material.SAND;
-		if (cell.getType() == sand || GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", cell.getLocation())
-				|| !player.isOnline() || player.isDead() || cell.getWorld() != player.getWorld() || !loaded(cell)
-				|| TempBlock.isTempBlock(cell) || !cell.getBlockData().equals(before) || !GeneralMethods.isSolid(support)) return false;
-		TempBlock layer = new TempBlock(cell, sand);
-		if (!layer.isExposed()) {
-			layer.revertBlock();
-			return false;
+		boolean red = cell.getType() == Material.RED_SANDSTONE;
+		Material current = cell.getType();
+		Material sand = null;
+		long plan = BloodRules.starpush_sand(red, current == Material.RED_SAND, current == Material.SAND);
+		for (; plan != 0; plan >>>= 4) {
+			switch ((int) (plan & 15)) {
+				case 1 -> sand = Material.SAND;
+				case 2 -> sand = Material.RED_SAND;
+				case 3 -> { if (GeneralMethods.isRegionProtectedFromBuild(player, "DensityShift", cell.getLocation())) return false; }
+				case 4 -> { var liveBranch359 = BloodGate.DensityShift_softenCell_branch1.observe(player.isOnline());
+				if (liveBranch359.probe == 2) liveBranch359 = liveBranch359.observe(player.isDead());
+				if (liveBranch359.probe == 3) liveBranch359 = liveBranch359.observe(cell.getWorld() != player.getWorld());
+				if (liveBranch359.accept()) return false; }
+				case 5 -> { var liveBranch360 = BloodGate.DensityShift_softenCell_branch2.observe(loaded(cell));
+				if (liveBranch360.probe == 2) liveBranch360 = liveBranch360.observe(TempBlock.isTempBlock(cell));
+				if (liveBranch360.probe == 3) liveBranch360 = liveBranch360.observe(cell.getBlockData().equals(before));
+				if (liveBranch360.accept()) return false; }
+				case 6 -> { if (!GeneralMethods.isSolid(support)) return false; }
+				case 7 -> {
+					TempBlock layer = new TempBlock(cell, sand);
+					if (!layer.isExposed()) {
+						layer.revertBlock();
+						return false;
+					}
+					com.projectsevenhavens.earthbending.EarthLayers.settled(layer);
+					SAND_BLOCKS.add(layer);
+					OWNERS.put(layer, player.getUniqueId());
+					layer.setRevertTask((Runnable) () -> { SAND_BLOCKS.remove(layer); OWNERS.remove(layer); });
+					layer.setRevertTime(getDuration());
+					return true;
+				}
+			}
 		}
-		com.projectsevenhavens.earthbending.EarthLayers.settled(layer);
-		SAND_BLOCKS.add(layer);
-		OWNERS.put(layer, player.getUniqueId());
-		layer.setRevertTask((Runnable) () -> { SAND_BLOCKS.remove(layer); OWNERS.remove(layer); });
-		layer.setRevertTime(getDuration());
-		return true;
+		return false;
 	}
 
 	public static boolean isPassiveSand(final Block block) {
 		TempBlock layer = TempBlock.get(block);
-		return layer != null && SAND_BLOCKS.contains(layer) && layer.isExposed()
-				&& TempBlock.getAll(block).size() == 1;
+		var decision632 = BloodGate.DensityShift_isPassiveSand_decision1.observe(layer != null);
+		if (decision632.probe == 2) decision632 = decision632.observe(SAND_BLOCKS.contains(layer));
+		if (decision632.probe == 3) decision632 = decision632.observe(layer.isExposed());
+		if (decision632.probe == 4) decision632 = decision632.observe(TempBlock.getAll(block).size() == 1);
+		return decision632.accept();
 	}
 
 	private static boolean loaded(Block block) {
@@ -97,7 +137,9 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 	public static void revertSand(final Block block) {
 		if (!loaded(block)) return;
 		final TempBlock temporary = TempBlock.get(block);
-		if (temporary != null && isPassiveSand(block)) temporary.revertBlock();
+		var effectGate198 = BloodGate.DensityShift_revertSand_effect1.observe(temporary != null);
+		if (effectGate198.probe == 2) effectGate198 = effectGate198.observe(isPassiveSand(block));
+		if (effectGate198.accept()) temporary.revertBlock();
 	}
 
 	/** Release only terrain belonging to this passive and this player. */
@@ -126,7 +168,7 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 	}
 
 	public static long getDuration() {
-		return Math.clamp(ConfigManager.getConfig().getLong("Abilities.Earth.Passive.Duration", 120000), 50, 600000);
+		return Math.clamp(ConfigManager.getConfig().getLong("Abilities.Earth.Passive.Duration", BloodTuning.Read_Earth_Passive_Duration), BloodTuning.Rule_DensityShift_Bounds_Abilities_Earth_Passive_Duration_Min, BloodTuning.Rule_DensityShift_Bounds_Abilities_Earth_Passive_Duration_Max);
 	}
 
 	@Override
@@ -134,17 +176,17 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.DensityShift.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.DensityShift.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.DensityShift.getCooldown;
 	}
 
 	@Override
@@ -159,11 +201,11 @@ public class DensityShift extends EarthAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.DensityShift.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.DensityShift.isProgressable;
 	}
 }

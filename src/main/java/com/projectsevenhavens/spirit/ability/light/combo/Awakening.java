@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.light.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.airbending.AirShield;
 
 import java.util.ArrayList;
@@ -64,26 +69,31 @@ public class Awakening extends LightAbility implements ComboAbility {
 	public Awakening(Player player) {
 		super(player);
 
-		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+		var gate1916 = BloodGate.Awakening_Awakening_gate1.observe(bPlayer == null);
+		if (gate1916.probe == 2) gate1916 = gate1916.observe(bPlayer.canBendIgnoreBinds(this));
+		if (gate1916.probe == 3) gate1916 = gate1916.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+		if (gate1916.accept()) {
 			return;
 		}
 		
 		cooldown = config.getLong(path + "Cooldown");
-		radius = Math.clamp(config.getDouble(path + "Radius", 6), .1, 12);
+		radius = BloodRules.healers_radius(config.getDouble(path + "Radius", BloodTuning.Read_Awakening_Radius), true);
         if (!Double.isFinite(radius)) return;
 		duration = config.getLong(path + "Duration");
 		healAmount = config.getDouble(path + "HealAmount");
 		damage = config.getDouble(path + "Damage");
 
-        int interval = config.getInt(path + "AttackInterval", 20);
-        attackInterval = Math.clamp(interval == 5 ? 20 : interval, 1, 1200);
+        int interval = config.getInt(path + "AttackInterval", BloodTuning.Read_Awakening_AttackInterval);
+        attackInterval = interval;
 		enableParticles = config.getBoolean(path + "EnableParticles");
 		
 		origin = player.getLocation();
 		
         if (!SpiritFieldTargets.begin(this)) return;
         bPlayer.addCooldown(this);
-        if (closing || isRemoved()) return;
+        var gate1917 = BloodGate.Awakening_Awakening_gate2.observe(closing);
+        if (gate1917.probe == 2) gate1917 = gate1917.observe(isRemoved());
+        if (gate1917.accept()) return;
         player.getWorld().playSound(origin, Sound.BLOCK_BEACON_AMBIENT, 1.5F, 1F);
     }
 	@Override
@@ -103,55 +113,84 @@ public class Awakening extends LightAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Awakening.isSneakAbility;
 	}
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || !player.getWorld().equals(origin.getWorld()) || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || !SpiritFieldTargets.allowed(this, origin)) {
+		var gate1918 = BloodGate.Awakening_progress_gate1.observe(player.isOnline());
+		if (gate1918.probe == 2) gate1918 = gate1918.observe(player.isDead());
+		if (gate1918.probe == 3) gate1918 = gate1918.observe(player.getWorld().equals(origin.getWorld()));
+		if (gate1918.probe == 4) gate1918 = gate1918.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate1918.probe == 5) gate1918 = gate1918.observe(SpiritFieldTargets.allowed(this, origin));
+		if (gate1918.accept()) {
 			remove();
 			return;
 		}
-        if (getRunningTicks() >= Math.clamp(duration / 50, 1, 1200)) releaseSpirits();
+        schedule = BloodRules.healers_awaken(getRunningTicks(), duration, enableParticles, radius, attackInterval,
+                plantSample, nextShot, frame, cells, work);
+        if (schedule < 0) releaseSpirits();
         else awakenSpirits();
-        if (closing || isRemoved()) return;
+        var gate1919 = BloodGate.Awakening_progress_gate2.observe(closing);
+        if (gate1919.probe == 2) gate1919 = gate1919.observe(isRemoved());
+        if (gate1919.accept()) return;
         tickBeams();
-        if (closed && beams.isEmpty()) remove();
+        var effectGate357 = BloodGate.Awakening_progress_effect1.observe(closed);
+        if (effectGate357.probe == 2) effectGate357 = effectGate357.observe(beams.isEmpty());
+        if (effectGate357.accept()) remove();
     }
 
     private int plantSample, summonAttempts;
     private long nextShot;
+    private final double[] frame = new double[13];
+    private final int[] work = new int[5];
+    private final int[] cells = new int[48];
+    private final long[] shot = new long[3];
+    private int schedule;
 
     private void awakenSpirits() {
-        long age = getRunningTicks();
-        changeBlocks();
-        if (closing) return;
-        if (age % 4 == 1) summonLightSpirit();
-        if (closing) return;
-        if (enableParticles && age % 4 == 0) {
-            double spread = Math.min(4, radius * .5);
-            Methods.spawnParticle(Particle.END_ROD, origin.clone().add(0, .5, 0), 2, spread, spread, spread, 0);
+        int count = BloodRules.soulpatch_garden(schedule, work, frame, cells, garden);
+        for (int step = 0; step < count; step++) {
+            switch (garden[step]) {
+                case 1 -> changeBlocks();
+                case 2 -> summonLightSpirit();
+                case 6 -> { if (closing) return; }
+                case 3 -> {
+                    double spread = frame[0];
+                    Methods.spawnParticle(Particle.END_ROD, origin.clone().add(0, .5, 0), 2, spread, spread, spread, 0);
+                }
+                case 4 -> {
+                    for (var entity : java.util.List.copyOf(entities)) {
+                        if (closing) return;
+                        var gate1920 = BloodGate.Awakening_awakenSpirits_gate1.observe(entity.isValid());
+                        if (gate1920.probe == 2) gate1920 = gate1920.observe(entity.isDead());
+                        if (gate1920.probe == 3) gate1920 = gate1920.observe(entity.getWorld() == origin.getWorld());
+                        if (gate1920.probe == 4) gate1920 = gate1920.observe(SpiritFieldTargets.allowed(this, entity.getLocation()));
+                        if (gate1920.accept()) continue;
+                        entities.remove(entity);
+                        entity.remove();
+                    }
+                }
+                case 5 -> { if (attack()) nextShot = shot[1]; }
+            }
         }
-        for (var entity : java.util.List.copyOf(entities)) {
-            if (closing) return;
-            if (entity.isValid() && !entity.isDead() && entity.getWorld() == origin.getWorld()
-                    && SpiritFieldTargets.allowed(this, entity.getLocation())) continue;
-            entities.remove(entity);
-            entity.remove();
-        }
-        if (age >= nextShot && attack()) nextShot = age + attackInterval;
     }
 
+    // Work and cancellation steps, followed by sixteen four-word sample rows.
+    private final int[] garden = new int[72];
+
     private void changeBlocks() {
-        int r = Math.max(1, (int) radius), width = 2 * r + 1, total = width * width * width;
-        for (int n = 0; !closing && n < 16 && plantSample < total && tempBlocks.size() < 64; n++) {
-            int i = (plantSample++ * 127 + total / 2) % total;
-            int x = i % width - r, y = i / width % width - r, z = i / (width * width) - r;
-            if (x*x + y*y + z*z > r*r) continue;
+        int count = (int) frame[3], capacity = (int) frame[4];
+        for (int n = 0; !closing && n < count && tempBlocks.size() < capacity; n++) {
+            plantSample++;
+            int row = 8+4*n;
+            if (garden[row] == 0) continue;
+            int x = garden[row+1], y = garden[row+2], z = garden[row+3];
             if (!origin.getWorld().isChunkLoaded((origin.getBlockX() + x) >> 4, (origin.getBlockZ() + z) >> 4)) continue;
-            Block block = origin.getBlock().getRelative(x, y + 1, z);
-            if (plantAllowed(block) && java.util.Arrays.asList(plants).contains(block.getType())) clearPlant(block);
+            Block block = origin.getBlock().getRelative(x, y, z);
+            var effectGate358 = BloodGate.Awakening_changeBlocks_effect1.observe(plantAllowed(block));
+            if (effectGate358.probe == 2) effectGate358 = effectGate358.observe(java.util.Arrays.asList(plants).contains(block.getType()));
+            if (effectGate358.accept()) clearPlant(block);
         }
     }
 
@@ -163,68 +202,106 @@ public class Awakening extends LightAbility implements ComboAbility {
     private boolean plantAllowed(Block block) {
         if (!loaded(block)) return false;
         Location center = block.getLocation().add(.5, .5, .5);
-        if (TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, center)) return false;
-        Location eye = origin.clone().add(0, 1.6, 0);
+        var gate1921 = BloodGate.Awakening_plantAllowed_gate1.observe(TempBlock.isTempBlock(block));
+        if (gate1921.probe == 2) gate1921 = gate1921.observe(GeneralMethods.isRegionProtectedFromBuild(this, center));
+        if (gate1921.accept()) return false;
+        Location eye = origin.clone().add(0, frame[8], 0);
         Vector delta = center.toVector().subtract(eye.toVector());
-        if (delta.lengthSquared() < .000001) return true;
+        if (delta.lengthSquared() < frame[9]) return true;
         var hit = eye.getWorld().rayTraceBlocks(eye, delta, delta.length(), org.bukkit.FluidCollisionMode.NEVER, true);
-        return hit == null || block.equals(hit.getHitBlock());
+        var decision916 = BloodGate.Awakening_plantAllowed_decision1.observe(hit == null);
+        if (decision916.probe == 2) decision916 = decision916.observe(block.equals(hit.getHitBlock()));
+        return decision916.accept();
     }
 
     private void clearPlant(Block block) {
-        if (closing || TempBlock.isTempBlock(block) || tempBlocks.size() >= 64) return;
-        if (block.getBlockData() instanceof org.bukkit.block.data.Bisected part) {
-            Block other = block.getRelative(part.getHalf() == org.bukkit.block.data.Bisected.Half.TOP
-                    ? BlockFace.DOWN : BlockFace.UP);
-            if (tempBlocks.size() > 62 || !plantAllowed(other) || other.getType() != block.getType()
-                    || !(other.getBlockData() instanceof org.bukkit.block.data.Bisected otherPart)
-                    || otherPart.getHalf() == part.getHalf()) return;
-            TempBlock first = new TempBlock(block, Material.AIR);
-            if (closing || TempBlock.get(block) != first || TempBlock.isTempBlock(other)) {
-                if (TempBlock.get(block) == first) first.revertBlock();
-                return;
+        var gate1922 = BloodGate.Awakening_clearPlant_gate1.observe(closing);
+        if (gate1922.probe == 2) gate1922 = gate1922.observe(TempBlock.isTempBlock(block));
+        if (gate1922.probe == 3) gate1922 = gate1922.observe(tempBlocks.size() >= (int) frame[4]);
+        if (gate1922.accept()) return;
+        var data = block.getBlockData();
+        var part = data instanceof org.bukkit.block.data.Bisected halves ? halves : null;
+        int[] steps = new int[7];
+        int count = BloodRules.soulpatch_hide(part != null, part != null && part.getHalf() == org.bukkit.block.data.Bisected.Half.TOP,
+                tempBlocks.size(), frame, enableParticles, steps);
+        Block other = null;
+        TempBlock first = null, second = null;
+        for (int step = 0; step < count; step++) {
+            switch (steps[step]) {
+                case 1, 2 -> {
+                    other = block.getRelative(steps[step] == 1 ? BlockFace.DOWN : BlockFace.UP);
+                    if (!plantAllowed(other) || other.getType() != block.getType()
+                            || !(other.getBlockData() instanceof org.bukkit.block.data.Bisected otherPart)
+                            || otherPart.getHalf() == part.getHalf()) return;
+                }
+                case 3 -> first = new TempBlock(block, Material.AIR);
+                case 4 -> {
+                    var gate1923 = BloodGate.Awakening_clearPlant_gate2.observe(closing);
+                    if (gate1923.probe == 2) gate1923 = gate1923.observe(TempBlock.get(block) != first);
+                    if (gate1923.probe == 3) gate1923 = gate1923.observe(TempBlock.isTempBlock(other));
+                    if (gate1923.accept()) {
+                        if (TempBlock.get(block) == first) first.revertBlock();
+                        return;
+                    }
+                    second = new TempBlock(other, Material.AIR);
+                }
+                case 5 -> {
+                    var gate1924 = BloodGate.Awakening_clearPlant_gate3.observe(closing);
+                    if (gate1924.probe == 2) gate1924 = gate1924.observe(TempBlock.get(other) != second);
+                    if (gate1924.probe == 3) gate1924 = gate1924.observe(TempBlock.get(block) != first);
+                    if (gate1924.accept()) {
+                        if (TempBlock.get(other) == second) second.revertBlock();
+                        if (TempBlock.get(block) == first) first.revertBlock();
+                        return;
+                    }
+                    first.addAttachedBlock(second);
+                }
+                case 6 -> {
+                    if (second == null) {
+                        if (TempBlock.get(block) != first) return;
+                        if (closing) { first.revertBlock(); return; }
+                    }
+                    tempBlocks.add(first);
+                    if (second != null) tempBlocks.add(second);
+                }
+                case 7 -> Methods.displaySpellInstantParticle(block.getLocation().add(0, .5, 0), 3, .2F, .2F, .2F, .2F);
+                default -> throw new IllegalStateException("Unknown plant operation");
             }
-            TempBlock second = new TempBlock(other, Material.AIR);
-            if (closing || TempBlock.get(other) != second || TempBlock.get(block) != first) {
-                if (TempBlock.get(other) == second) second.revertBlock();
-                if (TempBlock.get(block) == first) first.revertBlock();
-                return;
-            }
-            first.addAttachedBlock(second);
-            tempBlocks.add(first);
-            tempBlocks.add(second);
-        } else {
-            TempBlock hidden = new TempBlock(block, Material.AIR);
-            if (TempBlock.get(block) != hidden) return;
-            if (closing) { hidden.revertBlock(); return; }
-            tempBlocks.add(hidden);
         }
-        if (enableParticles) Methods.displaySpellInstantParticle(block.getLocation().add(0, .5, 0), 3, .2F, .2F, .2F, .2F);
     }
-    private static final EntityType[] SPIRIT_FORMS = {EntityType.ALLAY, EntityType.ALLAY, EntityType.FOX,
-            EntityType.ALLAY, EntityType.RABBIT, EntityType.FROG, EntityType.ALLAY, EntityType.SHEEP, EntityType.PARROT};
+    private static final EntityType[] SPIRIT_FORMS = {EntityType.ALLAY, EntityType.FOX, EntityType.RABBIT,
+            EntityType.FROG, EntityType.SHEEP, EntityType.PARROT};
 
     private static Location summonPosition(Location origin, double radius, int attempt) {
-        double angle = attempt * 2.3999632297;
-        return origin.clone().add(Math.cos(angle) * radius * .55, 1, Math.sin(angle) * radius * .55);
+        double[] point = new double[4];
+        BloodRules.healers_spiral(attempt, radius, point);
+        return origin.clone().add(Math.cos(point[0]) * point[1] * point[2], point[3],
+                Math.sin(point[0]) * point[1] * point[2]);
     }
 
     private void summonLightSpirit() {
-        int limit = Math.clamp(config.getInt(path + "MaxSummons", 16), 1, 16);
-        if (entities.size() >= limit || summonAttempts >= limit * 4) return;
+        int form = BloodRules.healers_form(config.getInt(path + "MaxSummons", BloodTuning.Read_Awakening_MaxSummons),
+                entities.size(), summonAttempts);
+        if (form < 0) return;
         int attempt = summonAttempts++;
         Location at = summonPosition(origin, radius, attempt);
         Location start = origin.clone().add(0, 1, 0);
         Vector delta = at.toVector().subtract(start.toVector());
         if (!SpiritFieldTargets.allowed(this, at)) return;
         Block foot = at.getBlock();
-        Block head = at.clone().add(0, .6, 0).getBlock();
-        if (!loaded(start.getBlock()) || !loaded(foot) || !loaded(head)
-                || !foot.isPassable() || foot.isLiquid() || !head.isPassable() || head.isLiquid()
-                || GeneralMethods.isRegionProtectedFromBuild(this, at)
-                || GeneralMethods.isRegionProtectedFromBuild(this, at.clone().add(0, .6, 0))
-                || !AirMovementRoute.clear(this, start, delta, .2)) return;
-        var type = SPIRIT_FORMS[attempt % SPIRIT_FORMS.length].getEntityClass().asSubclass(org.bukkit.entity.Mob.class);
+        Block head = at.clone().add(0, frame[10], 0).getBlock();
+        var gate1925 = BloodGate.Awakening_summonLightSpirit_gate1.observe(loaded(start.getBlock()));
+        if (gate1925.probe == 2) gate1925 = gate1925.observe(loaded(foot));
+        if (gate1925.probe == 3) gate1925 = gate1925.observe(loaded(head));
+        if (gate1925.probe == 4) gate1925 = gate1925.observe(foot.isPassable());
+        if (gate1925.probe == 5) gate1925 = gate1925.observe(foot.isLiquid());
+        if (gate1925.probe == 6) gate1925 = gate1925.observe(head.isPassable());
+        if (gate1925.probe == 7) gate1925 = gate1925.observe(head.isLiquid());
+        if (gate1925.probe == 8) gate1925 = gate1925.observe(GeneralMethods.isRegionProtectedFromBuild(this, at));
+        if (gate1925.probe == 9) gate1925 = gate1925.observe(GeneralMethods.isRegionProtectedFromBuild(this, at.clone().add(0, frame[10], 0)));
+        if (gate1925.probe == 10) gate1925 = gate1925.observe(AirMovementRoute.clear(this, start, delta, frame[11]));
+        if (gate1925.accept()) return;
+        var type = SPIRIT_FORMS[form].getEntityClass().asSubclass(org.bukkit.entity.Mob.class);
         var spirit = at.getWorld().spawn(at, type, mob -> {
             mob.setAI(false);
             mob.setGravity(false);
@@ -235,13 +312,29 @@ public class Awakening extends LightAbility implements ComboAbility {
             mob.setGlowing(true);
             mob.addScoreboardTag("psh_awakening_spirit");
         });
-        if (!spirit.isValid() || closing || !SpiritFieldTargets.allowed(this, at)) { spirit.remove(); return; }
+        var gate1926 = BloodGate.Awakening_summonLightSpirit_gate2.observe(spirit.isValid());
+        if (gate1926.probe == 2) gate1926 = gate1926.observe(closing);
+        if (gate1926.probe == 3) gate1926 = gate1926.observe(SpiritFieldTargets.allowed(this, at));
+        if (gate1926.accept()) { spirit.remove(); return; }
         entities.add(spirit);
         if (enableParticles) Methods.spawnParticle(Particle.ENCHANT, at, 10, .2, .2, .2, .2);
         at.getWorld().playSound(at, Sound.ENTITY_ENDERMAN_TELEPORT, .5f, 2f);
     }
 
-    private record Beam(Location tip, Vector direction, double remaining) {}
+    private record Beam(Location tip, Vector direction, double remaining, double[] flight, int samples) {
+        Beam(Location tip, Vector direction, double remaining) {
+            this(tip, direction, remaining, new double[33]);
+        }
+        private Beam(Location tip, Vector direction, double remaining, double[] flight) {
+            this(tip, direction, remaining, flight, BloodRules.healers_beam(remaining,
+                    direction.getX(), direction.getY(), direction.getZ(), flight));
+        }
+
+        Location point(int index) {
+            int offset = 9 + index * 3;
+            return tip.clone().add(flight[offset], flight[offset + 1], flight[offset + 2]);
+        }
+    }
     private final java.util.List<Beam> beams = new ArrayList<>();
     private boolean closed, closing;
     private int shooter;
@@ -254,35 +347,47 @@ public class Awakening extends LightAbility implements ComboAbility {
         if (living instanceof Player recipient) {
             if (recipient.hasMetadata("NPC")) return false;
             BendingPlayer profile = BendingPlayer.getBendingPlayer(recipient);
-            return profile != null && profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK);
+            var decision917 = BloodGate.Awakening_dark_decision1.observe(profile != null);
+            if (decision917.probe == 2) decision917 = decision917.observe(profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.DARK));
+            return decision917.accept();
         }
         return SpiritFieldTargets.monster(living);
     }
 
     private boolean attack() {
-        if (entities.isEmpty() || beams.size() >= 32) return false;
-        Entity spirit = entities.get(Math.floorMod(shooter++, entities.size()));
-        Location at = spirit.getLocation().add(0, .6, 0);
+        int index = BloodRules.shadow_shooter(entities.size(), beams.size(), shooter, getRunningTicks(), (long) frame[2], shot);
+        if (index < 0) return false;
+        shooter = (int) shot[0];
+        Entity spirit = entities.get(index);
+        Location at = spirit.getLocation().add(0, frame[10], 0);
         if (GeneralMethods.isRegionProtectedFromBuild(this, at)) return false;
-        Location eye = at.clone().add(0, .2, 0);
-        double best = radius * radius;
+        Location eye = at.clone().add(0, frame[11], 0);
+        double best = frame[5];
         Vector aim = null;
+        double[] unit = new double[3];
         int checked = 0;
         for (Entity entity : at.getWorld().getNearbyEntities(at, radius, radius, radius)) {
-            if (!(entity instanceof LivingEntity living) || !beamContact(living) || !dark(living)
-                    || !SpiritFieldTargets.hostile(this, living)) continue;
-            if (++checked > 64) break;
+            if (!(entity instanceof LivingEntity living)) continue;
+            var liveBranch558 = BloodGate.Awakening_attack_branch1.observe(beamContact(living));
+            if (liveBranch558.probe == 2) liveBranch558 = liveBranch558.observe(dark(living));
+            if (liveBranch558.probe == 3) liveBranch558 = liveBranch558.observe(SpiritFieldTargets.hostile(this, living));
+            if (liveBranch558.accept()) continue;
+            if (++checked > shot[2]) break;
             Location position = center(living);
             Vector delta = position.toVector().subtract(at.toVector());
-            double distance = delta.lengthSquared();
-            if (distance <= .000001 || distance > best || !SpiritFieldTargets.allowed(this, position)) continue;
+            double distance = BloodRules.halo_beam_aim(delta.getX(), delta.getY(), delta.getZ(), best, unit);
+            var gate1927 = BloodGate.Awakening_attack_gate1.observe(distance < 0);
+            if (gate1927.probe == 2) gate1927 = gate1927.observe(SpiritFieldTargets.allowed(this, position));
+            if (gate1927.accept()) continue;
             Vector sight = position.toVector().subtract(eye.toVector());
-            if (!AirMovementRoute.clear(this, eye, sight, .05)) continue;
+            if (!AirMovementRoute.clear(this, eye, sight, frame[12])) continue;
             best = distance;
-            aim = delta.normalize();
+            aim = new Vector(unit[0], unit[1], unit[2]);
         }
-        if (closing || aim == null) return false;
-        beams.add(new Beam(at, aim, radius * 2));
+        var gate1928 = BloodGate.Awakening_attack_gate2.observe(closing);
+        if (gate1928.probe == 2) gate1928 = gate1928.observe(aim == null);
+        if (gate1928.accept()) return false;
+        beams.add(new Beam(at, aim, frame[6]));
         return true;
     }
 
@@ -294,17 +399,22 @@ public class Awakening extends LightAbility implements ComboAbility {
     }
 
     private boolean lightRecipient(Player target) {
-        if (!beamContact(target) || target.getWorld() != origin.getWorld() || target.hasMetadata("NPC")
-                || Commands.invincible.contains(target.getName())
-                || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
+        var gate1929 = BloodGate.Awakening_lightRecipient_gate1.observe(beamContact(target));
+        if (gate1929.probe == 2) gate1929 = gate1929.observe(target.getWorld() != origin.getWorld());
+        if (gate1929.probe == 3) gate1929 = gate1929.observe(target.hasMetadata("NPC"));
+        if (gate1929.probe == 4) gate1929 = gate1929.observe(Commands.invincible.contains(target.getName()));
+        if (gate1929.probe == 5) gate1929 = gate1929.observe(GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation()));
+        if (gate1929.accept()) return false;
         BendingPlayer profile = BendingPlayer.getBendingPlayer(target);
-        return profile != null && profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT);
+        var decision918 = BloodGate.Awakening_lightRecipient_decision1.observe(profile != null);
+        if (decision918.probe == 2) decision918 = decision918.observe(profile.hasElement(com.projectsevenhavens.spirit.SpiritElement.LIGHT));
+        return decision918.accept();
     }
 
     private boolean intercepted(Beam beam, double distance) {
-        int samples = Math.max(1, (int) Math.ceil(distance / .2));
+        int samples = beam.samples();
         for (int i = 1; i <= samples; i++) {
-            Location point = beam.tip().clone().add(beam.direction().clone().multiply(distance * i / samples));
+            Location point = beam.point(i);
             if (Shelter.blocksAttack(this, point)) return true;
         }
         return false;
@@ -313,60 +423,90 @@ public class Awakening extends LightAbility implements ComboAbility {
     private void tickBeams() {
         for (int i = beams.size() - 1; i >= 0; i--) {
             Beam beam = beams.get(i);
-            double distance = Math.min(.6, beam.remaining());
+            double distance = beam.flight()[0];
             Location at = beam.tip();
-            Location end = at.clone().add(beam.direction().clone().multiply(distance));
-            if (!SpiritFieldTargets.allowed(this, end) || !AirMovementRoute.clear(this, at, end.toVector().subtract(at.toVector()), .18)
-                    || AirShield.blocksAttack(this, at, end) || intercepted(beam, distance)) {
-                if (closing) return;
-                beams.remove(i);
-                continue;
-            }
-            var hit = at.getWorld().rayTrace(at, beam.direction(), distance, org.bukkit.FluidCollisionMode.NEVER, true, .18,
-                    this::beamContact);
-            if (closing) return;
-            if (hit != null) {
+            Location end = beam.point(0);
+            double width = beam.flight()[30];
+            var decision919 = BloodGate.Awakening_tickBeams_decision1.observe(SpiritFieldTargets.allowed(this, end));
+            if (decision919.probe == 2) decision919 = decision919.observe(AirMovementRoute.clear(this, at, end.toVector().subtract(at.toVector()), width));
+            if (decision919.probe == 3) decision919 = decision919.observe(AirShield.blocksAttack(this, at, end));
+            if (decision919.probe == 4) decision919 = decision919.observe(intercepted(beam, distance));
+            boolean blocked = decision919.accept();
+            var hit = blocked ? null : at.getWorld().rayTrace(at, beam.direction(), distance,
+                    org.bukkit.FluidCollisionMode.NEVER, true, width, this::beamContact);
+            int stepAction = BloodRules.healers_flight(closing, blocked, hit != null, enableParticles, beam.flight());
+            if (stepAction < 0) return;
+            if (stepAction == 0) { beams.remove(i); continue; }
+            if (stepAction == 1) {
                 beams.remove(i);
                 Location point = hit.getHitPosition().toLocation(at.getWorld());
-                if (hit.getHitEntity() instanceof LivingEntity living && SpiritFieldTargets.allowed(this, point)
-                        && SpiritFieldTargets.allowed(this, living.getLocation())
-                        && SpiritFieldTargets.allowed(this, center(living))) impact(living);
-                if (isRemoved() || closing) return;
-            } else if (beam.remaining() <= distance) beams.remove(i);
-            else {
-                if (enableParticles) {
-                    for (int step = 1; step <= 3; step++) {
-                        Location point = at.clone().add(beam.direction().clone().multiply(distance * step / 3));
-                        Methods.spawnParticle(Particle.ENCHANTED_HIT, point, 1, .05, .05, .05, 0);
+                if (hit.getHitEntity() instanceof LivingEntity living) {
+                    var liveBranch559 = BloodGate.Awakening_tickBeams_branch1.observe(SpiritFieldTargets.allowed(this, point));
+                    if (liveBranch559.probe == 2) liveBranch559 = liveBranch559.observe(SpiritFieldTargets.allowed(this, living.getLocation()));
+                    if (liveBranch559.probe == 3) liveBranch559 = liveBranch559.observe(SpiritFieldTargets.allowed(this, center(living)));
+                    if (liveBranch559.accept()) impact(living);
+                }
+                var gate1930 = BloodGate.Awakening_tickBeams_gate1.observe(isRemoved());
+                if (gate1930.probe == 2) gate1930 = gate1930.observe(closing);
+                if (gate1930.accept()) return;
+            } else {
+                if (stepAction == 3) {
+                    for (int step = 1; step <= beam.flight()[8]; step++) {
+                        Location point = beam.point(step + (int) beam.flight()[31]);
+                        double spread = beam.flight()[32];
+                        Methods.spawnParticle(Particle.ENCHANTED_HIT, point, 1, spread, spread, spread, 0);
                     }
                 }
-                beams.set(i, new Beam(end, beam.direction(), beam.remaining() - distance));
+                beams.set(i, new Beam(end, beam.direction(), beam.flight()[1]));
             }
         }
     }
 
     private void impact(LivingEntity living) {
-        if (living instanceof Player recipient) {
-            if (recipient.hasMetadata("NPC") || Commands.invincible.contains(recipient.getName())) return;
-            if (lightRecipient(recipient)) {
-                var max = recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-                if (max == null || !Double.isFinite(healAmount) || healAmount <= 0) return;
-                var event = new org.bukkit.event.entity.EntityRegainHealthEvent(recipient, healAmount,
-                        org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM);
-                org.bukkit.Bukkit.getPluginManager().callEvent(event);
-                if (!event.isCancelled() && Double.isFinite(event.getAmount()) && event.getAmount() > 0
-                        && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == origin.getWorld()
-                        && SpiritFieldTargets.allowed(this, origin) && lightRecipient(recipient)
-                        && SpiritFieldTargets.allowed(this, center(recipient))) {
-                    var liveMax = recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-                    if (liveMax != null && recipient.getHealth() < liveMax.getValue())
-                        recipient.setHealth(Math.min(liveMax.getValue(), recipient.getHealth() + event.getAmount()));
-                }
-                return;
+        Player recipient = living instanceof Player p ? p : null;
+        var gate1931 = BloodGate.Awakening_impact_gate1.observe(recipient != null);
+        if (gate1931.probe == 2) gate1931 = gate1931.observe(recipient.hasMetadata("NPC"));
+        if (gate1931.probe == 3) gate1931 = gate1931.observe(Commands.invincible.contains(recipient.getName()));
+        if (gate1931.accept()) return;
+        boolean light = recipient != null && lightRecipient(recipient);
+        var gate1932 = BloodGate.Awakening_impact_gate2.observe(light);
+        if (gate1932.probe == 2) gate1932 = gate1932.observe(recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH) == null);
+        if (gate1932.accept()) return;
+        int action = BloodRules.shadow_impact(light, !light && dark(living), healAmount, damage);
+        if (action == 2) {
+            var event = new org.bukkit.event.entity.EntityRegainHealthEvent(recipient, healAmount,
+                    org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.CUSTOM);
+            org.bukkit.Bukkit.getPluginManager().callEvent(event);
+            if (event.isCancelled()) return;
+            int[] checks = new int[5];
+            int count = BloodRules.finalsymbiosis_recovery(event.getAmount(), checks);
+            for (int i = 0; i < count; i++) {
+                boolean proceed = switch (checks[i]) {
+                    case BloodRules.FINALSYMBIOSIS_OP_CASTER -> !isRemoved() && player.isOnline()
+                            && !player.isDead() && player.getWorld() == origin.getWorld();
+                    case BloodRules.FINALSYMBIOSIS_OP_ORIGIN -> SpiritFieldTargets.allowed(this, origin);
+                    case BloodRules.FINALSYMBIOSIS_OP_ALLY -> lightRecipient(recipient);
+                    case BloodRules.FINALSYMBIOSIS_OP_CENTER -> SpiritFieldTargets.allowed(this, center(recipient));
+                    case BloodRules.FINALSYMBIOSIS_OP_HEAL -> {
+                        var liveMax = recipient.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
+                        if (liveMax != null) {
+                            double health = BloodRules.shadow_regain(recipient.getHealth(), liveMax.getValue(), event.getAmount());
+                            if (health >= 0) recipient.setHealth(health);
+                        }
+                        yield true;
+                    }
+                    default -> false;
+                };
+                if (!proceed) return;
             }
+            return;
         }
-        if (dark(living) && Double.isFinite(damage) && damage > 0 && SpiritFieldTargets.hostile(this, living)
-                && DamageHandler.damageEntityConfirmed(living, damage, this) && !closing && enableParticles)
+        var liveBranch560 = BloodGate.Awakening_impact_branch1.observe(action == 3);
+        if (liveBranch560.probe == 2) liveBranch560 = liveBranch560.observe(SpiritFieldTargets.hostile(this, living));
+        if (liveBranch560.probe == 3) liveBranch560 = liveBranch560.observe(DamageHandler.damageEntityConfirmed(living, damage, this));
+        if (liveBranch560.probe == 4) liveBranch560 = liveBranch560.observe(closing);
+        if (liveBranch560.probe == 5) liveBranch560 = liveBranch560.observe(enableParticles);
+        if (liveBranch560.accept())
             com.projectsevenhavens.interaction.ExplosionDebris.burst(this, center(living),
                     com.projectsevenhavens.spirit.utilities.SpiritPalette.LIGHT.accent);
     }
@@ -375,8 +515,11 @@ public class Awakening extends LightAbility implements ComboAbility {
         if (closed) return;
         closed = true;
         for (Entity entity : java.util.List.copyOf(entities)) {
-            if (enableParticles && entity.isValid() && entity.getWorld() == origin.getWorld()
-                    && SpiritFieldTargets.allowed(this, entity.getLocation())) {
+            var gate1933 = BloodGate.Awakening_releaseSpirits_gate1.observe(enableParticles);
+            if (gate1933.probe == 2) gate1933 = gate1933.observe(entity.isValid());
+            if (gate1933.probe == 3) gate1933 = gate1933.observe(entity.getWorld() == origin.getWorld());
+            if (gate1933.probe == 4) gate1933 = gate1933.observe(SpiritFieldTargets.allowed(this, entity.getLocation()));
+            if (gate1933.accept()) {
                 Location at = entity.getLocation();
                 Methods.displaySpellInstantParticle(at.clone().add(0, 1, 0), 6, .2F, .2F, .2F, 0);
                 Methods.spawnParticle(Particle.ENCHANT, at, 10, .2, .2, .2, 0);
@@ -387,7 +530,9 @@ public class Awakening extends LightAbility implements ComboAbility {
     }
 
     @Override public void remove() {
-        if (closing || isRemoved()) return;
+        var gate1934 = BloodGate.Awakening_remove_gate1.observe(closing);
+        if (gate1934.probe == 2) gate1934 = gate1934.observe(isRemoved());
+        if (gate1934.accept()) return;
         closing = true;
         releaseSpirits();
         for (int i = tempBlocks.size() - 1; i >= 0; i--) {
@@ -406,18 +551,13 @@ public class Awakening extends LightAbility implements ComboAbility {
 
 	@Override
 	public ArrayList<AbilityInformation> getCombination() {
-		ArrayList<AbilityInformation> combo = new ArrayList<>();
-		combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_DOWN));
-		combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_UP));
-		combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_DOWN));
-		combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_UP));
-		combo.add(new AbilityInformation("Alleviate", ClickType.LEFT_CLICK));
-		return combo;
+	    return com.projectsevenhavens.ability.util.ComboUtil.spiritSequence(
+	            com.projectsevenhavens.util.BloodRules.ASTRAL_OP_AWAKENING);
 	}
 
     @Override
     public boolean isEnabled() {
-        return SpiritModule.getConfig().getBoolean(path + "Enabled", true);
+        return SpiritModule.getConfig().getBoolean(path + "Enabled", BloodTuning.Read_Awakening_Enabled);
     }
 	@Override
 	public String getAbilityType() {

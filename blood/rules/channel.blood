@@ -1,0 +1,192 @@
+// Held spirit beams and tether channels. Geometry batches end at the next
+// possible world callback. A rejected collision resumes at the following pair.
+
+// Each tangent is sampled against the unobstructed arc. Quarter points within
+// one span are measured from the same origin, never accumulated incrementally.
+pub fn channel_trace(quarters: i32, x: f64, y: f64, z: f64, axes: [f64], mut path: [f64]) -> i32 {
+    if quarters <= 0 || quarters > 256 { return 0 }
+    let count = (quarters.to_u64() + 3) / 4
+    if axes.len() < count*3 || path.len() < quarters.to_u64()*3 { return 0 }
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count {
+        let start = 4*i
+        let steps = std.num.min(4, quarters.to_u64() - start)
+        for q in 0..steps {
+            let at = (start + q)*3
+            let length = (q + 1).to_f64() * 0.25
+            path[at] = px + axes[i*3] * length
+            path[at+1] = py + axes[i*3+1] * length
+            path[at+2] = pz + axes[i*3+2] * length
+        }
+        let end = (start + steps)*3
+        px = path[end-3]
+        py = path[end-2]
+        pz = path[end-1]
+    }
+    count.to_i32()
+}
+
+// Rows contain from.xyz, tangent.xyz, clipped length, bounds min.xyz and
+// max.xyz. The opposing bounds include the original collision margin.
+// Cursor zero starts the scan. A positive result is the next cursor.
+pub fn channel_clash(left: [f64], right: [f64], cursor: i32, mut points: [f64]) -> i32 {
+    if cursor < 0 || points.len() < 12 { return 0 }
+    let rows = left.len() / 13
+    let cols = right.len() / 13
+    if cols == 0 || rows > 64 || cols > 64 { return 0 }
+    let first = cursor.to_u64() / cols
+    if first >= rows { return 0 }
+    for i in first..rows {
+        let a = i * 13
+        if !(points[6] < left[a+10] && points[9] > left[a+7] &&
+            points[7] < left[a+11] && points[10] > left[a+8] &&
+            points[8] < left[a+12] && points[11] > left[a+9]) { continue }
+        let limit = left[a+6] + 1.0 + 0.55 + 0.0000001
+        let j = if i == first { cursor.to_u64() % cols } else { 0 }
+        while j < cols {
+            let b = j * 13
+            let dx = left[a] - right[b]
+            let dy = left[a+1] - right[b+1]
+            let dz = left[a+2] - right[b+2]
+            let gap = dx*dx + dy*dy + dz*dz
+            if gap > limit * limit {
+                j += 1 + (std.f64.sqrt(gap) - limit).to_u64()
+                continue
+            }
+            for k in 0..3 {
+                points[k] = left[a+k]
+                points[k+3] = right[b+k]
+            }
+            if spirit_clash(left[a+3], left[a+4], left[a+5], left[a+6], right[b+3], right[b+4], right[b+5], right[b+6], mut points) {
+                return (i*cols + j + 1).to_i32()
+            }
+            j += 1
+        }
+    }
+    0
+}
+
+// Project all candidate contact points in span order. Bukkit still decides
+// exact body intersections and whether a barrier vetoes the short connecting ray.
+pub fn channel_projections(spans: [f64], start: i32, x: f64, y: f64, z: f64, mut points: [f64]) -> bool {
+    let count = spans.len() / 13
+    if start < 0 || start.to_u64() >= count || points.len() < count*3 { return false }
+    for i in start.to_u64()..count {
+        let p = i*13
+        let along = (x - spans[p])*spans[p+3] + (y - spans[p+1])*spans[p+4] + (z - spans[p+2])*spans[p+5]
+        let t = std.f64.maximum(0.0, std.f64.minimum(spans[p+6], along))
+        for k in 0..3 { points[3*i+k] = spans[p+k] + spans[p+3+k]*t }
+    }
+    true
+}
+
+// SurgeWall blocks only near its own liquid cells. Keep x,z,y order and
+// the horizontal test before adding the vertical component.
+pub fn channel_water(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, low: i32, high: i32, mut cells: [i32]) -> i32 {
+    if cells.len() < 375 { return 0 }
+    let size: u64 = 0
+    for i in 0..5 {
+        let cx = bx - 2 + i.to_i32()
+        let dx = x - (cx.to_f64() + 0.5)
+        for j in 0..5 {
+            let cz = bz - 2 + j.to_i32()
+            let dz = z - (cz.to_f64() + 0.5)
+            let horizontal = dx*dx + dz*dz
+            if horizontal > 1.6*1.6 { continue }
+            for k in 0..5 {
+                let cy = by - 2 + k.to_i32()
+                if cy < low || cy >= high { continue }
+                let dy = y - (cy.to_f64() + 0.5)
+                if horizontal + dy*dy > 1.6*1.6 { continue }
+                cells[size] = cx
+                cells[size+1] = cy
+                cells[size+2] = cz
+                size += 3
+            }
+        }
+    }
+    size.to_i32()
+}
+
+pub fn channel_deadline(age: i64, charge: i64) -> bool {
+    age > std.num.max(200, charge.wrapping_add(20))
+}
+
+// A partially covered span belongs to the new tip. Emit debris immediately
+// on impact, after one block of movement, or each sixth tick while stationary.
+pub fn channel_tip(old_count: i32, old_tail: f64, count: i32, wall: bool, moved_sq: f64, age: i32, next: i32, mut state: [i32]) -> bool {
+    if state.len() < 2 { return false }
+    let covered = old_count
+    if covered > 0 && old_tail < 1.0 { covered -= 1 }
+    state[0] = std.num.min(covered, count - 1)
+    let burst = wall && (age >= next || moved_sq >= 1.0)
+    state[1] = if burst { age.wrapping_add(6) } else { next }
+    burst
+}
+
+// Tether range, windup and selection. Leave the live ray query, proximity
+// sorting and line-of-sight callbacks in their existing host order.
+pub fn channel_tether(configured: f64, delay: i64, area: bool, radius: f64, mut plan: [f64]) -> i64 {
+    if plan.len() < 3 { return 0 }
+    let reach = if configured.is_finite() { std.num.clamp(configured, 1.0, 64.0) } else { 16.0 }
+    let selection = if radius.is_finite() { radius } else { 12.0 }
+    plan[0] = reach
+    plan[1] = if area { std.num.clamp(selection, 1.0, reach) } else { reach }
+    plan[2] = if area { 8.0 } else { 1.0 }
+    std.num.clamp(delay, 50, 10000)
+}
+
+// Health bonds admit friendly recipients but confer no attack authority.
+// Only hostile effects defer to the full opponent permission gate (2).
+pub fn channel_recipient(health: bool, hostile: bool, spectator: bool, hidden: bool, offline: bool, npc: bool, creative: bool, invulnerable: bool, immune: bool, owned_pet: bool, invincible: bool) -> i32 {
+    if spectator || hidden || (offline && !npc) { return 0 }
+    if !health && !hostile { return 1 }
+    if creative || invulnerable || immune || owned_pet { return 0 }
+    if health { return if invincible { 0 } else { 1 } }
+    2
+}
+
+// An area cast need not keep sight during windup. All outgoing tips need
+// sight in flight. Once attached, the cord follows without a new ray check.
+pub fn channel_link(distance_sq: f64, reach: f64, preparing: bool, area: bool, arrived: bool) -> i32 {
+    if distance_sq > reach * reach { return 0 }
+    if preparing { return if area { 1 } else { 2 } }
+    if arrived { return 1 }
+    2
+}
+
+// Charge is paid only once, after the last selection check. A zero result
+// hands off to the stamina callback. Otherwise publish one frame for all ends.
+pub fn channel_charge(ticks: i64, duration: i64, recipients: i32, mut frame: [f64]) -> i32 {
+    if recipients == 0 || frame.len() < 11 { return -1 }
+    let elapsed = ticks.wrapping_mul(50)
+    if elapsed >= duration { return 0 }
+    let ms = elapsed.to_f64()
+    frame[0] = std.f64.minimum(1.0, ms / duration.to_f64())
+    let used: u64 = 0
+    for pulse in 0..3 {
+        let phase = ms / 650.0 + pulse.to_f64() / 3.0
+        let fraction = phase - std.f64.floor(phase)
+        for trail in 0..3 {
+            let along = fraction - trail.to_f64() * 0.035
+            if along < 0.0 { continue }
+            frame[used+2] = along
+            used += 1
+        }
+    }
+    frame[1] = used.to_f64()
+    1
+}
+
+// Number of connected ticks pauses while all recipients are in flight.
+// A health-only bond never publishes potion pulses.
+pub fn channel_pulse(recipients: i32, connected: i32, health: bool, mut clock: [i32]) -> i32 {
+    if recipients == 0 || clock.len() == 0 { return -1 }
+    if connected == 0 { return 0 }
+    let ticks = clock[0].wrapping_add(1)
+    clock[0] = ticks
+    if !health && ticks % 5 == 0 { return 1 }
+    0
+}

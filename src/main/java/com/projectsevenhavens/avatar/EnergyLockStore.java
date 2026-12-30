@@ -1,5 +1,9 @@
 package com.projectsevenhavens.avatar;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
@@ -32,6 +36,7 @@ final class EnergyLockStore implements AutoCloseable {
     private CompletableFuture<Void> writing;
     private boolean dirty;
     private long retryAt;
+    private final long[] backoff = new long[4];
 
     EnergyLockStore(Path file, Logger log) {
         this.file = file;
@@ -45,15 +50,21 @@ final class EnergyLockStore implements AutoCloseable {
                     if (parts.length != 2) throw new IOException("Incomplete energy lock");
                     UUID id = UUID.fromString(parts[0]);
                     long until = parts[1].equals("severed") ? SEVERED : Long.parseLong(parts[1]);
-                    if (!id.toString().equalsIgnoreCase(parts[0]) || until <= 0 || loaded.put(id, until) != null)
+                    var effectGate61 = BloodGate.EnergyLockStore_setup_effect1.observe(id.toString().equalsIgnoreCase(parts[0]));
+                    if (effectGate61.probe == 2) effectGate61 = effectGate61.observe(until <= 0);
+                    if (effectGate61.probe == 3) effectGate61 = effectGate61.observe(loaded.put(id, until) != null);
+                    if (effectGate61.accept())
                         throw new IOException("Invalid or duplicate energy lock");
-                    nextExpiry = Math.min(nextExpiry, until);
                 }
             } catch (IOException | IllegalArgumentException error) {
                 // Never replace an unreadable restriction file with an empty set.
                 throw new IllegalStateException("Cannot load energy-locks.tsv. Check its format and file access.");
             }
         }
+        long[] deadlines = new long[loaded.size()];
+        int index = 0;
+        for (long until : loaded.values()) deadlines[index++] = until;
+        nextExpiry = BloodRules.finalkeeper_load(deadlines, backoff);
         locks = Map.copyOf(loaded);
     }
 
@@ -80,19 +91,33 @@ final class EnergyLockStore implements AutoCloseable {
         }
         var expired = new ArrayList<UUID>();
         var changed = new HashMap<>(locks);
+        long[] deadlines = new long[locks.size()];
+        UUID[] ids = new UUID[deadlines.length];
+        int i = 0;
         for (var entry : locks.entrySet()) {
-            if (entry.getValue() > now) continue;
-            expired.add(entry.getKey());
-            changed.remove(entry.getKey());
+            ids[i] = entry.getKey();
+            deadlines[i++] = entry.getValue();
         }
-        publish(changed);
+        long next = BloodRules.cosmic_expiry(now, deadlines);
+        for (i = 0; i < deadlines.length; i++) {
+            if (deadlines[i] != 0) continue;
+            expired.add(ids[i]);
+            changed.remove(ids[i]);
+        }
+        publish(changed, next);
         return expired;
     }
 
     private void publish(Map<UUID, Long> changed) {
+        long[] deadlines = new long[changed.size()];
+        int index = 0;
+        for (long until : changed.values()) deadlines[index++] = until;
+        publish(changed, BloodRules.cosmic_expiry(Long.MIN_VALUE, deadlines));
+    }
+
+    private void publish(Map<UUID, Long> changed, long next) {
         locks = Map.copyOf(changed);
-        nextExpiry = SEVERED;
-        for (long until : locks.values()) nextExpiry = Math.min(nextExpiry, until);
+        nextExpiry = next;
         dirty = true;
         pump(System.currentTimeMillis());
     }
@@ -102,7 +127,9 @@ final class EnergyLockStore implements AutoCloseable {
             if (!writing.isDone()) return;
             finishWrite();
         }
-        if (!dirty || now < retryAt) return;
+        var gate406 = BloodGate.EnergyLockStore_pump_gate1.observe(dirty);
+        if (gate406.probe == 2) gate406 = gate406.observe(now < retryAt);
+        if (gate406.accept()) return;
         dirty = false;
         var snapshot = locks;
         writing = CompletableFuture.runAsync(() -> write(snapshot));
@@ -140,9 +167,9 @@ final class EnergyLockStore implements AutoCloseable {
                 Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 return;
             } catch (AccessDeniedException busy) {
-                if (attempt == 3) throw busy;
+                if (attempt == backoff.length - 1) throw busy;
                 try {
-                    Thread.sleep(10L << (2 * attempt));
+                    Thread.sleep(backoff[attempt]);
                 } catch (InterruptedException stopped) {
                     Thread.currentThread().interrupt();
                     throw busy;
@@ -159,7 +186,7 @@ final class EnergyLockStore implements AutoCloseable {
         } catch (CompletionException error) {
             if (retryAt == 0) log.severe("Cannot persist energy locks. Check write access and disk space. Retrying.");
             dirty = true;
-            retryAt = System.currentTimeMillis() + 5000;
+            retryAt = System.currentTimeMillis() + backoff[backoff.length - 1];
         } finally {
             writing = null;
         }

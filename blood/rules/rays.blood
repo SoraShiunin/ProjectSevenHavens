@@ -1,0 +1,96 @@
+// Strike advances through live protection checks. Keep windup geometry,
+// the search radius and the target commitment separate so a protection
+// listener can still adjust attributes before the next stage.
+pub fn rays_extend(age: i64, reach: f64, rate: f64, stride: i32, capacity: i32, eye_y: f64, root_y: f64, mut links: [f64]) -> i32 {
+    dark_extend(age, reach, rate, stride, capacity, eye_y-root_y, mut links)
+}
+
+// Search size belongs to the sweep. Contact and incumbent comparison are
+// evaluated one entity at a time because earlier hooks can move the winner.
+pub fn rays_search(radius: f64, reach: f64, mut zone: [f64]) -> f64 {
+    if zone.len() < 2 { return 0.0 }
+    zone[0] = reach
+    zone[1] = 0.0
+    dark_min(2.0, radius) + 0.5
+}
+
+pub fn rays_candidate(radius: f64, width: f64, contact: f64, sight: f64, mut zone: [f64]) -> i32 {
+    if zone.len() < 2 || !shadow_strike_contact(radius, width, zone[0], contact, sight) { return 0 }
+    if zone[1] != 0.0 { return 2 }
+    zone[1] = 1.0
+    1
+}
+
+pub fn rays_nearest(incumbent: f64, challenger: f64) -> bool {
+    challenger < incumbent || (incumbent != incumbent && challenger == challenger)
+}
+
+// 0 stop, 1 bite, 2 rush. Both distance checks must use the route's limit
+// from before acquisition, even if a hook changes range on payment.
+pub fn rays_attack(limit: f64, distance: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, width: f64, speed: f64, mut pull: [f64]) -> i32 {
+    if distance > limit || pull.len() < 10 { return -1 }
+    pull[4] = y + 0.9
+    let cy = pull[4]
+    let action = shadow_strike_action(x, cy, z, tx, ty, tz, width, speed, mut pull)
+    if action == 1 {
+        pull[5] = 0.2
+        pull[6] = 0.5
+        pull[7] = 16.0
+        pull[8] = 0.3
+        pull[9] = 0.0
+    }
+    action
+}
+
+// No second reward or feedback after a cancelled binding. Each invocation
+// follows exactly one live damage or potion callback.
+pub fn rays_bite(step: i32, success: bool, cancelled: bool, bound: bool) -> i32 {
+    if !success || cancelled || !bound { return 0 }
+    if step == 0 { return 1 }
+    if step == 1 { return 2 }
+    if step == 2 { return 3 }
+    0
+}
+
+// Compute a fresh span after moving, without changing the hinge spacing
+// along an attached cord. Exact sine samples are supplied on the host.
+pub fn rays_span(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, reach: f64, capacity: i32, mut span: [f64]) -> f64 {
+    if capacity <= 0 || span.len() < 4 { return 0.0 }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    span[0] = dx
+    span[1] = dy
+    span[2] = dz
+    span[3] = dark_max(0.6, dark_min(24.0, reach) / capacity.to_f64())
+    std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+}
+
+// Every reserved or retired segment folds against the current tip.
+// Active links use their own joint and interpolate along the next span.
+pub fn rays_segments(visible: i32, count: i32, reserve: i32, mut widths: [f64], mut joints: [i32]) -> i32 {
+    let keep = shadow_fold(visible, count, reserve, mut widths)
+    if joints.len() < keep.to_u64() { return 0 }
+    for i in 0..keep.to_u64() {
+        joints[i] = if widths[i] > 0.0 { i.to_i32() } else { count }
+    }
+    keep
+}
+
+// Whip. The first accepted stroke publishes the head in place while still
+// applying the forward impulse. Latch before advance can issue callbacks.
+pub fn rays_whip_open(mut options: [i32]) -> i32 {
+    if options.len() < 3 { return 0 }
+    options[0] = 12
+    options[1] = 1
+    options[2] = 1
+    2
+}
+
+pub fn rays_stroke(reach: f64, hx: f64, hy: f64, hz: f64, ox: f64, oy: f64, oz: f64, x: f64, y: f64, z: f64, mut stroke: [f64]) -> bool {
+    if stroke.len() < 7 { return false }
+    let lifted = stroke[6] != 0.0
+    if !wave_whip(lifted, reach, hx, hy, hz, ox, oy, oz, x, y, z, mut stroke) { return false }
+    stroke[6] = 1.0
+    true
+}

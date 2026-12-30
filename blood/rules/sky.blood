@@ -1,0 +1,285 @@
+// Air paths use fixed-distance aiming and fractional motion samples.
+// Return batches so the host can check protections and terrain in order.
+pub fn sky_aim(dx: f64, dy: f64, dz: f64, reach: f64, mut points: [f64]) -> i32 {
+    let end = gust_limit(reach, 0.25, 128.0)
+    let distance = points[0]
+    let used: u64 = 1
+    while distance <= end && used + 3 <= points.len() {
+        points[used] = dx * distance
+        points[used+1] = dy * distance
+        points[used+2] = dz * distance
+        used += 3
+        distance += 0.2
+    }
+    points[0] = distance
+    used.to_i32()
+}
+
+// Preserve the original sample count when a velocity event edits the motion.
+pub fn sky_route(x: f64, y: f64, z: f64, radius: f64, first: i32, count: i32, mut offsets: [f64]) -> i32 {
+    let steps = count
+    if steps == 0 {
+        let square = x*x + y*y + z*z
+        if !(square <= 16384.0 && radius >= 0.0 && radius <= 4.0) { return 0 }
+        steps = vortex_samples(std.f64.sqrt(square))
+    }
+    let size = std.num.min((steps - first).to_u64() + 1, offsets.len() / 3)
+    for i in 0..size {
+        let scale = (first.to_f64() + i.to_f64()) / steps.to_f64()
+        offsets[i*3] = x * scale
+        offsets[i*3+1] = y * scale
+        offsets[i*3+2] = z * scale
+    }
+    steps
+}
+
+// Release on a falling threshold or the end of a previously observed hold.
+// A fall can emit a travelling front or the legacy horizontal ring.
+pub fn sky_burst(falling: bool, distance: f64, threshold: f64, wave: bool, held: bool, seen: bool, age: i64, goal: i64, charged: bool) -> i32 {
+    if falling {
+        if !(distance >= threshold) { return 0 }
+        if wave { return 1 }
+        return 2
+    }
+    if !held {
+        if seen { return 3 }
+        return 0
+    }
+    if gust_burst_charge(age, goal, charged, false) == 2 { return 5 }
+    4
+}
+
+// Distribute contacts evenly over the front using the golden angle.
+// Trigonometry is supplied by the host to match the original Math rounding.
+pub fn sky_front(previous: f64, extent: f64, expansion: f64, angles: [f64], mut front: [f64]) -> bool {
+    let finished = gust_burst_front(previous, extent, expansion, mut front)
+    let radius = front[0]
+    for i in 0..96 {
+        let y = 1.0 - 2.0 * (i.to_f64() + 0.5) / 96.0
+        let horizontal = radius * std.f64.sqrt(1.0 - y*y)
+        front[3*i+1] = horizontal * angles[2*i]
+        front[3*i+2] = radius * y
+        front[3*i+3] = horizontal * angles[2*i+1]
+    }
+    finished
+}
+
+// The spin tests the normalized direction strictly, the burst accepts
+// the edge of its cone and rejects contact at its own center.
+pub fn sky_cone(spin: bool, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64) -> bool {
+    let square = x*x + y*y + z*z
+    let length = std.f64.sqrt(square)
+    if spin {
+        return !(square < 0.00000001 || x / length * ax + y / length * ay + z / length * az <= 0.5)
+    }
+    !(length < 0.001 || x*ax + y*ay + z*az < 0.5 * length)
+}
+
+pub fn sky_burst_push(power: f64, mut offset: [f64]) -> f64 {
+    let x = offset[0]
+    let y = offset[1]
+    let z = offset[2]
+    if x*x + y*y + z*z < 0.000001 { y = 1.0 }
+    let length = std.f64.sqrt(x*x + y*y + z*z)
+    let strength = gust_limit(power, 0.0, 5.0)
+    offset[0] = x / length * strength
+    offset[1] = y / length * strength
+    z / length * strength
+}
+
+// AirSlam steering starts after the lift. The final push starts a wall
+// observer, and collision checks continue during the resulting free flight.
+pub fn sky_slam(age: i64) -> i32 {
+    if age > 600 { return -1 }
+    let flags: i32 = 0
+    if age > 1 && age <= 9 { flags |= 1 }
+    if age == 9 { flags |= 2 }
+    if age <= 8 { flags |= 4 }
+    if age > 1 { flags |= 8 }
+    if age >= 9 { flags |= 16 }
+    flags
+}
+
+pub fn sky_collision(damage: f64, dx: f64, dy: f64, dz: f64, mut motion: [f64]) -> f64 {
+    motion[3] = motion[0] * 0.125 + dx * 2.0
+    motion[4] = motion[1] * 0.125 + dy * 2.0
+    motion[5] = motion[2] * 0.125 + dz * 2.0
+    for i in 0..3 {
+        motion[i] *= 0.5
+    }
+    gust_limit(damage, 0.0, 1000.0)
+}
+
+// Held and avatar-projected shields close differently on loss of permission.
+pub fn sky_shield(projected: bool, held: bool, permitted: bool, age: i64, duration: i64) -> i32 {
+    if projected {
+        if !permitted { return 0 }
+    } else {
+        if !held || !permitted { return 1 }
+        if gust_shield_expired(age, duration) { return 2 }
+    }
+    3
+}
+
+// The initial radius fixes spacing and ring count. A reaction may resize
+// the shield, in which case the next ring uses the new width.
+pub fn sky_dome(initial: f64, radius: f64, pi: f64, mut rings: [f64]) -> i32 {
+    if !(initial > 0.0 && initial <= 12.0) { return -1 }
+    let spacing = gust_max(1.4, initial / 6.0)
+    let count = std.num.min(6, (-std.f64.floor(-(initial / spacing))).to_i32())
+    for i in 0..(count.to_u64()+1) {
+        let width = radius * i.to_f64() / count.to_f64()
+        let samples = -std.f64.floor(-(2.0 * pi * width / spacing))
+        rings[i*3] = width
+        rings[i*3+1] = std.f64.sqrt(gust_max(0.0, radius*radius - width*width))
+        rings[i*3+2] = std.num.max(1, samples.to_i32()).to_f64()
+    }
+    count
+}
+
+// Keep the original two normalizations of the eye direction. The initial
+// grace interval applies equally to mounted and unmounted riders.
+pub fn sky_ride(age: i64, interval: f64, speed: f64, vx: f64, vy: f64, vz: f64, mut motion: [f64]) -> i32 {
+    for k in 0..2 {
+        let length = std.f64.sqrt(motion[0]*motion[0] + motion[1]*motion[1] + motion[2]*motion[2])
+        for i in 0..3 {
+            motion[i] /= length
+        }
+    }
+    for i in 0..3 {
+        motion[i] *= speed
+    }
+    if !(age.to_f64() * 50.0 > gust_max(0.0, interval)) { return 0 }
+    if std.f64.sqrt(vx*vx + vy*vy + vz*vz) < speed * 0.3 { return -1 }
+    1
+}
+
+pub fn sky_ascent(x: i32, y: i32, z: i32, left: f64, right: f64, back: f64, front: f64, head: f64, rise: f64, shapes: [f64]) -> f64 {
+    let result = rise
+    let size = shapes.len() / 5
+    for i in 0..size {
+        let k = 5 * i
+        if x.to_f64() + shapes[k+1] <= left || x.to_f64() + shapes[k] >= right
+                || z.to_f64() + shapes[k+3] <= back || z.to_f64() + shapes[k+2] >= front { continue }
+        let bottom = y.to_f64() + shapes[k+4]
+        if bottom >= head - 0.00001 {
+            result = gust_min(result, gust_max(0.0, bottom - head - 0.1))
+        }
+    }
+    result
+}
+
+// The visual sway follows travel every tick, even between contact passes.
+@overflow(wrap)
+pub fn sky_column(continuous: bool, dx: f64, dy: f64, dz: f64, ground: f64, feet: f64, age: i64, last: i64, interval: i64, layers: [f64], mut path: [f64]) -> bool {
+    if !continuous || dx*dx + dy*dy + dz*dz > 16.0 {
+        path[0] = 0.0
+        path[1] = 0.0
+    } else {
+        wind_sway(dx, dz, mut path)
+    }
+    let lift = feet - ground
+    if lift < 0.1 || age - last < std.num.max(1, interval) { return false }
+    for i in 0..10 {
+        let fraction = (i.to_f64() + 0.5) / 10.0
+        let radius = 0.75 + 1.25 * layers[2*i+1]
+        path[2+5*i] = path[0] * layers[2*i]
+        path[3+5*i] = ground + (lift + 0.9) * fraction
+        path[4+5*i] = path[1] * layers[2*i]
+        path[5+5*i] = radius
+        path[6+5*i] = if i >= 8 { radius * 0.58 } else { radius }
+    }
+    true
+}
+
+pub fn sky_wait(paid: bool, require_ground: bool, cooldown: i64, grounded: bool, same_world: bool, age: i64, limit: i32) -> bool {
+    paid && require_ground && cooldown > 0 && !grounded && same_world && age < limit.to_i64()
+}
+
+// Return both the physical probe and its inclusive block bounds.
+// A floor support may protrude from the block below the rider's feet.
+pub fn sky_probe(wall: bool, dx: f64, dy: f64, dz: f64, mut box: [f64], mut cells: [i32]) -> bool {
+    if wall {
+        if box[3]-box[0] > 8.0 || box[5]-box[2] > 8.0 || box[4]-box[1] > 12.0 { return false }
+        box[0] += dx * 0.12
+        box[1] += dy * 0.12
+        box[2] += dz * 0.12
+        box[3] += dx * 0.12
+        box[4] += dy * 0.12
+        box[5] += dz * 0.12
+        cells[1] = std.f64.floor(box[1]+0.02).to_i32()
+        cells[4] = std.f64.floor(box[4]-0.02).to_i32()
+    } else {
+        let x1 = box[0] + 0.001
+        let x2 = box[3] - 0.001
+        let z1 = box[2] + 0.001
+        let z2 = box[5] - 0.001
+        box[0] = gust_min(x1,x2)
+        box[3] = gust_max(x1,x2)
+        box[2] = gust_min(z1,z2)
+        box[5] = gust_max(z1,z2)
+        box[4] = box[1] + 0.001
+        box[1] -= 0.055
+        cells[4] = std.f64.floor(box[1]).to_i32()
+        cells[1] = cells[4].wrapping_sub(1)
+    }
+    cells[0] = std.f64.floor(box[0]).to_i32()
+    cells[2] = std.f64.floor(box[2]).to_i32()
+    cells[3] = std.f64.floor(box[3]).to_i32()
+    cells[5] = std.f64.floor(box[5]).to_i32()
+    true
+}
+
+// Swipe and suction share the same stepped path. Keep the unrounded
+// increment for corner checks and the original stride across contact hooks.
+pub fn sky_stream(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, speed: f64, remaining: f64, swipe: bool, count: i32, consumed: i32, mut path: [f64]) -> i32 {
+    let steps = count
+    if steps == 0 {
+        steps = gust_step(speed, remaining, swipe, mut path)
+        if steps == 0 || (swipe && (!std.f64.is_finite(dx) || !std.f64.is_finite(dy)
+                || !std.f64.is_finite(dz) || dx*dx + dy*dy + dz*dz < 0.0000000001)) { return 0 }
+    }
+    let stride = path[0]
+    path[1] = dx * stride
+    path[2] = dy * stride
+    path[3] = dz * stride
+    let px = x
+    let py = y
+    let pz = z
+    let size = (steps - consumed).to_u64()
+    for i in 0..size {
+        px += path[1]
+        py += path[2]
+        pz += path[3]
+        path[4+3*i] = px
+        path[5+3*i] = py
+        path[6+3*i] = pz
+    }
+    steps
+}
+
+// Advance the blade by a block before the reach test. The second sweep
+// of a tick updates the exposed arc without claiming another contact.
+pub fn sky_blade(distance: f64, reach: f64, step: i32, dx: f64, dy: f64, dz: f64, mut position: [f64]) -> i32 {
+    let travelled = distance + 1.0
+    position[3] = travelled
+    if travelled >= gust_min(128.0, reach) { return 0 }
+    position[0] += dx
+    position[1] += dy
+    position[2] += dz
+    if step == 0 { return 1 }
+    2
+}
+
+pub fn sky_kick(age: i64, reach: f64, previous: f64, angles: [f64], mut ring: [f64]) -> f64 {
+    let front = if std.f64.is_finite(reach) { contact_reach(age, 1.0, reach) } else { 0.0 }
+    if front <= previous { return front }
+    ring[0] = previous * previous
+    ring[1] = front * front
+    for i in 0..12 {
+        ring[2+2*i] = angles[2*i] * front
+        ring[3+2*i] = angles[2*i+1] * front
+    }
+    front
+}
+

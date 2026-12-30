@@ -1,0 +1,199 @@
+// Flight controls and tornado lifecycle. Low nibble runs first. Do not
+// pre-read state across passenger, velocity or protection callbacks.
+priv const deepflight_op_live: i32 = 1
+priv const deepflight_op_airborne: i32 = 2
+priv const deepflight_op_dry: i32 = 3
+priv const deepflight_op_passenger: i32 = 4
+priv const deepflight_op_fall: i32 = 5
+priv const deepflight_op_mode: i32 = 6
+priv const deepflight_op_restore: i32 = 7
+priv const deepflight_op_stop: i32 = 8
+priv const deepflight_op_swift: i32 = 9
+priv const deepflight_op_gliding: i32 = 10
+priv const deepflight_op_upright: i32 = 11
+priv const deepflight_op_hover: i32 = 12
+priv const deepflight_op_brake: i32 = 13
+priv const deepflight_op_steer: i32 = 14
+
+// Recheck after the dismount/acceptance caused by a passenger tick.
+// A hook can cancel the flight or replace the binding at that point.
+pub fn deepflight_prepare() -> i32 {
+    let entry = deepflight_op_live + deepflight_op_airborne*16 + deepflight_op_dry*256
+    let carry = deepflight_op_passenger + deepflight_op_live*16 + deepflight_op_fall*256
+    entry + carry*4096 + deepflight_op_mode*16777216
+}
+
+// Decode the permission-resolved transition. A launch from SwiftStream
+// still restores a departing levitation speed, but defers steering.
+// Brake only on entry into hover so the player's own control survives.
+pub fn deepflight_actions(transition: i32) -> i32 {
+    if transition < 0 { return deepflight_op_stop }
+    let plan = deepflight_op_stop
+    if (transition & 16) == 0 {
+        let posture = if (transition & 64) != 0 { deepflight_op_gliding } else { deepflight_op_upright }
+        let motion = deepflight_op_steer
+        if (transition & 32) != 0 {
+            motion = deepflight_op_hover
+            if (transition & 8) != 0 { motion += deepflight_op_brake*16 }
+        }
+        plan = deepflight_op_swift + posture*16 + deepflight_op_live*256 + motion*4096
+    }
+    if (transition & 4) != 0 { plan = deepflight_op_restore + plan*16 }
+    plan
+}
+
+priv const deepflight_op_revoke: i32 = 1
+priv const deepflight_op_fold: i32 = 2
+priv const deepflight_op_cooldown: i32 = 3
+priv const deepflight_op_unbind: i32 = 4
+
+pub fn deepflight_close(acquired: bool, mode: i32) -> i32 {
+    let cleanup = glide_flight_exit(acquired,mode)
+    if (cleanup & 1) == 0 { return deepflight_op_unbind }
+    let end = deepflight_op_revoke + deepflight_op_fold*16 + deepflight_op_cooldown*256 + deepflight_op_unbind*4096
+    if (cleanup & 2) != 0 { return deepflight_op_restore + end*16 }
+    end
+}
+
+// A reentrant mount can close a cast or replace its rider. Only detach
+// the passenger that actually attached. Never clear a replacement offer.
+priv const deepflight_op_detach: i32 = 1
+priv const deepflight_op_mounted: i32 = 2
+priv const deepflight_op_release: i32 = 3
+priv const deepflight_op_eligible: i32 = 4
+priv const deepflight_op_accept: i32 = 5
+
+pub fn deepflight_attachment(closing: bool, same: bool, attached: bool) -> i32 {
+    let outcome = currents_attached(closing,same,attached)
+    if outcome == -2 { return deepflight_op_detach }
+    if outcome < 0 { return 0 }
+    if outcome == 0 { return deepflight_op_release }
+    deepflight_op_mounted + deepflight_op_eligible*16 + deepflight_op_accept*256
+}
+
+pub fn deepflight_contact(mode: i32, x: f64, y: f64, z: f64, now: i64, next: i64, damage: f64) -> bool {
+    flight_contact(mode == 0, general_square(x,y,z), now, next, damage)
+}
+
+// Rebuild contact geometry after damage and again inside the listener.
+// The target location is the center of the live box. The attacker is
+// measured one block above the current foot position.
+pub fn deepflight_hit(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, tx: f64, ty: f64, tz: f64) -> bool {
+    let drift = general_square(x-cx,y+1.0-cy,z-cz)
+    currents_strike(drift,general_square(tx-cx,ty-cy,tz-cz))
+}
+
+// Return the actual squared range with the aim result. On ties, the
+// later candidate still has to pass consent, occupancy and line of sight.
+pub fn deepflight_aim(x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, dx: f64, dy: f64, dz: f64, width: f64, best: f64, mut ray: [f64]) -> bool {
+    ray[0] = x-ex
+    ray[1] = y-ey
+    ray[2] = z-ez
+    ray[3] = general_square(ray[0],ray[1],ray[2])
+    currents_target(ray[3],best,ray[0],ray[1],ray[2],dx,dy,dz,3.0,width)
+}
+
+
+// Preserve the legacy angle map independently of visual particle density.
+pub fn deepflight_defaults(mut settings: [i32]) -> i32 {
+    settings[0] = 1
+    settings[1] = 256
+    for i in 0..3 {
+        settings[i+2] = 120 * i.to_i32()
+    }
+    3
+}
+
+pub fn deepflight_projectile(name: [i32]) -> bool {
+    general_exact(name,"ARROW") || general_exact(name,"SPECTRAL_ARROW")
+        || general_exact(name,"SNOWBALL") || general_exact(name,"EGG")
+        || general_exact(name,"FIREBALL") || general_exact(name,"SMALL_FIREBALL")
+        || general_exact(name,"WIND_CHARGE") || general_exact(name,"BREEZE_WIND_CHARGE")
+        || general_exact(name,"TRIDENT")
+}
+
+pub fn deepflight_range(reach: f64) -> f64 {
+    gust_limit(reach,1.0,64.0)
+}
+
+// Reject invalid paths, allow coincident endpoints and otherwise supply
+// the exact direction and length for chunk and solid collision probes.
+pub fn deepflight_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut direction: [f64]) -> f64 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let distance = std.f64.sqrt(general_square(dx,dy,dz))
+    if !std.f64.is_finite(distance) { return -1.0 }
+    if distance < 0.001 { return 0.0 }
+    direction[0] = dx/distance
+    direction[1] = dy/distance
+    direction[2] = dz/distance
+    distance
+}
+
+// Start from the cast anchor. Only subsequent ticks retarget. After
+// steering, clip growth against the ceiling before resolving reactions.
+// All targets are processed before the caster, even on a silent tick.
+priv const deepflight_op_anchor: i32 = 1
+priv const deepflight_op_ground: i32 = 2
+priv const deepflight_op_step: i32 = 3
+priv const deepflight_op_grow: i32 = 4
+priv const deepflight_op_sample: i32 = 5
+priv const deepflight_op_render: i32 = 6
+priv const deepflight_op_push: i32 = 7
+priv const deepflight_op_pilot: i32 = 8
+
+pub fn deepflight_rotate(age: i32) -> i32 {
+    let source = if age == 0 { deepflight_op_anchor } else { deepflight_op_ground }
+    let travel = source + deepflight_op_step*16 + deepflight_op_grow*256
+    let effects = deepflight_op_sample + deepflight_op_render*16
+    let lift = deepflight_op_push + deepflight_op_pilot*16
+    travel + effects*4096 + lift*1048576
+}
+
+// Protection hooks during height clipping can change the configured
+// radius. Use the live radius but retain the growth scale for this tick.
+pub fn deepflight_funnel(radius: f64, mut shape: [f64]) -> f64 {
+    shape[2] = 0.3
+    gust_min(32.0,gust_max(radius,0.0)) * shape[1]
+}
+
+pub fn deepflight_frame(age: i32, grown: f64, height: f64, radius: f64, count: i32, mut frame: [f64]) -> i32 {
+    frame[180] = std.num.clamp(count,1,16).to_f64()
+    gusts_funnel_frame(age,grown,height,radius,0,mut frame)
+}
+
+// Use JVM trigonometric results for parity. On a resize only project
+// unrendered samples, without replaying previous protection hooks.
+pub fn deepflight_project(first: i32, samples: i32, mut frame: [f64]) -> i32 {
+    let n = first
+    while n < samples {
+        let i = n.to_u64()
+        let j = i*3
+        let spread = frame[j+2]
+        frame[j+1] = frame[j]
+        frame[j] = spread*frame[181+i*2]
+        frame[j+2] = spread*frame[182+i*2]
+        n += 1
+    }
+    samples
+}
+
+pub fn deepflight_scan(height: f64, radius: f64, mut envelope: [f64]) -> i32 {
+    envelope[0] = height/2.0
+    envelope[1] = envelope[0]+1.0
+    envelope[2] = gust_max(0.5,radius)
+    128
+}
+
+pub fn deepflight_body(x: f64, feet: f64, z: f64, size: f64, base: f64, horizontal: f64, height: f64, radius: f64, grown: f64, mut route: [f64]) -> bool {
+    let y = feet + size/2.0 - base
+    route[4] = y
+    vacuum_body(x,y,z,horizontal,height,radius,grown,mut route)
+}
+
+// Read the push strength after the two unobstructed path checks.
+pub fn deepflight_spin(x: f64, z: f64, horizontal: f64, player: bool, player_push: f64, npc_push: f64, mut velocity: [f64]) -> f64 {
+    let push = if player { player_push } else { npc_push }
+    gust_spin(x,z,horizontal,std.f64.sqrt(x*x+z*z),push,mut velocity)
+}

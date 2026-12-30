@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 
 import com.projectsevenhavens.ability.CoreAbility;
@@ -30,11 +34,14 @@ public class JetBlast extends FireAbility implements ComboAbility {
 	private long duration;
 
 	private FireJet fireJet;
+	private final double[] wakePosition = new double[3];
 	public JetBlast(final Player player) {
 		super(player);
 
-		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBinds(this)
-				|| CoreAbility.hasAbility(player, JetBlast.class)) {
+		var gate1422 = BloodGate.JetBlast_JetBlast_gate1.observe(this.bPlayer == null);
+		if (gate1422.probe == 2) gate1422 = gate1422.observe(this.bPlayer.canBendIgnoreBinds(this));
+		if (gate1422.probe == 3) gate1422 = gate1422.observe(CoreAbility.hasAbility(player, JetBlast.class));
+		if (gate1422.accept()) {
 			return;
 		}
 
@@ -43,9 +50,9 @@ public class JetBlast extends FireAbility implements ComboAbility {
 		this.duration = getConfig().getLong("Abilities.Fire.JetBlast.Duration");
 
 		start(false);
-		if (!isStarted() || isRemoved()) return;
+		if (BloodRules.combojet_owner(0, isStarted() && !isRemoved(), false) != BloodRules.COMBOJET_OP_CLAIM) return;
 		fireJet = FireJet.claimCombo(this, speed, duration, this::wakeAfterMovement);
-		if (fireJet == null) {
+		if (BloodRules.combojet_owner(BloodRules.COMBOJET_OP_CLAIM, true, fireJet != null) == BloodRules.COMBOJET_OP_REMOVE) {
 			remove();
 			return;
 		}
@@ -72,26 +79,38 @@ public class JetBlast extends FireAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (this.fireJet == null || !this.fireJet.hasCombo(this) || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
-			remove();
-			return;
-		}
-
+		var decision754 = BloodGate.JetBlast_progress_decision1.observe(fireJet != null);
+		if (decision754.probe == 2) decision754 = decision754.observe(fireJet.hasCombo(this));
+		boolean linked = decision754.accept();
+		var decision755 = BloodGate.JetBlast_progress_decision2.observe(linked);
+		if (decision755.probe == 2) decision755 = decision755.observe(com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+		boolean clear = decision755.accept();
+		if (BloodRules.combojet_owner(BloodRules.COMBOJET_OP_WATCH, clear, linked) == BloodRules.COMBOJET_OP_REMOVE) remove();
 	}
 
 	private void wakeAfterMovement() {
-		if (isRemoved() || fireJet == null || !fireJet.hasCombo(this)) return;
+		var gate1423 = BloodGate.JetBlast_wakeAfterMovement_gate1.observe(isRemoved());
+		if (gate1423.probe == 2) gate1423 = gate1423.observe(fireJet == null);
+		if (gate1423.probe == 3) gate1423 = gate1423.observe(fireJet.hasCombo(this));
+		if (gate1423.accept()) return;
 		final Location feet = this.player.getLocation();
-		final Location tail = feet.clone().subtract(this.player.getEyeLocation().getDirection().multiply(0.5)).add(0, 0.5, 0);
-		if (com.projectsevenhavens.airbending.AirMovementRoute.clear(this, feet,
-		        tail.toVector().subtract(feet.toVector()), .05) && reactAt(tail)) return;
+		final var look = this.player.getEyeLocation().getDirection();
+		BloodRules.fire_wake(feet.getX(), feet.getY(), feet.getZ(), look.getX(), look.getY(), look.getZ(), wakePosition);
+		final Location tail = feet.clone();
+		tail.setX(wakePosition[0]);
+		tail.setY(wakePosition[1]);
+		tail.setZ(wakePosition[2]);
+		var gate1424 = BloodGate.JetBlast_wakeAfterMovement_gate2.observe(com.projectsevenhavens.airbending.AirMovementRoute.clear(this, feet, tail.toVector().subtract(feet.toVector()), .05));
+		if (gate1424.probe == 2) gate1424 = gate1424.observe(reactAt(tail));
+		if (gate1424.accept()) return;
 		playFirebendingParticles(tail, 8, 0.25, 0.25, 0.25);
 	}
 
 	@Override
 	public void remove() {
-		if (isRemoved()) return;
-		if (fireJet != null) {
+		int action = BloodRules.combojet_owner(BloodRules.COMBOJET_OP_END, !isRemoved(), fireJet != null);
+		if (action == 0) return;
+		if (action == BloodRules.COMBOJET_OP_RELEASE) {
 			fireJet.releaseCombo(this);
 			bPlayer.addCooldown(getName(), cooldown);
 		}
@@ -100,7 +119,7 @@ public class JetBlast extends FireAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.JetBlast.isSneakAbility;
 	}
 
 	@Override
@@ -120,7 +139,7 @@ public class JetBlast extends FireAbility implements ComboAbility {
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.JetBlast.isHarmlessAbility;
 	}
 
     @Override public ElementalPart elementAt(org.bukkit.Location point) {

@@ -1,0 +1,185 @@
+// Online access rules. These short plans are immutable and may be cached.
+// Query the live Bukkit handles in order, and stop at the first rejection.
+// Shared access precedes bending hooks, whereas toggles run after the hooks.
+priv const roster_op_access: i32 = 1
+priv const roster_op_toggles: i32 = 2
+priv const roster_op_world: i32 = 3
+priv const roster_op_weapons: i32 = 4
+priv const roster_op_anytime: i32 = 5
+priv const roster_op_preference: i32 = 6
+priv const roster_op_linked: i32 = 7
+
+priv const roster_op_unlocked: i32 = 1
+priv const roster_op_wilds: i32 = 2
+priv const roster_op_free: i32 = 3
+priv const roster_op_fresh: i32 = 4
+priv const roster_op_global: i32 = 5
+priv const roster_op_personal: i32 = 6
+priv const roster_op_element: i32 = 7
+priv const roster_op_allowed_world: i32 = 8
+priv const roster_op_unarmed: i32 = 9
+priv const roster_op_weapon_allowed: i32 = 10
+priv const roster_op_blood: i32 = 11
+priv const roster_op_hour: i32 = 12
+priv const roster_op_passive: i32 = 13
+priv const roster_op_individual: i32 = 14
+priv const roster_op_link: i32 = 15
+
+pub fn roster_gate(request: i32) -> i32 {
+    if request == roster_op_access {
+        let control = fatigue_then(roster_op_free, roster_op_fresh)
+        return fatigue_then(roster_op_unlocked, fatigue_then(roster_op_wilds, control))
+    }
+    if request == roster_op_toggles {
+        return fatigue_then(roster_op_global, fatigue_then(roster_op_personal, roster_op_element))
+    }
+    if request == roster_op_world { return fatigue_then(roster_op_unlocked, roster_op_allowed_world) }
+    if request == roster_op_weapons { return fatigue_then(roster_op_unarmed, roster_op_weapon_allowed) }
+    if request == roster_op_anytime { return fatigue_then(roster_op_blood, roster_op_hour) }
+    if request == roster_op_preference { return fatigue_then(roster_op_passive, roster_op_individual) }
+    if request == roster_op_linked { return roster_op_link }
+    0
+}
+
+// Edits to active bending invalidate a pending combo only on disabling.
+// Passive switches have no effect on a pending combo. All changes reconcile
+// the current casts, then try to restart eligible passives.
+priv const roster_op_forget: i32 = 1
+priv const roster_op_refresh: i32 = 2
+priv const roster_op_toggle_bending: i32 = 3
+priv const roster_op_toggle_element: i32 = 4
+priv const roster_op_toggle_all: i32 = 5
+priv const roster_op_toggle_passive: i32 = 6
+priv const roster_op_sense_on: i32 = 7
+priv const roster_op_sense_off: i32 = 8
+priv const roster_op_light_on: i32 = 9
+priv const roster_op_light_off: i32 = 10
+priv const roster_op_block: i32 = 11
+priv const roster_op_unblock: i32 = 12
+priv const roster_op_vulnerable: i32 = 13
+priv const roster_op_disabled: i32 = 14
+priv const roster_op_element_off: i32 = 15
+
+pub fn roster_change(action: i32, sensing: bool, lit: bool) -> i32 {
+    if action == roster_op_sense_on { return if sensing { roster_op_sense_off } else { roster_op_sense_on } }
+    if action == roster_op_light_on { return if lit { roster_op_light_off } else { roster_op_light_on } }
+    if action == roster_op_unblock { return roster_op_unblock }
+    if action == roster_op_block {
+        return fatigue_then(roster_op_vulnerable, fatigue_then(roster_op_block, roster_op_forget))
+    }
+    let tail = roster_op_refresh
+    if action == roster_op_toggle_bending || action == roster_op_toggle_element {
+        let check = if action == roster_op_toggle_bending { roster_op_disabled } else { roster_op_element_off }
+        tail = fatigue_then(check, fatigue_then(roster_op_forget, tail))
+    }
+    fatigue_then(action, tail)
+}
+
+// An access edit rechecks active abilities without cooldown or bind gates.
+// A toggle only inspects the switch state of matching built-in casts.
+// A hook can replace the login, requiring another ownership check before removal.
+priv const roster_op_profile: i32 = 1
+priv const roster_op_caster: i32 = 2
+priv const roster_op_running: i32 = 3
+priv const roster_op_skip: i32 = 4
+priv const roster_op_switches: i32 = 5
+priv const roster_op_keep_passive: i32 = 6
+priv const roster_op_keep_active: i32 = 7
+priv const roster_op_remove: i32 = 8
+
+pub fn roster_reconcile(toggle: bool, passive: bool, addon: bool) -> i32 {
+    let steps = roster_op_remove
+    if toggle {
+        steps = if addon { roster_op_skip } else { fatigue_then(roster_op_switches, steps) }
+    } else {
+        let access = if passive { roster_op_keep_passive } else { roster_op_keep_active }
+        steps = fatigue_then(access, fatigue_then(roster_op_profile, steps))
+    }
+    steps = fatigue_then(roster_op_running, steps)
+    if toggle { steps = fatigue_then(roster_op_caster, steps) }
+    fatigue_then(roster_op_profile, steps)
+}
+
+// Ending a stance first offers a normal change. If a listener vetoes it,
+// the expired stance may be cleared only while it is still the current one.
+priv const roster_op_match: i32 = 1
+priv const roster_op_change: i32 = 2
+priv const roster_op_clear: i32 = 3
+priv const roster_op_announce: i32 = 4
+priv const roster_op_board: i32 = 5
+priv const roster_op_old: i32 = 6
+priv const roster_op_new: i32 = 7
+priv const roster_op_preview: i32 = 8
+
+pub fn roster_stance(ending: bool, paid: bool) -> i32 {
+    if ending {
+        let force = fatigue_then(roster_op_match, fatigue_then(roster_op_clear, roster_op_board))
+        return fatigue_then(roster_op_match, fatigue_then(roster_op_change, force))
+    }
+    if paid { return fatigue_then(roster_op_announce, roster_op_board) }
+    roster_op_board
+}
+
+priv const roster_op_online: i32 = 9
+priv const roster_op_session: i32 = 10
+
+pub fn roster_board() -> i32 {
+    let labels = fatigue_then(roster_op_old, fatigue_then(roster_op_new, roster_op_preview))
+    fatigue_then(roster_op_online, fatigue_then(roster_op_session, labels))
+}
+
+// Timed expiry must compare the exact row before offering an event. A
+// replacement or veto suppresses deletion and chat, but the callback still
+// requires a fresh ownership check before processing the next row.
+priv const roster_op_same_time: i32 = 1
+priv const roster_op_expire_child: i32 = 2
+priv const roster_op_expire_parent: i32 = 3
+priv const roster_op_delete: i32 = 4
+priv const roster_op_message: i32 = 5
+priv const roster_op_avatar_message: i32 = 6
+priv const roster_op_current: i32 = 7
+
+pub fn roster_expiration(child: bool, avatar: bool) -> i32 {
+    let offer = if child { roster_op_expire_child } else { roster_op_expire_parent }
+    let message = if !child && avatar { roster_op_avatar_message } else { roster_op_message }
+    let finish = fatigue_then(roster_op_delete, fatigue_then(message, roster_op_current))
+    fatigue_then(roster_op_same_time, fatigue_then(offer, finish))
+}
+
+// Restore the permanent grants first, persisting those changes even if the
+// later timed pass is interrupted. Set the migration marker only after both
+// passes and a final live profile check. Ordinary logins skip sibling groups.
+priv const roster_op_regular: i32 = 1
+priv const roster_op_upgrade: i32 = 2
+priv const roster_op_validate: i32 = 3
+priv const roster_op_save: i32 = 4
+priv const roster_op_timed: i32 = 5
+priv const roster_op_upgrade_timed: i32 = 6
+priv const roster_op_mark: i32 = 7
+
+pub fn roster_restore(upgrade: bool) -> i32 {
+    let timed = if upgrade { roster_op_upgrade_timed } else { roster_op_timed }
+    let steps: i32 = 0
+    if upgrade { steps = fatigue_then(roster_op_validate, roster_op_mark) }
+    steps = fatigue_then(timed, steps)
+    steps = fatigue_then(roster_op_validate, fatigue_then(roster_op_save, steps))
+    fatigue_then(if upgrade { roster_op_upgrade } else { roster_op_regular }, steps)
+}
+
+// Display precedence: explicit Avatar permission, all four classical
+// elements, first element of the current form, then first temporary grant.
+priv const roster_op_avatar: i32 = 1
+priv const roster_op_air: i32 = 2
+priv const roster_op_earth: i32 = 3
+priv const roster_op_fire: i32 = 4
+priv const roster_op_water: i32 = 5
+priv const roster_op_primary: i32 = 6
+priv const roster_op_temporary: i32 = 7
+
+pub fn roster_prefix(removed: bool) -> i32 {
+    if removed { return 0 }
+    let fallback = fatigue_then(roster_op_primary, roster_op_temporary)
+    let pair = fatigue_then(roster_op_fire, fatigue_then(roster_op_water, fallback))
+    let elements = fatigue_then(roster_op_air, fatigue_then(roster_op_earth, pair))
+    fatigue_then(roster_op_avatar, elements)
+}

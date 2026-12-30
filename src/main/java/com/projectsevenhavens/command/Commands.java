@@ -1,5 +1,6 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -71,6 +72,13 @@ public class Commands {
 	// Miscellaneous.
 	public static String[] commandaliases = { "b", "projectsevenhavens", "bending", "mtla", "tla", "bend", "psh" };
 
+	// Board and spirit options use the same single-character folding as
+	// equalsIgnoreCase, unlike the root-locale command aliases.
+	static int[] optionWord(List<String> args) {
+		return args.size() == 1 ? args.getFirst().chars()
+				.map(ch -> Character.toLowerCase(Character.toUpperCase(ch))).toArray() : new int[0];
+	}
+
 	private void init() {
 		final PluginCommand sevenHavens = this.plugin.getCommand("projectsevenhavens");
 
@@ -80,22 +88,30 @@ public class Commands {
 		initializeCommands();
 
 		final CommandExecutor exe = (s, c, label, args) -> {
-			if (c == sevenHavens) {
-				if (args.length > 0) {
-					final List<String> sendingArgs = Arrays.asList(args).subList(1, args.length);
-					for (final BendingCommand command : BendingCommand.instances.values()) {
-						if (Arrays.asList(command.getAliases()).contains(args[0].toLowerCase(java.util.Locale.ROOT))) {
-							command.execute(s, sendingArgs);
-							return true;
-						}
+			if (c != sevenHavens) return false;
+			if (args.length > 0) {
+				// Alias arrays are live and can be extended between invocations.
+				int[] word = args[0].toLowerCase(java.util.Locale.ROOT).chars().toArray();
+				var registry = BendingCommand.instances.values().toArray(BendingCommand[]::new);
+				var aliases = java.util.stream.IntStream.builder();
+				for (int i = 0; i < registry.length; i++) {
+					for (String alias : registry[i].getAliases()) {
+						if (alias == null || alias.length() != word.length) continue;
+						for (int j = 0; j < alias.length(); j++) aliases.add(alias.charAt(j));
+						aliases.add(-i - 1);
 					}
+					// Resolve pending matches before calling another plugin's alias getter.
+					if (i + 1 < registry.length && registry[i + 1].getClass().getClassLoader() == Commands.class.getClassLoader()) continue;
+					int match = BloodRules.admin_dispatch(word, aliases.build().toArray());
+					if (match >= 0) {
+						registry[match].execute(s, Arrays.asList(args).subList(1, args.length));
+						return true;
+					}
+					if (i + 1 < registry.length) aliases = java.util.stream.IntStream.builder();
 				}
-
-				BendingCommand.instances.get("help").execute(s, new ArrayList<String>());
-				return true;
 			}
-
-			return false;
+			BendingCommand.instances.get("help").execute(s, new ArrayList<String>());
+			return true;
 		};
 		sevenHavens.setExecutor(exe);
 		sevenHavens.setTabCompleter(new BendingTabComplete());

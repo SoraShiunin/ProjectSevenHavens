@@ -1,0 +1,183 @@
+// Whip must distinguish loss of control from release. Only a voluntary
+// finish or a timed-out lash may return the water at the current tip.
+pub fn spray_whip(active: bool, held: bool, tick: i64) -> i32 {
+    if !active { return -1 }
+    if !held || tick >= 200 { return 0 }
+    1
+}
+
+// Ring intake selects a complete guard. Missing any one of the four
+// anchor points aborts the draw. Equal distances favor the first side.
+pub fn spray_rim(x: f64, y: f64, z: f64, points: [f64]) -> i32 {
+    if points.len() != 12 { return -1 }
+    let chosen: i32 = 0
+    let best = wave_norm2(x-points[0], y-points[1], z-points[2])
+    for i in 1..(points.len()/3) {
+        let j = i*3
+        let d = wave_norm2(x-points[j], y-points[j+1], z-points[j+2])
+        if d < best {
+            chosen = i.to_i32()
+            best = d
+        }
+    }
+    chosen
+}
+
+// Advance from intake to debit to publication. The debit callback may
+// remove a cast even when payment succeeded. Do not retry the same draw.
+pub fn spray_supply(moving: bool, debit: bool, succeeded: bool, valid: bool) -> i32 {
+    if moving { return 0 }
+    if !succeeded { return -1 }
+    if debit {
+        if !valid { return 0 }
+        return 2
+    }
+    if !valid { return -1 }
+    1
+}
+
+// An interception spends one guard. Otherwise only the reserve changes
+// phase. Shots that have already left the guard retain their own material.
+pub fn spray_guard(remaining: i32, busy: bool, removed: bool, intercept: bool, chill: bool) -> i32 {
+    if remaining <= 0 || busy || removed { return 0 }
+    if intercept { return 1 }
+    if chill { 3 } else { 2 }
+}
+
+// Unpaid rings gather. A paid ring forms once, then its reserve expires
+// independently of the shots. Query ice permission only for a live guard.
+pub fn spray_ring(paid: bool, active: bool, formed: bool, reserve: bool, bound: bool, tick: i64, began: i64, duration: i32, frozen: bool) -> i32 {
+    if !paid { return 0 }
+    if !active { return -1 }
+    if !formed { return 1 }
+    if !reserve { return 2 }
+    if !bound || tick.wrapping_sub(began) >= duration.to_i64() { return 3 }
+    if frozen { return 4 }
+    2
+}
+
+// Water keeps its original side as the reserve shrinks. Ice redistributes
+// evenly among surviving portions. Compute the full frame before rendering.
+pub fn spray_angles(tick: i64, pi: f64, count: i32, ice: bool, mut angles: [f64]) -> bool {
+    if angles.len() < 4 { return false }
+    let start = tick.to_f64()*wave_scale(0.165, 17)
+    for i in 0..angles.len() {
+        let offset = if ice { 2.0*pi*i.to_f64()/count.to_f64() } else { pi*0.5*i.to_f64() }
+        angles[i] = start + offset
+    }
+    true
+}
+
+// Departures and committed shots use the same cumulative path. Repeated
+// addition preserves the exact voxel boundaries seen by live contact checks.
+// Return the end cursor. Entry zero contains the distance per ray trace.
+priv fn spray_path(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, distance: f64, stride: f64, count: i32, mut path: [f64]) -> i32 {
+    if count <= 0 { return count }
+    let end: u64 = count.to_u64()*4+1
+    if end > path.len() { return -1 }
+    path[0] = stride
+    let px = x
+    let py = y
+    let pz = z
+    let travel = distance
+    let j: u64 = 1
+    while j < end {
+        px += dx
+        py += dy
+        pz += dz
+        travel += stride
+        path[j] = px
+        path[j+1] = py
+        path[j+2] = pz
+        path[j+3] = travel
+        j += 4
+    }
+    end.to_i32()
+}
+
+pub fn spray_departure(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, spacing: f64, mut path: [f64]) -> i32 {
+    let count = whirl_departure(tx-x, ty-y, tz-z, spacing, mut path)
+    if count <= 0 { return count }
+    let dx = path[0]
+    let dy = path[1]
+    let dz = path[2]
+    spray_path(x, y, z, dx, dy, dz, 0.0, 0.0, count, mut path)
+}
+
+pub fn spray_flight(x: f64, y: f64, z: f64, hx: f64, hy: f64, hz: f64, speed: f64, reach: f64, distance: f64, spacing: f64, mut path: [f64]) -> i32 {
+    let pace = wave_scale(torrent_limit(speed, 0.2, 4.0), 16)
+    let count = torrent_shot(pace, reach, distance, spacing, mut path)
+    if count <= 0 { return count }
+    let stride = path[0]
+    spray_path(x, y, z, hx*stride, hy*stride, hz*stride, distance, stride, count, mut path)
+}
+
+// WaterManipulation: write the ordered draw operations. The first draw can
+// use recovered water or a bottle. Follow-ups must use nearby terrain.
+// Host operations are conditional on finding a source and never fall through
+// from a failed follow-up into the bottle branch.
+pub fn spray_selection(armed: bool, punch: bool, aimed: bool, can_release: bool, mut actions: [i32]) -> i32 {
+    if actions.len() < 6 { return 0 }
+    let gesture = draw_gesture(armed, punch, aimed, can_release)
+    if gesture < 0 { return 0 }
+    if gesture == 1 {
+        actions[0] = 6 // find terrain
+        actions[1] = 5 // report a miss
+        actions[2] = 7 // arm a release mark
+        actions[3] = 8 // prepare
+        return 4
+    }
+    if gesture == 2 {
+        actions[0] = 6
+        actions[1] = 8
+        actions[2] = 9 // fire immediately
+        return 3
+    }
+    actions[0] = 1 // recovered origin
+    actions[1] = 2 // remembered sneak selection
+    let i: u64 = 2
+    if !punch {
+        actions[i] = 3 // clear unrelated combo memory
+        i += 1
+    }
+    actions[i] = 4 // bottle
+    actions[i+1] = 5
+    actions[i+2] = 8
+    (i+3).to_i32()
+}
+
+// Manual draws wait out a cooldown. Automatic marks wait for the press,
+// but expire when the source becomes invalid or invisible on release.
+pub fn spray_release(automatic: bool, valid: bool, pressed: bool, visible: bool, cooling: bool) -> i32 {
+    if automatic {
+        if !valid { return -1 }
+        if !pressed { return 0 }
+        if !visible { return -1 }
+    } else if cooling { return 0 }
+    1
+}
+
+// Never charge a failed launch. A zero result clears the target. A failed
+// second leg still publishes the committed lift state to removal callbacks.
+pub fn spray_launch(target: bool, portable: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, reach: f64, mut plan: [f64]) -> i32 {
+    if !target { return 0 }
+    let state = wave_launch(x, y, z, tx, ty, tz, reach, mut plan)
+    if state < 2 { return state }
+    if portable { 3 } else { 2 }
+}
+
+// A successful team transfer consumes the paid draw. Re-read state after
+// sampling because that event can end the cast or change its flight mode.
+pub fn spray_contacts(transferred: bool, removed: bool, displacing: bool, rising: bool, radius: f64) -> i32 {
+    if transferred { return -2 }
+    if removed { return -1 }
+    if displacing || rising || !(radius > 0.0) { return 0 }
+    128
+}
+
+// A held draw takes priority after all detached streams have been steered.
+pub fn spray_punch(held: bool, flying: bool, armed: bool) -> i32 {
+    if held { return 1 }
+    if !flying || armed { return 2 }
+    0
+}

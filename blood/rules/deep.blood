@@ -1,0 +1,246 @@
+// Surface rupture, fissure and tunnel casts. Bukkit supplies the live obstructions and exact trig.
+pub fn deep_launch_charge(tick: i64, duration: i32, radius: f64, ready: bool, cadence: i32, pi: f64, mut cue: [f64]) -> f64 {
+    if cue.len() < 22 { return 0.0 }
+    let fraction = rocks_charge(tick, duration, radius, ready, cadence, mut cue)
+    if cue[3] != 0.0 {
+        for i in 0..8 { cue[9 + i] = pi * i.to_f64() / 4.0 + tick.to_f64() * 0.025 }
+    }
+    if cue[4] != 0.0 {
+        for i in 0..5 { cue[17 + i] = i.to_f64() * pi * 0.4 + tick.to_f64() * 0.11 }
+    }
+    fraction
+}
+
+pub fn deep_rupture(tick: i64, ticks: i32, radius: f64, mut burst: [f64]) -> f64 {
+    if burst.len() < 3 { return 0.0 }
+    let reach = rock_clamp(radius, 0.1, 16.0)
+    let strength = rocks_fraction(tick, ticks)
+    burst[0] = strength
+    burst[1] = reach * 0.6
+    burst[2] = if strength < 0.8 { 0.0 } else { 32.0 }
+    reach
+}
+
+pub fn deep_cooldown(ticks: i32) -> i64 {
+    std.num.clamp(ticks, 0, 12000).to_i64() * 50
+}
+
+pub fn deep_heading(x: f64, z: f64, mut direction: [f64]) -> bool {
+    let squared = x * x + z * z
+    if squared < 0.001 || direction.len() < 2 { return false }
+    let length = std.f64.sqrt(squared)
+    direction[0] = x / length
+    direction[1] = z / length
+    true
+}
+
+// Move one or two strides, then scan from one step above to three below.
+// Stops on the first occupied cell, even if the host rejects that surface.
+pub fn deep_surface(x: f64, y: f64, z: f64, dx: f64, dz: f64, distance: i32, reach: f64, mut scan: [f64]) -> i32 {
+    let stride = soil_line(x, z, dx, dz, distance, reach)
+    if stride == 0 || scan.len() < 7 { return 0 }
+    scan[0] = x + dx
+    scan[1] = z + dz
+    if stride == 2 {
+        scan[0] += dx
+        scan[1] += dz
+    }
+    for i in 0..5 { scan[2 + i] = y + (1.0 - i.to_f64()) }
+    stride
+}
+
+// Select a swimmer phase and its remaining cut budget before any swimming events.
+pub fn deep_dig(tick: i64, duration: i32, opened: i32, cap: i32, paid: bool, delta: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 4 { return 0 }
+    let limit = if duration <= 0 { 12000 } else { std.num.min(duration, 12000) }
+    let phase = lands_dig(tick, limit, opened, cap, paid, delta)
+    if phase == 0 { return 0 }
+    plan[0] = 2.4
+    plan[1] = (cap - opened).to_f64()
+    plan[2] = if tick % 2 == 0 { 1.0 } else { 0.0 }
+    plan[3] = 0.9
+    phase
+}
+
+// Keep each accepted cut as a separate checkpoint. Do not apply a later
+// cursor until the previous world, corner, payment and layer checks pass.
+pub fn deep_bore(length: f64, travelled: f64, speed: f64, dx: f64, dy: f64, dz: f64, mut path: [f64]) -> i32 {
+    if path.len() < 12 { return 0 }
+    let n = soil_bore(length, travelled, speed, mut path)
+    if n > 3 { return 0 }
+    let i = n
+    while i > 0 {
+        i -= 1
+        let p = i.to_u64()
+        let step = path[p]
+        path[p*4] = dx * step
+        path[p*4+1] = dy * step
+        path[p*4+2] = dz * step
+        path[p*4+3] = step
+    }
+    n * 4
+}
+
+pub fn deep_cut(tick: i64, opened: i32, cap: i32, travelled: f64, length: f64) -> i32 {
+    let pulse: i32 = if tick % 4 == 0 { 2 } else { 0 }
+    if opened < cap && travelled + 0.000001 < length { return pulse + 1 }
+    pulse
+}
+
+// Turn first, even on a previously visited column. Select the side lanes
+// from the actual rotated heading, consuming depth RNG only for viable lanes.
+pub fn deep_crack(turn: i32, positive: bool, x: f64, z: f64, cosine: f64, sine: f64, mut heading: [f64], mut lanes: [i32]) -> i32 {
+    if heading.len() < 2 { return turn }
+    let step: i32 = if positive { 40 } else { -40 }
+    let next = std.num.clamp(turn + step, -40, 40)
+    let c = if next == 0 { 1.0 } else { cosine }
+    let s = if next == 0 { 0.0 } else if next < 0 { -sine } else { sine }
+    heading[0] = x * c + z * s
+    heading[1] = -x * s + z * c
+    let used = soil_crack(heading[0], heading[1], mut lanes)
+    if used == 0 { return turn }
+    next
+}
+
+pub fn deep_depth(depth: i32, roll: i32, budget: i32) -> i32 {
+    let height = std.num.clamp(depth.to_i64() + roll.to_i64(), 1, 32)
+    std.num.min(height.to_i32(), budget)
+}
+
+pub fn deep_close(mut delays: [i64]) -> i32 {
+    for i in 0..delays.len() { delays[i] = (i.to_i64() / 30 + 1) * 50 }
+    delays.len().to_i32()
+}
+
+// Immutable six-face flood geometry. Precompute every possible edge mask
+// once so no per-cell native crossing is needed during a live excavation.
+pub fn deep_flood(mut cells: [i32], mut links: [i32]) -> i32 {
+    if cells.len() < 729 * 3 || links.len() < 64 * 7 { return -1 }
+    for i in 0..729 {
+        cells[i*3] = (i / 81).to_i32() - 4
+        cells[i*3+1] = (i / 9 % 9).to_i32() - 4
+        cells[i*3+2] = (i % 9).to_i32() - 4
+    }
+    for mask in 0..64 {
+        let start = mask * 7
+        let p = start + 1
+        for face in 0..6 {
+            if (mask.to_i32() & (1 << face.to_i32())) == 0 { continue }
+            let stride: i32 = if face < 2 { 9 } else if face < 4 { -1 } else { 81 }
+            links[p] = if face % 2 == 0 { stride } else { -stride }
+            p += 1
+        }
+        links[start] = p.to_i32()
+    }
+    364
+}
+
+// 1 blocks both styles of digging. 2 is specific to the rotating drill.
+// Configured ignores stay live on the host and never enter this cache.
+pub fn deep_material(name: [i32]) -> i32 {
+    if cliffs_suffix(name, "_ORE") || breeze_word(name, "ANCIENT_DEBRIS") || breeze_word(name, "GILDED_BLACKSTONE") { return 1 }
+    if breeze_word(name, "BEDROCK") || breeze_word(name, "BARRIER") || breeze_word(name, "STRUCTURE_BLOCK") || breeze_word(name, "JIGSAW") { return 2 }
+    0
+}
+
+priv fn deep_normal(x: f64, y: f64, z: f64, p: u64, mut axes: [f64]) {
+    let magnitude = std.f64.sqrt(x*x + y*y + z*z)
+    axes[p] = x / magnitude
+    axes[p+1] = y / magnitude
+    axes[p+2] = z / magnitude
+}
+
+// [origin, direction, right, up]. Keep a stable lateral axis for vertical casts.
+pub fn deep_basis(dx: f64, dy: f64, dz: f64, mut axes: [f64]) -> bool {
+    if axes.len() < 12 { return false }
+    deep_normal(dx, dy, dz, 3, mut axes)
+    let x = axes[3]
+    let y = axes[4]
+    let z = axes[5]
+    let vertical = y > 0.95 || y < -0.95
+    let a: f64 = if vertical { 1.0 } else { 0.0 }
+    let b: f64 = if vertical { 0.0 } else { 1.0 }
+    deep_normal(y*0.0 - z*b, z*a - x*0.0, x*b - y*a, 6, mut axes)
+    let rx = axes[6]
+    let ry = axes[7]
+    let rz = axes[8]
+    deep_normal(ry*z - rz*y, rz*x - rx*z, rx*y - ry*x, 9, mut axes)
+    true
+}
+
+// Return absolute sample coordinates in place of the three local offsets,
+// followed by the exact unconsumed polar cursor after each sample.
+pub fn deep_helix(angle: f64, radius: f64, depth: f64, increment: f64, maximum: f64, trig: [f64], axes: [f64], mut path: [f64]) -> i32 {
+    if axes.len() < 12 { return 0 }
+    let end = rocks_spiral(angle, radius, depth, increment, maximum, trig, mut path)
+    let p: u64 = 0
+    while p < end.to_u64() {
+        let along = path[p]
+        let right = path[p+1]
+        let up = path[p+2]
+        for k in 0..3 {
+            path[p+k] = axes[k] + axes[k+3]*along + axes[k+6]*right + axes[k+9]*up
+        }
+        p += 6
+    }
+    end
+}
+
+pub fn deep_burst_cost(cells: i32, paid: bool) -> i32 {
+    if cells <= 0 { return 0 }
+    if paid { 1 } else { 2 }
+}
+
+pub fn deep_lease(revert: bool, duration: i64) -> i64 {
+    if !revert { return 0 }
+    std.num.clamp(duration, 50, 600000)
+}
+
+// One steering frame holds velocity, then the successive shoulder sweeps.
+// World checks deliberately use a fresh player bounding box at each step.
+pub fn deep_mole(x: f64, y: f64, z: f64, speed: f64, mut probes: [f64], mut frame: [f64]) -> i32 {
+    if frame.len() < 3 + probes.len()*3 || !soil_stride(x, y, z, speed, false, mut frame) { return 0 }
+    let length = std.f64.sqrt(frame[0]*frame[0] + frame[1]*frame[1] + frame[2]*frame[2])
+    let count = soil_mole(length, mut probes)
+    for i in 0..count.to_u64() {
+        let p = 3 + i * 3
+        frame[p] = x * probes[i]
+        frame[p+1] = y * probes[i]
+        frame[p+2] = z * probes[i]
+    }
+    3 + count * 3
+}
+
+// The first height of each column is also the exit candidate at the original lip.
+pub fn deep_neighbors(mut offsets: [i32]) -> i32 {
+    if offsets.len() < 81 { return 0 }
+    for i in 0..27 {
+        offsets[3*i] = (i / 9).to_i32() - 1
+        offsets[3*i+1] = (i % 3).to_i32()
+        offsets[3*i+2] = (i / 3 % 3).to_i32() - 1
+    }
+    81
+}
+
+// A shaft needs four consecutive free cells, starting above the rider's head.
+// Store the required height and launch speed alongside each possible endpoint.
+pub fn deep_shaft(mut offsets: [i32], mut velocities: [f64]) -> i32 {
+    if offsets.len() < 256 || velocities.len() < 128 { return 0 }
+    for i in 0..128 {
+        let rise = i.to_i32() + 1
+        offsets[i*2] = 1 + rise
+        offsets[i*2+1] = rise - 2
+        velocities[i] = rocks_launch_speed(rise)
+    }
+    4
+}
+
+pub fn deep_swirl(pi: f64, mut samples: [f64]) -> i32 {
+    if samples.len() < 96 { return 0 }
+    for i in 0..32 {
+        samples[3*i] = pi * i.to_f64() / 32.0
+        samples[3*i+1] = i.to_f64() * 0.1
+        samples[3*i+2] = i.to_f64() * 0.9
+    }
+    96
+}

@@ -1,5 +1,8 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -37,11 +40,14 @@ public abstract class WaterAbility extends ElementalAbility {
 	/** Validate a forming water cell before taking out a temporary terrain lease.
 	 * A blocked extinguish must never be bypassed by covering the flame with water. */
 	protected final boolean contactWater(Block cell) {
-		if (isRemoved() || !BlockSource.loaded(cell.getLocation())) return false;
+		var gate74 = BloodGate.WaterAbility_contactWater_gate1.observe(isRemoved());
+		if (gate74.probe == 2) gate74 = gate74.observe(BlockSource.loaded(cell.getLocation()));
+		if (gate74.accept()) return false;
 		var at = cell.getLocation().add(.5, .5, .5);
-		if (reactAt(at, ElementalPart.WATER)
-				|| !BlockSource.loaded(at)) return false;
-		return !isFire(cell) && cell.getType() != Material.LAVA;
+		var gate75 = BloodGate.WaterAbility_contactWater_gate2.observe(reactAt(at, ElementalPart.WATER));
+		if (gate75.probe == 2) gate75 = gate75.observe(BlockSource.loaded(at));
+		if (gate75.accept()) return false;
+		return BloodRules.elementals_contact(materialKind(cell.getType()), true, false, false, false);
 	}
 
 	public boolean canAutoSource() {
@@ -84,7 +90,8 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public double getNightFactor(final double value) {
-		return this.player != null ? value * getNightFactor(player.getWorld()) : 1;
+		if (player == null) return BloodRules.elementals_factor(value, 1, true, 0, false, false);
+		return getNightFactor(value, player.getWorld());
 	}
 
 	public static boolean isBendableWaterTempBlock(final Block block) { // TODO: Will need to be done for earth as well.
@@ -92,10 +99,21 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static boolean isBendableWaterTempBlock(final TempBlock tempBlock) {
-		if (tempBlock == null || !tempBlock.isExposed()) return false;
-		boolean legacyDetection = PhaseChange.getFrozenBlocksMap().containsKey(tempBlock) || HeatControl.getMeltedBlocks().contains(tempBlock)
-				|| SurgeWall.SOURCE_BLOCKS.contains(tempBlock) || Torrent.ownsFrozen(tempBlock);
-		return (tempBlock.isBendableSource() && isWaterbendable(tempBlock.getBlock().getType())) || legacyDetection;
+		var gate76 = BloodGate.WaterAbility_isBendableWaterTempBlock_gate1.observe(tempBlock == null);
+		if (gate76.probe == 2) gate76 = gate76.observe(tempBlock.isExposed());
+		if (gate76.accept()) return false;
+		var decision52 = BloodGate.WaterAbility_isBendableWaterTempBlock_decision1.observe(PhaseChange.getFrozenBlocksMap().containsKey(tempBlock));
+		if (decision52.probe == 2) decision52 = decision52.observe(HeatControl.getMeltedBlocks().contains(tempBlock));
+		if (decision52.probe == 3) decision52 = decision52.observe(SurgeWall.SOURCE_BLOCKS.contains(tempBlock));
+		if (decision52.probe == 4) decision52 = decision52.observe(Torrent.ownsFrozen(tempBlock));
+		boolean legacyDetection = decision52.accept();
+		boolean marked = tempBlock.isBendableSource();
+		Material type = marked ? tempBlock.getBlock().getType() : null;
+		var decision53 = BloodGate.WaterAbility_isBendableWaterTempBlock_decision2.observe(marked);
+		if (decision53.probe == 2) decision53 = decision53.observe(isPlantSource(type));
+		boolean plant = decision53.accept();
+		return BloodRules.elementals_water_layer(marked, legacyDetection, materialKind(type),
+				marked && isIce(type), plant, plant && Tag.LOGS.isTagged(type), isMud(type));
 	}
 
 	public boolean isIcebendable(final Block block) {
@@ -135,13 +153,35 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static boolean isWaterbendable(final Material material) {
-		return isWater(material) || isIce(material) || isPlant(material) || isSnow(material) || isCauldron(material) || isMud(material) || isSponge(material);
+		boolean plant = isPlantSource(material);
+		return BloodRules.elementals_water_material(materialKind(material), isIce(material), plant,
+				plant && Tag.LOGS.isTagged(material), isMud(material));
+	}
+
+	private static final long ICE_AIM = BloodRules.soils_aim(BloodRules.SOILS_OP_ICE, false);
+	private static final long PLANT_AIM = BloodRules.soils_aim(BloodRules.SOILS_OP_PLANT, true);
+	private static final long WATER_AIM = BloodRules.soils_aim(BloodRules.SOILS_OP_WATER, false);
+	private static final long MIXED_AIM = BloodRules.soils_aim(BloodRules.SOILS_OP_WATER, true);
+
+	private static Block aimedDraw(Player player, double range, long checks, boolean ice, boolean onlyLeaves) {
+		Block block = BlockSource.aimed(player, range);
+		for (long probe = checks; probe != 0; probe >>>= 4) {
+			boolean ok = switch ((int) (probe & 15)) {
+				case BloodRules.SOILS_OP_PERMISSION -> BlockSource.permitted(player, block);
+				case BloodRules.SOILS_OP_LICENSE -> ice
+						? isIcebendable(player, block.getType(), false)
+						: isPlantbendable(player, block.getType(), onlyLeaves);
+				case BloodRules.SOILS_OP_SOURCE -> isSource(player, block);
+				case BloodRules.SOILS_OP_EXCLUDE_PLANTS -> !isPlantSource(block.getType());
+				default -> throw new IllegalStateException("Unknown source rule");
+			};
+			if (!ok) return null;
+		}
+		return block;
 	}
 
 	public static Block getIceSourceBlock(final Player player, final double range) {
-		Block block = BlockSource.aimed(player, range);
-		return BlockSource.permitted(player, block) && isIcebendable(player, block.getType(), false)
-				&& isSource(player, block) ? block : null;
+		return aimedDraw(player, range, ICE_AIM, true, false);
 	}
 
 	public static double getNightFactor() {
@@ -149,11 +189,11 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static double getNightFactor(final double value, final World world) {
-		if (isNight(world)) {
-			return value * getNightFactor();
-		}
-
-		return value;
+		long time = world.getTime();
+		var decision54 = BloodGate.WaterAbility_getNightFactor_decision1.observe(world.getEnvironment() == World.Environment.NETHER);
+		if (decision54.probe == 2) decision54 = decision54.observe(world.getEnvironment() == World.Environment.THE_END);
+		boolean fixed = decision54.accept();
+		return BloodRules.elementals_factor(value, getNightFactor(), true, time, fixed, true);
 	}
 
 	public static double getNightFactor(final World world) {
@@ -161,9 +201,7 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static Block getPlantSourceBlock(final Player player, final double range, final boolean onlyLeaves) {
-		Block block = BlockSource.aimed(player, range);
-		return BlockSource.permitted(player, block) && isPlantbendable(player, block.getType(), onlyLeaves)
-				&& isSource(player, block) ? block : null;
+		return aimedDraw(player, range, PLANT_AIM, false, onlyLeaves);
 	}
 
 	/**
@@ -178,23 +216,28 @@ public abstract class WaterAbility extends ElementalAbility {
 	 * @return a valid Water source block, or null if one could not be found.
 	 */
 	public static Block getWaterSourceBlock(final Player player, final double range, final boolean plantbending) {
-		Block block = BlockSource.aimed(player, range);
-		return BlockSource.permitted(player, block) && isSource(player, block)
-				&& (plantbending || !isPlantSource(block.getType())) ? block : null;
+		return aimedDraw(player, range, plantbending ? MIXED_AIM : WATER_AIM, false, false);
 	}
 
 	/** Eligibility for a source is separate from permission to replace a cell during a cast. */
 	public static boolean isSource(Player player, Block block) {
 		if (block == null || block.getWorld() != player.getWorld() || !BlockSource.loaded(block.getLocation())) return false;
-		boolean plant = isPlantSource(block.getType());
-		if (!plant && !isWaterbendable(block.getType()) && !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged())) return false;
+		Material material = block.getType();
+		boolean wet = block.getBlockData() instanceof org.bukkit.block.data.Waterlogged data && data.isWaterlogged();
+		int route = BloodRules.matter_draw(materialKind(material), wet, isPlantSource(material), isIce(material),
+				material == Material.POWDER_SNOW_CAULDRON, isMud(material));
+		if (route == 0) return false;
 		var profile = BendingPlayer.getBendingPlayer(player);
-		if (profile == null || block.getState() instanceof org.bukkit.block.TileState) return false;
-		if (block.getBlockData() instanceof org.bukkit.block.data.Waterlogged data && data.isWaterlogged()) return availableLayer(block);
-		if (plant) return profile.canPlantbend() && availableLayer(block);
-		if (isIce(block) || isSnow(block) || block.getType() == Material.POWDER_SNOW_CAULDRON)
-			return profile.canIcebend() && availableLayer(block);
-		return isWaterbendable(player, null, block);
+		var gate77 = BloodGate.WaterAbility_isSource_gate1.observe(profile == null);
+		if (gate77.probe == 2) gate77 = gate77.observe(block.getState() instanceof org.bukkit.block.TileState);
+		if (gate77.accept()) return false;
+		return switch (route) {
+			case 1 -> availableLayer(block);
+			case 2 -> isWaterbendable(player, null, block);
+			case 3 -> profile.canPlantbend() && availableLayer(block);
+			case 4 -> profile.canIcebend() && availableLayer(block);
+			default -> false;
+		};
 	}
 
 	/** A persistent restore record without a live, borrowable layer is not natural terrain. */
@@ -215,20 +258,24 @@ public abstract class WaterAbility extends ElementalAbility {
 
 	public static boolean isIcebendable(final Player player, final Material material, final boolean onlyIce) {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		return bPlayer != null && isIce(material) && bPlayer.canIcebend() && (!onlyIce || material == Material.ICE);
+		if (bPlayer == null) return false;
+		int tags = materialTraits(material);
+		return BloodRules.soils_skilled(tags, BloodRules.SOILS_OP_ICE, isIce(material) && bPlayer.canIcebend(), onlyIce, material == Material.ICE);
 	}
 
 	public static boolean isPlantbendable(final Player player, final Material material, final boolean onlyLeaves) {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (onlyLeaves) {
-			return bPlayer != null && isPlant(material) && bPlayer.canPlantbend() && isLeaves(material);
-		} else {
-			return bPlayer != null && isPlantSource(material) && bPlayer.canPlantbend();
-		}
+		var gate78 = BloodGate.WaterAbility_isPlantbendable_gate1.observe(bPlayer == null);
+		if (gate78.probe == 2) gate78 = gate78.observe(isPlantSource(material));
+		if (gate78.accept()) return false;
+		return BloodRules.element_water_plant(onlyLeaves, material == Material.GRASS_BLOCK,
+				onlyLeaves && Tag.LOGS.isTagged(material), onlyLeaves && isLeaves(material), bPlayer.canPlantbend());
 	}
 
 	public static boolean isLeaves(final Block block) {
-		return block != null && isLeaves(block.getType());
+		var decision55 = BloodGate.WaterAbility_isLeaves_decision1.observe(block != null);
+		if (decision55.probe == 2) decision55 = decision55.observe(isLeaves(block.getType()));
+		return decision55.accept();
 	}
 
 	public static boolean isLeaves(final Material material) {
@@ -236,11 +283,13 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static boolean isSnow(final Block block) {
-		return block != null && isSnow(block.getType());
+		var decision56 = BloodGate.WaterAbility_isSnow_decision1.observe(block != null);
+		if (decision56.probe == 2) decision56 = decision56.observe(isSnow(block.getType()));
+		return decision56.accept();
 	}
 
 	public static boolean isSnow(final Material material) {
-		return material == Material.SNOW || material == Material.SNOW_BLOCK || material == Material.POWDER_SNOW;
+		return (materialKind(material) & 8) != 0;
 	}
 	
 	public static boolean isCauldron(final Block block) {
@@ -248,15 +297,17 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 	
 	public static boolean isCauldron(final Material material) {
-		return material == Material.WATER_CAULDRON || material == Material.POWDER_SNOW_CAULDRON;
+		return (materialKind(material) & 16) != 0;
 	}
 
 	public static boolean isSponge(final Block block) {
-		return block != null && isSponge(block.getType());
+		var decision57 = BloodGate.WaterAbility_isSponge_decision1.observe(block != null);
+		if (decision57.probe == 2) decision57 = decision57.observe(isSponge(block.getType()));
+		return decision57.accept();
 	}
 
 	public static boolean isSponge(final Material material) {
-		return material == Material.WET_SPONGE;
+		return (materialKind(material) & 32) != 0;
 	}
 
 	/**
@@ -274,49 +325,30 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static boolean isWaterbendable(final Player player, final String abilityName, final Block block) {
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		if (bPlayer == null || !isWaterbendable(block.getType())) {
-			return false;
-		}
-		if (!availableLayer(block)) {
-			return false;
-		} else if (isWater(block) && block.getBlockData() instanceof Levelled && ((Levelled) block.getBlockData()).getLevel() == 0) {
-			return true;
-		} else if (isIce(block) && !bPlayer.canIcebend()) {
-			return false;
-		} else if (isPlant(block) && !bPlayer.canPlantbend()) {
-			return false;
-		}
-		return true;
+		final BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
+		if (profile == null) return false;
+		Material material = block.getType();
+		boolean plant = isPlantSource(material);
+		int route = BloodRules.matter_passage(materialKind(material), isIce(material), plant,
+				plant && Tag.LOGS.isTagged(material), isMud(material));
+		var gate79 = BloodGate.WaterAbility_isWaterbendable_gate1.observe(route == 0);
+		if (gate79.probe == 2) gate79 = gate79.observe(availableLayer(block));
+		if (gate79.accept()) return false;
+		boolean full = isWater(block) && block.getBlockData() instanceof Levelled level && level.getLevel() == 0;
+		boolean ice = route == 2 || route == 4, foliage = route == 3 || route == 4;
+		return BloodRules.element_water_passage(full, ice, foliage,
+				!full && ice && profile.canIcebend(), !full && foliage && profile.canPlantbend());
 	}
 
 	public static Map<Material, Material> getWaterTransformableBlocks() {
-		// If we want to revisit this configurably in the future, we can reuse this code.
-
-		/*
-		List<String> transformableBlocks = getConfig().getStringList("Properties.Water.TransformableBlocks");
 		Map<Material, Material> transformables = new HashMap<>();
-
-		for (String block : transformableBlocks) {
-			String[] split = block.split(">");
-			if (split.length != 2) {
-				ProjectSevenHavens.log.warning("Invalid TransformableBlock: " + block);
-				continue;
+		for (Material type : Material.values()) {
+			switch ((materialKind(type) >>> 9) & 3) {
+				case 1 -> transformables.put(type, Material.DIRT);
+				case 2 -> transformables.put(type, Material.MANGROVE_ROOTS);
+				case 3 -> transformables.put(type, Material.SPONGE);
 			}
-			Material from = Material.getMaterial(split[0]);
-			Material to = Material.getMaterial(split[1]);
-			if (from == null || to == null) {
-				ProjectSevenHavens.log.warning("Invalid TransformableBlock: " + block);
-				continue;
-			}
-			transformables.put(from, to);
 		}
-		 */
-		Map<Material, Material> transformables = new HashMap<>();
-		transformables.put(Material.MUD, Material.DIRT);
-		transformables.put(Material.PACKED_MUD, Material.DIRT);
-		transformables.put(Material.MUDDY_MANGROVE_ROOTS, Material.MANGROVE_ROOTS);
-		transformables.put(Material.WET_SPONGE, Material.SPONGE);
 		return transformables;
 	}
 
@@ -409,19 +441,20 @@ public abstract class WaterAbility extends ElementalAbility {
 	}
 
 	public static boolean updateSourceBlock(final Block sourceBlock) {
-		if (isCauldron(sourceBlock)) {
-			GeneralMethods.setCauldronData(sourceBlock, ((Levelled) sourceBlock.getBlockData()).getLevel() - 1);
-			return true;
-		} else if (isTransformableBlock(sourceBlock)) {
-			if (isMud(sourceBlock)) {
-				playMudbendingSound(sourceBlock.getLocation());
-			} else if (isSponge(sourceBlock)) {
-				sourceBlock.getWorld().playSound(sourceBlock.getLocation(), Sound.BLOCK_SLIME_BLOCK_BREAK, 1, 1);
-			}
-			sourceBlock.setType(WATER_TRANSFORMABLE_BLOCKS.get(sourceBlock.getType()));
+		Material material = sourceBlock.getType();
+		int kind = materialKind(material);
+		int[] remaining = new int[1];
+		int action = BloodRules.matter_drain(kind, isTransformableBlock(material), isMud(material),
+				(kind & 16) != 0 ? ((Levelled) sourceBlock.getBlockData()).getLevel() : 0, remaining);
+		if (action == 0) return false;
+		if (action == 1) {
+			GeneralMethods.setCauldronData(sourceBlock, remaining[0]);
 			return true;
 		}
-		return false;
+		if (action == 2) playMudbendingSound(sourceBlock.getLocation());
+		else if (action == 3) sourceBlock.getWorld().playSound(sourceBlock.getLocation(), Sound.BLOCK_SLIME_BLOCK_BREAK, 1, 1);
+		sourceBlock.setType(WATER_TRANSFORMABLE_BLOCKS.get(sourceBlock.getType()));
+		return true;
 	}
 
 	/**

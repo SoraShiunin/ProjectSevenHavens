@@ -1,5 +1,10 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -8,7 +13,6 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 
 import com.projectsevenhavens.ability.ChiAbility;
-import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.attribute.Attribute;
 import com.projectsevenhavens.chiblocking.passive.ChiPassive;
 import com.projectsevenhavens.util.FootRestraint;
@@ -33,13 +37,17 @@ public class Paralyze extends ChiAbility {
 
 	public Paralyze(final Player sourceplayer, final Entity targetentity) {
 		super(sourceplayer);
-		if (bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, Paralyze.class)) {
+		var gate487 = BloodGate.Paralyze_Paralyze_gate1.observe(bPlayer == null);
+		if (gate487.probe == 2) gate487 = gate487.observe(this.bPlayer.canBend(this));
+		if (gate487.probe == 3) gate487 = gate487.observe(hasAbility(player, Paralyze.class));
+		if (gate487.accept()) {
 			return;
 		}
 		this.target = targetentity;
-		if (!canAffectTarget(targetentity) || !ChiContact.reachable(player, targetentity,
-				meleeRange(getConfig().getDouble("Abilities.Chi.Paralyze.Range", 3)), false)
-				|| !canRestrain()) {
+		var decision324 = BloodGate.Paralyze_Paralyze_decision1.observe(canAffectTarget(targetentity));
+		if (decision324.probe == 2) decision324 = decision324.observe(ChiContact.reachable(player, targetentity, meleeRange(getConfig().getDouble("Abilities.Chi.Paralyze.Range", BloodTuning.Read_Chi_Paralyze_Range)), false));
+		if (decision324.probe == 3) decision324 = decision324.observe(canRestrain());
+		if (decision324.accept()) {
 			return;
 		}
 		this.cooldown = getConfig().getLong("Abilities.Chi.Paralyze.Cooldown");
@@ -51,7 +59,11 @@ public class Paralyze extends ChiAbility {
 
 	@Override
 	public void progress() {
-		if (closing || resolving || isRemoved() || !isStarted()) return;
+		var gate488 = BloodGate.Paralyze_progress_gate1.observe(closing);
+		if (gate488.probe == 2) gate488 = gate488.observe(resolving);
+		if (gate488.probe == 3) gate488 = gate488.observe(isRemoved());
+		if (gate488.probe == 4) gate488 = gate488.observe(isStarted());
+		if (gate488.accept()) return;
 		resolving = true;
 		try {
 			advanceHold();
@@ -66,33 +78,46 @@ public class Paralyze extends ChiAbility {
 			return;
 		}
 
-		if (this.hold == null) {
-			final LivingEntity victim = (LivingEntity) this.target;
-			final long ticks = Math.clamp(CastTiming.ticksFromMillis(this.duration), 1, 600);
-			final FootRestraint acquired = FootRestraint.apply(victim, this, this::releaseHeldChi);
-			if (acquired == null || !canMaintain()) {
-				if (acquired != null) acquired.close();
-				this.remove();
-				return;
-			}
-			this.hold = acquired;
-			this.holdTicks = ticks;
-			this.heldAt = this.getRunningTicks();
-			if (victim instanceof Player targetPlayer) {
-				final Runnable cleanup = ChiPassive.blockChiFor(targetPlayer, ticks * 50);
-				if (this.hold != acquired || !canMaintain()) {
-					cleanup.run();
-					remove();
-					return;
+		long[] lease = new long[2];
+		long plan = BloodRules.ninja_paralyze(hold != null, getRunningTicks(), heldAt, holdTicks, duration,
+				target instanceof Player, lease);
+		LivingEntity victim = null;
+		FootRestraint acquired = null;
+		for (; plan != 0; plan >>>= 4) {
+			switch ((int) (plan & 15)) {
+				case BloodRules.NINJA_OP_ACQUIRE -> {
+					victim = (LivingEntity) target;
+					acquired = FootRestraint.apply(victim, this, this::releaseHeldChi);
+					var liveBranch120 = BloodGate.Paralyze_advanceHold_branch1.observe(acquired == null);
+					if (liveBranch120.probe == 2) liveBranch120 = liveBranch120.observe(canMaintain());
+					if (liveBranch120.accept()) {
+						if (acquired != null) acquired.close();
+						remove();
+						return;
+					}
+					hold = acquired;
+					holdTicks = lease[0];
+					heldAt = getRunningTicks();
 				}
-				this.releaseChi = cleanup;
-			} else {
-				victim.getWorld().playSound(victim.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+				case BloodRules.NINJA_OP_LOCK -> {
+					Runnable cleanup = ChiPassive.blockChiFor((Player) victim, lease[1]);
+					var gate489 = BloodGate.Paralyze_advanceHold_gate1.observe(hold != acquired);
+					if (gate489.probe == 2) gate489 = gate489.observe(canMaintain());
+					if (gate489.accept()) {
+						cleanup.run();
+						remove();
+						return;
+					}
+					releaseChi = cleanup;
+				}
+				case BloodRules.NINJA_OP_SOUND -> victim.getWorld().playSound(
+						victim.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+				case BloodRules.NINJA_OP_RECOVERY -> beginRecovery();
+				case BloodRules.NINJA_OP_VALIDATE -> { if (!canMaintain()) remove(); }
+				case BloodRules.NINJA_OP_PROGRESS -> { if (!hold.progress()) remove(); }
+				case BloodRules.NINJA_OP_REMOVE -> remove();
+				default -> { return; }
 			}
-			beginRecovery();
-			if (!canMaintain()) remove();
-		} else if (this.getRunningTicks() - this.heldAt >= this.holdTicks || !this.hold.progress()) {
-			this.remove();
 		}
 	}
 
@@ -105,18 +130,31 @@ public class Paralyze extends ChiAbility {
 
 	// Begin on the first successful hold, or on termination if the paid contact failed before then.
 	private void beginRecovery() {
-		if (recoveryStarted || !isStarted()) return;
+		var gate490 = BloodGate.Paralyze_beginRecovery_gate1.observe(recoveryStarted);
+		if (gate490.probe == 2) gate490 = gate490.observe(isStarted());
+		if (gate490.accept()) return;
 		recoveryStarted = true;
 		bPlayer.addCooldown(this);
 	}
 
 	private boolean canMaintain() {
 		final Entity victim = heldTarget;
-		return !closing && !holdReleased && !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
-				&& target == victim && bPlayer.canBendIgnoreBindsCooldowns(this) && canAffectTarget(victim)
-				&& target == victim && victim.getWorld() == castWorld && player.getWorld() == castWorld
-				&& canRestrain() && victim.getLocation().distanceSquared(player.getLocation()) <= 128 * 128
-				&& !closing && !holdReleased && !isRemoved();
+		long plan = BloodRules.ninja_maintain(!closing && !holdReleased && !isRemoved() && player.isOnline()
+				&& !player.isDead() && player.getWorld() == castWorld, target == victim);
+		if (plan == 0) return false;
+		for (; plan != 0; plan >>>= 4) {
+			boolean valid = switch ((int) (plan & 15)) {
+				case BloodRules.NINJA_OP_AUTHORIZED -> bPlayer.canBendIgnoreBindsCooldowns(this);
+				case BloodRules.NINJA_OP_AFFECT -> canAffectTarget(victim);
+				case BloodRules.NINJA_OP_IDENTITY -> target == victim && victim.getWorld() == castWorld && player.getWorld() == castWorld;
+				case BloodRules.NINJA_OP_RESTRAIN -> canRestrain();
+				case BloodRules.NINJA_OP_PROXIMITY -> BloodRules.martial_hold_valid(
+						victim.getLocation().distanceSquared(player.getLocation()), closing, isRemoved(), holdReleased);
+				default -> false;
+			};
+			if (!valid) return false;
+		}
+		return true;
 	}
 
 	private boolean canRestrain() {
@@ -126,7 +164,9 @@ public class Paralyze extends ChiAbility {
 
 	@Override
 	public void remove() {
-		if (this.closing || this.isRemoved()) return;
+		var gate491 = BloodGate.Paralyze_remove_gate1.observe(this.closing);
+		if (gate491.probe == 2) gate491 = gate491.observe(this.isRemoved());
+		if (gate491.accept()) return;
 		this.closing = true;
 		final FootRestraint released = this.hold;
 		this.hold = null;
@@ -159,12 +199,12 @@ public class Paralyze extends ChiAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Paralyze.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Paralyze.isHarmlessAbility;
 	}
 
 	public Entity getTarget() {

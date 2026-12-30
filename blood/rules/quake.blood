@@ -1,0 +1,266 @@
+// Shockwave, its physical Ripple children and the EarthPillars combo.
+// Return only the next permitted action before a cancellable world operation.
+// 0/1 gather, 2 fire, 3 drive display rays, 4 wait for children, -1 stop.
+pub fn quake_progress(fired: bool, physical: bool, eligible: bool, tick: i64, charge: i64, ready: bool, held: bool) -> i32 {
+    if fired { return if physical { 4 } else { 3 } }
+    if !eligible { return -1 }
+    sand_charge(tick, charge, ready, held)
+}
+
+// Gate the launch, then choose the paid cast's family and heading batch size.
+// Source permission and the stamina debit are sampled in that order on the host.
+pub fn quake_release(fired: bool, paid: bool, physical: bool, children: i32) -> i32 {
+    if !fired { return if paid { 1 } else { -1 } }
+    if children >= 0 { return if physical && children == 0 { -1 } else { 0 } }
+    if physical { 360 } else { 32 }
+}
+
+// Age table used by every surviving ray, with interpolation reset at the first pose.
+pub fn quake_frame(tick: i32, same_world: bool, range: f64, cadence: i32, mut schedule: [i32]) -> f64 {
+    if tick > 100 || !same_world || schedule.len() < 10 || cadence <= 0 { return -1.0 }
+    let stride = sand_wave(tick, range, cadence, mut schedule)
+    if cadence < 8 { schedule[cadence.to_u64()] += 8 }
+    schedule[9] = if tick % 2 == 0 { 1 } else { 0 }
+    stride
+}
+
+// The vertical probe descends at most two blocks and must leave room above.
+@overflow(wrap)
+pub fn quake_probe(y: i32, bottom: i32, top: i32, mut bounds: [i32]) -> bool {
+    if bounds.len() < 2 { return false }
+    bounds[0] = std.num.min(y, top - 2)
+    bounds[1] = std.num.max(y - 2, bottom)
+    bounds[0] >= bounds[1]
+}
+
+// Check the face before the region callback. Trace any listener-adjusted
+// endpoint afterwards. The first launch surface has no preceding step.
+pub fn quake_surface(y: i32, layers: i32, maximum: i32, previous: f64, initial: bool, mut path: [f64]) -> bool {
+    if path.len() == 0 { return false }
+    let surface = if maximum == 0 { y.to_f64() } else { y.to_f64() + (layers.to_f64() - 1.0) / maximum.to_f64() }
+    path[0] = surface
+    initial || !(stone_abs(surface - previous) > 1.1)
+}
+
+// Trace at the higher snow face on a shared cell level. Keep the actual rise
+// separate from the trace, so the accepted ray still follows the surface.
+pub fn quake_trace(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, level: bool, mut path: [f64]) -> bool {
+    if path.len() < 8 { return false }
+    let flatten = level && y != ty
+    path[0] = tx - x
+    path[1] = ty - y
+    path[2] = tz - z
+    path[3] = (if flatten && ty > y { ty } else { y }) + 0.2
+    let rise = if flatten { 0.0 } else { path[1] }
+    let length = std.f64.sqrt(path[0] * path[0] + rise * rise + path[2] * path[2])
+    path[4] = path[0] / length
+    path[5] = rise / length
+    path[6] = path[2] / length
+    path[7] = length
+    true
+}
+
+// Only a real loss of combined health and absorption unlocks the impulse.
+pub fn quake_hit(physical: bool, before: f64, after: f64, x: f64, z: f64, power: f64, mut impulse: [f64]) -> bool {
+    if physical { return cliffs_crest_hit(before, after, x, z, power, mut impulse) }
+    if after >= before || impulse.len() < 3 { return false }
+    impulse[0] = x * power
+    impulse[1] = 0.3
+    impulse[2] = z * power
+    true
+}
+
+// Recompute after velocity listeners. Use platform clamping before sweeping.
+pub fn quake_impulse(moved: f64, squared: f64, x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    if moved > 0.000001 || !std.f64.is_finite(squared) { return 0 }
+    let dx = rock_clamp(x, -4.0, 4.0)
+    let dy = rock_clamp(y, -4.0, 4.0)
+    let dz = rock_clamp(z, -4.0, 4.0)
+    stone_impulse(dx, dy, dz, std.f64.sqrt(dx * dx + dy * dy + dz * dz), mut points)
+}
+
+// Move at most four normalized steps off the caster's starting block.
+// The host compares actual block identity. Rows are cumulative, not d * n.
+pub fn quake_seed(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, length: f64, squared: f64, mut points: [f64], mut probe: [f64]) -> bool {
+    if probe.len() < 8 || points.len() < 12 || squared < 0.000001 { return false }
+    let i: u64 = 0
+    quake_offsets(mut probe)
+    let px = x
+    let py = y
+    let pz = z
+    while i < 12 {
+        px += dx / length
+        py += dy / length
+        pz += dz / length
+        points[i] = px
+        points[i + 1] = py
+        points[i + 2] = pz
+        i += 3
+    }
+    true
+}
+
+// Feed each accepted column back into the survey. A climb changes the next
+// range test, and a direction or radius setter in a protection hook takes effect here.
+pub fn quake_survey(index: i32, radius: f64, ox: f64, oy: f64, oz: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut probe: [f64]) -> bool {
+    if index >= 128 || probe.len() < 8 { return false }
+    let px = if index == 0 { x } else { x + dx }
+    let py = if index == 0 { y } else { y + dy }
+    let pz = if index == 0 { z } else { z + dz }
+    if !(contact_norm(px - ox, py - oy, pz - oz) <= radius * radius) { return false }
+    probe[0] = px
+    probe[1] = py
+    probe[2] = pz
+    quake_offsets(mut probe)
+    true
+}
+
+priv fn quake_offsets(mut probe: [f64]) {
+    probe[3] = 0.0
+    probe[4] = 1.0
+    probe[5] = 2.0
+    probe[6] = -1.0
+    probe[7] = -2.0
+}
+
+// The ripple drains live crests after the last column. Invalid owners stop
+// before advancing the travel clock. Alerts from other children share the hit tick.
+pub fn quake_ripple(active: bool, step: i32, limit: i32, travel: i32, mut state: [i32]) -> i32 {
+    if !active || state.len() < 2 { return -1 }
+    if stone_ripple(step, limit, travel, mut state) { 1 } else { 0 }
+}
+
+// A ripple reverses staged edits after two rises, a pillar settles at full
+// depth. Both check each source cell in top-down order before moving the tail.
+// Plan contains front and tail offsets, next phase, initial-cover and settle flags.
+pub fn quake_column(ripple: bool, depth: i32, phase: i32, attempts: i32, mut plan: [i32]) -> i32 {
+    if depth <= 0 || depth > 3 || phase < 0 || phase > 3 || plan.len() < 6 { return 0 }
+    let face = if ripple { stone_crest(depth, phase) } else { phase + 1 }
+    if face < 0 { return -1 }
+    plan[0] = face
+    plan[1] = face - depth
+    plan[2] = phase + 1
+    plan[3] = if phase == 0 { 1 } else { 0 }
+    plan[4] = if !ripple && phase + 1 >= depth { 1 } else { 0 }
+    plan[5] = if attempts >= 20 { -1 } else { attempts + 1 }
+    1
+}
+
+// EarthPillars. Admission samples the radius after the support callbacks.
+// The original radius remains mutable, so recheck it at every floor test.
+pub fn quake_area(radius: f64, physical: bool, mut limits: [i32]) -> f64 {
+    if !std.f64.is_finite(radius) || radius <= 0.0 || limits.len() < 2 { return -1.0 }
+    limits[0] = 32
+    limits[1] = if physical { 3 } else { 1 }
+    rock_min(radius, if physical { 32.0 } else { 16.0 })
+}
+
+pub fn quake_target(radius: f64, physical: bool, squared: f64) -> bool {
+    let range = rock_clamp(radius, 0.0, if physical { 32.0 } else { 16.0 })
+    squared <= range * range
+}
+
+// 0 inactive, 1 intermediate front, 2 clone the endpoint with its rotation.
+// Only permission-checked fronts can reach the damage or lift event.
+@overflow(wrap)
+pub fn quake_front(first: bool, finished: bool, launched: i64, tick: i64, released: i64, dx: f64, dy: f64, dz: f64, mut delta: [f64]) -> i32 {
+    if first || finished || launched >= 0 || delta.len() < 3 { return 0 }
+    let reach = contact_reach(tick - released, 0.95, 64.0)
+    if reach == 0.0 { return 0 }
+    delta[0] = dx
+    delta[1] = dy
+    delta[2] = dz
+    if contact_tip(reach, mut delta) { 2 } else { 1 }
+}
+
+// Before damage, a negative result cancels or 1 requests a damage event.
+// Revalidate both ends after the callback, then read the current lift setting.
+pub fn quake_strike(after: bool, valid: bool, damaging: bool, damage: f64, lift: f64) -> f64 {
+    if !valid { return -1.0 }
+    if !after { return if damaging && damage > 0.0 { 1.0 } else { 0.0 } }
+    if lift > 0.0 { rock_min(3.0, lift) } else { 0.0 }
+}
+
+// Both the initial lift and the listener-adjusted motion must stay vertical.
+pub fn quake_lift(x: f64, y: f64, z: f64, maximum: f64) -> bool {
+    x == 0.0 && z == 0.0 && std.f64.is_finite(y) && y > 0.0 && y <= 3.0 && y <= maximum
+}
+
+// -1 retract, 0 inactive, 1 probe only, 2 emit particles, 3 update display.
+// The frame carries physical height and the minimum visible display scale.
+@overflow(wrap)
+pub fn quake_pose(finished: bool, launched: i64, now: i64, displays: bool, cadence: i32, mut frame: [f64]) -> i32 {
+    if finished || launched < 0 || frame.len() < 2 || cadence <= 0 { return 0 }
+    let height = sand_column_height(now, launched)
+    if height < 0.0 { return -1 }
+    frame[0] = height
+    frame[1] = if height < 0.05 { 0.05 } else { height }
+    let age = now - launched + 1
+    if !displays { return if age % 2 == 0 { 2 } else { 1 } }
+    if age % cadence.to_i64() == 0 { 3 } else { 1 }
+}
+
+// Admission, post-payment release, travel, animation and cooldown. No charge is
+// attempted until candidates survive a second independent support check.
+@overflow(wrap)
+pub fn quake_cast(stage: i32, valid: bool, count: i32, first: bool, physical: bool, finished: i64, tick: i64, mut clock: [i64]) -> i32 {
+    if !valid || clock.len() < 2 { return -1 }
+    if stage == 0 {
+        clock[0] = tick * 50
+        if first { return 1 }
+    }
+    if stage == 1 {
+        if count == 0 { return -1 }
+        // The release callback may advance the clock relative to admission.
+        clock[1] = tick
+        if !physical { return 2 }
+    }
+    if stage == 2 { return if physical { 5 } else { -1 } }
+    if !physical || finished < 0 { 3 } else { 4 }
+}
+
+// Target the middle of the victim's current hitbox. A contact so close that
+// the line has no useful length skips the block trace, never the damage veto.
+pub fn quake_sight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, height: f64, mut path: [f64]) -> bool {
+    if path.len() < 5 { return false }
+    let dx = tx - x
+    let dy = ty + height / 2.0 - (y + 0.3)
+    let dz = tz - z
+    let square = contact_norm(dx, dy, dz)
+    if !(square > 0.001) { return false }
+    let length = std.f64.sqrt(square)
+    path[0] = dx / length
+    path[1] = dy / length
+    path[2] = dz / length
+    path[3] = length
+    path[4] = y + 0.3
+    true
+}
+
+// Supply the swept passenger columns in the original X, Z, Y query order.
+// A rider spanning eight horizontal blocks can touch nine cells on either axis.
+pub fn quake_rider(lift: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, bottom: i32, top: i32, mut cells: [i32]) -> i32 {
+    if !stone_rider(lift, min_x, min_y, min_z, max_x, max_y, max_z, bottom, top, mut cells) { return 0 }
+    let left = cells[0]
+    let right = cells[1]
+    let near_z = cells[4]
+    let far_z = cells[5]
+    cells[0] = cells[2]
+    cells[1] = cells[3]
+    let n: u64 = 2
+    let x = left
+    while x <= right {
+        let z = near_z
+        while z <= far_z {
+            if n + 2 > cells.len() { return 0 }
+            cells[n] = x
+            cells[n + 1] = z
+            n += 2
+            if z == far_z { break }
+            z += 1
+        }
+        if x == right { break }
+        x += 1
+    }
+    n.to_i32()
+}

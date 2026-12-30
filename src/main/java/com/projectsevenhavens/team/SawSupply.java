@@ -1,8 +1,12 @@
 package com.projectsevenhavens.team;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
+import java.util.Arrays;
 
 import org.bukkit.Location;
 import org.bukkit.block.Block;
@@ -20,13 +24,10 @@ import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 
 /** Keep the same inlet while the shared water rules allow another draw. */
 final class SawSupply {
-    private static final int RANGE = 6, INTERVAL = 20;
-    private static final BlockFace[] NEIGHBORS = { BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH,
-            BlockFace.WEST, BlockFace.DOWN, BlockFace.UP };
-    private record Offset(int x, int y, int z) {
-        int squared() { return x * x + y * y + z * z; }
-    }
-    private static final List<Offset> SEARCH = offsets();
+    private static final int RANGE = BloodTuning.Constant_SawSupply_RANGE;
+    private static final int[] GATES = new int[72];
+    private static final double[] LIMITS = new double[2];
+    private static final int[] SEARCH = offsets();
 
     private final WaterSaw cast;
     private Location source;
@@ -34,16 +35,11 @@ final class SawSupply {
 
     SawSupply(WaterSaw cast) { this.cast = cast; }
 
-    private static List<Offset> offsets() {
-        List<Offset> cells = new ArrayList<>();
-        for (int x = -RANGE; x <= RANGE; x++)
-            for (int y = -RANGE; y <= RANGE; y++)
-                for (int z = -RANGE; z <= RANGE; z++) {
-                    Offset offset = new Offset(x, y, z);
-                    if (offset.squared() <= (RANGE + 1) * (RANGE + 1)) cells.add(offset);
-                }
-        cells.sort(Comparator.comparingInt(Offset::squared));
-        return List.copyOf(cells);
+    private static int[] offsets() {
+        int side = 2 * RANGE + 1;
+        int[] xyz = new int[side * side * side * 3];
+        int used = BloodRules.teamwork_inlets(RANGE, xyz, LIMITS, GATES);
+        return Arrays.copyOf(xyz, used);
     }
 
     // The component casts and stamina have not been committed at this point.
@@ -55,47 +51,87 @@ final class SawSupply {
     Location origin() { return source.clone(); }
 
     private boolean connected(Location at, Location nozzle) {
-        if (!CastChecks.permitted(cast, at) || !CastChecks.permitted(cast, nozzle)) return false;
-        var path = nozzle.toVector().subtract(at.toVector());
-        return !GeneralMethods.checkDiagonalWall(at, path)
-                && AirMovementRoute.clearFromSource(cast, cast.partner(), at, path, .035)
-                && !AirShield.blocksAttack(cast, at, nozzle) && !cast.isRemoved();
+        org.bukkit.util.Vector path = null;
+        int op = 1;
+        while (op > 0) {
+            boolean passed = switch (op) {
+                case 1 -> CastChecks.permitted(cast, at);
+                case 2 -> CastChecks.permitted(cast, nozzle);
+                case 3 -> {
+                    path = nozzle.toVector().subtract(at.toVector());
+                    yield GeneralMethods.checkDiagonalWall(at, path);
+                }
+                case 4 -> AirMovementRoute.clearFromSource(cast, cast.partner(), at, path, LIMITS[1]);
+                case 5 -> AirShield.blocksAttack(cast, at, nozzle);
+                case 6 -> cast.isRemoved();
+                default -> throw new IllegalStateException("Unknown team operation");
+            };
+            op = GATES[op * 2 + (passed ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     private boolean partnerAllowed(Block cell) {
-        return cast.solo() || !RegionProtection.isRegionProtected(cast.partner(), cell.getLocation(), cast);
+        var policy = BloodGate.SawSupply_partnerAllowed;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> cast.solo();
+                case 2 -> RegionProtection.isRegionProtected(cast.partner(), cell.getLocation(), cast);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean usable(Location at, Location nozzle) {
-        if (at.distanceSquared(nozzle) > RANGE * RANGE || !BlockSource.loaded(at)) return false;
-        Block cell = at.getBlock();
-        if (cell.getType().isAir() || !WaterAbility.isSource(cast.getPlayer(), cell)
-                || !cast.solo() && !WaterAbility.isSource(cast.partner(), cell)) return false;
-        var selected = WaterSourceVolume.Selection.capture(cell);
-        Block root = PlantRegrowth.rootOf(cell);
-        if (!partnerAllowed(root)) return false;
-        if (root.getBlockData() instanceof org.bukkit.block.data.Bisected
-                && root.getY() + 1 < root.getWorld().getMaxHeight()
-                && root.getRelative(BlockFace.UP).getType() == root.getType()
-                && !partnerAllowed(root.getRelative(BlockFace.UP))) return false;
-        return connected(at, nozzle) && selected.matches(cell)
-                && WaterSourceVolume.canFeed(cast, cell) && selected.matches(cell);
+        Block cell = null, root = null;
+        WaterSourceVolume.Selection selected = null;
+        int op = 7;
+        while (op > 0) {
+            boolean passed = switch (op) {
+                case 7 -> at.distanceSquared(nozzle) > LIMITS[0];
+                case 8 -> BlockSource.loaded(at);
+                case 9 -> (cell = at.getBlock()).getType().isAir();
+                case 10 -> WaterAbility.isSource(cast.getPlayer(), cell);
+                case 11 -> cast.solo();
+                case 12 -> WaterAbility.isSource(cast.partner(), cell);
+                case 13 -> {
+                    selected = WaterSourceVolume.Selection.capture(cell);
+                    root = PlantRegrowth.rootOf(cell);
+                    yield partnerAllowed(root);
+                }
+                case 14 -> root.getBlockData() instanceof org.bukkit.block.data.Bisected;
+                case 15 -> root.getY() + 1 < root.getWorld().getMaxHeight();
+                case 16 -> root.getRelative(BlockFace.UP).getType() == root.getType();
+                case 17 -> partnerAllowed(root.getRelative(BlockFace.UP));
+                case 18 -> connected(at, nozzle);
+                case 19 -> selected.matches(cell);
+                case 20 -> WaterSourceVolume.canFeed(cast, cell);
+                case 21 -> selected.matches(cell);
+                default -> throw new IllegalStateException("Unknown team operation");
+            };
+            op = GATES[op * 2 + (passed ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     private Location find(Location nozzle) {
-        // Keep the inlet on the same pool when possible. Never follow it beyond the crossing's range.
-        if (source != null) {
-            for (BlockFace side : NEIGHBORS) {
-                Location at = source.clone().add(side.getModX(), side.getModY(), side.getModZ());
-                if (usable(at, nozzle)) return at;
-                if (cast.isRemoved()) return null;
+        Location pool = source;
+        double[] points = new double[4 * (6 + SEARCH.length / 3)];
+        int end = BloodRules.linked_supply(nozzle.getX(), nozzle.getY(), nozzle.getZ(),
+                nozzle.getBlockX(), nozzle.getBlockY(), nozzle.getBlockZ(), RANGE, pool != null,
+                pool == null ? 0 : pool.getX(), pool == null ? 0 : pool.getY(), pool == null ? 0 : pool.getZ(),
+                SEARCH, points);
+        Location shell = nozzle.clone();
+        for (int i = 0; i < end; i += 4) {
+            if (points[i + 3] < 0) {
+                if (cast.isRemoved()) break;
+                continue;
             }
-        }
-        Location at = nozzle.clone();
-        for (Offset d : SEARCH) {
-            at.setX(nozzle.getBlockX() + d.x() + .5);
-            at.setY(nozzle.getBlockY() + d.y() + .5);
-            at.setZ(nozzle.getBlockZ() + d.z() + .5);
+            Location at = points[i + 3] != 0 ? pool.clone() : shell;
+            at.setX(points[i]);
+            at.setY(points[i + 1]);
+            at.setZ(points[i + 2]);
             if (usable(at, nozzle)) return at;
             if (cast.isRemoved()) break;
         }
@@ -103,15 +139,40 @@ final class SawSupply {
     }
 
     boolean sustain(Location nozzle, int tick) {
-        if (source == null) return false;
-        if (tick < nextDraw) return connected(source, nozzle);
-        if (!usable(source, nozzle)) source = find(nozzle);
-        if (source == null || !cast.maintained() || !cast.holdingChannel()) return false;
-        if (!WaterSourceVolume.feed(cast, source.getBlock(),
-                () -> cast.maintained() && cast.holdingChannel() && source != null
-                        && connected(source, nozzle))) return false;
-        nextDraw = tick + INTERVAL;
-        return true;
+        int deadline = BloodRules.alliance_feed(tick, nextDraw, source != null);
+        int op = 22;
+        while (op > 0) {
+            boolean passed = switch (op) {
+                case 22 -> deadline < 0;
+                case 23 -> deadline == 0;
+                case 24 -> connected(source, nozzle);
+                case 25 -> usable(source, nozzle);
+                case 26 -> (source = find(nozzle)) != null;
+                case 27 -> source != null;
+                case 28 -> cast.maintained();
+                case 29 -> cast.holdingChannel();
+                case 30 -> WaterSourceVolume.feed(cast, source.getBlock(), () -> stillFeeding(nozzle));
+                case 31 -> { nextDraw = deadline; yield true; }
+                default -> throw new IllegalStateException("Unknown team operation");
+            };
+            op = GATES[op * 2 + (passed ? 1 : 0)];
+        }
+        return op == -1;
+    }
+
+    private boolean stillFeeding(Location nozzle) {
+        int op = 32;
+        while (op > 0) {
+            boolean passed = switch (op) {
+                case 32 -> cast.maintained();
+                case 33 -> cast.holdingChannel();
+                case 34 -> source != null;
+                case 35 -> connected(source, nozzle);
+                default -> throw new IllegalStateException("Unknown team operation");
+            };
+            op = GATES[op * 2 + (passed ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     void close() {

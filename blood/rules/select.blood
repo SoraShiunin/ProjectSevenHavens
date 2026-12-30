@@ -1,0 +1,157 @@
+// Source gestures. Only a live, owned flying EarthBlast can reserve a click
+// without an eligible ground or water selector.
+pub fn select_punch(ground_range: f64, water: bool, blast: bool, owner: bool, moving: bool, removed: bool, launched: bool) -> i32 {
+    if ground_range > 0.0 { return 1 }
+    if water { return 2 }
+    if blast && owner && moving && !removed && launched { return 3 }
+    0
+}
+
+// Ground validators call live selectors only for their own action. Shatter
+// targets a layer directly, even when the soil beneath it is unavailable.
+pub fn select_ground(push: bool, pull: bool, fold: bool, shatter: bool, busy: bool, found: bool, soil_y: i32, feet_y: i32, liquid: bool, same: bool, solid_layer: bool) -> i32 {
+    if push { return if busy { 0 } else { 1 } }
+    if pull { return 2 }
+    if fold {
+        if !found || soil_y >= feet_y || liquid { return 0 }
+        return 3
+    }
+    if shatter { return if solid_layer { 4 } else { 0 } }
+    if !found || same || liquid { return 0 }
+    5
+}
+
+// Soil beneath a directly hit outline also rejects ownership without a
+// temporary layer. A side hit with snow only checks layer and recovery.
+pub fn select_soil(direct: bool, liquid: bool, water: bool, settled: bool, recovery: bool, temporary: bool, owned: bool) -> bool {
+    !liquid && !water && (settled || (!recovery && !temporary && (!direct || !owned)))
+}
+
+pub fn select_mark(lava: bool, earth: bool, metal: bool) -> i32 {
+    if lava { return 5 }
+    if !earth { return -1 }
+    // For metal the host records an earth mark first, then the metal mark.
+    if metal { 4 } else { 3 }
+}
+
+// Fixed-input moves only recall the matching gesture. Recent-input
+// moves consult both histories in this order on a miss. Keep the ray
+// for a close bottle source even when an older mark still exists.
+priv const select_op_bound_gesture: i32 = 1
+priv const select_op_sneak_gesture: i32 = 2
+priv const select_op_punch_gesture: i32 = 3
+pub fn select_recall(dynamic: bool, recent: bool, aimed: bool, bottles: bool, squared: f64) -> i32 {
+    if !dynamic || (aimed && (recent || (bottles && squared <= 9.0))) { return 0 }
+    if recent { return select_op_sneak_gesture + 4 * select_op_punch_gesture }
+    select_op_bound_gesture
+}
+
+pub fn select_after(time: i64, serial: i64, prior_time: i64, prior_serial: i64) -> bool {
+    time > prior_time || (time == prior_time && serial > prior_serial)
+}
+
+pub fn select_frame(now: i64, previous: i64, period: i64) -> bool {
+    now.wrapping_sub(previous) >= std.num.max(1, std.f64.ceil(period.to_f64() / 50.0).to_i64())
+}
+
+// Negative reach rejects the ray. Sight permits zero but cannot be clipped.
+pub fn select_ray(range: f64, sight: bool, squared: f64) -> f64 {
+    if !range.is_finite() || range < 0.0 || !squared.is_finite() || squared < 0.000001 { return -1.0 }
+    if sight { return if range > 128.0 { -1.0 } else { range } }
+    if range == 0.0 { return -1.0 }
+    std.f64.minimum(range, 128.0)
+}
+
+// Draw history belongs to a world, profile and bind. A combo inherits a
+// recipe only on its final input. A direct cast never inherits a recipe.
+pub fn select_record(same_world: bool, enabled: bool, owner: bool, matches: bool, combo: bool, final_step: bool) -> i32 {
+    if !same_world || !enabled || !owner { return 0 }
+    if matches { return 1 }
+    if combo && final_step { return 2 }
+    0
+}
+
+// The first ten counters track family usage. An unsuccessful eligible()
+// probe charges the shared budget at the next non-air sample. Never charge
+// a rejected distance, obstruction, permission, or source check.
+pub fn select_candidate(earth: bool, stone: bool, lava: bool, metal: bool, sand: bool, mud: bool, ice: bool, snow: bool, plant: bool, water: bool, previous: i32, mut attempts: [i32]) -> i32 {
+    if attempts.len() < 11 { return -1 }
+    if previous >= 0 && previous < 10 {
+        attempts[previous.to_u64()] += 1
+        attempts[10] -= 1
+    }
+    let family: i32 = 5
+    if earth {
+        if !element_earth(stone, metal, sand, lava, mud, true, true, true, true) { return -1 }
+        family = if lava { 9 } else if metal { 8 } else if sand { 7 } else if mud { 4 } else { 6 }
+    } else {
+        family = if ice { 1 } else if snow { 2 } else if plant { 3 } else if mud { 4 } else if water { 0 } else { 5 }
+    }
+    if attempts[10] <= 0 && attempts[family.to_u64()] >= 3 { return -1 }
+    family
+}
+
+// Trace to the upper near face when looking down. Bukkit retains the exact
+// shape intersection and performs the loaded-chunk sweep.
+pub fn select_face(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, range: f64, inside: bool, mut direction: [f64]) -> i32 {
+    if direction.len() < 3 || !range.is_finite() || range < 0.0 { return 0 }
+    let dx = cx - x
+    let dy = cy - y
+    let dz = cz - z
+    let squared = dx*dx + dy*dy + dz*dz
+    if !squared.is_finite() || squared > range*range { return 0 }
+    if inside { return 1 }
+    if cy + 0.5 < y { dy = (cy + 0.499) - y }
+    let length = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    direction[0] = dx / length
+    direction[1] = dy / length
+    direction[2] = dz / length
+    2
+}
+
+// Private two-chip source cues. Build every offset once, with the original
+// float rounding before transformation. The opposite moon leads by four.
+pub fn select_orbit(fx: i32, fy: i32, fz: i32, second: bool, sheltered: bool, trig: [f64], mut path: [f64]) -> bool {
+    if trig.len() < 32 || path.len() < 24 { return false }
+    let sx: f32 = if !second && fx == 0 { 1.0 } else { 0.0 }
+    let sz: f32 = if second && fz == 0 { 1.0 } else { 0.0 }
+    let sy: f32 = 1.0 - sx - sz
+    let base: u64 = if sheltered { 16 } else { 0 }
+    for i in 0..8 {
+        let u = (0.82 * trig[base+2*i]).to_f32()
+        let v = (0.82 * trig[base+2*i+1]).to_f32()
+        path[3*i] = (fx.to_f32()*u + sx*v).to_f64()
+        path[3*i+1] = (fy.to_f32()*u + sy*v).to_f64()
+        path[3*i+2] = (fz.to_f32()*u + sz*v).to_f64()
+    }
+    true
+}
+
+// Expiry, next animation tick and current frame are kept together so a
+// refresh extends only expiry. -2 removes both displays, -1 keeps the pose.
+pub fn select_marker(now: i64, pace: i32, valid: bool, mut clock: [i64]) -> i32 {
+    if clock.len() < 3 || clock[0] <= now || !valid { return -2 }
+    if now < clock[1] { return -1 }
+    clock[1] = now.wrapping_add(pace.to_i64())
+    clock[2] = (clock[2] + 1) % 8
+    clock[2].to_i32()
+}
+
+// Model IDs map to Bukkit block data on the host. A selected earth model
+// keeps its original block properties, except for liquid lava.
+pub fn select_model(earth: bool, lava: bool, snow: bool, ice: bool, frosted: bool, mud: bool, sponge: bool, plant: bool, block_light: i32, sky_light: i32, mut style: [f64]) -> i32 {
+    if style.len() < 6 { return 0 }
+    style[0] = if lava { 15.0 } else { std.num.max(9, block_light).to_f64() }
+    style[1] = std.num.max(8, sky_light).to_f64()
+    style[2] = if earth { 0.235 } else { 0.20 }
+    style[3] = if earth { 0.235 } else { 0.225 }
+    style[4] = if earth { 0.55 } else { 0.7854 }
+    style[5] = if earth { 0.28 } else { 0.7854 }
+    if earth { return if lava { 1 } else { 0 } }
+    if snow { return 2 }
+    if ice { return if frosted { 3 } else { 4 } }
+    if mud { return 5 }
+    if sponge { return 4 }
+    if plant { return 6 }
+    7
+}

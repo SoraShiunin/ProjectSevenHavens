@@ -1,0 +1,121 @@
+// Nightmare ring, curse and Possess progression. Spell effects are
+// dispatched one at a time so each application can invalidate the next.
+priv const gloom_op_blindness: i32 = 1
+priv const gloom_op_nausea: i32 = 2
+priv const gloom_op_slowness: i32 = 3
+priv const gloom_op_fatigue: i32 = 4
+priv const gloom_op_weakness: i32 = 5
+priv const gloom_op_unluck: i32 = 6
+priv const gloom_op_darkness: i32 = 7
+priv const gloom_op_wither: i32 = 8
+priv const gloom_op_regeneration: i32 = 9
+priv const gloom_op_resistance: i32 = 10
+priv const gloom_op_absorption: i32 = 11
+
+// Each release sample checks the current configured duration. An expired
+// curse ends immediately. Odd ticks still display the two particle layers.
+pub fn gloom_curse(tick: i64, released: i64, duration: i64, mut effects: [i32]) -> i32 {
+    let phase = dark_curse(tick, released, duration)
+    if phase == 0 || effects.len() < 6 { return -1 }
+    if phase == 1 { return 0 }
+    effects[0] = gloom_op_blindness
+    effects[1] = gloom_op_nausea
+    effects[2] = gloom_op_slowness
+    effects[3] = gloom_op_fatigue
+    effects[4] = gloom_op_weakness
+    effects[5] = gloom_op_unluck
+    6
+}
+
+pub fn gloom_spin(rotation: i32, radius: f64, count: i32, pi: f64, tau: f64, mut angles: [f64]) -> i32 {
+    let turn = rotation.wrapping_add(1)
+    if !malice_spikes(turn, radius, count, pi, tau, mut angles) { return rotation }
+    turn
+}
+
+// The host supplies exact trigonometric samples. Keep the original f32
+// height conversion before computing the midpoint of each taller spike.
+pub fn gloom_ring(radius: f64, count: i32, angles: [f64], mut pose: [f64]) -> i32 {
+    if count < 0 || angles.len() < 37+2*count.to_u64() || pose.len() < 72+5*count.to_u64() { return 0 }
+    for i in 0..72 { pose[i] *= radius }
+    for i in 0..count.to_u64() {
+        let k = 72+5*i
+        let height = (angles[36] + 0.08*pose[k+2]).to_f32().to_f64()
+        pose[k] *= radius
+        pose[k+1] *= radius
+        pose[k+2] = height * 0.5
+        pose[k+3] = height
+        pose[k+4] = -angles[37+2*i]
+    }
+    count
+}
+
+// Preserve the fast path for non-enemies. Enemy break rolls use the
+// current maximum health and a bounded fractional exponent for Math.pow.
+pub fn gloom_resistance(health: f64, has_maximum: bool, mut roll: [f64]) -> f64 {
+    if roll.len() < 2 { return 0.0 }
+    let basis = if has_maximum { health } else { 20.0 }
+    roll[0] = 0.996
+    roll[1] = 1.0
+    dark_bound(basis + 1.0, 1.0, 100.0)
+}
+
+// Prepare the two debuffs before any durability break events.
+pub fn gloom_hold(tick: i64, start: i64, duration: i64, held: bool, mut effects: [i32]) -> i32 {
+    if effects.len() < 6 { return 0 }
+    let phase = size_hold(tick, start, duration, held, mut effects)
+    if phase > 0 {
+        effects[4] = gloom_op_slowness
+        effects[5] = gloom_op_darkness
+    }
+    phase
+}
+
+// Sample dimensions after both potion listeners have run.
+pub fn gloom_body(height: f64, width: f64, phase: i32, mut pose: [f64]) -> bool {
+    if pose.len() < 2 { return false }
+    pose[0] = height / 2.0
+    pose[1] = (width * 1.2) / 2.0
+    phase == 2
+}
+
+// Motion is resolved using a fixed sampled range. A callback which changes
+// that range still updates the live reach gate on the next partial step.
+pub fn gloom_flight(speed: f64, range: f64, traveled: f64, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 64 { return 0 }
+    let count = size_projection(speed, range, traveled, x, y, z, mut plan)
+    if count > 0 {
+        plan[60] = 0.12
+        plan[61] = 0.35
+        plan[62] = 0.15
+        plan[63] = 2.0
+    }
+    count
+}
+
+// Effect slots 0 and 1 belong to a surviving victim. Slots 2 through 4
+// remain payable even on a killing blow. The last power is health-dependent.
+pub fn gloom_blow(now: i64, start: i64, duration: i64, low: f64, high: f64, mut plan: [i32]) -> f64 {
+    if plan.len() < 15 { return 0.0 }
+    let amount = haunt_blow(now.wrapping_sub(start), duration, low, high, mut plan)
+    plan[10] = gloom_op_wither
+    plan[11] = gloom_op_slowness
+    plan[12] = gloom_op_regeneration
+    plan[13] = gloom_op_resistance
+    plan[14] = gloom_op_absorption
+    amount
+}
+
+// A permission callback may have moved either participant. Recompute the
+// center vector and the one-block capture allowance from the live positions.
+pub fn gloom_target(x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, reach: f64, mut ray: [f64]) -> bool {
+    if ray.len() < 4 { return false }
+    let dx = x - ex
+    let dy = y - ey
+    let dz = z - ez
+    ray[0] = dx
+    ray[1] = dy
+    ray[2] = dz
+    ray[3] = 0.08
+    dx*dx + dy*dy + dz*dz <= size_reach(reach, true)
+}

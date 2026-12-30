@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,6 +25,7 @@ import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.util.ComboManager.AbilityInformation;
@@ -38,7 +43,8 @@ import com.projectsevenhavens.wilds.Wilds;
 /** The surface underfoot supplies the shell's material without excavating the floor. */
 public final class EarthSphere extends EarthAbility implements ComboAbility {
     private final DisplayMotion displayMotion = new DisplayMotion();
-    private static final int PLATES = 72;
+    private static final int PLATES = BloodTuning.Constant_EarthSphere_PLATES;
+    private final double[] plateFrame = new double[1 + PLATES * 3];
     private static final Set<UUID> OPENING = new HashSet<>();
     private final List<BlockDisplay> shell = new ArrayList<>(PLATES);
     private final List<Vector3f> offsets = new ArrayList<>(PLATES);
@@ -58,32 +64,50 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
 
     public EarthSphere(Player player) {
         super(player);
-        if (bPlayer == null || hasAbility(player, EarthSphere.class) || getAbilities(EarthSphere.class).size() >= 16
-                || !OPENING.add(player.getUniqueId())) return;
+        var decision466 = BloodGate.EarthSphere_EarthSphere_decision1.observe(bPlayer == null);
+        if (decision466.probe == 2) decision466 = decision466.observe(hasAbility(player, EarthSphere.class));
+        if (decision466.probe == 3) decision466 = decision466.observe(BloodTuning.Quota_EarthSphereCasts.admit(getAbilities(EarthSphere.class).size()));
+        if (decision466.probe == 4) decision466 = decision466.observe(OPENING.add(player.getUniqueId()));
+        if (decision466.accept()) return;
         try {
-            if (!bPlayer.canBendIgnoreBinds(this) || !ShellInputs.validSpherePress(player)) return;
+            var gate755 = BloodGate.EarthSphere_EarthSphere_gate1.observe(bPlayer.canBendIgnoreBinds(this));
+            if (gate755.probe == 2) gate755 = gate755.observe(ShellInputs.validSpherePress(player));
+            if (gate755.accept()) return;
             Block ground = foundation(player);
             if (ground == null) return;
             var source = new EarthLayers.Source(ground);
-            duration = Math.clamp(Wilds.ticks(this, "duration", 300), 1, 2400);
-            formation = Math.clamp(Wilds.ticks(this, "formation", 12), 1, duration);
-            radius = Math.clamp(Wilds.number(this, "radius", 1.65), 1.25, 8);
-            climb = Math.clamp(Wilds.number(this, "climb", .24), .05, .45);
-            maximum = Math.clamp(Wilds.number(this, "health", 24), 1, 1024);
-            cooldown = Wilds.cooldown(this, 8000);
+            double[] limits = new double[5];
+            BloodRules.shape_shell_limits(Wilds.ticks(this, "duration", BloodTuning.Wilds_EarthSphere_Duration),
+                    Wilds.ticks(this, "formation", BloodTuning.Wilds_EarthSphere_Formation),
+                    Wilds.number(this, "radius", BloodTuning.Wilds_EarthSphere_Radius),
+                    Wilds.number(this, "climb", BloodTuning.Wilds_EarthSphere_Climb),
+                    Wilds.number(this, "health", BloodTuning.Wilds_EarthSphere_Health), limits);
+            duration = (int) limits[0];
+            formation = (int) limits[1];
+            radius = limits[2];
+            climb = limits[3];
+            maximum = limits[4];
+            cooldown = Wilds.cooldown(this, BloodTuning.Wilds_EarthSphere_Cooldown);
             slot = bPlayer.getCurrentSlot();
             binding = bPlayer.getBoundAbilityName();
             previous = player.getLocation();
             dust = source.data();
             start(false);
             if (!CastChecks.active(this)) return;
-            health = maximum = Math.clamp(maximum, 1, 1024);
-            radius = Math.clamp(radius, 1.25, 8);
-            if (!form() || !bPlayer.canBendIgnoreBinds(this) || !ground.equals(foundation(player))
-                    || !CastChecks.permitted(this, ground.getLocation()) || !source.matches(ground)
-                    || !CastChecks.active(this) || !selected() || player.getWorld() != previous.getWorld()
-                    || player.getLocation().distanceSquared(previous) > .01
-                    || !Stamina.spend(this, false)) { remove(); return; }
+            BloodRules.shape_shell_limits(duration, formation, radius, climb, maximum, limits);
+            health = maximum = limits[4];
+            radius = limits[2];
+            var gate756 = BloodGate.EarthSphere_EarthSphere_gate2.observe(form());
+            if (gate756.probe == 2) gate756 = gate756.observe(bPlayer.canBendIgnoreBinds(this));
+            if (gate756.probe == 3) gate756 = gate756.observe(ground.equals(foundation(player)));
+            if (gate756.probe == 4) gate756 = gate756.observe(CastChecks.permitted(this, ground.getLocation()));
+            if (gate756.probe == 5) gate756 = gate756.observe(source.matches(ground));
+            if (gate756.probe == 6) gate756 = gate756.observe(CastChecks.active(this));
+            if (gate756.probe == 7) gate756 = gate756.observe(selected());
+            if (gate756.probe == 8) gate756 = gate756.observe(player.getWorld() != previous.getWorld());
+            if (gate756.probe == 9) gate756 = gate756.observe(player.getLocation().distanceSquared(previous) > StoneCast.ANCHOR_DRIFT_SQ);
+            if (gate756.probe == 10) gate756 = gate756.observe(Stamina.spend(this, false));
+            if (gate756.accept()) { remove(); return; }
             committed = true;
             if (!isRemoved()) {
                 ChatUtil.castStarted(this);
@@ -99,119 +123,170 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
 
     /** Test the collision surface at the feet, never a lower layer through a gap or a bridge. */
     static Block foundation(Player player) {
-        if (player.isFlying() || player.isInsideVehicle() || player.isGliding() || player.isSwimming()
-                || player.isInWater() || player.isRiptiding() || hasAbility(player, EarthSurf.class)) return null;
-        Location feet = player.getLocation();
-        Location below = feet.clone().subtract(0, .001, 0);
-        if (!BlockSource.loaded(below) || !player.getWorld().getWorldBorder().isInside(below)) return null;
-        Block block = below.getBlock();
-        if (!block.getType().isSolid() || block.isLiquid() || !EarthPatch.canSelect(player, "EarthSphere", block)
-                || Math.abs(EarthSurf.top(block, feet) - feet.getY()) > .001) return null;
-        var layer = TempBlock.get(block);
-        if (layer != null && (!layer.isExposed() || !EarthLayers.settledSource(block))) return null;
-        return block;
+        long plan = BloodRules.starpush_foundation(false, 0, 0, StoneCast.SUPPORT_GAP);
+        Location feet = null;
+        Block block = null;
+        while (plan != 0) {
+            int op = (int) (plan & 15);
+            plan >>>= 4;
+            switch (op) {
+                case 1 -> { if (player.isFlying()) return null; }
+                case 2 -> { if (player.isInsideVehicle()) return null; }
+                case 3 -> { if (player.isGliding()) return null; }
+                case 4 -> { if (player.isSwimming()) return null; }
+                case 5 -> { if (player.isInWater()) return null; }
+                case 6 -> { if (player.isRiptiding()) return null; }
+                case 7 -> { if (hasAbility(player, EarthSurf.class)) return null; }
+                case 8 -> {
+                    feet = player.getLocation();
+                    Location below = feet.clone().subtract(0, StoneCast.SUPPORT_GAP, 0);
+                    if (!BlockSource.loaded(below) || !player.getWorld().getWorldBorder().isInside(below)) return null;
+                    block = below.getBlock();
+                }
+                case 9 -> {
+                    var gate757 = BloodGate.EarthSphere_foundation_gate1.observe(block.getType().isSolid());
+                    if (gate757.probe == 2) gate757 = gate757.observe(block.isLiquid());
+                    if (gate757.probe == 3) gate757 = gate757.observe(EarthPatch.canSelect(player, "EarthSphere", block));
+                    if (gate757.accept()) return null;
+                }
+                case 10 -> plan = BloodRules.starpush_foundation(true, EarthSurf.top(block, feet), feet.getY(), StoneCast.SUPPORT_GAP);
+                case 11 -> {
+                    var layer = TempBlock.get(block);
+                    var gate758 = BloodGate.EarthSphere_foundation_gate2.observe(layer != null);
+                    if (gate758.probe == 2) gate758 = gate758.observe(layer.isExposed());
+                    if (gate758.probe == 3) gate758 = gate758.observe(EarthLayers.settledSource(block));
+                    if (gate758.accept()) return null;
+                }
+                case 12 -> { return block; }
+            }
+        }
+        return null;
     }
 
     private boolean selected() {
-        return slot == bPlayer.getCurrentSlot() && binding.equalsIgnoreCase(bPlayer.getBoundAbilityName());
+        var policy = BloodGate.EarthSphere_selected;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> slot == bPlayer.getCurrentSlot();
+                case 2 -> binding.equalsIgnoreCase(bPlayer.getBoundAbilityName());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean form() {
         // Scramble the Fibonacci sphere so lost durability leaves chips all around the wearer.
+        double[] points = new double[PLATES * 3];
+        if (!BloodRules.rocks_shell_shape(PLATES, Math.PI, points)) return false;
+        double[] trig = new double[PLATES * 2], rows = new double[PLATES * 7];
         for (int i = 0; i < PLATES; i++) {
-            int index = i * 29 % PLATES;
-            double y = 1 - 2 * (index + .5) / PLATES, side = Math.sqrt(1 - y * y);
-            double angle = index * Math.PI * (3 - Math.sqrt(5));
-            var offset = new Vector3f((float) (side * Math.cos(angle)), (float) y, (float) (side * Math.sin(angle)));
-            offsets.add(offset);
-            Location at = previous.clone().add(offset.x * .45 * radius, .15, offset.z * .45 * radius);
-            BlockDisplay plate = ShellInputs.display(this, at, dust, .015f);
+            double angle = points[3*i + 2];
+            trig[2*i] = Math.cos(angle);
+            trig[2*i+1] = Math.sin(angle);
+        }
+        int count = BloodRules.sphere_seed(points, trig, rows);
+        if (count != PLATES) return false;
+        for (int i = 0; i < count; i++) {
+            int p = i*7;
+            offsets.add(new Vector3f((float) rows[p], (float) rows[p+1], (float) rows[p+2]));
+            Location at = previous.clone().add(rows[p+3]*radius, rows[p+5], rows[p+4]*radius);
+            BlockDisplay plate = ShellInputs.display(this, at, dust, (float) rows[p+6]);
             if (plate == null) return false;
             shell.add(plate);
         }
         return shell.stream().allMatch(BlockDisplay::isValid);
     }
 
+    private final double[] step = new double[5];
+    private int mode;
+
     private boolean render(Location feet, Vector stride) {
-        Vector axis = new Vector(stride.getZ(), 0, -stride.getX());
-        double distance = axis.length();
-        if (climbing && distance < .001) {
-            var facing = CastChecks.horizontal(player);
-            axis.setX(facing.getZ()).setZ(-facing.getX());
-            distance = stride.getY();
-        } else if (climbing) distance = Math.hypot(distance, stride.getY());
-        if (Math.abs(distance) > .00001) {
-            axis.normalize();
-            roll.premul(new Quaternionf().rotationAxis((float) Math.clamp(distance / radius, -.3, .3),
-                    (float) axis.getX(), 0, (float) axis.getZ())).normalize();
-        }
-        int intact = (int) Math.ceil(PLATES * Math.clamp(health / maximum, 0, 1));
+        Vector facing = mode == 1 ? CastChecks.horizontal(player) : stride;
+        double diagonal = mode == 2 ? Math.hypot(step[4], stride.getY()) : 0;
+        double[] axis = new double[6];
+        int intact = BloodRules.sphere_roll(mode, getRunningTicks(), formation, PLATES, health, maximum, radius, step,
+                facing.getX(), facing.getZ(), stride.getY(), diagonal, axis, plateFrame);
+        if (axis[0] != 0)
+            roll.premul(new Quaternionf().rotationAxis((float) axis[1], (float) axis[2], 0, (float) axis[3])).normalize();
         while (shell.size() > intact) shell.removeLast().remove();
-        double time = Math.min(1, (getRunningTicks() + 1.0) / Math.max(1, formation));
         boolean draw = displayMotion.due();
-        boolean atRest = time >= 1 && renderedRadius == radius && stride.lengthSquared() < 1e-10;
+        boolean settled = plateFrame[0] != 0;
+        var decision467 = BloodGate.EarthSphere_render_decision1.observe(settled);
+        if (decision467.probe == 2) decision467 = decision467.observe(renderedRadius == radius);
+        boolean atRest = decision467.accept();
         for (int i = 0; i < shell.size(); i++) {
             BlockDisplay plate = shell.get(i);
             if (!plate.isValid()) return false;
             if (atRest) continue;
-            double phase = Math.clamp((time - .65 * i / (PLATES - 1)) / .35, 0, 1);
-            double growth = phase * phase * (3 - 2 * phase);
+            double growth = plateFrame[i * 3 + 1];
             var offset = roll.transform(new Vector3f(offsets.get(i))).mul((float) radius);
-            double horizontal = .45 + .55 * growth;
-            Location at = feet.clone().add(offset.x * horizontal, .15 + (offset.y + .75) * growth,
+            double horizontal = plateFrame[i * 3 + 2];
+            Location at = feet.clone().add(offset.x * horizontal, axis[4] + (offset.y + axis[5]) * growth,
                     offset.z * horizontal);
-            float size = (float) Math.max(.015, radius * .39 * growth);
-            boolean publish = draw && (displayMotion.pose(i, plate, at, size, size, size, roll)
-                    || (time >= 1 && stride.lengthSquared() < 1e-10));
+            float size = (float) plateFrame[i * 3 + 3];
+            var decision468 = BloodGate.EarthSphere_render_decision2.observe(draw);
+            if (decision468.probe == 2) decision468 = decision468.observe(displayMotion.pose(i, plate, at, size, size, size, roll));
+            if (decision468.probe == 3) decision468 = decision468.observe(settled);
+            boolean publish = decision468.accept();
             if (!MovingBlock.move(this, plate, at, publish)) return false;
             if (!publish) continue;
             MovingBlock.pose(plate, size, size, size, roll);
         }
         // A rider can stop between samples. Deliver that last roll before sleeping.
-        if (!atRest) renderedRadius = draw && time >= 1 && stride.lengthSquared() < 1e-10 ? radius : 0;
+        if (!atRest) renderedRadius = draw && settled ? radius : 0;
         return true;
     }
 
     private boolean climb(Location feet, Vector stride) {
-        if (player.isFlying() || player.isInsideVehicle() || player.isGliding() || player.isSwimming()
-                || player.isInWater() || player.isRiptiding() || hasAbility(player, EarthSurf.class)) return false;
-        Vector toward = stride.clone().setY(0);
+        var gate759 = BloodGate.EarthSphere_climb_gate1.observe(player.isFlying());
+        if (gate759.probe == 2) gate759 = gate759.observe(player.isInsideVehicle());
+        if (gate759.probe == 3) gate759 = gate759.observe(player.isGliding());
+        if (gate759.probe == 4) gate759 = gate759.observe(player.isSwimming());
+        if (gate759.probe == 5) gate759 = gate759.observe(player.isInWater());
+        if (gate759.probe == 6) gate759 = gate759.observe(player.isRiptiding());
+        if (gate759.probe == 7) gate759 = gate759.observe(hasAbility(player, EarthSurf.class));
+        if (gate759.accept()) return false;
         var input = player.getCurrentInput();
-        if (input != null) {
-            var facing = CastChecks.horizontal(player);
-            Vector left = new Vector(facing.getZ(), 0, -facing.getX());
-            int z = (input.isForward() ? 1 : 0) - (input.isBackward() ? 1 : 0);
-            int x = (input.isLeft() ? 1 : 0) - (input.isRight() ? 1 : 0);
-            if (z != 0 || x != 0) toward = facing.multiply(z).add(left.multiply(x));
-        }
-        if (toward.lengthSquared() < .015 * .015) return false;
-        Location edge = feet.clone().add(toward.normalize().multiply(player.getWidth() * .5 + .18));
-        for (double y : new double[] { .3, 1.1 }) {
-            Location at = edge.clone().add(0, y, 0);
+        Vector facing = input == null ? stride : CastChecks.horizontal(player);
+        double[] probe = new double[4];
+        if (!BloodRules.rocks_climb(stride.getX(), stride.getZ(), facing.getX(), facing.getZ(),
+                input != null && input.isForward(), input != null && input.isBackward(), input != null && input.isLeft(),
+                input != null && input.isRight(), player.getWidth(), probe)) return false;
+        Location edge = feet.clone().add(probe[0], 0, probe[1]);
+        for (int index = 2; index < probe.length; index++) {
+            Location at = edge.clone().add(0, probe[index], 0);
             if (!BlockSource.loaded(at)) return false;
             var wall = at.getBlock();
-            if (!wall.getType().isSolid() || wall.isPassable() || !EarthPatch.canSelect(player, getName(), wall)
-                    || !CastChecks.permitted(this, at)) continue;
+            var gate760 = BloodGate.EarthSphere_climb_gate2.observe(wall.getType().isSolid());
+            if (gate760.probe == 2) gate760 = gate760.observe(wall.isPassable());
+            if (gate760.probe == 3) gate760 = gate760.observe(EarthPatch.canSelect(player, getName(), wall));
+            if (gate760.probe == 4) gate760 = gate760.observe(CastChecks.permitted(this, at));
+            if (gate760.accept()) continue;
             Vector motion = player.getVelocity();
-            motion.setY(Math.max(Math.clamp(climb, .05, .45), motion.getY()));
-            // The wall can obstruct horizontal motion. Only lift into free headroom.
-            if (!CastChecks.canMove(this, player, motion)) motion.setX(0).setZ(0);
+            motion.setY(BloodRules.sphere_ascent(climb, motion.getY(), probe));
+            if (!CastChecks.canMove(this, player, motion)) motion.setX(probe[0]).setZ(probe[1]);
             return CastChecks.moveSelf(this, motion);
         }
         return false;
     }
 
     double reserve(double damage) {
-        if (!committed || !Double.isFinite(damage) || damage <= 0 || !CastChecks.maintain(this, false)
-                || !selected() || health <= 0 || getRunningTicks() >= duration) return 0;
-        double debit = Math.min(health, damage);
-        health -= debit;
+        var gate761 = BloodGate.EarthSphere_reserve_gate1.observe(committed);
+        if (gate761.probe == 2) gate761 = gate761.observe(Double.isFinite(damage));
+        if (gate761.probe == 3) gate761 = gate761.observe(damage <= 0);
+        if (gate761.probe == 4) gate761 = gate761.observe(CastChecks.maintain(this, false));
+        if (gate761.probe == 5) gate761 = gate761.observe(selected());
+        if (gate761.accept()) return 0;
+        double[] balance = new double[1];
+        double debit = BloodRules.shape_reserve(health, damage, getRunningTicks(), duration, balance);
+        health = balance[0];
         return debit;
     }
 
     void settle(double amount, boolean veto) {
         if (isRemoved()) return;
-        if (veto) { health = Math.min(maximum, health + amount); return; }
+        if (veto) { health = BloodRules.shape_balance(health, amount, maximum, true); return; }
         Location center = getLocation();
         if (CastChecks.permitted(this, center)) {
             center.getWorld().spawnParticle(Particle.BLOCK, center, 8, .65, .65, .65, .02, dust);
@@ -221,38 +296,69 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
     }
 
     private void intercept(Location center) {
-        double scan = radius + 5;
-        int budget = 32;
+        double[] plan = new double[4];
+        int budget = BloodRules.sphere_scan(radius, plan);
+        double scan = plan[0];
+        double[] receipt = new double[1];
         for (var object : center.getWorld().getNearbyEntities(center, scan, scan, scan, PhysicalObjects::missile)) {
-            if (isRemoved() || --budget < 0) return;
+            var liveBranch316 = BloodGate.EarthSphere_intercept_branch1.observe(isRemoved());
+            if (liveBranch316.probe == 2) liveBranch316 = liveBranch316.observe(--budget < 0);
+            if (liveBranch316.accept()) return;
             if (!(object instanceof Projectile shot) || !ShellInputs.incoming(this, shot, center, radius, false))
                 continue;
-            double impact = shot instanceof AbstractArrow arrow
-                    ? Math.clamp(Math.ceil(arrow.getDamage() * shot.getVelocity().length()), 1, 12)
-                    : shot instanceof SmallFireball ? 4 : 1;
-            if (!Double.isFinite(impact)) continue;
-            // A projectile that breaks through continues with its original native damage.
-            if (impact <= health) shot.remove();
-            health = Math.max(0, health - impact);
-            settle(impact, false);
+            double damage = shot instanceof AbstractArrow arrow ? arrow.getDamage() : 0;
+            double speed = shot instanceof AbstractArrow ? shot.getVelocity().length() : 0;
+            int action = BloodRules.shape_shot(shot instanceof AbstractArrow, shot instanceof SmallFireball,
+                    damage, speed, health, receipt);
+            for (int commands = (int) plan[action + 1]; commands != 0; commands >>>= 4) {
+                switch (commands & 15) {
+                    case 1 -> shot.remove();
+                    case 2 -> health = BloodRules.shape_balance(health, receipt[0], maximum, false);
+                    case 3 -> settle(receipt[0], false);
+                }
+            }
         }
     }
 
     @Override public void progress() {
-        if (!committed || health <= 0 || player.isSneaking() || !selected()
-                || getRunningTicks() >= duration || !CastChecks.maintain(this, false)) { remove(); return; }
-        radius = Math.clamp(radius, 1.25, 8);
+        var decision469 = BloodGate.EarthSphere_progress_decision1.observe(committed);
+        if (decision469.probe == 2) decision469 = decision469.observe(health <= 0);
+        boolean occupied = decision469.accept();
+        var decision470 = BloodGate.EarthSphere_progress_decision2.observe(occupied);
+        if (decision470.probe == 2) decision470 = decision470.observe(player.isSneaking());
+        boolean sneaking = decision470.accept();
+        var decision471 = BloodGate.EarthSphere_progress_decision3.observe(BloodRules.finalquake_sphere(false, committed, health, sneaking, occupied && !sneaking && selected(), getRunningTicks(), duration));
+        if (decision471.probe == 2) decision471 = decision471.observe(CastChecks.maintain(this, false));
+        if (decision471.accept()) { remove(); return; }
         Location feet = player.getLocation();
-        if (feet.getWorld() != previous.getWorld() || feet.distanceSquared(previous) > 16) { remove(); return; }
-        Vector stride = feet.toVector().subtract(previous.toVector());
-        if (!render(feet, stride)) { remove(); return; }
-        previous = feet;
-        climbing = climb(feet, stride);
-        if (isRemoved()) return;
-        intercept(getLocation());
-        if (!isRemoved() && getRunningTicks() % 20 == 0)
-            ChatUtil.sendActionBar(getElement().getColor() + "EarthSphere · " + (int) Math.ceil(health)
-                    + " shell · " + ((duration - getRunningTicks() + 19) / 20) + "s", player);
+        mode = BloodRules.shape_stride(feet.getX(), feet.getY(), feet.getZ(), previous.getX(), previous.getY(),
+                previous.getZ(), radius, climbing, step);
+        radius = step[3];
+        int commands = BloodRules.sphere_tick(feet.getWorld() == previous.getWorld(), mode);
+        Vector stride = null;
+        for (; commands != 0; commands >>>= 4) {
+            switch (commands & 15) {
+                case 1 -> remove();
+                case 2 -> {
+                    stride = new Vector(step[0], step[1], step[2]);
+                    if (!render(feet, stride)) { remove(); return; }
+                }
+                case 3 -> previous = feet;
+                case 4 -> {
+                    climbing = climb(feet, stride);
+                    if (isRemoved()) return;
+                }
+                case 5 -> intercept(getLocation());
+                case 6 -> {
+                    long[] hud = new long[2];
+                    var effectGate127 = BloodGate.EarthSphere_progress_effect1.observe(isRemoved());
+                    if (effectGate127.probe == 2) effectGate127 = effectGate127.observe(BloodRules.shape_hud(getRunningTicks(), duration, health, hud));
+                    if (effectGate127.accept())
+                        ChatUtil.sendActionBar(getElement().getColor() + "EarthSphere · " + hud[0]
+                                + " shell · " + hud[1] + "s", player);
+                }
+            }
+        }
     }
 
     @Override public void remove() {
@@ -266,7 +372,14 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
 
     public double getDurability() { return health; }
     @Override public boolean consumesSustainedStamina() {
-        return committed && selected() && !player.isSneaking() && getRunningTicks() < duration;
+        var decision472 = BloodGate.EarthSphere_consumesSustainedStamina_decision1.observe(committed);
+        if (decision472.probe == 2) decision472 = decision472.observe(selected());
+        boolean bound = decision472.accept();
+        var decision473 = BloodGate.EarthSphere_consumesSustainedStamina_decision2.observe(bound);
+        if (decision473.probe == 2) decision473 = decision473.observe(player.isSneaking());
+        boolean sneak = decision473.accept();
+        return BloodRules.finalquake_sphere(true, committed, health, sneak, bound,
+                bound && !sneak ? getRunningTicks() : 0L, duration);
     }
     @Override public EarthSphere createNewComboInstance(Player player) { return new EarthSphere(player); }
     @Override public ArrayList<AbilityInformation> getCombination() { return Wilds.recipe(this); }
@@ -276,7 +389,7 @@ public final class EarthSphere extends EarthAbility implements ComboAbility {
         return ElementalPart.of(ElementalPart.Matter.EARTH, ElementalPart.State.ORBITING);
     }
     @Override public long getCooldown() { return cooldown; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.EarthSphere.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.EarthSphere.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.EarthSphere.isHarmlessAbility; }
 }

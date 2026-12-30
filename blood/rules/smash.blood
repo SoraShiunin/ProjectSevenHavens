@@ -1,0 +1,269 @@
+// EarthSmash casting and contact, EarthSurf movement and crest animation.
+// CastAction follows the host enum. Resolution is staged so ownership and permissions
+// are sampled again after each cancellable probe, first at the feet and then in aim.
+pub fn smash_input(click: i32, sneaking: bool, stage: i32, eligible: bool, same_owner: bool) -> i32 {
+    if stage == 1 {
+        if !eligible { return 2 }
+        if same_owner { return 6 }
+        return 8
+    }
+    if stage == 2 {
+        if !eligible { return 3 }
+        if same_owner { return 7 }
+        return 9
+    }
+    if click == 6 || (click == 7 && !sneaking) { return 1 }
+    if sneaking && click == 1 { return 4 }
+    if sneaking && click == 3 { return 5 }
+    0
+}
+
+// Frame actions are computed after the permission hooks. The shot and flight branches
+// run on distinct clocks. Holding the boulder follows the eye every tick.
+@overflow(wrap)
+pub fn smash_frame(state: i32, progress: i32, requested: bool, sneaking: bool, tick: i64, charge: i64, animation: i32, delay: i64, lift: i64, shot: i64, boarded: i64, duration: i64, ride: i64, mut clock: [i64]) -> i32 {
+    if clock.len() < 1 { return 9 }
+    if state == 0 || state == 1 {
+        let action = blast_charge(state == 0, progress, requested, sneaking, tick, charge, animation, delay, lift)
+        if action < 0 { return 9 }
+        if action == 4 { clock[0] = tick * 50 }
+        return action
+    }
+    if state == 3 {
+        if sneaking { return 5 }
+        return 8
+    }
+    if state == 4 {
+        if rock_throw(tick, delay, shot, mut clock) { return 6 }
+        return 0
+    }
+    if state == 5 {
+        let action = rock_ride(sneaking, tick, boarded, duration, delay, ride)
+        if action == -2 { return 8 }
+        if action == -1 { return 9 }
+        if action == 1 {
+            clock[0] = tick * 50
+            return 7
+        }
+    }
+    0
+}
+
+// Activation pays only on the first lift frame. Emit the body and excavation in their
+// own original orders. The two shapes refer to different origins during the lift.
+pub fn smash_lift(frame: i32, mut body: [i32], mut dig: [i32]) -> i32 {
+    if frame >= 4 { return 0 }
+    if frame != 0 { return 1 }
+    if body.len() < 39 || dig.len() < 39 { return -1 }
+    let count = blast_shape(false, false, mut body)
+    let cells = blast_shape(false, true, mut dig)
+    if count != cells { return -1 }
+    count
+}
+
+// A throw exceeding the penetration budget breaks before the obstruction is culled.
+// Otherwise discard only obstructed pieces, including all of them for a full stop.
+pub fn smash_impact(limit: i32, mut blocked: [i32]) -> i32 {
+    let count: i32 = 0
+    for i in 0..blocked.len() {
+        if blocked[i] != 0 {
+            blocked[count.to_u64()] = i.to_i32()
+            count += 1
+        }
+    }
+    if count > limit { return -count - 1 }
+    count
+}
+
+// Snapshot the surviving blocks before dispatching hit events. Face contact alone
+// is not a hit. Bukkit overlaps uses strict comparisons on all three axes.
+pub fn smash_contact(cells: [i32], xmin: f64, ymin: f64, zmin: f64, xmax: f64, ymax: f64, zmax: f64) -> bool {
+    let i: u64 = 0
+    while i + 2 < cells.len() {
+        let x = cells[i].to_f64()
+        let y = cells[i + 1].to_f64()
+        let z = cells[i + 2].to_f64()
+        if x < xmax && x + 1.0 > xmin && y < ymax && y + 1.0 > ymin && z < zmax && z + 1.0 > zmin { return true }
+        i += 3
+    }
+    false
+}
+
+// Sweep through the destination inclusive. The event-adjusted motion is swept again.
+pub fn smash_sweep(distance: f64, same_owner: bool, riding: bool, protected_mode: bool, start: i32, mut path: [f64]) -> i32 {
+    if (same_owner && !riding) || protected_mode || !std.f64.is_finite(distance) || distance < 0.00001 { return 0 }
+    let steps = std.num.max(1, rock_ceil(distance / 0.2))
+    let used: i32 = 0
+    while used.to_u64() < path.len() && used <= steps - start {
+        path[used.to_u64()] = (start + used).to_f64() / steps.to_f64()
+        used += 1
+    }
+    used
+}
+
+// Seat clearance uses the same eight corner samples before and after the teleport.
+pub fn smash_seat(mut probes: [f64]) -> i32 {
+    if probes.len() < 24 { return 0 }
+    for i in 0..8 {
+        probes[3 * i] = if i < 4 { -0.3 } else { 0.3 }
+        probes[3 * i + 1] = (i % 2).to_f64()
+        probes[3 * i + 2] = if i % 4 < 2 { -0.3 } else { 0.3 }
+    }
+    24
+}
+
+// EarthSurf. Query only the vertical band reachable from the preceding true collision top.
+// Return the support check: ignore, reject, use this face or also verify the riser below it.
+pub fn smash_surface(level: f64, rise: f64, eps: f64, cell: i32, height: f64) -> i32 {
+    if !std.f64.is_finite(height) { return 0 }
+    if height > level + rise + eps || height < level - 1.0 - eps { return -1 }
+    if cell.to_f64() > level + eps { return 2 }
+    1
+}
+
+pub fn smash_surf_stage(opening: bool, tick: i64, duration: i32, shift: bool, distance: f64) -> bool {
+    if shift { return false }
+    if opening { return !(distance > 0.01) }
+    tick < duration.to_i64() && !(distance > 4.0)
+}
+
+// Generate lookahead distances before asking Bukkit for support. Earlier failures must
+// never enumerate the rest of the corridor. Carry the current floor into the first sample.
+pub fn smash_stride(y: f64, floor_y: f64, rise: f64, speed: f64, backward: bool, brake: f64, width: f64, mut scan: [f64]) -> i32 {
+    if !stone_surf(y, floor_y, rise, speed, backward, brake, width, mut scan) { return 0 }
+    let count = scan[3].to_i32()
+    if count <= 0 { return 0 }
+    if count.to_u64() + 4 > scan.len() { return -count }
+    let reach = scan[2]
+    scan[3] = floor_y
+    for i in 0..count.to_u64() {
+        scan[4 + i] = reach * (i + 1).to_f64() / count.to_f64()
+    }
+    count
+}
+
+// The host replaces consumed offsets with their actual support heights. A fully solid
+// repeated column reuses its preceding height. Clear the vertical move before advancing.
+pub fn smash_slope(y: f64, count: i32, dx: f64, dy: f64, dz: f64, mut scan: [f64]) -> i32 {
+    if count < 0 || count.to_u64() + 4 > scan.len() || scan.len() < 14 { return -2 }
+    let top = scan[3]
+    for i in 0..count.to_u64() {
+        if scan[4 + i] > top { top = scan[4 + i] }
+    }
+    let rise = top - y
+    let stride = scan[1]
+    let slope = stone_surf_motion(rise, stride, dx, dy, dz, mut scan)
+    scan[4] = rise
+    if slope > 0 {
+        let steps = stone_ceil(stride / 0.16)
+        scan[5] = steps.to_f64()
+        if steps > 0 {
+            if steps.to_u64() + 6 > scan.len() { return -2 }
+            for j in 0..steps.to_u64() {
+                scan[6 + j] = stride * (j + 1).to_f64() / steps.to_f64()
+            }
+        }
+    }
+    slope
+}
+
+// Momentum is computed from the velocity after motion callbacks, capped to this stride.
+pub fn smash_coast(vertical: f64, squared: f64, stride: f64, x: f64, z: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 2 || !(squared > 0.001 && vertical <= 0.0) { return false }
+    let length2 = x * x + z * z
+    if length2 > stride * stride {
+        let magnitude = std.f64.sqrt(length2)
+        motion[0] = x / magnitude * stride
+        motion[1] = z / magnitude * stride
+    } else {
+        motion[0] = x
+        motion[1] = z
+    }
+    true
+}
+
+pub fn smash_rumble(tick: i64, due: i64, travelled: f64, stride: f64, mut sound: [f64]) -> bool {
+    if sound.len() < 1 { return false }
+    sound[0] = travelled + stride
+    !(tick < due || sound[0] < 7.0)
+}
+
+// A crest comprises a leading plate, two shoulders and three trailing pieces.
+// Each row holds side, back, height, width, depth, pitch, bank, yaw, sway phase,
+// dust count and thickness. The host samples only the exact Java trig functions.
+priv fn smash_plate(i: u64, side: f64, back: f64, rise: f64, width: f64, depth: f64, pitch: f64, bank: f64, mut rows: [f64]) {
+    let p = i * 11
+    rows[p] = side
+    rows[p + 1] = back
+    rows[p + 2] = rise
+    rows[p + 3] = width
+    rows[p + 4] = depth
+    rows[p + 5] = pitch
+    rows[p + 6] = bank
+    rows[p + 10] = if i < 4 { 0.35 } else { 0.22 }
+}
+
+@overflow(wrap)
+pub fn smash_crest(yaw: f64, turn: f64, tick: i64, mut rows: [f64]) -> f64 {
+    if rows.len() < 66 { return yaw }
+    let heading = yaw + turn * 0.48
+    smash_plate(0, 0.0, -0.19, 0.035, 0.96, 0.85, 0.20, 0.0, mut rows)
+    smash_plate(1, -0.51, 0.23, 0.105, 0.52, 0.84, 0.34, -0.34, mut rows)
+    smash_plate(2, 0.51, 0.23, 0.105, 0.52, 0.84, 0.34, 0.34, mut rows)
+    smash_plate(3, 0.0, 0.51, 0.155, 0.71, 0.75, 0.45, 0.0, mut rows)
+    smash_plate(4, -0.29, 0.96, 0.105, 0.43, 0.53, -0.26, -0.21, mut rows)
+    smash_plate(5, 0.29, 1.06, 0.08, 0.39, 0.52, -0.32, 0.26, mut rows)
+    for i in 0..6 {
+        let p = i * 11
+        rows[p + 7] = heading + turn * rock_clamp(0.4 - rows[p + 1] * 0.5, -0.2, 0.5)
+        rows[p + 8] = tick.to_f64() * 0.29 - rows[p + 1] * 2.8 + rows[p]
+        rows[p + 9] = 0.0
+        if i >= 4 && (tick + i.to_i64()) % 2 == 0 {
+            rows[p + 9] = if tick % 3 == 0 { 2.0 } else { 1.0 }
+        }
+    }
+    heading
+}
+
+pub fn smash_pose(turn: f64, brake: f64, trig: [f64], mut rows: [f64]) -> i32 {
+    if rows.len() < 66 || trig.len() < 18 { return 0 }
+    let damp: f32 = (1.0 - 0.55 * brake).to_f32()
+    let bank: f32 = rock_clamp(-turn * 0.09, -0.18, 0.18).to_f32()
+    let sway_rate: f32 = 0.045
+    for i in 0..6 {
+        let p = i * 11
+        let side = rows[p]
+        let back = rows[p + 1]
+        let cos = trig[3 * i]
+        let sin = trig[3 * i + 1]
+        let sway = trig[3 * i + 2]
+        let y = (rows[p + 2] + sway * 0.036) * (1.0 - 0.7 * brake)
+        rows[p] = cos * side - sin * back
+        rows[p + 1] = if y < 0.012 { 0.012 } else { y }
+        rows[p + 2] = -sin * side - cos * back
+        rows[p + 5] = ((rows[p + 5].to_f32() + sway.to_f32() * sway_rate) * damp).to_f64()
+        rows[p + 6] = (rows[p + 6].to_f32() + bank).to_f64()
+    }
+    6
+}
+
+// Reduce the first solid floor from each scanned column. An open column cannot
+// drag the rest of the boulder through a ledge. An entirely empty scan drops four.
+@overflow(wrap)
+pub fn smash_altitude(center: f64, columns: [i32], used: i32) -> f64 {
+    if used < 2 || used.to_u64() > columns.len() { return center - 4.0 }
+    let top = columns[0] + 1 - columns[1]
+    let i: u64 = 2
+    while i + 1 < used.to_u64() {
+        top = std.num.max(top, columns[i] + 1 - columns[i + 1])
+        i += 2
+    }
+    top.to_f64()
+}
+
+// Aim uses the center of the candidate mass. A shot can be interrupted in flight,
+// but a boulder already grabbed or ridden by someone else cannot be taken.
+pub fn smash_target(state: i32, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, dx: f64, dy: f64, dz: f64, nearest: f64, radius: f64) -> f64 {
+    if state != 2 && state != 4 { return -1.0 }
+    blast_grab(x + 0.5 - ex, y + 0.5 - ey, z + 0.5 - ez, dx, dy, dz, nearest, radius)
+}

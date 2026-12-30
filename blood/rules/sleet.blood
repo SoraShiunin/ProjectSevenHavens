@@ -1,0 +1,305 @@
+// PhaseChange advances its two lanes in order. A pulse, stamina event or
+// permission hook can end a lane, so resume with the live state each time.
+// 0 close if idle, 1 advance pulse, 2 process frontier, 3 finish thaw,
+// 4 reuse thaw, 5 start thaw, 6 ask the host whether thaw can continue.
+pub fn sleet_phase(stage: i32, pulse: bool, queued: bool, melting: bool, held: bool, thaw: bool, radius: i32, maximum: f64, mut next: [i32]) -> i32 {
+    if stage == 0 && pulse { return 1 }
+    if stage == 0 && queued { return 2 }
+    if stage != 6 {
+        if melting { return 6 }
+        return 0
+    }
+    if !held { return 3 }
+    next[0] = if radius.to_f64() > maximum { 1 } else { radius }
+    if thaw { 4 } else { 5 }
+}
+
+// Contact commits the thermal effect directly. A surface can instead
+// transfer into a held-water edit, a freeze frontier or a melt shell.
+// 1 keep moving, 2 direct contact, 3 inspect surface, 0 drop the pulse.
+pub fn sleet_pulse(moving: bool, contact: bool, surface: bool, changed: bool, mut next: [i32]) -> i32 {
+    next[0] = if contact || changed { 1 } else { 0 }
+    if moving { return 1 }
+    if contact { return 2 }
+    if surface { return 3 }
+    0
+}
+
+// Choose a new lane after the bind and cooling hooks. A retained frozen
+// layer does not prevent a new shot. Existing thaw and custom lanes do.
+pub fn sleet_begin(freeze: bool, melt: bool, active: bool, allowed: bool, pulse: bool, queued: bool) -> i32 {
+    if freeze {
+        if allowed && !pulse && !queued { return 1 }
+        return 0
+    }
+    if active { return 0 }
+    if melt { 2 } else { 3 }
+}
+
+// A field pays once per group. PhaseChange pays once per terrain session.
+// Return 0 refuse a nested edit, 1 debit, 2 reuse the paid lease.
+pub fn sleet_lease(busy: bool, paid: bool, live: bool) -> i32 {
+    if busy || !live { return 0 }
+    if paid { 2 } else { 1 }
+}
+
+// Freeze frontier entries carry stationary distances from the original
+// center. A variable inspection budget advances even on an empty shell.
+pub fn sleet_freezes(x: f64, y: f64, z: f64, available: i32, mut cells: [f64], mut order: [i32], mut distances: [f64]) -> i32 {
+    let count = winter_order(x, y, z, available, mut cells, mut order)
+    if count <= 0 { return 0 }
+    for i in 0..count.to_u64() {
+        distances[i] = cells[order[i].to_u64()]
+    }
+    count
+}
+
+pub fn sleet_frontier(elapsed: i64, mut cadence: [i64], mut reach: [f64]) -> i32 {
+    let spread = contact_reach(elapsed, wave_scale(1.0, 17), 32.0)
+    reach[0] = spread * spread
+    wave_budget(mut cadence, 128, 17)
+}
+
+// Shell work charges only when the live layer or the material has changed.
+// The active flag is resampled after release and edit callbacks.
+pub fn sleet_shell(radius: i32, maximum: f64, credit: f64, active: bool, changed: bool, edited: bool, empty: bool, mut out_plan: [f64]) -> bool {
+    let remaining = if edited { credit - 1.0 } else { credit }
+    out_plan[0] = remaining
+    out_plan[1] = if changed || (edited && active) { 1.0 } else { 0.0 }
+    let bound = if maximum > 12.0 { 12.0 } else { maximum }
+    out_plan[2] = if radius.to_f64() >= bound { 1.0 } else { radius.to_f64() + 1.0 }
+    !empty && remaining >= 1.0
+}
+
+// The two projectiles share the same draw transaction. Never mark a
+// cancelled payment as committed. A portable spike remembers its original
+// owner even when someone else takes control later.
+// Output = prepared, flying, lifting, setup, committed, recoverable.
+pub fn sleet_launch(spike: bool, portable: bool, paid: bool, gone: bool, mut state: [i32]) -> i32 {
+    if !paid { return -1 }
+    if gone { return if spike { 0 } else { -1 } }
+    state[0] = 0
+    state[1] = 1
+    state[2] = if spike { 0 } else { 1 }
+    state[3] = if spike { 1 } else { 0 }
+    state[4] = if spike { 0 } else { 1 }
+    state[5] = if spike && portable { 1 } else { 0 }
+    1
+}
+
+// IceBlast can re-aim during its vertical lift. Do not lose the saved
+// lift target on a rejected punch or alter the paid flight distance.
+pub fn sleet_steer(dx: f64, dy: f64, dz: f64, reach: f64, rising: bool, mut course: [f64]) -> i32 {
+    if !hail_course(dx, dy, dz, reach, true, false, mut course) { return 0 }
+    if rising { 2 } else { 1 }
+}
+
+// Set the paid shot's course and subdivide each sweep. Each
+// sample starts at the live tip since a reaction can redirect the projectile.
+// plan[8] holds total travel after an unobstructed sweep.
+pub fn sleet_sweep(dx: f64, dy: f64, dz: f64, raw_speed: f64, reach: f64, traveled: f64, mut plan: [f64]) -> i32 {
+    let speed = wave_scale(std.num.clamp(raw_speed, 0.05, 4.0), 16)
+    hail_sweep(false, dx, dy, dz, speed, reach, traveled, mut plan)
+}
+
+// Check the target's eye ray only when it is long enough to normalize.
+pub fn sleet_sight(dx: f64, dy: f64, dz: f64, mut ray: [f64]) -> bool {
+    let square = hail_square(dx, dy, dz)
+    if !(square > 0.001) { return false }
+    let distance = std.f64.sqrt(square)
+    ray[0] = dx / distance
+    ray[1] = dy / distance
+    ray[2] = dz / distance
+    ray[3] = distance
+    true
+}
+
+// IceBlast and both kinds of spike apply their slow after all the
+// preceding damage and movement hooks. Only players have a slow timer.
+// 0 no slow, 1 temporary effect, 2 temporary effect and a timer.
+pub fn sleet_slow(blast: bool, player: bool, allowed: bool, duration: i32, power: i32, mut effect: [i32]) -> i32 {
+    if player && !allowed { return 0 }
+    effect[0] = if blast { 70 } else { duration }
+    effect[1] = if blast { 2 } else { power }
+    if player { 2 } else { 1 }
+}
+
+// Re-aim through a spike's own exposed trail only. Match Bukkit's
+// cross-product length and normalize in the same order as its Vector.
+pub fn sleet_deflect(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, reach: f64, width: f64, mut ray: [f64]) -> bool {
+    let cross = hail_square(dy * z - y * dz, dz * x - z * dx, dx * y - x * dy)
+    if !glacier_deflect(dx, dy, dz, x, y, z, reach, std.f64.sqrt(cross), width) { return false }
+    let distance = std.f64.sqrt(hail_square(dx, dy, dz))
+    ray[0] = dx / distance
+    ray[1] = dy / distance
+    ray[2] = dz / distance
+    ray[3] = distance
+    true
+}
+
+// One punch can steer a flight and release a different prepared spike.
+// A failed pillar is allowed to try portable water unless its start was
+// explicitly cancelled. The host checks each cooldown only on its branch.
+// 1 redirect, 2 find prepared shot, 3 release it, 4 try pillar, 5 bottle.
+pub fn sleet_input(step: i32, flight: bool, intercepted: bool, prepared: bool, started: bool, removed: bool) -> i32 {
+    if step == 0 { return if flight { 1 } else { 2 } }
+    if step == 1 {
+        if flight { return 2 }
+        if intercepted { return 0 }
+        return 4
+    }
+    if step == 2 {
+        if prepared { return 3 }
+        if flight { return 0 }
+        return 1
+    }
+    if step == 4 && !started && !removed { return 5 }
+    0
+}
+
+// Decide which trail transition is allowed before contact and return
+// the exact direction used by terrain reactions. Same-cell updates stay
+// entirely outside ability, damage and sound hooks.
+pub fn sleet_trail(own: bool, same: bool, laid: bool, rising: bool, spent: bool, occupied: bool, recovery: bool, clear: bool, liquid: bool, water: bool, x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, mut motion: [f64]) -> i32 {
+    let trail = hail_trail(own, same, laid, rising, spent, occupied, recovery, clear, liquid, water)
+    motion[0] = nx - x
+    motion[1] = ny - y
+    motion[2] = nz - z
+    motion[3] = if trail == 1 || trail >= 2 { 150.0 } else { 0.0 }
+    trail
+}
+
+// The pillar targets an eye ray before checking the live loaded chunks.
+// Preserve the original multiply-by-reciprocal rounding.
+pub fn sleet_aim(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, limit: f64, best: f64, width: f64, mut ray: [f64]) -> bool {
+    if !frost_pillar_aim(dx, dy, dz, x, y, z, limit, best, width) { return false }
+    let square = hail_square(dx, dy, dz)
+    let distance = std.f64.sqrt(square)
+    let inverse = 1.0 / distance
+    ray[0] = dx * inverse
+    ray[1] = dy * inverse
+    ray[2] = dz * inverse
+    ray[3] = distance
+    ray[4] = square
+    true
+}
+
+// Pillar clocks measure time in whole ticks. Round nearest with ties
+// upward by comparing the fractional part before converting to millis.
+pub fn sleet_interval(speed: f64) -> i64 {
+    if speed != speed { return 50 }
+    let amount = 20.0 / (if speed < 1.0 { 1.0 } else { speed })
+    let ticks = amount.to_i64()
+    if amount - ticks.to_f64() >= 0.5 { ticks += 1 }
+    std.num.max(ticks, 1) * 50
+}
+
+// A due tick updates time even during dwell. A missed tick cannot cause
+// two consecutive rises. Keep the final rise timestamp until retraction.
+pub fn sleet_column(tick: i64, interval: i64, last: i64, dwell: i64, level: i32, height: i32, sinking: bool, mut clock: [i64]) -> i32 {
+    if !wave_due(mut clock, tick, interval, 16) { return -1 }
+    clock[2] = tick * 50
+    frost_pillar(clock[2], last, dwell, level, height, sinking)
+}
+
+// A body delays the next cell for up to twenty attempts. A failed
+// exposure retracts immediately. The random sound bound follows placement.
+// stage 0 after contact, 1 after successful exposure, 2 after release.
+pub fn sleet_rise(stage: i32, crowded: bool, blocked: i32, level: i32, height: i32, mut state: [i32]) -> i32 {
+    if stage == 2 {
+        state[1] = level - 1
+        return if level > 1 { 1 } else { 0 }
+    }
+    if stage == 1 {
+        state[1] = level + 1
+        let bound = (height + 1).to_f64() * 1.5
+        if bound >= 2147483647.0 { state[2] = 2147483647 }
+        else if bound <= -2147483648.0 { state[2] = -2147483647 - 1 }
+        else { state[2] = bound.to_i32() }
+        return 1
+    }
+    if crowded {
+        state[0] = blocked + 1
+        return if state[0] >= 20 { -1 } else { 0 }
+    }
+    state[0] = 0
+    1
+}
+
+// Recompute after attributes, preserving Java's narrowing for unusually
+// large or non-finite custom radii. Eligibility is checked separately.
+pub fn sleet_capacity(radius: f64) -> i32 {
+    let count = radius * radius / 4.0
+    if !(count > 0.0) { return 0 }
+    if count >= 2147483647.0 { return 2147483647 }
+    count.to_i32()
+}
+
+// Field coordinates retain x-major order for equal distance ties.
+// Samples begin one block below the caster and require room for the tip.
+pub fn sleet_field(radius: f64, capacity: i32, y: i32, bottom: i32, top: i32, mut levels: [i32]) -> i32 {
+    if !radius.is_finite() || radius < 1.0 || capacity <= 0 { return 0 }
+    let extent: i32 = 1
+    while extent < 63 && extent.to_f64() < radius { extent += 1 }
+    let count: u64 = 0
+    for i in 0..3 {
+        let level = y + i.to_i32() - 1
+        if level >= bottom && level + 1 < top {
+            levels[count] = level
+            count += 1
+        }
+    }
+    levels[3] = count.to_i32()
+    let side = extent * 2 + 1
+    levels[4] = 2 * side * side
+    extent
+}
+
+// Cancelled damage still consumes an IceBlast. Only an eligible living
+// target receives the impulse. Block hits request debris only for a
+// committed shot with a permitted solid face. A shield emits shards alone.
+// 1 break only, 2 break then check the solid face for debris, 3 apply push, 0 retire silently.
+pub fn sleet_impact(terrain: bool, committed: bool, wall: bool, eligible: bool, x: f64, y: f64, z: f64, strength: f64, mut effect: [f64]) -> i32 {
+    if terrain {
+        effect[0] = 4.0
+        if committed && wall { return 2 }
+        return 1
+    }
+    if !eligible { return 0 }
+    effect[0] = x * strength
+    effect[1] = y * strength
+    effect[2] = z * strength
+    3
+}
+
+// A successful interception pays once for all hostile targets. On
+// re-entry the target may have disappeared while the cost hook ran.
+// 0 skip removed target, 1 return water, 2 transfer and steer, -1 abort.
+pub fn sleet_intercept(block: bool, spent: bool, accepted: bool, gone: bool, flying: bool, mut state: [i32]) -> i32 {
+    if !accepted { return -1 }
+    state[0] = if spent || state[0] != 0 { 1 } else { 0 }
+    state[1] = 1
+    if gone || !flying { return 0 }
+    if block { 1 } else { 2 }
+}
+
+// The six face probes run nearest first. Reaching air accepts the
+// column, but an unloaded or solid neighbor only cancels that face.
+// Store two probe steps per face with the deepest layer last, and the
+// center priority offsets deepest first for the host's addFirst calls.
+pub fn sleet_probes(radius: i32, requested: i32, mut plan: [i32]) -> i32 {
+    let depth = std.num.clamp(requested, 1, 2)
+    // The survey excludes its outer boundary. A one-cell radius must
+    // still include the exact block hit, even with two-deep exposure.
+    plan[0] = if radius <= 1 { 0 } else { 1 - depth }
+    plan[1] = depth
+    for face in 0..6 {
+        let start: u64 = 2 + face * 6
+        let axis: i32 = if face < 2 { 1 } else if face < 4 { 2 } else { 0 }
+        let sign: i32 = if face == 0 || face == 3 || face == 4 { 1 } else { -1 }
+        plan[start + axis.to_u64()] = sign
+        plan[start + 3 + axis.to_u64()] = sign * 2
+    }
+    for i in 0..depth.to_u64() { plan[38 + i] = 1 - depth + i.to_i32() }
+    std.num.clamp(radius, 1, 16)
+}

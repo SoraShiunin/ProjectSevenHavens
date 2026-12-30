@@ -1,0 +1,259 @@
+// Ordered conductor routing, rod leases, lightning reserves and heat exchanges.
+// Each accepted breadth-first layer expands in N,E,S,W,U,D order. Mark each
+// candidate before Bukkit checks, so blocked faces cannot be tried twice.
+priv fn charge_visit(x: i32, y: i32, z: i32, mut seen: [i32]) -> bool {
+    let code = (x + 16) * 1089 + (y + 16) * 33 + z + 16
+    let word = (code / 30).to_u64()
+    if word >= seen.len() { return false }
+    let bit: i32 = 1 << (code % 30)
+    if (seen[word] & bit) != 0 { return false }
+    seen[word] = seen[word] | bit
+    true
+}
+
+pub fn charge_frontier(radius: f64, maximum: i32, depth: i32, layer: i32, used: i32, count: i32, xyz: [i32], mut seen: [i32], mut masks: [i32]) -> i32 {
+    let limit = std.num.min(maximum, 128)
+    if layer >= depth || count <= 0 || used >= limit || !radius.is_finite() || radius < 1.0 { return 0 }
+    if seen.len() < 1198 || count.to_u64() > masks.len() || count.to_u64()*3 > xyz.len() { return -1 }
+    let reach = std.f64.minimum(radius, 16.0)
+    if layer == 0 && !charge_visit(0, 0, 0, mut seen) { return -1 }
+    for i in 0..count.to_u64() {
+        let mask: i32 = 0
+        for face in 0..6 {
+            let dx: i32 = if face == 1 { 1 } else if face == 3 { -1 } else { 0 }
+            let x = xyz[3*i] + dx
+            let dy: i32 = if face == 4 { 1 } else if face == 5 { -1 } else { 0 }
+            let y = xyz[3*i+1] + dy
+            let dz: i32 = if face == 0 { -1 } else if face == 2 { 1 } else { 0 }
+            let z = xyz[3*i+2] + dz
+            if (x*x + y*y + z*z).to_f64() > reach * reach { continue }
+            if charge_visit(x, y, z, mut seen) { mask |= 1 << face.to_i32() }
+        }
+        masks[i] = mask
+    }
+    limit
+}
+
+// An unload releases every lease in the chunk, independent of owner count.
+// Preserve the snapshot's order and re-read actual ownership after each event.
+pub fn charge_unload(cx: i32, cz: i32, mut blocks: [i32]) -> i32 {
+    let used: u64 = 0
+    for i in 0..(blocks.len()/3) {
+        if blocks[3*i] != 0 && (blocks[3*i+1] >> 4) == cx && (blocks[3*i+2] >> 4) == cz {
+            blocks[used] = i.to_i32()
+            used += 1
+        }
+    }
+    used.to_i32()
+}
+
+pub fn charge_column(height: i32, bottom: i32, chain: bool, ground: bool) -> i32 {
+    let available = height.to_i64() - bottom.to_i64()
+    if ground { return std.num.clamp(available, 0, 64).to_i32() }
+    let limit: i64 = if chain { 64 } else { 1 }
+    std.num.clamp(available + 1, 0, limit).to_i32()
+}
+
+// A severed parent removes all descendants, even when the visible front
+// has not reached that parent yet. Compact survivors and derive hit bounds.
+pub fn charge_field(age: i64, previous: i32, mut parents: [i32], mut states: [i32], mut counts: [i32]) -> i32 {
+    if counts.len() < 2 { return -1 }
+    let depth = storm_field(age, previous, parents, mut states)
+    if depth < 0 { return -1 }
+    let kept: u64 = 0
+    let active: i32 = 0
+    for i in 0..states.len() {
+        if states[i] < 0 { continue }
+        parents[kept] = i.to_i32()
+        states[kept] = states[i]
+        if states[i] > 0 { active += 1 }
+        kept += 1
+    }
+    counts[0] = kept.to_i32()
+    counts[1] = active
+    depth
+}
+
+pub fn charge_span_settings(mut config: [f64]) -> bool {
+    if config.len() != 6 { return false }
+    config[0] = volt_limit(config[0], 2.0, 20.0)
+    config[1] = volt_limit(config[1], 2.0, 12.0)
+    config[2] = volt_limit(config[2], 0.05, 1.0)
+    config[3] = volt_limit(config[3], 0.0, 100.0)
+    config[4] = volt_limit(config[4], 1.0, 200.0)
+    config[5] = volt_limit(config[5], 1.0, 100.0)
+    true
+}
+
+pub fn charge_warning(age: i64, warning: i32, x: f64, y: f64, z: f64, mut marks: [f64]) -> i32 {
+    let count = storm_line(x, y, z, 0.48, 0.0, mut marks)
+    if count < 0 || count > 27 || marks.len() < 88 || warning <= 0 { return -1 }
+    marks[84] = x * 0.5
+    marks[85] = y * 0.5
+    marks[86] = z * 0.5
+    let pitch: f32 = 0.8
+    marks[87] = if age % 6 == 0 { (pitch + age.to_f32() / warning.to_f32()).to_f64() } else { -1.0 }
+    count
+}
+
+pub fn charge_bolt_settings(mut config: [f64]) -> bool {
+    if config.len() != 6 { return false }
+    config[0] = volt_limit(config[0], 0.0, 2399.0)
+    config[1] = volt_limit(config[1], 1.0, 64.0)
+    config[2] = volt_limit(config[2], 1.0, 32.0)
+    config[3] = volt_limit(config[3], 0.0, 100.0)
+    config[4] = volt_limit(config[4], 0.25, 128.0)
+    config[5] = volt_limit(config[5], 0.25, 128.0)
+    true
+}
+
+// Only the first unobstructed shot is payable. An obstructed release
+// dismisses the remaining bolts, while an obstructed punch can be retried.
+pub fn charge_volley(age: i64, required: i32, remaining: i32, paid: bool, release: bool, sneaking: bool, range: f64, spread: f64, mut plan: [f64]) -> i32 {
+    let count = volt_volley(age, required, remaining, paid, release, sneaking)
+    if count <= 0 || plan.len() < 3 { return count }
+    plan[0] = if release { spread } else { range }
+    plan[1] = if paid { 0.0 } else { 1.0 }
+    plan[2] = if release { 1.0 } else { 0.0 }
+    count
+}
+
+// The hand is debited before finding room. Positive writes retain an
+// existing stack's metadata, negative writes clone the recipe output.
+// A zero leaves a non-hand slot untouched and empties the hand.
+pub fn charge_smelt(hand: i32, input: i32, output: i32, maximum: i32, stack: i32, mut slots: [i32], mut changes: [i32]) -> bool {
+    if hand < 0 || hand.to_u64() >= slots.len() || input < 1 { return false }
+    let index = hand.to_u64()
+    if input == 1 { slots[index] = 0 } else if slots[index] > 0 { slots[index] = input - 1 }
+    if !fire_smelt(slots, output, std.num.min(maximum, stack), mut changes) { return false }
+    for i in 0..changes.len() {
+        if changes[i] > 0 {
+            changes[i] = if slots[i] == 0 { -changes[i] } else { changes[i] + slots[i] }
+        } else if i == index { changes[i] = input - 1 }
+    }
+    true
+}
+
+// Both workstations are checked independently against the eye. Enforce
+// their mutual distance only when first linking the pair.
+pub fn charge_relay_ray(x: f64, y: f64, z: f64, stove: bool, range: f64, mut ray: [f64]) -> i32 {
+    let squared = contact_norm(x, y, z)
+    if stove {
+        if squared > range * range { return -1 }
+    } else if !(squared <= range * range) { return -1 }
+    torches_relay_ray(x, y, z, stove, mut ray)
+}
+
+pub fn charge_relay(age: i64, linked: bool, selection: i32, channel: i64, needed: i32, x: f64, y: f64, z: f64, mut travel: [f64]) -> i32 {
+    if travel.len() < 4 { return -1 }
+    let phase = torches_relay(age, linked, selection, channel, needed, mut travel)
+    if phase == 2 || phase == 3 {
+        travel[1] = x * travel[0]
+        travel[2] = y * travel[0]
+        travel[3] = z * travel[0]
+    }
+    phase
+}
+
+// Roll back only our own payment. An already reverted balance is safe,
+// a third-party value prevents the source refund to avoid duplicating heat.
+pub fn charge_refund(current: i32, before: i32, installed: i32) -> i32 {
+    if current == before { return 1 }
+    if current == installed { return 2 }
+    0
+}
+
+// Stable integer distance buckets preserve the original x,z,y tie order.
+// Populate this immutable intake table only once, on first use.
+pub fn charge_search(mut cells: [i32], mut ends: [i32]) -> i32 {
+    if ends.len() < 50 { return -1 }
+    let n: u64 = 0
+    for ring in 0..50 {
+        for a in 0..13 {
+            let x = a.to_i32() - 6
+            for b in 0..13 {
+                let z = b.to_i32() - 6
+                for c in 0..13 {
+                    let y = c.to_i32() - 6
+                    if x*x + y*y + z*z != ring.to_i32() { continue }
+                    if n+4 > cells.len() { return -1 }
+                    cells[n] = x
+                    cells[n+1] = y
+                    cells[n+2] = z
+                    cells[n+3] = ring.to_i32()
+                    n += 4
+                }
+            }
+        }
+        ends[ring] = (n/4).to_i32()
+    }
+    (n/4).to_i32()
+}
+
+pub fn charge_intake(age: i64, radius: f64, charges: i32, cap: i32, mut frame: [f64]) -> bool {
+    if frame.len() < 2 { return false }
+    frame[0] = volt_limit(radius, 1.0, 6.0)
+    frame[1] = std.f64.maximum(0.55, contact_reach(age, 1.25, frame[0]))
+    charges < cap
+}
+
+// Trim the ordered intake list at the perimeter and test the actual near
+// face before spending a visibility ray on a fire block.
+pub fn charge_perimeter(reach: f64, ends: [i32]) -> i32 {
+    if ends.len() < 50 { return 0 }
+    let squared = (reach + 1.0) * (reach + 1.0)
+    ends[volt_limit(squared, 0.0, 49.0).to_u64()]
+}
+
+pub fn charge_sight(x: f64, y: f64, z: f64, reach: f64, mut ray: [f64]) -> i32 {
+    if !fire_box_touch(x,y,z,-0.5,-0.5,-0.5,0.5,0.5,0.5,reach) || ray.len() < 4 { return -1 }
+    let squared = contact_norm(x,y,z)
+    if !(squared > 0.001) { return 0 }
+    let length = std.f64.sqrt(squared)
+    ray[0] = x / length
+    ray[1] = y / length
+    ray[2] = z / length
+    ray[3] = length
+    1
+}
+
+// Each collected ember flies independently toward the moving hand. Preserve
+// the source rotation until it reaches the hand and then adopt the hand pose.
+pub fn charge_embers(hx: f64, hy: f64, hz: f64, mut points: [f64]) -> i32 {
+    let count = points.len()/4
+    for i in 0..count {
+        let p = i*4
+        let dx = hx - points[p]
+        let dy = hy - points[p+1]
+        let dz = hz - points[p+2]
+        let squared = contact_norm(dx,dy,dz)
+        if squared <= 1.6*1.6 {
+            points[p+3] = 1.0
+        } else {
+            let length = std.f64.sqrt(squared)
+            points[p] = points[p] + dx/length * 1.6
+            points[p+1] = points[p+1] + dy/length * 1.6
+            points[p+2] = points[p+2] + dz/length * 1.6
+            points[p+3] = 0.0
+        }
+    }
+    count.to_i32()
+}
+
+// Commit one substep at a time after the intervening terrain, shield and
+// receiver hooks. The burst expands only at the end of the accepted sweep.
+pub fn charge_burst(reach: f64, traveled: f64, charges: i32, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 16 { return 0 }
+    let count = embers_pressure(reach, traveled, charges, mut plan)
+    if count <= 0 { return 0 }
+    plan[5] = plan[2] * 0.38
+    plan[6] = x * plan[1]
+    plan[7] = y * plan[1]
+    plan[8] = z * plan[1]
+    let distance = traveled
+    for i in 0..count.to_u64() {
+        distance += plan[1]
+        plan[9+i] = distance
+    }
+    count
+}

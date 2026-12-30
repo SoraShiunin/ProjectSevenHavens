@@ -1,0 +1,99 @@
+// FireShield uses the shield radius to project the disc center, but the
+// current disc radius for contact. A dome stays exactly at the bending eye.
+pub fn fury_setup(dome: bool, disc_radius: f64, shield_radius: f64, mut radii: [f64]) -> bool {
+    if radii.len() < 2 { return false }
+    radii[0] = fire_bound(disc_radius, 0.1, 9.0)
+    radii[1] = fire_bound(shield_radius, 0.1, 9.0)
+    !dome
+}
+
+pub fn fury_center(dome: bool, radius: f64, x: f64, y: f64, z: f64, mut delta: [f64]) -> bool {
+    if dome || delta.len() < 3 { return false }
+    delta[0] = x * radius
+    delta[1] = y * radius
+    delta[2] = z * radius
+    true
+}
+
+// Use exact point contact, including the boundary. The owner and region
+// are resolved outside this calculation using live Spigot handles.
+pub fn fury_covers(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, radius: f64) -> bool {
+    let dx = x - px
+    let dy = y - py
+    let dz = z - pz
+    dx*dx + dy*dy + dz*dz <= radius*radius
+}
+
+// The visual form stays fixed for the frame. Only the disc ignites a
+// full block past its visible radius. Evaluate the live radii after
+// particle and protection callbacks, before entering the burn sweep.
+pub fn fury_heat(dome: bool, enabled: bool, shield_radius: f64, disc_radius: f64, ticks: i64, pi: f64, mut heat: [f64]) -> bool {
+    if heat.len() < 5 || !enabled { return false }
+    let radius = if dome { shield_radius } else { disc_radius + 1.0 }
+    if !std.f64.is_finite(radius) { return false }
+    heat[0] = radius
+    heat[1] = pi * (ticks % 10).to_f64() / 10.0
+    heat[2] = 128.0
+    heat[3] = 0.1
+    heat[4] = 0.0001
+    true
+}
+
+// Loaded cells, including non-dryable blocks, debit the scan. Empty or
+// unloaded chunks do not count toward the allowance.
+pub fn fury_dry(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, low: i32, high: i32, radius: f64, mut cells: [i32], mut limits: [i32]) -> i32 {
+    if limits.len() < 4 { return 0 }
+    let count = embers_shield(x, y, z, bx, by, bz, low, high, radius, mut cells)
+    limits[0] = std.num.min(512, count)
+    limits[1] = 19 * 19
+    limits[2] = 19
+    limits[3] = 9
+    count
+}
+
+// A horizontal wall has no pitch gate. The travel speed and field contact
+// radius remain constant across attribute recalculation and opening.
+pub fn fury_cast(horizontal: bool, pitch: f64, limit: f64, mut settings: [f64]) -> bool {
+    if settings.len() < 2 || (!horizontal && std.f64.abs(pitch) > limit) { return false }
+    settings[0] = 1.25
+    settings[1] = 0.87
+    true
+}
+
+// Intervals round to the nearest 50 ms then clamp to the original 1200
+// tick ceiling. Saturating before addition avoids overflowing loaded longs.
+priv fn fury_interval(ms: i64) -> i64 {
+    if ms <= 0 { return 0 }
+    if ms >= 60000 { return 1200 }
+    (ms + 25) / 50
+}
+
+// Arrival counts as active tick one. The maintenance callback runs before
+// the duration is sampled, and opening hooks precede pulse planning.
+pub fn fury_wall(maintained: bool, tick: i64, opened: i64, duration: i64, pending: bool, mut frame: [f64], mut clock: [i64]) -> i32 {
+    if clock.len() == 0 { return -1 }
+    let age = tick.wrapping_sub(opened).wrapping_add(1)
+    clock[0] = age
+    oven_wall(maintained, false, true, age, fury_interval(duration), pending, mut frame)
+}
+
+pub fn fury_pulses(age: i64, paints: i32, hits: i32, paint_ms: i64, hit_ms: i64, mut actions: [i32]) -> i32 {
+    oven_pulses(age, paints, hits, fury_interval(paint_ms), fury_interval(hit_ms), mut actions)
+}
+
+// Absorbed damage counts. A veto or no actual loss suppresses the
+// impulse, breath release and ignition. Recheck position separately around
+// each live callback, with strict contact only during impulse validation.
+pub fn fury_impact(before: f64, health: f64, absorption: f64) -> f64 {
+    if health + absorption >= before { return -1.0 }
+    0.000001
+}
+
+// Select wall reactions before consulting protection hooks. Only water
+// produces a steam cloud. Unrecognized direct receive calls still retire
+// the contacted cell if the integration has already removed it.
+pub fn fury_reaction(absorbed: bool, water: bool, air: bool) -> i32 {
+    if water { return 2 }
+    if absorbed || air { return 1 }
+    0
+}

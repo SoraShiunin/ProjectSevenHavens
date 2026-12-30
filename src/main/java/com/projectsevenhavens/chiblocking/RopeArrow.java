@@ -1,5 +1,10 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import org.bukkit.Location;
@@ -47,6 +52,7 @@ public final class RopeArrow extends ChiAbility {
     private BlockData anchorData;
     private int slot, lifetime;
     private double range, speed;
+    private double reachSquared, launchTolerance, routeHeight, blockedLimit;
     private long cooldown;
     private boolean closing;
 
@@ -54,7 +60,7 @@ public final class RopeArrow extends ChiAbility {
         RopeArrow current = getAbility(player, RopeArrow.class);
         if (current == null) return new RopeArrow(player).paid != null;
         // A melee contact and its arm animation can report the same click in either order.
-        if (current.getRunningTicks() > 0) current.remove();
+        if (BloodRules.gates_rope_cancel(current.getRunningTicks())) current.remove();
         return true;
     }
 
@@ -79,14 +85,24 @@ public final class RopeArrow extends ChiAbility {
         }
         last = GeneralMethods.getBendingEye(player);
         if (!CastChecks.permitted(this, last)) return;
-        cooldown = Math.max(0, getConfig().getLong(CONFIG + "Cooldown", 1000));
-        lifetime = Math.max(20, CastChecks.ticks(CONFIG + "Duration", 10000, 600));
-        range = CastChecks.number(CONFIG + "PullRange", 20, 2, 64);
-        speed = CastChecks.number(CONFIG + "PullSpeed", .65, .1, 1.2);
-        double launchSpeed = CastChecks.number(CONFIG + "LaunchSpeed", 1.2, .2, 2);
+        long recovery = getConfig().getLong(CONFIG + "Cooldown", BloodTuning.Read_RopeArrow_Cooldown);
+        int ttl = CastChecks.ticks(CONFIG + "Duration", BloodTuning.Limit_RopeArrow_Duration_Millis, BloodTuning.Limit_RopeArrow_Duration_Cap);
+        range = CastChecks.number(CONFIG + "PullRange", BloodTuning.Limit_RopeArrow_PullRange_Initial, BloodTuning.Limit_RopeArrow_PullRange_Min, BloodTuning.Limit_RopeArrow_PullRange_Max);
+        speed = CastChecks.number(CONFIG + "PullSpeed", BloodTuning.Limit_RopeArrow_PullSpeed_Initial, BloodTuning.Limit_RopeArrow_PullSpeed_Min, BloodTuning.Limit_RopeArrow_PullSpeed_Max);
+        double launchSpeed = CastChecks.number(CONFIG + "LaunchSpeed", BloodTuning.Limit_RopeArrow_LaunchSpeed_Initial, BloodTuning.Limit_RopeArrow_LaunchSpeed_Min, BloodTuning.Limit_RopeArrow_LaunchSpeed_Max);
+        double[] launch = new double[8];
+        Vector facing = last.getDirection();
+        cooldown = BloodRules.finaltraumas_grapple(recovery, ttl, launchSpeed, facing.getX(), facing.getY(), facing.getZ(), range, launch);
+        reachSquared = launch[4];
+        launchTolerance = launch[5];
+        routeHeight = launch[6];
+        blockedLimit = launch[7];
+        lifetime = (int) launch[3];
         start(false);
         if (!CastChecks.active(this)) return;
-        if (!sameLaunch() || !ammo.matches(inventory)) { remove(); return; }
+        var gate500 = BloodGate.RopeArrow_launch_gate1.observe(sameLaunch());
+        if (gate500.probe == 2) gate500 = gate500.observe(ammo.matches(inventory));
+        if (gate500.accept()) { remove(); return; }
 
         // Spawn an inert head first. Neither a vetoed launch nor a callback changing the slot can spend ammo.
         Arrow shot = last.getWorld().spawn(last, Arrow.class, head -> {
@@ -99,46 +115,74 @@ public final class RopeArrow extends ChiAbility {
             head.setInvulnerable(true);
             head.setPersistent(false);
             head.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
-            head.setVelocity(last.getDirection().multiply(launchSpeed));
+            head.setVelocity(new Vector(launch[0], launch[1], launch[2]));
         });
         if (isRemoved()) { shot.remove(); return; }
         arrow = shot;
-        if (!CastChecks.permitted(this, last) || !bPlayer.canBend(this) || !sameLaunch()
-                || !validArrow() || last.distanceSquared(arrow.getLocation()) > .0001
-                || !ammo.matches(inventory) || !Stamina.spend(this, false)) {
-            remove();
-            return;
+        long payment = BloodRules.dagger_payment(true, false, 0);
+        for (; payment != 0; payment >>>= 4) {
+            boolean acceptedGate = switch ((int) (payment & 15)) {
+                case BloodRules.DAGGER_OP_REGION -> CastChecks.permitted(this, last);
+                case BloodRules.DAGGER_OP_BEND -> bPlayer.canBend(this);
+                case BloodRules.DAGGER_OP_SAME -> sameLaunch();
+                case BloodRules.DAGGER_OP_VISIBLE -> validArrow();
+                case BloodRules.DAGGER_OP_BODY -> !(last.distanceSquared(arrow.getLocation()) > launchTolerance);
+                case BloodRules.DAGGER_OP_AMMO -> ammo.matches(inventory);
+                case BloodRules.DAGGER_OP_STAMINA -> Stamina.spend(this, false);
+                case BloodRules.DAGGER_OP_DEBIT -> { paid = ammo.take(inventory); yield true; }
+                default -> false;
+            };
+            if (!acceptedGate) { remove(); return; }
         }
-        paid = ammo.take(inventory);
         PhysicalObjects.manage(arrow);
         ChatUtil.castStarted(this);
         last.getWorld().playSound(last, Sound.ENTITY_ARROW_SHOOT, .7f, 1);
     }
 
     private boolean sameLaunch() {
-        return CastChecks.active(this) && player.getWorld() == last.getWorld() && !player.isInsideVehicle()
-                && player.getInventory().getHeldItemSlot() == slot && CastChecks.bound(this, slot + 1)
-                && player.getEyeLocation().distanceSquared(last) < .0001;
+        var policy = BloodGate.RopeArrow_sameLaunch;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> CastChecks.active(this);
+                case 2 -> player.getWorld() == last.getWorld();
+                case 3 -> player.isInsideVehicle();
+                case 4 -> player.getInventory().getHeldItemSlot() == slot;
+                case 5 -> CastChecks.bound(this, slot + 1);
+                case 6 -> player.getEyeLocation().distanceSquared(last) < launchTolerance;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean validArrow() {
-        return arrow != null && arrow.isValid() && !arrow.isDead() && arrow.getWorld() == last.getWorld()
-                && arrow.getShooter() == player && arrow.getScoreboardTags().contains(HEAD);
+        var policy = BloodGate.RopeArrow_validArrow;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> arrow != null;
+                case 2 -> arrow.isValid();
+                case 3 -> arrow.isDead();
+                case 4 -> arrow.getWorld() == last.getWorld();
+                case 5 -> arrow.getShooter() == player;
+                case 6 -> arrow.getScoreboardTags().contains(HEAD);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private record Ammo(int index, ItemStack stack) {
         static Ammo find(PlayerInventory inventory) {
-            ItemStack hand = inventory.getItemInOffHand();
-            if (usable(hand)) return new Ammo(-1, hand.clone());
-            int held = inventory.getHeldItemSlot();
-            var items = inventory.getStorageContents();
-            if (usable(items[held])) return new Ammo(held, items[held].clone());
-            for (int i = 0; i < items.length; i++) if (usable(items[i])) return new Ammo(i, items[i].clone());
-            return null;
+            DaggerAmmo choice = DaggerAmmo.find(inventory);
+            return choice == null ? null : new Ammo(choice.index(), choice.stack());
         }
 
         static boolean usable(ItemStack item) {
-            if (item == null || item.getAmount() < 1 || item.getAmount() > item.getMaxStackSize()) return false;
+            var liveBranch122 = BloodGate.RopeArrow_usable_branch1.observe(item == null);
+            if (liveBranch122.probe == 2) liveBranch122 = liveBranch122.observe(item.getAmount() < 1);
+            if (liveBranch122.accept()) return false;
+            int[] candidate = { item.getAmount(), item.getMaxStackSize() };
+            if (BloodRules.tools_ammo(candidate, -1) != -1) return false;
             return switch (item.getType()) {
                 case ARROW, SPECTRAL_ARROW, TIPPED_ARROW -> !TempArmor.isBorrowed(item);
                 default -> false;
@@ -151,84 +195,142 @@ public final class RopeArrow extends ChiAbility {
 
         ItemStack take(PlayerInventory inventory) {
             ItemStack remaining = stack.clone();
-            remaining.setAmount(stack.getAmount() - 1);
-            if (index == -1) inventory.setItemInOffHand(remaining);
-            else inventory.setItem(index, remaining.getAmount() == 0 ? null : remaining);
-            stack.setAmount(1);
+            int[] amounts = new int[2];
+            int destination = BloodRules.jabcast_debit(index, stack.getAmount(), amounts);
+            remaining.setAmount(amounts[0]);
+            switch (destination) {
+                case BloodRules.JABCAST_OP_OFFHAND -> inventory.setItemInOffHand(remaining);
+                case BloodRules.JABCAST_OP_EMPTY -> inventory.setItem(index, null);
+                case BloodRules.JABCAST_OP_STORAGE -> inventory.setItem(index, remaining);
+                default -> throw new IllegalStateException("Unknown rope arrow slot");
+            }
+            stack.setAmount(amounts[1]);
             return stack;
         }
     }
 
     private boolean attach(Block hit) {
-        if (!CastChecks.permitted(this, hit.getLocation()) || !hit.getType().isSolid()) return false;
+        var gate501 = BloodGate.RopeArrow_attach_gate1.observe(CastChecks.permitted(this, hit.getLocation()));
+        if (gate501.probe == 2) gate501 = gate501.observe(hit.getType().isSolid());
+        if (gate501.accept()) return false;
         anchor = hit;
         anchorData = hit.getBlockData();
         return true;
     }
 
-    private boolean secure() {
-        if (anchor == null) {
-            if (!arrow.isInBlock()) return true;
-            Block hit = arrow.getAttachedBlock();
-            return hit != null && attach(hit);
-        }
-        return arrow.isInBlock() && CastChecks.permitted(this, anchor.getLocation())
-                && anchorData.equals(anchor.getBlockData());
-    }
-
     @Override public void progress() {
-        if (paid == null || !CastChecks.maintain(this, true) || player.getInventory().getHeldItemSlot() != slot
-                || player.isInsideVehicle() || getRunningTicks() > lifetime || !validArrow()) {
+        var gate502 = BloodGate.RopeArrow_progress_gate1.observe(paid == null);
+        if (gate502.probe == 2) gate502 = gate502.observe(CastChecks.maintain(this, true));
+        if (gate502.probe == 3) gate502 = gate502.observe(validArrow());
+        if (gate502.accept()) {
             remove();
             return;
         }
         Location head = arrow.getLocation();
-        Vector travel = head.toVector().subtract(last.toVector());
-        if (travel.lengthSquared() > 64 || !AirMovementRoute.permitted(this, last, travel)
-                || !secure() || !validArrow()) { remove(); return; }
-        last = head;
-        if (player.isSneaking() && player.getEyeLocation().distanceSquared(head) > range * range) {
-            ChatUtil.sendActionBar(UiColors.hint(getElement().getColor(), getName(), UiColors.WARNING, "Too far to pull"), player);
-            remove();
-            return;
+        double[] path = new double[3];
+        var decision328 = BloodGate.RopeArrow_progress_decision1.observe(BloodRules.knife_tether(player.getInventory().getHeldItemSlot(), slot, player.isInsideVehicle(), getRunningTicks(), lifetime, head.getX(), head.getY(), head.getZ(), last.getX(), last.getY(), last.getZ(), path));
+        if (decision328.probe == 2) decision328 = decision328.observe(AirMovementRoute.permitted(this, last, new Vector(path[0], path[1], path[2])));
+        if (decision328.accept()) { remove(); return; }
+        long plan = BloodRules.dagger_grapple(anchor != null, arrow.isInBlock());
+        if (plan == 0) { remove(); return; }
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.DAGGER_OP_ATTACH -> {
+                    Block hit = arrow.getAttachedBlock();
+                    var gate503 = BloodGate.RopeArrow_progress_gate2.observe(hit == null);
+                    if (gate503.probe == 2) gate503 = gate503.observe(attach(hit));
+                    if (gate503.accept()) { remove(); return; }
+                }
+                case BloodRules.DAGGER_OP_ANCHOR -> {
+                    var gate504 = BloodGate.RopeArrow_progress_gate3.observe(CastChecks.permitted(this, anchor.getLocation()));
+                    if (gate504.probe == 2) gate504 = gate504.observe(anchorData.equals(anchor.getBlockData()));
+                    if (gate504.accept()) {
+                        remove();
+                        return;
+                    }
+                }
+                case BloodRules.DAGGER_OP_VERIFY -> { if (!validArrow()) { remove(); return; } }
+                case BloodRules.DAGGER_OP_COMMIT -> {
+                    last = head;
+                    var gate505 = BloodGate.RopeArrow_progress_gate4.observe(player.isSneaking());
+                    if (gate505.probe == 2) gate505 = gate505.observe(player.getEyeLocation().distanceSquared(head) > reachSquared);
+                    if (gate505.accept()) {
+                        ChatUtil.sendActionBar(UiColors.hint(getElement().getColor(), getName(), UiColors.WARNING, "Too far to pull"), player);
+                        remove();
+                        return;
+                    }
+                }
+                case BloodRules.DAGGER_OP_DRAW -> drawLine(head);
+                case BloodRules.DAGGER_OP_REEL -> { var liveBranch123 = BloodGate.RopeArrow_progress_branch1.observe(isRemoved());
+                if (liveBranch123.probe == 2) liveBranch123 = liveBranch123.observe(player.isSneaking());
+                if (liveBranch123.accept()) pull(head); }
+                default -> { return; }
+            }
         }
-        Location body = DisplayOrigin.body(player);
-        if (!line.rope(body, head, getRunningTicks()) && !isRemoved()) {
-            Vector delta = head.toVector().subtract(body.toVector());
-            for (int i = 1; i < 24; i++) body.getWorld().spawnParticle(Particle.BLOCK,
-                    body.clone().add(delta.clone().multiply(i / 24d)), 1, 0, 0, 0, 0, Material.BROWN_WOOL.createBlockData());
-        }
-        if (!isRemoved() && player.isSneaking()) pull(head.toVector().subtract(player.getLocation().add(0, 1, 0).toVector()));
     }
 
-    private void pull(Vector delta) {
-        double distance = delta.length();
-        if (distance <= .85) return;
-        Vector motion = delta.multiply(Math.min(speed, distance - .85) / distance);
-        if (!AirMovementRoute.permitted(this, player.getLocation().add(0, .35, 0), motion)
-                || !AirMovementRoute.permitted(this, player.getEyeLocation(), motion)) {
+    private void drawLine(Location head) {
+        Location body = DisplayOrigin.body(player);
+        var gate506 = BloodGate.RopeArrow_drawLine_gate1.observe(line.rope(body, head, getRunningTicks()));
+        if (gate506.probe == 2) gate506 = gate506.observe(isRemoved());
+        if (gate506.accept()) {
+            Vector delta = head.toVector().subtract(body.toVector());
+            double[] rope = new double[69];
+            int samples = BloodRules.knife_line(true, delta.getX(), delta.getY(), delta.getZ(), rope);
+            for (int i = 0; i < samples * 3; i += 3) body.getWorld().spawnParticle(Particle.BLOCK,
+                    body.clone().add(rope[i], rope[i+1], rope[i+2]), 1, 0, 0, 0, 0, Material.BROWN_WOOL.createBlockData());
+        }
+    }
+
+    private void pull(Location head) {
+        double[] pull = new double[4];
+        Location at = player.getLocation();
+        long checks = BloodRules.finaltraumas_reel(head.getX(), head.getY(), head.getZ(),
+                at.getX(), at.getY(), at.getZ(), speed, pull);
+        if (checks == 0) return;
+        Vector motion = new Vector(pull[0], pull[1], pull[2]);
+        var gate507 = BloodGate.RopeArrow_pull_gate1.observe(AirMovementRoute.permitted(this, player.getLocation().add(0, routeHeight, 0), motion));
+        if (gate507.probe == 2) gate507 = gate507.observe(AirMovementRoute.permitted(this, player.getEyeLocation(), motion));
+        if (gate507.accept()) {
             remove();
             return;
         }
         // A solid obstruction pauses the reel. Never phase through a corner or redirect another entity.
-        if (!CastChecks.canMove(this, player, motion)) motion.zero();
+        boolean clear = CastChecks.canMove(this, player, motion);
+        if (!clear) motion.zero();
         Location before = player.getLocation();
-        double maximum = motion.lengthSquared();
-        GeneralMethods.tryDirectMotion(this, player, motion, (target, applied) ->
-                target == player && applied.lengthSquared() <= maximum + 1e-8 && CastChecks.active(this)
-                        && validArrow() && player.isSneaking() && player.getWorld() == before.getWorld()
-                        && before.distanceSquared(player.getLocation()) < .0001 && CastChecks.canMove(this, player, applied));
+        double maximum = clear ? pull[3] : blockedLimit;
+        GeneralMethods.tryDirectMotion(this, player, motion, (target, applied) -> {
+            for (long plan = checks; plan != 0; plan >>>= 4) {
+                boolean proceed = switch ((int) (plan & 15)) {
+                    case BloodRules.FINALTRAUMAS_OP_SPEED -> target == player && applied.lengthSquared() <= maximum;
+                    case BloodRules.FINALTRAUMAS_OP_OWNER -> CastChecks.active(this);
+                    case BloodRules.FINALTRAUMAS_OP_ARROW -> validArrow();
+                    case BloodRules.FINALTRAUMAS_OP_SNEAK -> player.isSneaking();
+                    case BloodRules.FINALTRAUMAS_OP_ORIGIN -> player.getWorld() == before.getWorld()
+                            && before.distanceSquared(player.getLocation()) < launchTolerance;
+                    case BloodRules.FINALTRAUMAS_OP_CLEAR -> CastChecks.canMove(this, player, applied);
+                    default -> false;
+                };
+                if (!proceed) return false;
+            }
+            return true;
+        });
     }
 
     @Override public void remove() {
-        if (isRemoved() || closing) return;
+        var gate508 = BloodGate.RopeArrow_remove_gate1.observe(isRemoved());
+        if (gate508.probe == 2) gate508 = gate508.observe(closing);
+        if (gate508.accept()) return;
         closing = true;
         try {
             line.close();
             if (arrow != null) {
                 PhysicalObjects.release(arrow);
-                if (paid == null) arrow.remove();
-                else if (arrow.isValid() && !arrow.isDead()) {
+                boolean valid = paid != null && arrow.isValid();
+                int action = BloodRules.dagger_release(paid != null, valid, valid && arrow.isDead());
+                if (action == 1) arrow.remove();
+                else if (action == 2) {
                     // The original single item is returned by normal pickup, never by a second inventory grant.
                     arrow.setItem(paid);
                     arrow.setShooter(null);
@@ -239,27 +341,50 @@ public final class RopeArrow extends ChiAbility {
                     arrow.setGravity(true);
                 }
             }
-            if (paid != null && BendingPlayer.getBendingPlayer(player) == bPlayer) bPlayer.addCooldown(this);
+            var effectGate80 = BloodGate.RopeArrow_remove_effect1.observe(paid != null);
+            if (effectGate80.probe == 2) effectGate80 = effectGate80.observe(BendingPlayer.getBendingPlayer(player) == bPlayer);
+            if (effectGate80.accept()) bPlayer.addCooldown(this);
         } finally { super.remove(); }
     }
 
     /** Keep even a detached, still-flying head harmless. Unrelated arrows keep their normal behavior. */
     public static final class Hits implements Listener {
         private static boolean ours(Entity entity) {
-            return entity instanceof Arrow && entity.getScoreboardTags().contains(HEAD);
+            var policy = BloodGate.RopeArrow_ours;
+            while (policy.probe > 0) {
+                policy = policy.observe(switch (policy.probe) {
+                    case 1 -> entity instanceof Arrow;
+                    case 2 -> entity.getScoreboardTags().contains(HEAD);
+                    default -> throw new IllegalStateException("Unknown cast observation");
+                });
+            }
+            return policy.accept();
         }
 
         @EventHandler(priority = EventPriority.HIGHEST)
         public void hit(ProjectileHitEvent event) {
             if (!ours(event.getEntity())) return;
             Arrow head = (Arrow) event.getEntity();
-            if (event.getHitEntity() != null) event.setCancelled(true);
-            if (!(head.getShooter() instanceof Player owner)) return;
-            RopeArrow cast = getAbility(owner, RopeArrow.class);
-            if (cast == null || cast.arrow != head) return;
-            if (event.isCancelled() || event.getHitBlock() == null || !cast.attach(event.getHitBlock())) {
-                event.setCancelled(true);
-                cast.remove();
+            RopeArrow cast = null;
+            boolean allowed = false;
+            for (long plan = BloodRules.jabcast_hit(event.getHitEntity() != null); plan != 0; plan >>>= 4) {
+                switch ((int) (plan & 15)) {
+                    case BloodRules.JABCAST_OP_CANCEL -> event.setCancelled(true);
+                    case BloodRules.JABCAST_OP_OWNER -> {
+                        if (!(head.getShooter() instanceof Player owner)) return;
+                        cast = getAbility(owner, RopeArrow.class);
+                        var gate509 = BloodGate.RopeArrow_hit_gate1.observe(cast == null);
+                        if (gate509.probe == 2) gate509 = gate509.observe(cast.arrow != head);
+                        if (gate509.accept()) return;
+                    }
+                    case BloodRules.JABCAST_OP_ALLOWED -> allowed = !event.isCancelled();
+                    case BloodRules.JABCAST_OP_BLOCK -> allowed = allowed && event.getHitBlock() != null;
+                    case BloodRules.JABCAST_OP_ATTACH -> { var liveBranch124 = BloodGate.RopeArrow_hit_branch1.observe(allowed);
+                    if (liveBranch124.probe == 2) liveBranch124 = liveBranch124.observe(cast.attach(event.getHitBlock()));
+                    if (liveBranch124.accept()) return; }
+                    case BloodRules.JABCAST_OP_REMOVE -> cast.remove();
+                    default -> { return; }
+                }
             }
         }
 
@@ -283,8 +408,8 @@ public final class RopeArrow extends ChiAbility {
     @Override public String getName() { return "RopeArrow"; }
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return last == null ? null : last.clone(); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isHarmlessAbility() { return true; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean consumesSustainedStamina() { return paid != null; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.RopeArrow.isCollidable; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.RopeArrow.isHarmlessAbility; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.RopeArrow.isSneakAbility; }
+    @Override public boolean consumesSustainedStamina() { return BloodGate.RopeArrow_consumesSustainedStamina.observe(paid != null).accept(); }
 }

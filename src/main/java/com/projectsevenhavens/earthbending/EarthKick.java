@@ -1,5 +1,11 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -23,11 +29,13 @@ public final class EarthKick extends StoneVolley {
     @Attribute(Attribute.DAMAGE) private double damage;
     @Attribute(Attribute.COOLDOWN) private long cooldown;
     private double multiplier = 1;
+    private final double[] site = new double[5];
 
     public EarthKick(Player player) {
         super(player);
-        damage = Wilds.number(this, "damage", .5);
-        cooldown = Wilds.cooldown(this, 4000);
+        damage = Wilds.number(this, "damage", BloodTuning.Wilds_EarthKick_Damage);
+        cooldown = Wilds.cooldown(this, BloodTuning.Wilds_EarthKick_Cooldown);
+        BloodRules.finaldigging_kick_site(site);
         open(this::kick);
     }
 
@@ -40,32 +48,44 @@ public final class EarthKick extends StoneVolley {
     }
 
     private boolean clear(Block block) {
-        if (!available(block) || GeneralMethods.getBendingEye(player).distanceSquared(block.getLocation().add(.5,.5,.5)) > 16)
+        var effectGate112 = BloodGate.EarthKick_clear_effect1.observe(available(block));
+        if (effectGate112.probe == 2) effectGate112 = effectGate112.observe(GeneralMethods.getBendingEye(player).distanceSquared(block.getLocation().add(.5,.5,.5)) > site[1]);
+        if (effectGate112.accept())
             return false;
         Location at = startPoint(block);
-        return at != null && CastChecks.permitted(this, at) && GeneralMethods.projectileClear(at.getWorld(), at.toVector(), .5)
-                && AirMovementRoute.clear(this, at, CastChecks.horizontal(player).multiply(.5).setY(.16), .5);
+        var decision428 = BloodGate.EarthKick_clear_decision1.observe(at != null);
+        if (decision428.probe == 2) decision428 = decision428.observe(CastChecks.permitted(this, at));
+        if (decision428.probe == 3) decision428 = decision428.observe(GeneralMethods.projectileClear(at.getWorld(), at.toVector(), site[2]));
+        if (decision428.probe == 4) decision428 = decision428.observe(AirMovementRoute.clear(this, at, CastChecks.horizontal(player).multiply(site[3]).setY(site[4]), site[2]));
+        return decision428.accept();
     }
 
     private boolean kick() {
-        Block block = choose(3, this::clear);
+        Block block = choose(site[0], this::clear);
         if (block == null) return false;
         var source = new EarthLayers.Source(block);
         origin = startPoint(block);
         if (origin == null) return false;
         start(false);
-        if (!selected() || !block.equals(choose(3, this::clear)) || !source.matches(block)) return false;
-        if (isLava(source.data().getMaterial()))
-            multiplier = Math.clamp(Wilds.number(this, "lava-multiplier", 1.5), 0, 10);
+        var gate672 = BloodGate.EarthKick_kick_gate1.observe(selected());
+        if (gate672.probe == 2) gate672 = gate672.observe(block.equals(choose(site[0], this::clear)));
+        if (gate672.probe == 3) gate672 = gate672.observe(source.matches(block));
+        if (gate672.accept()) return false;
+        boolean lava = isLava(source.data().getMaterial());
+        double bonus = lava ? Wilds.number(this, "lava-multiplier", BloodTuning.Wilds_EarthKick_LavaMultiplier) : 1;
         Vector forward = CastChecks.horizontal(player);
-        Vector right = forward.clone().crossProduct(new Vector(0, 1, 0));
         var random = ThreadLocalRandom.current();
-        int count = Math.clamp(Wilds.ticks(this, "fragments", 9), 1, 32);
+        double[] fan = new double[5];
+        int count = BloodRules.finaldigging_kick(Wilds.ticks(this, "fragments", BloodTuning.Wilds_EarthKick_Fragments), lava, bonus,
+                forward.getX(), forward.getY(), forward.getZ(), fan);
+        multiplier = fan[0];
+        double[] motion = new double[6];
         for (int i = 0; i < count; i++) {
-            double angle = Math.toRadians(random.nextInt(-12, 13));
-            Vector velocity = forward.clone().multiply(Math.cos(angle) / 1.2)
-                    .add(right.clone().multiply(Math.sin(angle) / 1.2)).setY(Math.max(.3, random.nextDouble() / 2));
-            if (!AirMovementRoute.clear(this, origin, velocity.clone().multiply(PACE), .5)) continue;
+            double angle = Math.toRadians(random.nextInt((int) fan[3], (int) fan[4]));
+            BloodRules.flyrock_fragment(forward.getX(), forward.getZ(), fan[1], fan[2],
+                    Math.cos(angle), Math.sin(angle), random.nextDouble(), PACE, motion);
+            Vector velocity = new Vector(motion[0], motion[1], motion[2]);
+            if (!AirMovementRoute.clear(this, origin, new Vector(motion[3], motion[4], motion[5]), site[2])) continue;
             Piece fragment = piece(block, origin.clone());
             if (fragment == null) return false;
             fragment.velocity = velocity;
@@ -82,15 +102,15 @@ public final class EarthKick extends StoneVolley {
         if (!CastChecks.maintain(this, false)) { remove(); return; }
         for (Piece piece : List.copyOf(pieces)) {
             if (isRemoved()) return;
-            if (!fall(piece, Math.clamp(damage * multiplier, 0, 100))) {
-                debris(piece, 4);
-                retire(piece);
-            } else if (piece.age % 2 == 0) debris(piece, 2);
+            boolean alive = fall(piece, damage * multiplier);
+            int debrisCount = BloodRules.flyrock_debris(alive, piece.age);
+            if (debrisCount != 0) debris(piece, Math.abs(debrisCount));
+            if (debrisCount < 0) retire(piece);
         }
         if (pieces.isEmpty()) remove();
     }
 
     @Override public String getName() { return "EarthKick"; }
     @Override public long getCooldown() { return cooldown; }
-    @Override public double getCollisionRadius() { return .5; }
+    @Override public double getCollisionRadius() { return com.projectsevenhavens.util.BloodCatalog.EarthKick.getCollisionRadius; }
 }

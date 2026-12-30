@@ -1,0 +1,160 @@
+// Chat identity follows the permanent element list after neutral is removed.
+// The avatar grant outranks a light/dark pair. With no permanent grant,
+// resolve temporary grants lazily in registry order on the main thread.
+pub fn affinity_identity(avatar: bool, count: i32, paired: bool, neutral: bool) -> i32 {
+    if avatar { return 1 }
+    if count == 2 && paired { return 2 }
+    if count != 0 { return 3 }
+    if neutral { return 2 }
+    0
+}
+
+priv fn affinity_at(chars: [i32], pos: u64, token: str) -> bool {
+    if pos + token.len() > chars.len() { return false }
+    for i in 0..token.len() {
+        if chars[pos+i] != token.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+// Spigot supplies the two arguments. Preserve UTF-16, existing %% and
+// supported %s forms. A stray percent must always be emitted twice.
+// Negative tokens mean colored name and raw message, never player input.
+pub fn affinity_template(chars: [i32], mut tokens: [i32]) -> i32 {
+    if tokens.len() < chars.len()*2 { return -1 }
+    let i: u64 = 0
+    let used: u64 = 0
+    // Bukkit supplies only two arguments. Explicit indexes do not consume implicit slots.
+    let implicit: i32 = 0
+    while i < chars.len() {
+        let c = chars[i]
+        if c == 60 && affinity_at(chars, i, "<message>") {
+            tokens[used] = -2
+            i += 9
+        } else if c == 60 && affinity_at(chars, i, "<name>") {
+            tokens[used] = -1
+            i += 6
+        } else {
+            if c == 37 {
+                if affinity_at(chars, i, "%%") {
+                    tokens[used] = 37
+                    used += 1
+                    i += 1
+                } else if implicit < 2 && affinity_at(chars, i, "%s") {
+                    implicit += 1
+                } else if !(i+3 < chars.len() && (chars[i+1] == 49 || chars[i+1] == 50) && chars[i+2] == 36 && chars[i+3] == 115) {
+                    tokens[used] = 37
+                    used += 1
+                }
+            }
+            tokens[used] = c
+            i += 1
+        }
+        used += 1
+    }
+    used.to_i32()
+}
+
+// Legacy spirit chance uses an inclusive threshold on the 0..999 roll.
+// Keep the original zero-percent boundary and out-of-range behavior.
+pub fn affinity_chance(roll: i32, percent: f64) -> bool {
+    roll.to_f64() <= percent * 10.0
+}
+
+// SpiritModule applies this teardown order during reload and shutdown.
+// Keep pending size restores on reload. Only shutdown drops their owner
+// and unregisters the placeholder. Do not sample live owners in advance.
+priv const affinity_flashes: i32 = 0
+priv const affinity_sizes: i32 = 1
+priv const affinity_links: i32 = 2
+priv const affinity_shields: i32 = 3
+priv const affinity_summons: i32 = 4
+priv const affinity_reactions: i32 = 5
+priv const affinity_tethers: i32 = 6
+priv const affinity_debris: i32 = 7
+priv const affinity_settings: i32 = 8
+priv const affinity_defaults: i32 = 9
+priv const affinity_placeholder: i32 = 10
+
+pub fn affinity_cleanup(shutdown: bool, mut actions: [i32]) -> i32 {
+    if actions.len() < 10 { return 0 }
+    actions[0] = affinity_flashes
+    actions[1] = affinity_sizes
+    actions[2] = affinity_links
+    actions[3] = affinity_shields
+    actions[4] = affinity_summons
+    actions[5] = affinity_reactions
+    actions[6] = affinity_tethers
+    actions[7] = affinity_debris
+    if shutdown {
+        actions[8] = affinity_placeholder
+        return 9
+    }
+    actions[8] = affinity_settings
+    actions[9] = affinity_defaults
+    10
+}
+
+// Offer expiry, auto-link, summon motion, shield, flash, connections and
+// size recovery. Every task has the same initial delay as its period.
+pub fn affinity_periods(mut periods: [i32]) -> i32 {
+    if periods.len() < 7 { return 0 }
+    for i in 0..7 { periods[i] = 1 }
+    periods[1] = 5
+    periods[6] = 4
+    7
+}
+
+// Small attacks retain their registration order. Shelter is a large field.
+pub fn affinity_collisions(mut groups: [i32]) -> i32 {
+    if groups.len() < 8 { return 0 }
+    for i in 0..7 { groups[i] = 1 }
+    groups[7] = 2
+    8
+}
+
+// Chat and dust colors are separate pairs in neutral/light/dark/primal
+// order. Configuration overrides are resolved by Bukkit at display time.
+pub fn affinity_colors(mut colors: [i32]) -> i32 {
+    if colors.len() < 8 { return 0 }
+    colors[0] = 9416447 // NEUTRAL
+    colors[1] = 4231167
+    colors[2] = 16773797 // LIGHT
+    colors[3] = 16775779
+    colors[4] = 12360703 // DARK
+    colors[5] = 5177551
+    colors[6] = 16751325 // PRIMAL
+    colors[7] = 5177551
+    4
+}
+
+// Build each palette once. Avoid a native boundary crossing on every
+// beam segment or particle. The repeating pattern is core, body, accent.
+pub fn affinity_palette(kind: i32, mut style: [i32]) -> i32 {
+    if style.len() < 5 { return 0 }
+    style[0] = if kind == 1 { 16768906 } else if kind == 2 { 8211410 } else { 4960255 }
+    style[1] = if kind == 1 { 15 } else if kind == 2 { 10 } else { 12 }
+    style[2] = 0
+    style[3] = 1
+    style[4] = 2
+    3
+}
+
+// Precompute dispatch for target, melee and projectile events. A cleared
+// target and a non-living victim never need a lease check. A projectile
+// owner is resolved at damage time, never when the arrow is spawned.
+pub fn affinity_sources(mut policy: [i32]) -> i32 {
+    if policy.len() < 8 { return 0 }
+    for i in 0..8 {
+        let victim = i >= 4
+        let kind = i % 4
+        if !victim || kind == 0 {
+            policy[i] = 0
+        } else if kind == 3 {
+            policy[i] = 2
+        } else {
+            policy[i] = 1
+        }
+    }
+    8
+}

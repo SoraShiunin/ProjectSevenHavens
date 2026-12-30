@@ -1,0 +1,124 @@
+// Spirit casting limits. The recipient search includes one block beyond
+// transfer range for wide hitboxes. Sustaining checks the exact feet range.
+// This shared cast plan is immutable through the donation and travel hooks.
+pub fn finalsymbiosis_transfer(cooldown: i64, mut settings: [f64], mut path: [f64]) -> i64 {
+    if settings.len() < 5 || path.len() < 12 { return 0 }
+    let recovery = halo_transfer(cooldown, mut settings)
+    path[0] = settings[0]+1.0
+    path[1] = settings[0]*settings[0]
+    path[2] = 0.05
+    path[3] = 1.0
+    path[4] = 1200.0
+    path[5] = 1.0
+    for i in 0..6 { path[6+i] = (i+1).to_f64()/6.0 }
+    recovery
+}
+
+// Check the same gain threshold before the debit and when recording it.
+priv const finalsymbiosis_minimum_gain: f64 = 0.0001
+
+pub fn finalsymbiosis_donate(age: i64, rate: f64, maximum: f64, donated: f64, mut amount: [f64]) -> i32 {
+    let offered = light_donation(age, rate, maximum, donated)
+    if offered == 0.0 { return 0 }
+    if offered < 0.0 || amount.len() < 2 { return -1 }
+    amount[0] = offered
+    amount[1] = finalsymbiosis_minimum_gain
+    if donated == 0.0 { 1 } else { 2 }
+}
+
+// A charged triple selects its nearest unoccupied recipient
+// inside or on the invitation radius defined for this mode.
+priv const finalsymbiosis_offer_radius: f64 = 4.0
+pub fn finalsymbiosis_invite(reserved: bool, reservations: i32, duration: i32, mut offer: [f64]) -> i32 {
+    let ticks = ghosts_offer(reserved, false, reservations, duration)
+    if ticks <= 0 || offer.len() < 2 { return 0 }
+    offer[0] = finalsymbiosis_offer_radius
+    offer[1] = ticks.to_f64() / 20.0
+    ticks
+}
+
+// The follow lease owns a deadline, a minimum seat height and the
+// squared mount range rechecked after the line-of-sight hook.
+pub fn finalsymbiosis_lease(clock: i64, ticks: i32, mut limits: [f64]) -> i64 {
+    limits[0] = 1.0
+    limits[1] = finalsymbiosis_offer_radius * finalsymbiosis_offer_radius
+    soul_expiry(clock, ticks, true)
+}
+
+// Sample the body route with the separate follow and ride travel limits.
+pub fn finalsymbiosis_route(passenger: bool, dx: f64, dy: f64, dz: f64, width: f64, height: f64, depth: f64) -> i32 {
+    let distance = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    soul_link_steps(passenger, distance, width, height, depth)
+}
+
+// Only a successful post-callback admission gets a new renewal deadline.
+// This is an exclusive deadline. Looking up an existing loan never resets it.
+pub fn finalsymbiosis_admit(replacing: bool, unchanged: bool, occupied: bool, removed: bool, count: i32, clearing: bool, now: i64, mut deadline: [i64]) -> bool {
+    if !tether_lend(replacing, unchanged, occupied, removed, count, clearing) { return false }
+    if deadline.len() == 0 { return false }
+    deadline[0] = now.wrapping_add(9000)
+    true
+}
+
+// The basic element order is Air, Water, Earth, Fire. A single-ability
+// lookup must retain the full mask for later membership comparisons.
+pub fn finalsymbiosis_elements(air: bool, water: bool, earth: bool, fire: bool, requested: i32) -> i32 {
+    let mask: i32 = 0
+    if air { mask += 1 }
+    if water { mask += 2 }
+    if earth { mask += 4 }
+    if fire { mask += 8 }
+    if requested < 0 { return mask }
+    let enabled = match requested {
+        0 => air,
+        1 => water,
+        2 => earth,
+        3 => fire,
+        _ => false,
+    }
+    if !enabled { return 0 }
+    mask
+}
+
+// After an Awakening heal event, reject an invalid grant before issuing
+// live checks. Read the maximum health only after the last protection hook.
+priv const finalsymbiosis_op_caster: i32 = 8
+priv const finalsymbiosis_op_origin: i32 = 9
+priv const finalsymbiosis_op_ally: i32 = 10
+priv const finalsymbiosis_op_center: i32 = 11
+priv const finalsymbiosis_op_heal: i32 = 12
+
+pub fn finalsymbiosis_recovery(grant: f64, mut checks: [i32]) -> i32 {
+    if checks.len() < 5 || !std.f64.is_finite(grant) || grant <= 0.0 { return 0 }
+    checks[0] = finalsymbiosis_op_caster
+    checks[1] = finalsymbiosis_op_origin
+    checks[2] = finalsymbiosis_op_ally
+    checks[3] = finalsymbiosis_op_center
+    checks[4] = finalsymbiosis_op_heal
+    5
+}
+
+// Only a direct cast imposes a second, live feet-to-feet range gate.
+// Both shapes require a loaded body and eyes, two independent visibility
+// checks and two protected-region checks before harmful contact.
+priv const finalsymbiosis_op_feet: i32 = 1
+priv const finalsymbiosis_op_eyes: i32 = 2
+priv const finalsymbiosis_op_ray: i32 = 3
+priv const finalsymbiosis_op_sight: i32 = 4
+priv const finalsymbiosis_op_build_feet: i32 = 5
+priv const finalsymbiosis_op_build_contact: i32 = 6
+priv const finalsymbiosis_op_harm: i32 = 7
+
+pub fn finalsymbiosis_contact(direct: bool, distance_sq: f64, reach: f64, live_reach: f64, light: bool, mut checks: [i32]) -> i32 {
+    if checks.len() < 7 { return 0 }
+    if direct && !(distance_sq <= reach * live_reach) { return 0 }
+    checks[0] = finalsymbiosis_op_feet
+    checks[1] = finalsymbiosis_op_eyes
+    checks[2] = finalsymbiosis_op_ray
+    checks[3] = finalsymbiosis_op_sight
+    checks[4] = finalsymbiosis_op_build_feet
+    checks[5] = finalsymbiosis_op_build_contact
+    if light { return 6 }
+    checks[6] = finalsymbiosis_op_harm
+    7
+}

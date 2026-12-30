@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,7 +24,18 @@ public class RaiseEarth extends EarthAbility {
 	private boolean independent = true;
 
 	@Override
-	public boolean consumesSustainedStamina() { return independent && shift != null && shift.paid(); }
+	public boolean consumesSustainedStamina() {
+		var policy = BloodGate.RaiseEarth_consumesSustainedStamina;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> independent;
+		        case 2 -> shift != null;
+		        case 3 -> shift.paid();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
+	}
 
 	private int distance;
 	@Attribute(Attribute.HEIGHT)
@@ -39,13 +54,17 @@ public class RaiseEarth extends EarthAbility {
 	private Location location;
 	private ConcurrentHashMap<Block, Block> affectedBlocks;
 	private EarthColumnShift shift;
+	private final long[] shiftClock = new long[1];
+	private final double[] displacement = new double[2];
 	private EarthColumnShift.Cast construction;
 
 	public RaiseEarth(final Player player) {
 		super(player);
 		this.setFields();
 
-		if (!this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("RaiseEarthPillar")) {
+		var gate849 = BloodGate.RaiseEarth_RaiseEarth_gate1.observe(this.bPlayer.canBend(this));
+		if (gate849.probe == 2) gate849 = gate849.observe(this.bPlayer.isOnCooldown("RaiseEarthPillar"));
+		if (gate849.accept()) {
 			return;
 		}
 
@@ -92,8 +111,8 @@ public class RaiseEarth extends EarthAbility {
 		this.independent = chargeActivation;
 		this.setFields();
 
-		this.speed = Math.max(.1, columnSpeed);
-		this.interval = (long) Math.ceil(1000 / this.speed);
+		this.interval = BloodRules.finalquake_raise(columnSpeed, true, displacement, shiftClock);
+		this.speed = displacement[0];
 		this.height = height;
 		this.origin = origin;
 		this.location = origin.clone();
@@ -104,13 +123,16 @@ public class RaiseEarth extends EarthAbility {
 		begin(cast);
 	}
 
+	// Expose the shared material classification to the column transaction.
+	static int pillarMaterial(org.bukkit.Material type) { return materialKind(type); }
+
 	private void setFields() {
 		this.speed = getConfig().getDouble("Abilities.Earth.RaiseEarth.Speed");
 		this.height = getConfig().getInt("Abilities.Earth.RaiseEarth.Column.Height");
 		this.selectRange = getConfig().getDouble("Abilities.Earth.RaiseEarth.Column.SelectRange");
 		this.cooldown = getConfig().getLong("Abilities.Earth.RaiseEarth.Column.Cooldown");
 		this.direction = new Vector(0, 1, 0);
-		this.interval = (long) Math.ceil(1000.0 / Math.max(.1, this.speed));
+		this.interval = com.projectsevenhavens.util.BloodRules.stone_column_interval(this.speed);
 		this.affectedBlocks = new ConcurrentHashMap<>();
 	}
 
@@ -119,8 +141,8 @@ public class RaiseEarth extends EarthAbility {
 		if (independent) construction = cast;
 		shift = new EarthColumnShift(this, block, BlockFace.UP, distance, cast);
 		loadAffectedBlocks();
-		interval = (long) Math.ceil(1000.0 / Math.max(.1, speed));
-		time = -interval;
+		interval = BloodRules.finalquake_raise(speed, false, displacement, shiftClock);
+		time = shiftClock[0];
 		start(false);
 		if (!isStarted()) shift.close();
 	}
@@ -129,7 +151,16 @@ public class RaiseEarth extends EarthAbility {
 	void wallSection(EarthColumnShift.Cast cast) { construction = cast; }
 
 	public boolean sameConstruction(RaiseEarth other) {
-		return construction != null && other != null && construction == other.construction;
+		var policy = BloodGate.RaiseEarth_sameConstruction;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> construction != null;
+		        case 2 -> other != null;
+		        case 3 -> construction == other.construction;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public boolean liveRaisedCell(Block cell) {
@@ -145,30 +176,41 @@ public class RaiseEarth extends EarthAbility {
 				&& layer.isExposed() && cell.getType().isSolid() ? column : null;
 	}
 
+	private final double[] columnCells = new double[16 * 3];
+
 	private void loadAffectedBlocks() {
 		this.affectedBlocks.clear();
-		Block thisBlock;
-		for (int i = 0; i < this.distance; i++) {
-			thisBlock = this.block.getWorld().getBlockAt(this.location.clone().add(this.direction.clone().multiply(-i)));
-			this.affectedBlocks.put(thisBlock, thisBlock);
+		if (distance <= 0) return;
+		Location cell = location.clone();
+		for (int first = 0; first < distance;) {
+			int count = BloodRules.cliffs_column(location.getX(), location.getY(), location.getZ(),
+					direction.getX(), direction.getY(), direction.getZ(), first, distance, columnCells);
+			for (int i = 0; i < count; i++) {
+				cell.setX(columnCells[i * 3]);
+				cell.setY(columnCells[i * 3 + 1]);
+				cell.setZ(columnCells[i * 3 + 2]);
+				Block current = block.getWorld().getBlockAt(cell);
+				affectedBlocks.put(current, current);
+			}
+			first += count;
 		}
 	}
 
 	@Override
 	public void progress() {
-		if (getRunningTicks() * 50L - this.time >= this.interval) {
-			this.time = getRunningTicks() * 50L;
-			var result = shift.advance();
-			if (result == EarthColumnShift.Result.WAIT || isRemoved()) return;
-			if (result == EarthColumnShift.Result.STOP) { remove(); return; }
-			this.location.add(0, 1, 0);
-			this.loadAffectedBlocks();
-			if (construction != null && TeamContact.sample(this, location.clone().add(.5, .5, .5))) {
-				remove();
-				return;
-			}
-			if (shift.complete()) remove();
-		}
+		if (!BloodRules.pillars_tick(getRunningTicks(), time, interval, speed, true, shiftClock)) return;
+		time = shiftClock[0];
+		var result = shift.advance();
+		int action = BloodRules.pillars_progress(isRemoved(), result == EarthColumnShift.Result.WAIT,
+				result == EarthColumnShift.Result.MOVED, true, false, construction != null, distance, displacement);
+		if (action == 0) return;
+		if (action == 1) { remove(); return; }
+		location.add(0, displacement[0], 0);
+		loadAffectedBlocks();
+		var effectGate147 = BloodGate.RaiseEarth_progress_effect1.observe(action == 4);
+		if (effectGate147.probe == 2) effectGate147 = effectGate147.observe(TeamContact.sample(this, location.clone().add(.5, .5, .5)));
+		if (effectGate147.probe == 3) effectGate147 = effectGate147.observe(shift.complete());
+		if (effectGate147.accept()) remove();
 	}
 
 	@Override
@@ -197,7 +239,7 @@ public class RaiseEarth extends EarthAbility {
 	}
 
 	// The selected construction can carry the builder standing on its surface.
-	@Override public boolean allowsSelfContact() { return true; }
+	@Override public boolean allowsSelfContact() { return com.projectsevenhavens.util.BloodCatalog.RaiseEarth.allowsSelfContact; }
 
 	@Override
 	public String getName() {
@@ -216,12 +258,12 @@ public class RaiseEarth extends EarthAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.RaiseEarth.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.RaiseEarth.isHarmlessAbility;
 	}
 
 	@Override

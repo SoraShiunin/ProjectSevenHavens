@@ -1,0 +1,173 @@
+// Cooperative trails and active casts. IDs are the explicit TeamRecipe IDs.
+// Classify a mark before touching live terrain. Only moving terrain and
+// projectiles need another world lookup. A solo trace retains its own lifetime.
+pub fn alliance_presence(recipe: i32, solo: bool, column: bool, launch: bool, age: i64) -> i32 {
+    if solo && age > 120 { return 0 }
+    if solo && !column { return 1 }
+    if recipe == 12 || recipe == 13 { return if age <= 1 { 1 } else { 0 } }
+    if column { return 2 }
+    if recipe == 4 { return if age == 0 { 1 } else { 0 } }
+    if recipe == 0 { return if age <= 1 { 1 } else { 0 } }
+    if launch { return 1 }
+    3
+}
+
+// Display the same rotating sample of an ordered wake every sixth tick.
+// Return zero between frames. The first mark can change when a cast advances.
+pub fn alliance_wake(now: i64, cast_id: i32, count: i32, budget: i32, mut sample: [i32]) -> i32 {
+    if count <= 0 || budget <= 0 || now.wrapping_add(cast_id.to_i64()) % 6 != 0 { return 0 }
+    let stride = 1 + (count - 1) / budget
+    sample[0] = (now / 6 % stride.to_i64()).to_i32()
+    stride
+}
+
+// Only an exposed legacy stone touching the impact face can bypass a
+// molten shot's aiming ray. PalaceBreach checks both real pillars later.
+pub fn alliance_aim(recipe: i32, stone: bool, dx: f64, dy: f64, dz: f64, squared: f64) -> bool {
+    if recipe == 11 || !(squared > 0.00000001) { return false }
+    let face = stone && recipe == 2 && std.f64.abs(dx) <= 0.5001 && std.f64.abs(dy) <= 0.5001 && std.f64.abs(dz) <= 0.5001
+    !face
+}
+
+// Hold, flight and fragment phases. Forming and holding must still pass
+// the live room check before consuming their countdown. Plan [seconds or impact,
+// fragment age, next distance, step, damage] for the selected phase.
+pub fn alliance_siege(tick: i32, shards: bool, age: i32, formed: bool, launched: bool, distance: f64, mut plan: [f64]) -> i32 {
+    if shards {
+        plan[1] = (age + 1).to_f64()
+        plan[4] = 2.5
+        return if age >= 14 { -1 } else { 3 }
+    }
+    if launched {
+        plan[3] = 0.8
+        plan[2] = distance + plan[3]
+        plan[4] = 6.0
+        plan[0] = if plan[2] < 28.0 { 0.0 } else { 1.0 }
+        return 2
+    }
+    let left = 101 - tick
+    plan[0] = if left <= 0 { -1.0 } else if left % 10 == 0 { ((left + 19) / 20).to_f64() } else { 0.0 }
+    if formed { 1 } else { 0 }
+}
+
+// Advancing wall. Preserve single-precision growth and the actual slab
+// depth and lean used by the display. The first nine values are half-edges
+// in team_touches order, followed by bounds and height.
+pub fn alliance_slab(tick: i32, lane: i32, crest: f32, depth: f32, fx: f64, fz: f64, c: f64, s: f64, mut edges: [f64]) -> f32 {
+    let limit: f32 = if lane % 2 == 0 { 2.75 } else { 2.3 }
+    let growth: f32 = 0.55 + tick.to_f32() * 0.32
+    let offset: f32 = 0.055 * (if lane < 0 { -lane } else { lane }).to_f32()
+    let height = std.num.clamp(std.num.min(growth, limit) - offset, 0.55, crest)
+    let h = height.to_f64() / 2.0
+    let d = depth.to_f64() / 2.0
+    edges[0] = fz * 0.515
+    edges[1] = 0.0
+    edges[2] = -fx * 0.515
+    edges[3] = fx * s * h
+    edges[4] = c * h
+    edges[5] = fz * s * h
+    edges[6] = fx * c * d
+    edges[7] = -s * d
+    edges[8] = fz * c * d
+    edges[9] = std.f64.abs(edges[0]) + std.f64.abs(edges[3]) + std.f64.abs(edges[6])
+    edges[10] = edges[4] - edges[7]
+    edges[11] = std.f64.abs(edges[2]) + std.f64.abs(edges[5]) + std.f64.abs(edges[8])
+    height
+}
+
+// Lane order is important: the middle leads, then the left and right
+// wings each start at the middle. Obstructions only clip their own wing.
+pub fn alliance_spread(radius: i32, x: f64, z: f64, mut plan: [f64]) -> i32 {
+    let count = radius.to_u64()
+    if count > plan.len() / 6 { return 0 }
+    let total = 2 * count
+    for i in 0..total {
+        let lane = if i < count { -(i.to_f64() + 1.0) } else { (i - count).to_f64() + 1.0 }
+        plan[3*i] = lane
+        plan[3*i+1] = x * lane
+        plan[3*i+2] = z * lane
+    }
+    radius * 2
+}
+
+// Strike lift, discharge and render cadence are shared by both storms.
+pub fn alliance_storm(gathered: bool, distance_squared: f64, tick: i32) -> i32 {
+    if distance_squared > 676.0 { return -1 }
+    if !gathered { return 0 }
+    if tick % 2 == 0 { 2 } else { 1 }
+}
+
+// Start the fault horizontally. Repeated addition keeps the projected
+// support block stable on negative coordinates and diagonal boundaries.
+pub fn alliance_fault(x: f64, z: f64, dx: f64, dz: f64, mut path: [f64]) -> bool {
+    let squared = dx*dx + dz*dz
+    if squared < 0.000001 || path.len() < 4 { return false }
+    let norm = std.f64.sqrt(squared)
+    let fx = dx / norm
+    let fz = dz / norm
+    path[0] = -fz * 0.17
+    path[1] = fx * 0.17
+    let px = x
+    let pz = z
+    let i: u64 = 2
+    while i + 1 < path.len() {
+        path[i] = px
+        path[i+1] = pz
+        px += fx
+        pz += fz
+        i += 2
+    }
+    true
+}
+
+// Read the current source and clock after clearance callbacks. A positive
+// deadline is committed only after a successful draw from an eligible source.
+pub fn alliance_feed(tick: i32, next_draw: i32, connected: bool) -> i32 {
+    if !connected { return -1 }
+    if tick < next_draw { 0 } else { tick + 20 }
+}
+
+// The cut budget is checked against the live count at the impact point.
+pub fn alliance_saw(tick: i32, mut schedule: [i32]) -> bool {
+    if tick > 120 { return false }
+    schedule[0] = if tick % 5 == 0 { 16 } else { 0 }
+    schedule[1] = if tick % 16 == 1 { 1 } else { 0 }
+    schedule[2] = if tick % 4 == 1 { 1 } else { 0 }
+    schedule[3] = if tick % 3 == 1 { 1 } else { 0 }
+    schedule[4] = if tick % 10 == 0 { 1 } else { 0 }
+    true
+}
+
+// Precomputed JVM cosines occupy the first three slots on entry. Return
+// the priming state and emit all three intake lengths and widths.
+pub fn alliance_intake(distance: f64, primed: bool, speed: f64, tick: i32, mut line: [f64]) -> bool {
+    let filled = if primed { distance } else { std.f64.minimum(distance, speed * tick.to_f64()) }
+    for i in 0..3 {
+        let width: f32 = 0.155 - 0.023 * i.to_f32() + 0.037 * line[i].to_f32()
+        line[i] = filled * (i+1).to_f64() / 3.0
+        line[i+3] = width.to_f64()
+    }
+    filled >= distance
+}
+
+// The blade starts after the flexible feed. Reserve the spine and both
+// stroke margins before positioning teeth. The blade root also gates damage.
+pub fn alliance_blade(reach: f64, max_spans: i32, stroke: f64, mut blade: [f64]) -> i32 {
+    let spans = if std.f64.is_nan(reach) { 0 } else { std.num.min(max_spans, std.f64.ceil(reach / 2.0).to_i32()) }
+    let links = spans / 2
+    let teeth = spans * 3 - links - 1
+    let full = teeth.to_f64() * 0.34 + 0.45
+    let length = if links == 0 { reach } else { std.f64.minimum(reach * 0.78, full) }
+    let scale = std.f64.minimum(1.0, length / full)
+    let margin = 0.395 * scale
+    blade[0] = links.to_f64()
+    blade[1] = teeth.to_f64()
+    blade[2] = reach - length
+    blade[3] = scale
+    if teeth > 0 {
+        for i in 0..teeth.to_u64() {
+            blade[4+i] = margin + (length - 2.0*margin)*i.to_f64()/(teeth-1).to_f64() + 0.24*scale*stroke
+        }
+    }
+    spans
+}

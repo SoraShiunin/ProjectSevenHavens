@@ -1,6 +1,12 @@
 // AirBlade's vertical crescent follows the original JedCore move.
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -24,7 +30,17 @@ import com.projectsevenhavens.wilds.Wilds;
 
 /** A forward-facing vertical crescent. Occluded points never supply a hit or a clash. */
 public final class AirBlade extends AirAbility {
-    private static final int POINTS = 23;
+    private static final int POINTS = BloodTuning.Constant_AirBlade_POINTS;
+    private static final double[] ANGLES = new double[POINTS * 2];
+    static {
+        for (int i = 0; i < POINTS; i++) {
+            double theta = -Math.PI / 2 + i * Math.PI / (POINTS - 1);
+            ANGLES[i * 2] = Math.cos(theta);
+            ANGLES[i * 2 + 1] = Math.sin(theta);
+        }
+    }
+    private final double[] coordinates = new double[POINTS * 3];
+    private final int[] cells = new int[POINTS * 4];
     private final Location[] previous = new Location[POINTS];
     private final List<Location> arc = new ArrayList<>(POINTS);
     private Location center;
@@ -36,81 +52,128 @@ public final class AirBlade extends AirAbility {
     @Attribute(Attribute.DAMAGE) private double damage;
     private double reach;
     private double clashRadius;
+    private double clearance;
+    private final int[] cadence = new int[2];
 
     public AirBlade(Player player) {
         super(player);
         CastChecks.open(this, () -> {
             center = GeneralMethods.getBendingEye(player);
             forward = center.getDirection();
-            up = GustContact.side(forward).crossProduct(forward).normalize();
-            range = Math.clamp(Wilds.number(this, "range", 6), 0, 128);
-            damage = Math.clamp(Wilds.number(this, "damage", 3), 0, 1000);
-            cooldown = Wilds.cooldown(this, 700);
-            reach = ProjectileContact.radius(Wilds.number(this, "collision-radius", 1), .5);
-            clashRadius = Math.clamp(Wilds.number(this, "ability-radius", 1), .1, 3);
-            if (range <= 1 || !GustContact.clear(this, center, center.clone().add(forward), .05)) return;
+            Vector side = GustContact.side(forward);
+            double rawRange = Wilds.number(this, "range", BloodTuning.Wilds_AirBlade_Range);
+            double rawDamage = Wilds.number(this, "damage", BloodTuning.Wilds_AirBlade_Damage);
+            cooldown = Wilds.cooldown(this, BloodTuning.Wilds_AirBlade_Cooldown);
+            double[] params = {rawRange, rawDamage,
+                    Wilds.number(this, "collision-radius", BloodTuning.Wilds_AirBlade_CollisionRadius),
+                    Wilds.number(this, "ability-radius", BloodTuning.Wilds_AirBlade_AbilityRadius), 0, 0, 0, 0};
+            boolean canStart = BloodRules.finalduration_blade(forward.getX(), forward.getY(), forward.getZ(),
+                    side.getX(), side.getY(), side.getZ(), params, cadence);
+            clearance = params[7];
+            range = params[0]; damage = params[1]; reach = params[2]; clashRadius = params[3];
+            up = new Vector(params[4], params[5], params[6]);
+            var gate122 = BloodGate.AirBlade_AirBlade_gate1.observe(canStart);
+            if (gate122.probe == 2) gate122 = gate122.observe(GustContact.clear(this, center, center.clone().add(forward), clearance));
+            if (gate122.accept()) return;
             start();
             if (CastChecks.active(this)) bPlayer.addCooldown(this);
         });
     }
 
     @Override public void progress() {
-        if (getRunningTicks() > 65 || !CastChecks.maintain(this, false)) { remove(); return; }
+        int advances = BloodRules.vaporair_steps(getRunningTicks(), cadence[0], cadence[1]);
+        var gate123 = BloodGate.AirBlade_progress_gate1.observe(advances < 0);
+        if (gate123.probe == 2) gate123 = gate123.observe(CastChecks.maintain(this, false));
+        if (gate123.accept()) { remove(); return; }
         // The first of the original two one-block advances owns contact with new cells.
-        for (int step = 0; step < 2; step++) {
-            if (++distance >= Math.min(128, range)) { remove(); return; }
-            Location next = center.clone().add(forward);
-            if (!GustContact.clear(this, center, next, .05)) { remove(); return; }
+        for (int step = 0; step < advances; step++) {
+            double[] position = {center.getX(), center.getY(), center.getZ(), 0};
+            int phase = BloodRules.sky_blade(distance, range, step,
+                    forward.getX(), forward.getY(), forward.getZ(), position);
+            distance = position[3];
+            if (phase == 0) { remove(); return; }
+            Location next = center.clone();
+            next.setX(position[0]);
+            next.setY(position[1]);
+            next.setZ(position[2]);
+            if (!GustContact.clear(this, center, next, clearance)) { remove(); return; }
             Location start = center;
             center = next;
             if (getConfig().getBoolean("Properties.Air.PlaySound")) {
                 center.getWorld().playSound(center, Sound.ENTITY_BREEZE_SHOOT, .4f, 1);
             }
-            if (!sweep(start, step == 0)) { remove(); return; }
+            if (!sweep(start, phase == 1)) { remove(); return; }
         }
     }
 
     private boolean sweep(Location start, boolean contact) {
-        double growth = Math.min(6, 1 + .125 * distance);
-        double bounds = growth + 2;
+        double[] basis = {center.getX(), center.getY(), center.getZ(),
+                forward.getX(), forward.getY(), forward.getZ(), up.getX(), up.getY(), up.getZ()};
+        double bounds = BloodRules.draft_blade(distance, basis, ANGLES, coordinates, cells);
         var targets = contact ? center.getWorld().getNearbyEntities(center, bounds, bounds, bounds,
                 entity -> entity instanceof LivingEntity && entity != player) : List.of();
         Set<Integer> attempted = new HashSet<>();
         Location last = center;
         arc.clear();
         for (int i = 0; i < POINTS; i++) {
-            double angle = -Math.PI / 2 + i * Math.PI / (POINTS - 1);
-            Location point = GustContact.orbit(center, forward, up, angle, growth);
+            Location point = center.clone();
+            point.setX(coordinates[i * 3]);
+            point.setY(coordinates[i * 3 + 1]);
+            point.setZ(coordinates[i * 3 + 2]);
             Location from = previous[i] == null ? start : previous[i];
             previous[i] = null;
-            if (!GustContact.clear(this, center, point, .05) || !GustContact.clear(this, from, point, .05)) continue;
-            if (reactAlong(from, point.toVector().subtract(from.toVector())) || isRemoved()) return false;
+            var gate124 = BloodGate.AirBlade_sweep_gate1.observe(GustContact.clear(this, center, point, clearance));
+            if (gate124.probe == 2) gate124 = gate124.observe(GustContact.clear(this, from, point, clearance));
+            if (gate124.accept()) continue;
+            var gate125 = BloodGate.AirBlade_sweep_gate2.observe(reactAlong(from, point.toVector().subtract(from.toVector())));
+            if (gate125.probe == 2) gate125 = gate125.observe(isRemoved());
+            if (gate125.accept()) return false;
             previous[i] = point;
             arc.add(point);
-            if (i % 4 == 0) point.getWorld().spawnParticle(Particle.SWEEP_ATTACK, point, 1, 0, 0, 0, 0);
-            else if (i % 2 == 0) GustContact.cloud(point, 1, 0);
+            if (cells[i*4] == 2) point.getWorld().spawnParticle(Particle.SWEEP_ATTACK, point, 1, 0, 0, 0, 0);
+            else if (cells[i*4] == 1) GustContact.cloud(point, 1, 0);
 
-            if (!contact || last.getBlockX() == point.getBlockX() && last.getBlockY() == point.getBlockY()
-                    && last.getBlockZ() == point.getBlockZ()) continue;
+            var gate126 = BloodGate.AirBlade_sweep_gate3.observe(contact);
+            if (gate126.probe == 2) gate126 = gate126.observe(last.getBlockX() == cells[i*4+1]);
+            if (gate126.probe == 3) gate126 = gate126.observe(last.getBlockY() == cells[i*4+2]);
+            if (gate126.probe == 4) gate126 = gate126.observe(last.getBlockZ() == cells[i*4+3]);
+            if (gate126.accept()) continue;
             last = point;
             for (var entity : targets) {
-                if (!(entity instanceof LivingEntity living) || attempted.contains(living.getEntityId())
-                        || !ProjectileContact.touches(from, point, reach, living.getBoundingBox())
-                        || !GustContact.exposed(this, point, living)) continue;
+                if (!(entity instanceof LivingEntity living)) continue;
+                var liveBranch14 = BloodGate.AirBlade_sweep_branch1.observe(attempted.contains(living.getEntityId()));
+                if (liveBranch14.probe == 2) liveBranch14 = liveBranch14.observe(ProjectileContact.touches(from, point, reach, living.getBoundingBox()));
+                if (liveBranch14.probe == 3) liveBranch14 = liveBranch14.observe(GustContact.exposed(this, point, living));
+                if (liveBranch14.accept()) continue;
                 attempted.add(living.getEntityId());
-                if (DamageHandler.damageEntityConfirmed(living, damage, this) || isRemoved()) return false;
+                var gate127 = BloodGate.AirBlade_sweep_gate4.observe(DamageHandler.damageEntityConfirmed(living, damage, this));
+                if (gate127.probe == 2) gate127 = gate127.observe(isRemoved());
+                if (gate127.accept()) return false;
             }
         }
-        return !arc.isEmpty() && !isRemoved();
+        var decision76 = BloodGate.AirBlade_sweep_decision1.observe(arc.isEmpty());
+        if (decision76.probe == 2) decision76 = decision76.observe(isRemoved());
+        return decision76.accept();
     }
 
     @Override public String getName() { return "AirBlade"; }
-    @Override public long getCooldown() { return isStarted() ? cooldown : Wilds.cooldown(this, 700); }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public long getCooldown() { return isStarted() ? cooldown : Wilds.cooldown(this, BloodTuning.Wilds_AirBlade_Cooldown); }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.AirBlade.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.AirBlade.isHarmlessAbility; }
     @Override public Location getLocation() { return center; }
     @Override public List<Location> getLocations() { return isCollidable() ? List.copyOf(arc) : List.of(); }
-    @Override public boolean isCollidable() { return isStarted() && !isRemoved() && !arc.isEmpty(); }
+    @Override public boolean isCollidable() {
+        var policy = BloodGate.AirBlade_isCollidable;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> isStarted();
+                case 2 -> isRemoved();
+                case 3 -> arc.isEmpty();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
     @Override public double getCollisionRadius() { return clashRadius; }
     @Override public ElementalPart elementAt(Location at) { return ElementalPart.AIR_SHOT; }
 }

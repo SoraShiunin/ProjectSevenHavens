@@ -1,5 +1,7 @@
 package com.projectsevenhavens.ability;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,6 +18,12 @@ import com.projectsevenhavens.airbending.Suffocate;
 import org.bukkit.inventory.ItemStack;
 
 public abstract class AirAbility extends ElementalAbility {
+
+	private static final ClassValue<Integer> PAYLOAD = new ClassValue<>() {
+		@Override protected Integer computeValue(Class<?> type) {
+			return BloodRules.breeze_particle(type.getSimpleName().chars().toArray());
+		}
+	};
 
 	private static final Particle.DustOptions WHITE_DUST = new Particle.DustOptions(Color.WHITE, 1.0f);
 	private static final Particle.DustTransition WHITE_FADE = new Particle.DustTransition(Color.WHITE, Color.WHITE, 1.0f);
@@ -47,16 +55,10 @@ public abstract class AirAbility extends ElementalAbility {
 	 * @param entity The entity to be acted upon
 	 */
 	public static void breakBreathbendingHold(final Entity entity) {
-		if (Suffocate.isBreathbent(entity)) {
-			Suffocate.breakSuffocate(entity);
-			return;
-		}
-
-		if (entity instanceof Player) {
-			final Player player = (Player) entity;
-			if (Suffocate.isChannelingSphere(player)) {
-				Suffocate.remove(player);
-			}
+		boolean held = Suffocate.isBreathbent(entity);
+		switch (BloodRules.matter_breath(held, !held && entity instanceof Player p && Suffocate.isChannelingSphere(p))) {
+			case 1 -> Suffocate.breakSuffocate(entity);
+			case 2 -> Suffocate.remove((Player) entity);
 		}
 	}
 
@@ -121,17 +123,17 @@ public abstract class AirAbility extends ElementalAbility {
 	}
 
 	protected static void playAirbendingParticles(Particle particle, Location loc, int amount, double xOffset, double yOffset, double zOffset, double speed) {
-		Object particleData = switch (particle.getDataType().getSimpleName()) {
-			case "Color" -> Color.WHITE;
-			case "BlockData" -> Material.WHITE_WOOL.createBlockData();
-			case "DustOptions" -> WHITE_DUST;
-			case "DustTransition" -> WHITE_FADE;
-			case "Float" -> 1.0f;
-			case "Integer" -> 1;
-			case "ItemStack" -> new ItemStack(Material.WHITE_WOOL);
-			case "Spell" -> WHITE_SPELL;
-			case "Trail" -> new Particle.Trail(loc, Color.WHITE, 1);
-			case "Vibration" -> new Vibration(loc, new Vibration.Destination.BlockDestination(loc.getBlock()), 0);
+		Object particleData = switch (PAYLOAD.get(particle.getDataType())) {
+			case 1 -> Color.WHITE;
+			case 2 -> Material.WHITE_WOOL.createBlockData();
+			case 3 -> WHITE_DUST;
+			case 4 -> WHITE_FADE;
+			case 5 -> 1.0f;
+			case 6 -> 1;
+			case 7 -> new ItemStack(Material.WHITE_WOOL);
+			case 8 -> WHITE_SPELL;
+			case 9 -> new Particle.Trail(loc, Color.WHITE, 1);
+			case 10 -> new Vibration(loc, new Vibration.Destination.BlockDestination(loc.getBlock()), 0);
 			default -> null;
 		};
 		loc.getWorld().spawnParticle(particle, loc, amount, xOffset, yOffset, zOffset, speed, particleData, true);

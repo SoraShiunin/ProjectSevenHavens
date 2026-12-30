@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.Sound;
@@ -21,6 +26,8 @@ public class Safeguard extends LightAbility {
 	
 	private long cooldown;
 	private long duration;
+    private final double[] ring = new double[19];
+    private final int[] commands = new int[15];
 	
 	private org.bukkit.World castWorld;
 	private static final java.util.List<PotionEffectType> GRANTS = java.util.List.of(PotionEffectType.FIRE_RESISTANCE,
@@ -37,7 +44,11 @@ public class Safeguard extends LightAbility {
     public Safeguard(Player player) {
 		super(player);
 		
-		if (bPlayer == null || !bPlayer.canBend(this) || hasAbility(player, Safeguard.class) || getAbilities(Safeguard.class).size() >= 256) {
+		var decision906 = BloodGate.Safeguard_Safeguard_decision1.observe(bPlayer == null);
+		if (decision906.probe == 2) decision906 = decision906.observe(bPlayer.canBend(this));
+		if (decision906.probe == 3) decision906 = decision906.observe(hasAbility(player, Safeguard.class));
+		if (decision906.probe == 4) decision906 = decision906.observe(BloodTuning.Quota_SafeguardCasts.admit(getAbilities(Safeguard.class).size()));
+		if (decision906.accept()) {
 			return;
 		}
 		
@@ -46,13 +57,17 @@ public class Safeguard extends LightAbility {
 		
 		castWorld = player.getWorld();
         var id = player.getUniqueId();
-        if (getAbilities(Safeguard.class).size() + opening.size() >= 256 || !opening.add(id)) return;
+        var decision907 = BloodGate.Safeguard_Safeguard_decision2.observe(BloodTuning.Quota_SafeguardCasts.admit(getAbilities(Safeguard.class).size() + opening.size()));
+        if (decision907.probe == 2) decision907 = decision907.observe(opening.add(id));
+        if (decision907.accept()) return;
         try {
             start();
         } finally {
             opening.remove(id);
         }
-        if (isStarted() && !isRemoved()) {
+        var gate1884 = BloodGate.Safeguard_Safeguard_gate1.observe(isStarted());
+        if (gate1884.probe == 2) gate1884 = gate1884.observe(isRemoved());
+        if (gate1884.accept()) {
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 1F, 1F);
         }
 	}
@@ -74,27 +89,34 @@ public class Safeguard extends LightAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Safeguard.isSneakAbility;
 	}
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || castWorld != player.getWorld()
-                || getRunningTicks() * 50L > Math.min(60000L, duration) || !bPlayer.canBendIgnoreBindsCooldowns(this)
-                || com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+		var decision908 = BloodGate.Safeguard_progress_decision1.observe(player.isOnline());
+		if (decision908.probe == 2) decision908 = decision908.observe(player.isDead());
+		if (decision908.probe == 3) decision908 = decision908.observe(castWorld != player.getWorld());
+		if (decision908.probe == 4) decision908 = decision908.observe(BloodRules.day_guard(getRunningTicks(), duration, Math.PI, ring, commands));
+		if (decision908.probe == 5) decision908 = decision908.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (decision908.probe == 6) decision908 = decision908.observe(com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+		if (decision908.accept()) {
             remove();
             return;
         }
-        for (var type : GRANTS) {
+        for (int i = 0; i < GRANTS.size(); i++) {
             if (closing) return;
-            SpiritBuffs.maintain(player, this, type, type == PotionEffectType.WATER_BREATHING ? 1 : 0);
+            SpiritBuffs.maintain(player, this, GRANTS.get(i), commands[i]);
         }
         if (!closing) {
             animate(player);
 			
-			Methods.spawnParticle(Particle.ENCHANT, player.getLocation().add(0, 1, 0), 3, 0F, 0F, 0F, 0.1F);
-			for (PotionEffectType nEffects : negativeEffects) {
-				if (!closing && player.hasPotionEffect(nEffects)) {
+			Methods.spawnParticle(Particle.ENCHANT, player.getLocation().add(0, 1, 0), commands[6], 0F, 0F, 0F, 0.1F);
+			for (int i = 7; i < commands.length; i++) {
+                var nEffects = negativeEffects[commands[i]];
+				var gate1885 = BloodGate.Safeguard_progress_gate1.observe(closing);
+				if (gate1885.probe == 2) gate1885 = gate1885.observe(player.hasPotionEffect(nEffects));
+				if (gate1885.accept()) {
 					player.removePotionEffect(nEffects);
 				}
 			}
@@ -102,20 +124,11 @@ public class Safeguard extends LightAbility {
 	}
 	
 	private void animate(Player player) {
-		long rotation = getRunningTicks();
-		double y = 2.5 - rotation * .15;
-		
-		if (y <= 0) {
-			return;
-		}
-		
-		for (int i = -180; i < 180; i += 20) {
-			Location playerLoc = player.getLocation();
-			
-	        double angle = i * 3.141592653589793D / 180.0D;
-	        double x = 0.9 * Math.cos(angle + rotation);
-	        double z = 0.9 * Math.sin(angle + rotation);
-	        
+        double y = ring[0];
+        for (int i = 1; i <= commands[5]; i++) {
+            Location playerLoc = player.getLocation();
+            double x = 0.9 * Math.cos(ring[i]);
+            double z = 0.9 * Math.sin(ring[i]);
 	        Location loc = playerLoc.clone();
 	        
 	        loc.add(x, y, z);
@@ -142,7 +155,7 @@ public class Safeguard extends LightAbility {
 
     @Override
     public boolean isEnabled() {
-        return SpiritModule.getConfig().getBoolean(path + "Enabled", true);
+        return SpiritModule.getConfig().getBoolean(path + "Enabled", BloodTuning.Read_Safeguard_Enabled);
     }
     
 	@Override

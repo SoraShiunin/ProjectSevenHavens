@@ -1,0 +1,116 @@
+// Explosion fragments and their visual samples. The native frame keeps
+// incoming detonations separate from the pieces already in flight.
+priv const debrisfall_op_advance: i32 = 1
+priv const debrisfall_op_retire: i32 = 2
+priv const debrisfall_op_event: i32 = 3
+priv const debrisfall_op_world: i32 = 4
+priv const debrisfall_op_diff: i32 = 5
+priv const debrisfall_op_emit: i32 = 6
+
+// Low byte is the per-fragment route. The remaining nibbles are run for
+// each queued detonation after all previous flights have had their turn.
+pub fn debrisfall_tick(flying: i32, pending: i32) -> i32 {
+    let plan: i32 = 0
+    if flying > 0 {
+        plan = debrisfall_op_advance | (debrisfall_op_retire << 4)
+    }
+    if pending > 0 {
+        plan |= (debrisfall_op_event << 8) | (debrisfall_op_world << 12)
+        plan |= (debrisfall_op_diff << 16) | (debrisfall_op_emit << 20)
+    }
+    plan
+}
+
+// Accept only emptied crater cells. Fill the reservoir without random
+// draws first, then request one bounded draw per subsequent candidate.
+// Publish the count before the host draws or snapshots the old material.
+pub fn debrisfall_reservoir(air: bool, liquid: bool, flame: bool, observed: i32, capacity: i32, mut choice: [i32]) -> bool {
+    if !(air || liquid || flame) || choice.len() < 4 { return false }
+    let count = observed.wrapping_add(1)
+    choice[0] = count
+    choice[1] = count.wrapping_sub(1)
+    choice[2] = if count > capacity { count } else { 0 }
+    choice[3] = capacity
+    true
+}
+
+// Each row lists the candidates still worth probing if that face wins.
+// Row seven is the initial search. An equal distance never displaces a
+// prior success. The center is a material source but never an exit face.
+// Process in Bukkit order so a veto leaves the prior row in force.
+pub fn debrisfall_faces(surface: bool, infinity: f64, probes: [f64], mut rows: [i32]) -> i32 {
+    if probes.len() < 57 || rows.len() < 8 { return 0 }
+    let field: u64 = if surface { 7 } else { 3 }
+    let initial = if surface { probes[56] } else { infinity }
+    for previous in 0..8 {
+        let best = if previous == 7 { initial } else { probes[previous*8+field] }
+        let mask: i32 = 0
+        for candidate in 0..7 {
+            let distance = probes[candidate*8+field]
+            let nearer = if surface { distance < best } else { !(distance == 2.0 || distance >= best) }
+            if nearer { mask |= 1 << candidate.to_i32() }
+        }
+        rows[previous] = mask
+    }
+    rows[7]
+}
+
+// Reuse the normal cadence and clipping decision. Only the centerline
+// overload accepts the legacy negative span request.
+pub fn debrisfall_begin(spans: i32, capacity: i32, size: i32, due: bool, age: i64, mut basis: [f64]) -> i32 {
+    let flags = visual_begin(spans,capacity,size,due,age,mut basis)
+    if (flags & 2) != 0 && spans >= 0 { return flags | 8 }
+    flags
+}
+
+// Each radius is sampled immediately after its joint callback. Preserve
+// NaN inequality and exact signed-zero equality, which affect the quiet
+// clock of all three paths together.
+pub fn debrisfall_braid(spans: i32, flags: i32, widths: [f64]) -> bool {
+    if (flags & 4) != 0 { return true }
+    if spans < 0 || spans.to_u64()*2 > widths.len() { return false }
+    for i in 0..spans.to_u64() {
+        if widths[i*2] != widths[i*2+1] { return true }
+    }
+    false
+}
+
+pub fn debrisfall_center(spans: i32, size: i32, published: bool) -> bool {
+    published || spans.wrapping_mul(3) != size
+}
+
+// Slot zero has a dedicated sample. Other slots grow geometrically and
+// replacement entities must start with a fresh pose and interpolation clock.
+// Positive result allocates storage, negative replaces the piece, zero reuses.
+pub fn debrisfall_pose(index: i32, capacity: i32, present: bool, previous: i32, current: i32) -> i32 {
+    if index != 0 {
+        let required = index.wrapping_add(1)
+        if capacity == 0 { return std.num.max(4,required) }
+        if index >= capacity { return std.num.max(capacity.wrapping_mul(2),required) }
+    }
+    if present && previous == current { 0 } else { -1 }
+}
+
+// Permanent terrain is a single guarded journal. Snapshot the three
+// routes before any mutation, including the compensating route for
+// exceptions thrown by a setter that has already changed the world.
+priv const debrisfall_op_changed: i32 = 1
+priv const debrisfall_op_clear: i32 = 2
+priv const debrisfall_op_record: i32 = 3
+priv const debrisfall_op_set: i32 = 4
+priv const debrisfall_op_match: i32 = 5
+priv const debrisfall_op_loaded: i32 = 6
+priv const debrisfall_op_restore: i32 = 7
+
+pub fn debrisfall_write(mut journal: [i32]) -> bool {
+    if journal.len() < 3 { return false }
+    // Write only changed cells. Record before invoking the mutating hook.
+    let prepare = debrisfall_op_changed | (debrisfall_op_clear << 4) | (debrisfall_op_record << 8)
+    journal[0] = prepare | (debrisfall_op_set << 12) | (debrisfall_op_match << 16)
+    // The final checkpoint includes unchanged path cells. Rollback uses
+    // the same guard, independently, for every cell in reverse write order.
+    let verify = debrisfall_op_loaded | (debrisfall_op_match << 4)
+    journal[1] = verify
+    journal[2] = verify | (debrisfall_op_restore << 8)
+    true
+}

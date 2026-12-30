@@ -1,0 +1,386 @@
+// Flame casts. Each plan ends at a live callback boundary. The host checks
+// protection, ownership and touched blocks before committing each step.
+
+// Check the per-class cap before registration. Re-evaluate the real site
+// after start, then debit only immediate casts. Payment itself can re-enter.
+pub fn blazejet_begin(count: i32, started: bool, confirmed: bool, deferred: bool) -> i32 {
+    if !started { return if count >= 128 { -1 } else { 0 } }
+    if !confirmed { return -1 }
+    if deferred { 1 } else { 2 }
+}
+
+pub fn blazejet_pay(paid: bool, busy: bool, active: bool) -> i32 {
+    if !active { return -1 }
+    if paid { return 0 }
+    if busy { -1 } else { 1 }
+}
+
+// The sight ray multiplies by a reciprocal. A projectile obstacle normal
+// uses separate divisions. Preserve the difference at voxel boundaries.
+pub fn blazejet_ray(x: f64, y: f64, z: f64, sight: bool, mut ray: [f64]) -> f64 {
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    if length < 0.00001 || ray.len() < 4 { return 0.0 }
+    if sight {
+        let inverse = 1.0 / length
+        ray[0] = x*inverse
+        ray[1] = y*inverse
+        ray[2] = z*inverse
+    } else {
+        ray[0] = x/length
+        ray[1] = y/length
+        ray[2] = z/length
+    }
+    ray[3] = 0.4
+    length
+}
+
+// The common sweep returns a stride, never precomputed world positions.
+// A guard can change the current point between consecutive substeps.
+pub fn blazejet_sweep(speed: f64, remaining: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 5 { return 0 }
+    let count = fire_sweep(speed, remaining, 0.2, mut plan)
+    plan[2] = dx * plan[1]
+    plan[3] = dy * plan[1]
+    plan[4] = dz * plan[1]
+    count
+}
+
+// A rush may make its one payment while gathering, before launch. The
+// holding area has half the outward radius. The flight keeps full range.
+pub fn blazejet_rush(age: i64, reach: f64, held_distance: f64, request: bool, mut state: [f64]) -> i32 {
+    if age > 2400 || state.len() < 5 { return -1 }
+    let square = reach*reach
+    state[0] = square
+    state[1] = 1.1
+    state[2] = 256.0
+    state[3] = 240.0
+    state[4] = 128.0
+    if held_distance > square/4.0 { return -1 }
+    if request { 1 } else { 0 }
+}
+
+pub fn blazejet_gather(age: i64, formation: i32, radius: f64, c: f64, s: f64, mut orbits: [f64]) -> f64 {
+    if orbits.len() < 13 { return radius }
+    let r = fire_rush_radius(false, radius, age, formation, 0.0)
+    let x = r*c
+    let z = r*s
+    orbits[0] = x
+    orbits[1] = s
+    orbits[2] = z
+    orbits[3] = -x
+    orbits[4] = -c
+    orbits[5] = -z
+    orbits[6] = -x*c
+    orbits[7] = -s
+    orbits[8] = -z*c
+    orbits[9] = x*s
+    orbits[10] = c
+    orbits[11] = z*s
+    orbits[12] = if age % 12 == 0 { 1.0 } else { 0.0 }
+    r
+}
+
+// Input pairs contain JVM cosine and sine at the original angles. Keep
+// both basis additions separate when placing each point of the ring.
+pub fn blazejet_swirl(x: f64, y: f64, z: f64, edge: f64, flight: i32, radius: f64, trig: [f64], mut ring: [f64]) -> i32 {
+    if ring.len() < 143 || trig.len() < 40 { return 0 }
+    let vertical = std.f64.abs(y) > 0.99
+    let norm = std.f64.sqrt(z*z + x*x)
+    let rx = if vertical { 1.0 } else { -z/norm }
+    let rz = if vertical { 0.0 } else { x/norm }
+    let a = -rz*y
+    let b = rz*x - rx*z
+    let c = rx*y
+    let length = std.f64.sqrt(a*a+b*b+c*c)
+    for i in 0..20 {
+        let k = 7*i
+        let horizontal = edge * trig[i*2]
+        let rise = edge * trig[i*2+1]
+        ring[k] = rx*horizontal
+        ring[k+1] = 0.0
+        ring[k+2] = rz*horizontal
+        ring[k+3] = (a/length)*rise
+        ring[k+4] = (b/length)*rise
+        ring[k+5] = (c/length)*rise
+        ring[k+6] = if i % 5 == 0 { 1.0 } else { 0.0 }
+    }
+    ring[140] = radius/3.0
+    ring[141] = radius/40.0
+    ring[142] = if flight % 6 == 1 { 1.0 } else { 0.0 }
+    5 + (12.0*radius).to_i32()
+}
+
+pub fn blazejet_nearest(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, mut offset: [f64]) -> bool {
+    if offset.len() < 3 { return false }
+    let square = dx*dx+dy*dy+dz*dz
+    let t = if square < 0.000001 { 0.0 } else { std.num.clamp((x*dx+y*dy+z*dz)/square, 0.0, 1.0) }
+    offset[0] = dx*t
+    offset[1] = dy*t
+    offset[2] = dz*t
+    true
+}
+
+// Pack the cone's distance, color, cadence, hit and ignition budgets, then
+// turn each radial distance into its oriented displacement.
+pub fn blazejet_breath(age: i64, previous: f64, speed: f64, reach: f64, ground: bool, x: f64, y: f64, z: f64, mut cone: [f64]) -> i32 {
+    if cone.len() < 342 { return 0 }
+    let count = torches_breath(previous, speed, reach, ground, mut cone)
+    for i in 0..count.to_u64() {
+        let d = cone[3*i]
+        cone[193+3*i] = x*d
+        cone[194+3*i] = y*d
+        cone[195+3*i] = z*d
+    }
+    cone[337] = ((age/8)%7).to_f64()
+    cone[338] = if age % 6 == 0 { 1.0 } else { 0.0 }
+    cone[339] = 128.0
+    cone[340] = 256.0
+    cone[341] = 60.0
+    count
+}
+
+// Equal subdivisions include the endpoint and a zero-length step.
+pub fn blazejet_segment(x: f64, y: f64, z: f64, mut path: [f64]) -> i32 {
+    let steps = std.num.max(1, std.f64.ceil(std.f64.sqrt(x*x+y*y+z*z)/0.2).to_i32())
+    if 3*steps.to_u64() > path.len() { return 0 }
+    for i in 0..steps.to_u64() {
+        let fraction = (i+1).to_f64()/steps.to_f64()
+        path[3*i] = x*fraction
+        path[3*i+1] = y*fraction
+        path[3*i+2] = z*fraction
+    }
+    steps*3
+}
+
+pub fn blazejet_welding(haste: i32, cost: f64, mut limits: [f64]) -> i32 {
+    if limits.len() < 3 { return 0 }
+    limits[0] = std.num.clamp(cost, 0.0, 100.0)
+    limits[1] = 6.0
+    limits[2] = limits[1]*limits[1]
+    std.num.clamp(haste.wrapping_sub(1), 0, 4)
+}
+
+// Stop old mining before refreshing haste. Emit only after the effect hook.
+pub fn blazejet_weld(eligible: bool, mining: bool, same: bool, refreshed: bool, age: i64) -> i32 {
+    if !eligible { return -1 }
+    if !refreshed { return if mining && !same { 1 } else { 0 } }
+    if age % 2 != 0 { return 0 }
+    if mining { 3 } else { 2 }
+}
+
+pub fn blazejet_hands(x: f64, y: f64, z: f64, mut hands: [f64]) -> bool {
+    if hands.len() < 6 { return false }
+    hands[0] = 0.5*x
+    hands[1] = 0.5*y
+    hands[2] = 0.5*z
+    hands[3] = -z*0.28
+    hands[4] = x*0.28
+    hands[5] = 0.6
+    true
+}
+
+// Probe each side of the wave independently. Every fifth supported step
+// seeds a complete lane, all intermediate steps are required.
+pub fn blazejet_seed(width: i32, x: f64, z: f64, mut lanes: [f64]) -> i32 {
+    if width < 0 || width > 8 || lanes.len() < width.to_u64()*30 { return 0 }
+    let k: u64 = 0
+    for side in 0..2 {
+        let sign: i32 = if side == 0 { -1 } else { 1 }
+        for i in 0..(width*5).to_u64() {
+            let step = i.to_i32()+1
+            let t = (sign*step).to_f64()/5.0
+            lanes[k] = x*t
+            lanes[k+1] = z*t
+            lanes[k+2] = if step%5 == 0 { (width+sign*(step/5)).to_f64() } else { -1.0 }
+            k += 3
+        }
+    }
+    k.to_i32()/2
+}
+
+pub fn blazejet_wave(age: i64, distance: f64, reach: f64, height: f64, width: i32, x: f64, y: f64, z: f64, sx: f64, sz: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 255 || !embers_wave(age, distance, reach, height, width, sx, sz, mut plan) { return false }
+    plan[241] = x*plan[0]
+    plan[242] = y*plan[0]
+    plan[243] = z*plan[0]
+    plan[244] = distance+plan[0]
+    plan[245] = x*0.65
+    plan[246] = y*0.65
+    plan[247] = z*0.65
+    plan[248] = (width+1).to_f64()
+    plan[249] = 128.0
+    plan[250] = 60.0
+    plan[251] = 256.0
+    plan[252] = 130.0
+    plan[253] = 0.76
+    plan[254] = 0.2
+    true
+}
+
+// Release requires a charge strictly older than its threshold. During
+// preparation the departure cue occurs once, while focus is still valid.
+pub fn blazejet_comet(age: i64, charge: i32, ready: bool, release: bool, sneaking: bool) -> i32 {
+    if age > 600 { return -1 }
+    if release { return if age > charge.to_i64() { 3 } else { -1 } }
+    if !sneaking { return -1 }
+    if !ready && age > charge.to_i64() { 1 } else { 0 }
+}
+
+pub fn blazejet_focus(age: i64, charge: i32, ready: bool, mut pose: [f64]) -> i32 {
+    if pose.len() < 2 { return 0 }
+    pose[0] = 0.15+1.45*std.num.min(1.0, age.to_f64()/std.num.max(1,charge).to_f64())
+    pose[1] = if ready { age.wrapping_sub(charge.to_i64()).to_f64() } else { age.to_f64()*3.141592653589793/18.0 }
+    if ready { 8 } else { 1 }
+}
+
+// Rotate the two mirrored hoops around X, then around the launch yaw.
+pub fn blazejet_hoops(points: i32, cx: f64, sx: f64, cy: f64, sy: f64, pairs: [f64], mut offsets: [f64]) -> i32 {
+    if points < 1 || points > 8 || pairs.len() < 16 || offsets.len() < 48 { return 0 }
+    let k: u64 = 0
+    for i in 0..points.to_u64() {
+        let x = pairs[2*i]*2.2
+        let y = pairs[2*i+1]*2.2
+        for side in 0..2 {
+            let z = if side == 0 { y*(-sx) } else { y*sx }
+            offsets[k] = cy*x + sy*z
+            offsets[k+1] = cx*y
+            offsets[k+2] = -sy*x + cy*z
+            k += 3
+        }
+    }
+    k.to_i32()
+}
+
+pub fn blazejet_fuse(age: i64, traveled: f64, reach: f64, radius: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 1 { return -1 }
+    plan[0] = std.f64.minimum(3.0,radius)
+    if traveled+0.000001 >= reach { return -1 }
+    if age%3 == 0 { 1 } else { 0 }
+}
+
+pub fn blazejet_arc(speed: f64, x: f64, z: f64, mut heading: [f64]) -> i64 {
+    if heading.len() < 3 { return 0 }
+    let norm = std.f64.sqrt(x*x+z*z)
+    heading[0] = x/norm
+    heading[1] = 0.0/norm
+    heading[2] = z/norm
+    if speed != speed { return 0 }
+    std.num.max(50.0,std.f64.ceil(1000.0/std.num.clamp(speed,0.1,200.0))).to_i64()
+}
+
+// Wait, retire or advance. The parent must commit before any ignition.
+// Revalidate the cell after commitment even on an already paid fan.
+pub fn blazejet_branch(age: i64, previous: i64, interval: i64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, mut next: [f64]) -> i32 {
+    if age > 1200 || next.len() < 4 { return -1 }
+    if !fire_blaze_due(age, previous, interval) { return 0 }
+    next[0] = x+dx
+    next[1] = y+dy
+    next[2] = z+dz
+    next[3] = reach*reach
+    if reach > 0.0 { 1 } else { 2 }
+}
+
+pub fn blazejet_clock(age: i64, now: i64, stamp: i64) -> i64 {
+    age.wrapping_sub(now.wrapping_sub(std.num.max(0,stamp))/50)
+}
+
+// Keep the same three axis operations for each of the seven visible
+// points, so an obstruction clips only its own blade tip.
+pub fn blazejet_blade(side: i32, spread: f64, growth: f64, x: f64, y: f64, z: f64, rx: f64, ry: f64, rz: f64, ux: f64, uy: f64, uz: f64, fx: f64, fy: f64, fz: f64, mut points: [f64]) -> bool {
+    if points.len() < 28 || !torches_blade(side, spread, growth, mut points) { return false }
+    for i in 0..7 {
+        let k = 3*i
+        let r = points[k]
+        let u = points[k+1]
+        let f = points[k+2]
+        points[k] = x+rx*r+ux*u-fx*f
+        points[k+1] = y+ry*r+uy*u-fy*f
+        points[k+2] = z+rz*r+uz*u-fz*f
+        points[21+i] = if i == 3 { 4.0 } else { 2.0 }
+    }
+    true
+}
+
+pub fn blazejet_crescents(travel: f64, speed: f64, reach: f64, focus: f64, offset: f64, x: f64, y: f64, z: f64, knockback: f64, mut curve: [f64]) -> bool {
+    if curve.len() < 10 { return false }
+    let approaching = fire_crescents(travel, speed, reach, focus, offset, mut curve)
+    curve[3] = x*curve[0]
+    curve[4] = y*curve[0]
+    curve[5] = z*curve[0]
+    curve[6] = x*knockback
+    curve[7] = std.f64.minimum(0.35,knockback*0.4)
+    curve[8] = z*knockback
+    curve[9] = 3.141592653589793*curve[0]/focus
+    approaching
+}
+
+pub fn blazejet_crossing(distance: f64, focus: f64, reach: f64, arcs: i32, clear: bool) -> i32 {
+    let mask: i32 = if arcs == 0 || distance >= reach { 1 } else { 0 }
+    if distance == focus && arcs == 2 && clear { mask += 2 }
+    mask
+}
+
+// Order matters on impact. The entity pass uses the unreduced radius,
+// while excavation is capped independently after the sight checks.
+pub fn blazejet_blast(radius: f64, mut impact: [i32]) -> i32 {
+    if impact.len() < 3 { return 0 }
+    let extent = std.f64.minimum(6.0,radius).to_i32()
+    let side = 2*extent + 1
+    impact[0] = extent
+    impact[1] = side*side*side*3
+    impact[2] = 128
+    20
+}
+
+pub fn blazejet_crater(ticks: i32) -> i64 {
+    50 * std.num.clamp(ticks,1,12000).to_i64()
+}
+
+// Target a fixed pair of crossed blades. Their shared center is below
+// the eye, and the forward bend is fixed by the first reachable target.
+pub fn blazejet_axes(x: f64, y: f64, z: f64, flat_x: f64, flat_z: f64, mut axes: [f64]) -> bool {
+    if axes.len() < 7 { return false }
+    let rx = -flat_z
+    let rz = flat_x
+    let a = -rz*y
+    let b = rz*x-rx*z
+    let c = rx*y
+    let norm = std.f64.sqrt(a*a+b*b+c*c)
+    axes[0] = rx
+    axes[1] = rz
+    axes[2] = a/norm
+    axes[3] = b/norm
+    axes[4] = c/norm
+    axes[5] = 0.28
+    axes[6] = 0.05
+    true
+}
+
+pub fn blazejet_pin(reach: f64, x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64) -> f64 {
+    std.f64.minimum(reach, std.f64.maximum(0.1, x*fx+y*fy+z*fz))
+}
+
+// Use an exact horizontal bridge above the higher step. Validate each
+// segment in order before probing the next section of the front.
+pub fn blazejet_bridge(from_y: f64, to_y: f64, mut span: [f64]) -> bool {
+    if span.len() < 3 { return false }
+    span[0] = from_y + 0.2
+    span[1] = std.f64.maximum(from_y,to_y) + 0.2
+    span[2] = to_y + 0.2
+    true
+}
+
+// Fire ticks and contact delays are independent. Clamp the delay before
+// adding the ten-tick burn grace period.
+pub fn blazejet_pulses(duration: i32, interval: i32, burn: bool, fire_ticks: i32, mut times: [i32]) -> i32 {
+    if times.len() < 2 { return 0 }
+    times[0] = std.num.max(1,interval)
+    times[1] = if burn { std.num.min(1190, fire_ticks)+10 } else { 0 }
+    std.num.clamp(duration,1,1200)
+}
+
+// Schedule only confirmed hits. Unconfirmed candidates can still be hit
+// on the next tick, and a delayed pulse expires exactly at the deadline.
+pub fn blazejet_next_hit(age: i64, interval: i32) -> i64 {
+    age.wrapping_add(interval.to_i64())
+}

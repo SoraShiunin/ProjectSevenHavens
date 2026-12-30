@@ -1,0 +1,137 @@
+// Capture the padded animal search volume and the squared tie threshold
+// from the clamped profile. An ineligible creature still occludes the ray.
+pub fn finaltalent_taming(mut profile: [f64]) -> f64 {
+    if !animal_profile(animal_op_tame, mut profile) { return 0.0 }
+    profile[3] = profile[0] + 1.0
+    profile[4] = profile[0] * profile[0]
+    0.05
+}
+
+// After the ordinary mob checks, exclude summoned, protected, scripted and
+// controlled targets. Only the owner may lead a leashed animal. Both its
+// feet and its center must be accessible, in that order.
+pub fn finaltalent_companion(mut plan: [i32]) -> i32 {
+    if plan.len() < 30 { return 0 }
+    gestures_edge(mut plan, 1, 0, 2)
+    gestures_edge(mut plan, 2, 3, 0)
+    gestures_edge(mut plan, 3, 4, 0)
+    gestures_edge(mut plan, 4, 5, 0)
+    gestures_edge(mut plan, 5, 6, 0)
+    gestures_edge(mut plan, 6, 7, 0)
+    gestures_edge(mut plan, 7, 8, 0)
+    gestures_edge(mut plan, 8, 9, 0)
+    gestures_edge(mut plan, 9, 10, 0)
+    gestures_edge(mut plan, 10, 12, 11)
+    gestures_edge(mut plan, 11, 0, 12)
+    gestures_edge(mut plan, 12, 0, 13)
+    gestures_edge(mut plan, 13, 0, 14)
+    gestures_edge(mut plan, 14, 0, -1)
+    1
+}
+
+// Whistle ray entry and hearing are distinct. A ray starting inside a pet
+// cannot claim it. Sound travels from the fixed launch point to live ears.
+pub fn finaltalent_ray(hx: f64, hy: f64, hz: f64, x: f64, y: f64, z: f64, mut ray: [f64]) -> f64 {
+    ray[0] = hx - x
+    ray[1] = hy - y
+    ray[2] = hz - z
+    let square = wind_size(ray[0], ray[1], ray[2])
+    if square < 0.00000001 { return -1.0 }
+    std.f64.sqrt(square)
+}
+
+pub fn finaltalent_pulse(age: i64, reach: f64, seated: bool, ex: f64, ey: f64, ez: f64, x: f64, y: f64, z: f64, mut delta: [f64]) -> i32 {
+    delta[0] = ex - x
+    delta[1] = ey - y
+    delta[2] = ez - z
+    animal_hearing(age, reach, seated, mut delta)
+}
+
+pub fn finaltalent_call(now: i64, since: i64, duration: i32, mut clock: [i64]) -> bool {
+    clock[0] = now.wrapping_sub(since)
+    animal_following(clock[0], duration)
+}
+
+// Reject malformed navigation before any movement checks. For each node
+// require a clear segment, then a permitted endpoint, then a live lease.
+pub fn finaltalent_path(x: f64, y: f64, z: f64, steps: i32, mut nodes: [f64]) -> i64 {
+    if breeze_path(x, y, z, mut nodes) != steps { return 0 }
+    intent_four(1, 2, 3, 0)
+}
+
+// Preserve the fallback lookup only for overlapping feet. The normal route
+// produces the impulse and all five contact samples in the same pass.
+pub fn finaltalent_deflect(push: f64, lift: f64, ax: f64, az: f64, mut counter: [f64]) -> bool {
+    counter[0] = ax
+    counter[2] = az
+    if wind_size(counter[0], 0.0, counter[2]) < 0.001 { return false }
+    gusts_counter(push, lift, mut counter)
+    true
+}
+
+// Recheck the cast after the glow and before payment. Absorption starts
+// immediately, then speed and jump use the freshly sampled boost clock.
+pub fn finaltalent_meditate(live: bool, now: i64, boosted: i64, duration: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 36 { return 0 }
+    let phase = pressure_meditate_tick(live, now, boosted, duration)
+    plan[0] = phase
+    if phase < 0 { return -1 }
+    gestures_edge(mut plan, 1, -1, 2)
+    gestures_edge(mut plan, 2, 3, 6)
+    gestures_edge(mut plan, 3, 0, 4)
+    gestures_edge(mut plan, 4, 0, 0)
+    gestures_edge(mut plan, 6, 7, 7)
+    gestures_edge(mut plan, 7, -1, 8)
+    gestures_edge(mut plan, 8, -1, 9)
+    gestures_edge(mut plan, 9, 10, 10)
+    gestures_edge(mut plan, 10, -1, 11)
+    gestures_edge(mut plan, 11, 13, 12)
+    gestures_edge(mut plan, 12, 13, 13)
+    gestures_edge(mut plan, 13, 0, 14)
+    gestures_edge(mut plan, 14, 0, 15)
+    gestures_edge(mut plan, 15, 0, 16)
+    gestures_edge(mut plan, 16, 0, 0)
+    if phase == 1 { 1 } else { 11 }
+}
+
+pub fn finaltalent_wall_profile(sweep: bool, returned: bool, mut defaults: [i32]) -> bool {
+    let extended = sweep || returned
+    defaults[0] = if extended { 600 } else { 40 }
+    defaults[1] = if extended { 5 } else { 90 }
+    !extended
+}
+
+// Velocity tolerances are queried in order, after the route is loaded
+// and before region checks. No velocity read for a purely vertical push.
+pub fn finaltalent_launch(caster: bool, active: i32, delay: i32, squared: f64, riding: bool, mut limits: [f64]) -> bool {
+    limits[0] = 0.0025
+    limits[1] = 0.000001
+    draft_wall_register(caster, active, delay, squared, riding)
+}
+
+pub fn finaltalent_impact(tick: i64, since: i64, delay: i32, ax: f64, az: f64, mx: f64, my: f64, mz: f64, vx: f64, vz: f64, px: f64, py: f64, pz: f64, minimum: f64, cap: f64, rate: f64, mut state: [f64]) -> i32 {
+    let phase = wind_impact(tick.wrapping_sub(since), delay, ax, az, mx, my, mz, vx, vz, px, py, pz, minimum, cap, rate, mut state)
+    state[2] = if phase == 2 || phase == 3 { 1.0 } else { 0.0 }
+    phase
+}
+
+// Wall attribution allows self contact, denies immune targets and marker
+// stands, and restricts non-self player hits to visible PvP opponents.
+pub fn finaltalent_contact(mut plan: [i32]) -> i32 {
+    if plan.len() < 30 { return 0 }
+    gestures_edge(mut plan, 1, 0, 2)
+    gestures_edge(mut plan, 2, 3, 0)
+    gestures_edge(mut plan, 3, 0, 4)
+    gestures_edge(mut plan, 4, 5, 0)
+    gestures_edge(mut plan, 5, 0, 6)
+    gestures_edge(mut plan, 6, 7, 9)
+    gestures_edge(mut plan, 7, 8, 0)
+    gestures_edge(mut plan, 8, 9, 0)
+    gestures_edge(mut plan, 9, 10, 0)
+    gestures_edge(mut plan, 10, -1, 11)
+    gestures_edge(mut plan, 11, 0, 12)
+    gestures_edge(mut plan, 12, 0, 13)
+    gestures_edge(mut plan, 13, 14, 0)
+    gestures_edge(mut plan, 14, -1, 0)
+    1
+}

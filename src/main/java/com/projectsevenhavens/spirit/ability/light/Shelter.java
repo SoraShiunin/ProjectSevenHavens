@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.board.BendingBoardManager;
 
@@ -43,7 +48,7 @@ import org.bukkit.util.Vector;
 /** A protective shell forms when its light reaches the selected recipient. */
 public final class Shelter extends LightAbility {
     private static final String CONFIG = "Abilities.Spirits.LightSpirit.Shelter.";
-    private static final int CAP = 128;
+    private static final int CAP = BloodTuning.Constant_Shelter_CAP;
     public enum ShelterType { CLICK, SHIFT }
 
     private final Map<UUID,Long> lifted = new HashMap<>(), struck = new HashMap<>();
@@ -56,7 +61,8 @@ public final class Shelter extends LightAbility {
     private Location center;
     private EffectTravel.Flight light;
     private long formed;
-    private double push, removeRange, hostileDamage, darkDamage, allDamage;
+    private double push, removeRangeSquared, hostileDamage, darkDamage, allDamage;
+    private double feetLimitSquared, selfHeight, clearance;
     @Attribute(Attribute.RADIUS) private double radius;
     @Attribute(Attribute.RANGE) private double range;
     @Attribute(Attribute.DURATION) private long duration;
@@ -66,13 +72,19 @@ public final class Shelter extends LightAbility {
 
     public static void bindingChanged(Player player, int slotOneBased, String replacement) {
         Shelter cast = getAbility(player, Shelter.class);
-        if (cast != null && !cast.isRemoved() && cast.castSlot == slotOneBased
-                && !cast.getName().equalsIgnoreCase(replacement)) cast.remove();
+        var effectGate346 = BloodGate.Shelter_bindingChanged_effect1.observe(cast != null);
+        if (effectGate346.probe == 2) effectGate346 = effectGate346.observe(cast.isRemoved());
+        if (effectGate346.probe == 3) effectGate346 = effectGate346.observe(cast.castSlot == slotOneBased);
+        if (effectGate346.probe == 4) effectGate346 = effectGate346.observe(cast.getName().equalsIgnoreCase(replacement));
+        if (effectGate346.accept()) cast.remove();
     }
 
     public static void release(Player player) {
         Shelter cast = getAbility(player, Shelter.class);
-        if (cast != null && !cast.isRemoved() && cast.self) cast.remove();
+        var effectGate347 = BloodGate.Shelter_release_effect1.observe(cast != null);
+        if (effectGate347.probe == 2) effectGate347 = effectGate347.observe(cast.isRemoved());
+        if (effectGate347.probe == 3) effectGate347 = effectGate347.observe(cast.self);
+        if (effectGate347.accept()) cast.remove();
     }
 
     public static void punch(Player player) {
@@ -88,35 +100,58 @@ public final class Shelter extends LightAbility {
         castWorld = player == null ? null : player.getWorld();
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         self = type == ShelterType.SHIFT;
-        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown(recovery())
-                || hasAbility(player, Shelter.class) || getAbilities(Shelter.class).size() >= 256) return;
+        var decision909 = BloodGate.Shelter_Shelter_decision1.observe(bPlayer == null);
+        if (decision909.probe == 2) decision909 = decision909.observe(bPlayer.canBend(this));
+        if (decision909.probe == 3) decision909 = decision909.observe(bPlayer.isOnCooldown(recovery()));
+        if (decision909.probe == 4) decision909 = decision909.observe(hasAbility(player, Shelter.class));
+        if (decision909.probe == 5) decision909 = decision909.observe(BloodTuning.Quota_ShelterCasts.admit(getAbilities(Shelter.class).size()));
+        if (decision909.accept()) return;
         var cfg = SpiritModule.getConfig();
         String mode = self ? "Self." : "Others.";
-        range = finite(cfg.getDouble(CONFIG + "Others.Range", 5), .1, 16, 5);
-        duration = Math.clamp(cfg.getLong(CONFIG + "Duration", 3000), 50, 60_000);
-        cooldown = Math.clamp(cfg.getLong(CONFIG + mode + "Cooldown", self ? 5200 : 10000), 0, 60_000);
-        retargetDelay = Math.clamp(cfg.getLong(CONFIG + "Others.ClickDelay", 2000), 0, 60_000) / 50;
-        radius = finite(cfg.getDouble(CONFIG + mode + "Radius", 3), .1, 12, 3);
-        push = finite(cfg.getDouble(CONFIG + mode + "KnockbackPower", 1), 0, 2, 1);
-        removeRange = finite(cfg.getDouble(CONFIG + "RemoveIfFarAway.Range", 5), .1, 64, 5);
-        removeIfFar = cfg.getBoolean(CONFIG + "RemoveIfFarAway.Enabled", false);
-        removeOnDamage = cfg.getBoolean(CONFIG + "RemoveOnDamage", false);
+        long[] times = {cfg.getLong(CONFIG + "Duration", BloodTuning.Read_Shelter_Duration), cfg.getLong(CONFIG + mode + "Cooldown", self ? 5200 : 10000),
+                cfg.getLong(CONFIG + "Others.ClickDelay", BloodTuning.Read_Shelter_Others_ClickDelay)};
+        double[] values = {cfg.getDouble(CONFIG + "Others.Range", BloodTuning.Read_Shelter_Others_Range), cfg.getDouble(CONFIG + mode + "Radius", 3),
+                cfg.getDouble(CONFIG + mode + "KnockbackPower", 1), cfg.getDouble(CONFIG + "RemoveIfFarAway.Range", BloodTuning.Read_Shelter_RemoveIfFarAway_Range),
+                cfg.getDouble(CONFIG + "HostileMobDamage", BloodTuning.Read_Shelter_HostileMobDamage), cfg.getDouble(CONFIG + "DarkSpiritDamage", BloodTuning.Read_Shelter_DarkSpiritDamage),
+                cfg.getDouble(CONFIG + "DamageAll", BloodTuning.Read_Shelter_DamageAll), 0, 0, 0, 0};
+        BloodRules.finalcoronas_ward(times, values);
+        duration = times[0];
+        cooldown = times[1];
+        retargetDelay = times[2];
+        range = values[0];
+        radius = values[1];
+        push = values[2];
+        removeRangeSquared = values[7];
+        feetLimitSquared = values[8];
+        selfHeight = values[9];
+        clearance = values[10];
+        hostileDamage = values[4];
+        darkDamage = values[5];
+        allDamage = values[6];
+        removeIfFar = cfg.getBoolean(CONFIG + "RemoveIfFarAway.Enabled", BloodTuning.Read_Shelter_RemoveIfFarAway_Enabled);
+        removeOnDamage = cfg.getBoolean(CONFIG + "RemoveOnDamage", BloodTuning.Read_Shelter_RemoveOnDamage);
         blockArrows = cfg.getBoolean(CONFIG + mode + "BlockArrows", true);
-        hostileDamage = finite(cfg.getDouble(CONFIG + "HostileMobDamage", 1), 0, 200, 1);
-        darkDamage = finite(cfg.getDouble(CONFIG + "DarkSpiritDamage", 0), 0, 200, 0);
-        allDamage = finite(cfg.getDouble(CONFIG + "DamageAll", 0), 0, 200, 0);
         LivingEntity selected = self ? player : aim();
-        if (selected == null || !locate(selected)) return;
+        var liveBranch575 = BloodGate.Shelter_open_branch1.observe(selected == null);
+        if (liveBranch575.probe == 2) liveBranch575 = liveBranch575.observe(locate(selected));
+        if (liveBranch575.accept()) return;
         recipient = selected.getUniqueId();
         var id = player.getUniqueId();
-        if (getAbilities(Shelter.class).size() + opening.size() >= 256 || !opening.add(id)) return;
+        var decision910 = BloodGate.Shelter_Shelter_decision2.observe(BloodTuning.Quota_ShelterCasts.admit(getAbilities(Shelter.class).size() + opening.size()));
+        if (decision910.probe == 2) decision910 = decision910.observe(opening.add(id));
+        if (decision910.accept()) return;
         try {
             start();
         } finally {
             opening.remove(id);
         }
-        if (!isStarted() || isRemoved()) return;
-        if (!ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !locate(selected)) {
+        var gate1886 = BloodGate.Shelter_Shelter_gate1.observe(isStarted());
+        if (gate1886.probe == 2) gate1886 = gate1886.observe(isRemoved());
+        if (gate1886.accept()) return;
+        var gate1887 = BloodGate.Shelter_Shelter_gate2.observe(ownsCast());
+        if (gate1887.probe == 2) gate1887 = gate1887.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (gate1887.probe == 3) gate1887 = gate1887.observe(locate(selected));
+        if (gate1887.accept()) {
             remove();
             return;
         }
@@ -126,14 +161,16 @@ public final class Shelter extends LightAbility {
         player.getWorld().playSound(player.getLocation(), Sound.BLOCK_PORTAL_TRAVEL, .1f, 2f);
     }
 
-    private static double finite(double n, double min, double max, double fallback) {
-        return Double.isFinite(n) ? Math.clamp(n, min, max) : fallback;
-    }
-
     private String recovery() { return self ? "ShelterSelf" : "ShelterOthers"; }
 
     private boolean ownsCast() {
-        if (isRemoved() || !player.isOnline() || player.isDead() || bPlayer == null || castWorld == null || player.getWorld() != castWorld) return false;
+        var gate1888 = BloodGate.Shelter_ownsCast_gate1.observe(isRemoved());
+        if (gate1888.probe == 2) gate1888 = gate1888.observe(player.isOnline());
+        if (gate1888.probe == 3) gate1888 = gate1888.observe(player.isDead());
+        if (gate1888.probe == 4) gate1888 = gate1888.observe(bPlayer == null);
+        if (gate1888.probe == 5) gate1888 = gate1888.observe(castWorld == null);
+        if (gate1888.probe == 6) gate1888 = gate1888.observe(player.getWorld() != castWorld);
+        if (gate1888.accept()) return false;
         // A temporary multi-ability overlay is not a change to the remembered underlying hotbar bind.
         final Map<Integer, String> saved = MultiAbilityManager.playerAbilities.get(player);
         final Map<Integer, String> binds = saved != null ? saved : bPlayer.getAbilities();
@@ -141,20 +178,55 @@ public final class Shelter extends LightAbility {
     }
 
     private boolean allowed(Location at) {
-        return at.getWorld() == castWorld && player.getWorld() == castWorld
-                && at.getBlockY() >= castWorld.getMinHeight() && at.getBlockY() < castWorld.getMaxHeight()
-                && castWorld.getWorldBorder().isInside(at) && castWorld.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        var policy = BloodGate.Shelter_allowed;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> at.getWorld() == castWorld;
+                case 2 -> player.getWorld() == castWorld;
+                case 3 -> at.getBlockY() >= castWorld.getMinHeight();
+                case 4 -> at.getBlockY() < castWorld.getMaxHeight();
+                case 5 -> castWorld.getWorldBorder().isInside(at);
+                case 6 -> castWorld.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+                case 7 -> GeneralMethods.isRegionProtectedFromBuild(this, at);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
-    private static boolean npc(Entity entity) { return entity.hasMetadata("NPC") || entity.hasMetadata("citizens_npc"); }
+    private static boolean npc(Entity entity) {
+        var policy = BloodGate.Shelter_npc;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> entity.hasMetadata("NPC");
+                case 2 -> entity.hasMetadata("citizens_npc");
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
+
+    private Location centerOf(LivingEntity target) {
+        return self ? player.getLocation().add(0, selfHeight, 0)
+                : target.getBoundingBox().getCenter().toLocation(target.getWorld());
+    }
 
     private boolean locate(LivingEntity target) {
-        if (!LightRecipients.eligible(player, target) || !allowed(target.getLocation())
-                || target.getLocation().distanceSquared(player.getLocation()) > 64 * 64) return false;
-        Location at = self ? player.getLocation().add(0, 1, 0)
-                : target.getBoundingBox().getCenter().toLocation(target.getWorld());
-        if (!allowed(at) || !self && removeIfFar && at.distanceSquared(player.getLocation()) > removeRange * removeRange) return false;
+        var gate1889 = BloodGate.Shelter_locate_gate1.observe(LightRecipients.eligible(player, target));
+        if (gate1889.probe == 2) {
+            gate1889 = gate1889.observe(allowed(target.getLocation()));
+            // Region callbacks can end the cast or teleport either participant.
+            if (isRemoved() || player.getWorld() != castWorld || target.getWorld() != castWorld) return false;
+        }
+        if (gate1889.probe == 3) gate1889 = gate1889.observe(target.getLocation().distanceSquared(player.getLocation()) > feetLimitSquared);
+        if (gate1889.accept()) return false;
+        Location at = centerOf(target);
+        var gate1890 = BloodGate.Shelter_locate_gate2.observe(allowed(at));
+        if (isRemoved() || player.getWorld() != castWorld || target.getWorld() != castWorld || at.getWorld() != castWorld) return false;
+        if (gate1890.probe == 2) gate1890 = gate1890.observe(self);
+        if (gate1890.probe == 3) gate1890 = gate1890.observe(removeIfFar);
+        if (gate1890.probe == 4) gate1890 = gate1890.observe(at.distanceSquared(player.getLocation()) > removeRangeSquared);
+        if (gate1890.accept()) return false;
         center = at;
         return true;
     }
@@ -167,14 +239,25 @@ public final class Shelter extends LightAbility {
     public static boolean blocksAttack(SpiritAbility attack, Location point, boolean impact) {
         for (Shelter shelter : getAbilities(Shelter.class)) {
             Player defender = shelter.getPlayer();
-            if (defender == attack.getPlayer() || defender.getWorld() != point.getWorld() || shelter.isRemoved()) continue;
-            Location center = shelter.center;
-            double radius = shelter.getCollisionRadius();
-            if (center == null || center.getWorld() != point.getWorld()
-                    || center.distanceSquared(point) > radius * radius
-                    || GeneralMethods.isRegionProtectedFromBuild(shelter, defender.getLocation())
-                    || !shelter.protects(point)) continue;
-            if (impact && !attack.isRemoved() && !GeneralMethods.isRegionProtectedFromBuild(attack, point)) {
+            var gate1891 = BloodGate.Shelter_blocksAttack_gate1.observe(defender == attack.getPlayer());
+            if (gate1891.probe == 2) gate1891 = gate1891.observe(defender.getWorld() != point.getWorld());
+            if (gate1891.probe == 3) gate1891 = gate1891.observe(shelter.isRemoved());
+            if (gate1891.accept()) continue;
+            // The recipient may have moved into the path since the last progress tick.
+            if (shelter.recipient == null || shelter.light != null) continue;
+            Entity current = shelter.self ? defender : Bukkit.getEntity(shelter.recipient);
+            if (!(current instanceof LivingEntity living) || living.getWorld() != point.getWorld()) continue;
+            Location center = shelter.centerOf(living);
+            int decision = BloodRules.lightdrive_block(shelter.light != null, shelter.getRunningTicks(), shelter.formed,
+                    shelter.radius, center.distanceSquared(point), impact);
+            var gate1892 = BloodGate.Shelter_blocksAttack_gate2.observe(decision == 0);
+            if (gate1892.probe == 2) gate1892 = gate1892.observe(GeneralMethods.isRegionProtectedFromBuild(shelter, defender.getLocation()));
+            if (gate1892.probe == 3) gate1892 = gate1892.observe(shelter.protects(point));
+            if (gate1892.accept()) continue;
+            var gate1893 = BloodGate.Shelter_blocksAttack_gate3.observe(decision == 2);
+            if (gate1893.probe == 2) gate1893 = gate1893.observe(attack.isRemoved());
+            if (gate1893.probe == 3) gate1893 = gate1893.observe(GeneralMethods.isRegionProtectedFromBuild(attack, point));
+            if (gate1893.accept()) {
                 point.getWorld().spawnParticle(Particle.FIREWORK, point, 8, .1, .1, .1, 0);
             }
             return true;
@@ -184,31 +267,48 @@ public final class Shelter extends LightAbility {
 
     /** Read the live recipient position for a barrier contact between ordinary progress calls. */
     public boolean protects(Location at) {
-        if (at == null || light != null || !committed || knockedOut || recipient == null || !ownsCast()
-                || self && !player.isSneaking() || getRunningTicks() >= Math.clamp(duration, 50, 60_000) / 50
-                || !allowed(at) || !bPlayer.canBendIgnoreBindsCooldowns(this)) return false;
+        var decision911 = BloodGate.Shelter_protects_decision1.observe(at == null);
+        if (decision911.probe == 2) decision911 = decision911.observe(light != null);
+        if (decision911.probe == 3) decision911 = decision911.observe(committed);
+        if (decision911.probe == 4) decision911 = decision911.observe(knockedOut);
+        if (decision911.probe == 5) decision911 = decision911.observe(recipient == null);
+        if (decision911.probe == 6) decision911 = decision911.observe(ownsCast());
+        if (decision911.probe == 7) decision911 = decision911.observe(BloodRules.lumen_ward(getRunningTicks(), duration, self, !self || player.isSneaking()));
+        if (decision911.probe == 8) decision911 = decision911.observe(allowed(at));
+        if (decision911.probe == 9) decision911 = decision911.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (decision911.accept()) return false;
         Entity current = Bukkit.getEntity(recipient);
         if (!(current instanceof LivingEntity living) || !locate(living)) return false;
-        double size = shellSize();
-        return committed && !isRemoved() && !knockedOut && center.distanceSquared(at) <= size * size;
+        double sizeSquared = shellSquared();
+        var decision912 = BloodGate.Shelter_protects_decision2.observe(committed);
+        if (decision912.probe == 2) decision912 = decision912.observe(isRemoved());
+        if (decision912.probe == 3) decision912 = decision912.observe(knockedOut);
+        if (decision912.probe == 4) decision912 = decision912.observe(center.distanceSquared(at) <= sizeSquared);
+        return decision912.accept();
     }
 
     private LivingEntity aim() {
         Location eye = GeneralMethods.getBendingEye(player);
-        Vector start = eye.toVector(), delta = eye.getDirection().multiply(finite(range, .1, 16, 5));
-        double closest = range * range;
+        Vector start = eye.toVector(), direction = eye.getDirection();
+        double[] delta = {direction.getX(), direction.getY(), direction.getZ()};
+        double closest = BloodRules.lumen_aim(range, delta);
         LivingEntity best = null;
         int scanned = 0;
         for (var candidate : player.getWorld().getNearbyEntities(eye, range, range, range, e -> e instanceof LivingEntity)) {
             if (++scanned > CAP) break;
-            if (!(candidate instanceof LivingEntity living) || living == player || !LightRecipients.eligible(player, living)
-                    || !allowed(living.getLocation())) continue;
+            if (!(candidate instanceof LivingEntity living)) continue;
+            var liveBranch576 = BloodGate.Shelter_aim_branch1.observe(living == player);
+            if (liveBranch576.probe == 2) liveBranch576 = liveBranch576.observe(LightRecipients.eligible(player, living));
+            if (liveBranch576.probe == 3) liveBranch576 = liveBranch576.observe(allowed(living.getLocation()));
+            if (liveBranch576.accept()) continue;
             Vector spot = living.getBoundingBox().getCenter();
-            double d = spot.distanceSquared(start);
-            double precision = Math.max(.8, living.getBoundingBox().getWidthX() / 2);
-            if (d > closest || segmentDistanceSquared(start, delta, spot) >= precision * precision) continue;
+            double d = BloodRules.halo_aim(2, start.getX(), start.getY(), start.getZ(), spot.getX(), spot.getY(),
+                    spot.getZ(), delta[0], delta[1], delta[2], range, living.getBoundingBox().getWidthX(), closest);
+            if (d < 0) continue;
             var at = spot.toLocation(eye.getWorld());
-            if (!allowed(at) || !clear(eye, at)) continue;
+            var gate1894 = BloodGate.Shelter_aim_gate1.observe(allowed(at));
+            if (gate1894.probe == 2) gate1894 = gate1894.observe(clear(eye, at));
+            if (gate1894.accept()) continue;
             best = living;
             closest = d;
         }
@@ -216,31 +316,36 @@ public final class Shelter extends LightAbility {
     }
 
     static double segmentDistanceSquared(Vector start, Vector step, Vector point) {
-        Vector ab = point.clone().subtract(start);
-        double length = step.lengthSquared();
-        if (length <= 1e-10) return ab.lengthSquared();
-        double t = Math.clamp(ab.dot(step) / length, 0, 1);
-        return ab.subtract(step.clone().multiply(t)).lengthSquared();
+        return BloodRules.light_segment(point.getX() - start.getX(), point.getY() - start.getY(),
+                point.getZ() - start.getZ(), step.getX(), step.getY(), step.getZ());
     }
 
     static boolean approaching(Vector start, Vector velocity, Vector center, double radius) {
-        return velocity.dot(center.clone().subtract(start)) > 0
-                && segmentDistanceSquared(start, velocity, center) <= radius * radius;
+        return BloodRules.light_incoming(center.getX() - start.getX(), center.getY() - start.getY(),
+                center.getZ() - start.getZ(), velocity.getX(), velocity.getY(), velocity.getZ(), radius);
     }
 
     private void retarget() {
-        if (retargeting || light != null || self || !committed || knockedOut || getRunningTicks() < retargetAt || retargets >= 16
-                || getRunningTicks() >= Math.clamp(duration, 50, 60_000) / 50) return;
+        if (!BloodRules.light_shelter_target(getRunningTicks(), retargetAt, retargets, duration,
+                retargeting || light != null, self, committed, knockedOut)) return;
         retargeting = true;
         try {
-            if (!ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)) return;
+            var gate1895 = BloodGate.Shelter_retarget_gate1.observe(ownsCast());
+            if (gate1895.probe == 2) gate1895 = gate1895.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+            if (gate1895.accept()) return;
             var target = aim();
-            if (target == null || target.getUniqueId().equals(recipient) || !locate(target)
-                    || !committed || knockedOut || !ownsCast()) return;
+            var gate1896 = BloodGate.Shelter_retarget_gate2.observe(target == null);
+            if (gate1896.probe == 2) gate1896 = gate1896.observe(target.getUniqueId().equals(recipient));
+            if (gate1896.probe == 3) gate1896 = gate1896.observe(locate(target));
+            if (gate1896.probe == 4) gate1896 = gate1896.observe(committed);
+            if (gate1896.probe == 5) gate1896 = gate1896.observe(knockedOut);
+            if (gate1896.probe == 6) gate1896 = gate1896.observe(ownsCast());
+            if (gate1896.accept()) return;
             recipient = target.getUniqueId();
             light = new EffectTravel.Flight(player.getEyeLocation(), 1);
-            retargetAt = getRunningTicks() + retargetDelay;
-            retargets++;
+            long[] clock = new long[1];
+            retargets = BloodRules.lumen_retarget(getRunningTicks(), retargetDelay, retargets, clock);
+            retargetAt = clock[0];
             shell.clear();
         } finally {
             retargeting = false;
@@ -250,40 +355,48 @@ public final class Shelter extends LightAbility {
     @Override public void progress() {
         long age = getRunningTicks();
         Entity target = recipient == null ? null : Bukkit.getEntity(recipient);
-        if (!committed || knockedOut || !player.isOnline() || player.isDead() || self && !player.isSneaking()
-                || age >= Math.clamp(duration, 50, 60_000) / 50 || !ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)
+        if (!committed || knockedOut || !player.isOnline() || player.isDead() || !BloodRules.lumen_ward(age, duration, self, !self || player.isSneaking())
+                || !ownsCast() || !bPlayer.canBendIgnoreBindsCooldowns(this)
                 || !(target instanceof LivingEntity living) || !locate(living)) {
             remove();
             return;
         }
         if (light != null) {
-            if (center.distanceSquared(player.getEyeLocation()) > (range + 1) * (range + 1)) { remove(); return; }
+            if (!BloodRules.lumen_delivery(center.distanceSquared(player.getEyeLocation()), range)) { remove(); return; }
             if (!light.deliver(this, center, Particle.END_ROD)) return;
             light = null;
             formed = age;
         }
-        double size = shellSize();
-        if (size <= 0) return;
-        if (age == formed || age % 2 == 0) draw(size, age);
-        if (isRemoved() || !committed) return;
-        if (blockArrows) catchArrows(target, size);
+        double[] frame = new double[3];
+        int phase = BloodRules.finalcoronas_frame(age, getRunningTicks(), formed, radius, light != null, blockArrows, frame);
+        if (phase == 0) return;
+        if ((phase & 2) != 0) draw(frame[0], age);
+        var gate1897 = BloodGate.Shelter_progress_gate1.observe(isRemoved());
+        if (gate1897.probe == 2) gate1897 = gate1897.observe(committed);
+        if (gate1897.accept()) return;
+        if ((phase & 4) != 0) catchArrows(target, frame[0]);
         int scanned = 0;
-        for (Entity near : center.getWorld().getNearbyEntities(center, size + 2, size + 2, size + 2,
+        for (Entity near : center.getWorld().getNearbyEntities(center, frame[1], frame[1], frame[1],
                 entity -> entity instanceof LivingEntity)) {
             if (++scanned > CAP) break;
-            if (isRemoved() || !committed) return;
-            if (near == player || near.getUniqueId().equals(recipient)) continue;
-            if (near instanceof LivingEntity inside) affect(inside, size, age);
+            var gate1898 = BloodGate.Shelter_progress_gate2.observe(isRemoved());
+            if (gate1898.probe == 2) gate1898 = gate1898.observe(committed);
+            if (gate1898.accept()) return;
+            var gate1899 = BloodGate.Shelter_progress_gate3.observe(near == player);
+            if (gate1899.probe == 2) gate1899 = gate1899.observe(near.getUniqueId().equals(recipient));
+            if (gate1899.accept()) continue;
+            if (near instanceof LivingEntity inside) affect(inside, frame[2], age);
         }
     }
 
     private void draw(double radius, long age) {
         // Thin facets follow the surface of the ward. The gold crown turns the other way.
-        float scale = (float) Math.min(1, radius / 2);
+        double[] facets = new double[24], motes = new double[48];
+        float scale = (float) BloodRules.lumen_facets(radius, age, Math.PI, facets, motes);
         for (int i = 0; i < 12 && !isRemoved(); i++) {
             boolean crown = i >= 8;
-            double angle = crown ? (i - 8) * Math.PI / 2 - age * .035 : i * Math.PI / 4 + age * .025;
-            double elevation = crown ? Math.PI / 4 : .12 * Math.sin(age * .12 + i * Math.PI / 2);
+            double angle = facets[i];
+            double elevation = crown ? facets[12 + i] : .12 * Math.sin(facets[12 + i]);
             double ring = radius * Math.cos(elevation);
             var point = center.clone().add(ring * Math.cos(angle), radius * Math.sin(elevation), ring * Math.sin(angle));
             if (!allowed(point)) shell.hide(i);
@@ -291,73 +404,118 @@ public final class Shelter extends LightAbility {
                     .055f * scale, (crown ? .65f : .85f) * scale, .22f * scale, -angle, elevation);
         }
         for (int i = 0; i < 16 && !isRemoved(); i++) {
-            double y = 1 - 2 * (i + .5) / 16;
-            double ring = Math.sqrt(1 - y * y), angle = i * 2.3999632297 + age * .12;
-            var point = center.clone().add(radius * ring * Math.cos(angle), radius * y, radius * ring * Math.sin(angle));
+            double ring = motes[3 * i], angle = motes[3 * i + 2];
+            var point = center.clone().add(ring * Math.cos(angle), motes[3 * i + 1], ring * Math.sin(angle));
             if (allowed(point)) Methods.displaySpellInstantParticle(point, 1, 0, 0, 0, 0);
         }
     }
 
+    private final int[] arrowChecks = new int[17];
+
     private void catchArrows(Entity target, double size) {
-        double extent = size + 2;
+        double extent = BloodRules.lightdrive_arrows(size, CAP, arrowChecks);
         int scanned = 0;
         for (Entity near : center.getWorld().getNearbyEntities(center, extent, extent, extent,
                 entity -> entity instanceof AbstractArrow
                         && (entity.getType() == EntityType.ARROW || entity.getType() == EntityType.SPECTRAL_ARROW))) {
-            if (++scanned > CAP || isRemoved()) break;
+            var liveBranch577 = BloodGate.Shelter_catchArrows_branch1.observe(++scanned > arrowChecks[0]);
+            if (liveBranch577.probe == 2) liveBranch577 = liveBranch577.observe(isRemoved());
+            if (liveBranch577.accept()) break;
             if (near instanceof AbstractArrow arrow) intercept(arrow, target, size);
         }
     }
 
     private void intercept(AbstractArrow arrow, Entity target, double size) {
-        if (intercepted.size() >= CAP || intercepted.contains(arrow.getUniqueId())
-                || !arrow.isValid() || arrow.isDead() || arrow.isInBlock()) return;
-        Location at = arrow.getLocation();
-        if (!allowed(at) || arrow.getShooter() == player || arrow.getShooter() == target
-                || !approaching(at.toVector(), arrow.getVelocity(), center.toVector(), size)) return;
-        if (arrow.getShooter() instanceof Player shooter) {
-            if (!player.getWorld().getPVP() || BendingBoardManager.isTeammate(player, shooter)) return;
+        if (intercepted.size() >= arrowChecks[1]) return;
+        Location at = null;
+        Player shooter = null;
+        for (int i = 2; i < 16; i++) {
+            int check = arrowChecks[i];
+            boolean result = switch (Math.abs(check)) {
+                case 1 -> intercepted.contains(arrow.getUniqueId());
+                case 2 -> arrow.isValid();
+                case 3 -> arrow.isDead();
+                case 4 -> arrow.isInBlock();
+                case 5 -> {
+                    at = arrow.getLocation();
+                    yield allowed(at);
+                }
+                case 6 -> arrow.getShooter() == player;
+                case 7 -> arrow.getShooter() == target;
+                case 8 -> approaching(at.toVector(), arrow.getVelocity(), center.toVector(), size);
+                case 9 -> {
+                    shooter = arrow.getShooter() instanceof Player p ? p : null;
+                    yield true;
+                }
+                case 10 -> shooter == null || player.getWorld().getPVP();
+                case 11 -> shooter != null && BendingBoardManager.isTeammate(player, shooter);
+                case 12 -> committed;
+                case 13 -> ownsCast();
+                case 14 -> intercepted.add(arrow.getUniqueId());
+                default -> throw new IllegalStateException("Unknown Shelter arrow check");
+            };
+            if (result != (check > 0)) return;
         }
-        if (!committed || !ownsCast() || !intercepted.add(arrow.getUniqueId())) return;
-        at.getWorld().spawnParticle(Particle.FIREWORK, at, 8, .1, .1, .1, .1);
+        at.getWorld().spawnParticle(Particle.FIREWORK, at, arrowChecks[16], .1, .1, .1, .1);
         arrow.remove();
     }
 
-    private void affect(LivingEntity target, double size, long tick) {
+    private void affect(LivingEntity target, double sizeSquared, long tick) {
         var at = target.getBoundingBox().getCenter().toLocation(center.getWorld());
-        if (target instanceof Player other && (!other.isOnline() || !player.canSee(other)
-                || other.getGameMode() == org.bukkit.GameMode.SPECTATOR || other.getGameMode() == org.bukkit.GameMode.CREATIVE)) return;
-        if (target instanceof ArmorStand || npc(target) || target.isInvulnerable()
-                || target.hasMetadata("BendingImmunity") || at.distanceSquared(center) > size * size
-                || !allowed(at) || !Methods.canTargetOpponent(player, target, this) || !clear(center, at)) return;
+        if (target instanceof Player other) {
+            var liveBranch578 = BloodGate.Shelter_affect_branch1.observe(other.isOnline());
+            if (liveBranch578.probe == 2) liveBranch578 = liveBranch578.observe(player.canSee(other));
+            if (liveBranch578.probe == 3) liveBranch578 = liveBranch578.observe(other.getGameMode() == org.bukkit.GameMode.SPECTATOR);
+            if (liveBranch578.probe == 4) liveBranch578 = liveBranch578.observe(other.getGameMode() == org.bukkit.GameMode.CREATIVE);
+            if (liveBranch578.accept()) return;
+        }
+        var gate1900 = BloodGate.Shelter_affect_gate1.observe(target instanceof ArmorStand);
+        if (gate1900.probe == 2) gate1900 = gate1900.observe(npc(target));
+        if (gate1900.probe == 3) gate1900 = gate1900.observe(target.isInvulnerable());
+        if (gate1900.probe == 4) gate1900 = gate1900.observe(target.hasMetadata("BendingImmunity"));
+        if (gate1900.probe == 5) gate1900 = gate1900.observe(at.distanceSquared(center) > sizeSquared);
+        if (gate1900.probe == 6) gate1900 = gate1900.observe(allowed(at));
+        if (gate1900.probe == 7) gate1900 = gate1900.observe(Methods.canTargetOpponent(player, target, this));
+        if (gate1900.probe == 8) gate1900 = gate1900.observe(clear(center, at));
+        if (gate1900.accept()) return;
         Vector outward = at.toVector().subtract(center.toVector());
-        if (outward.lengthSquared() <= 1e-10) outward.setY(1);
         if (!target.hasMetadata("BendingMovementImmunity")) {
-            Vector velocity = outward.normalize().multiply(push).add(new Vector(0, .1, 0));
+            double[] force = new double[3];
+            BloodRules.halo_repel(false, push, outward.getX(), outward.getY(), outward.getZ(), force);
+            Vector velocity = new Vector(force[0], force[1], force[2]);
             boolean moved = GeneralMethods.trySetVelocity(this, target, velocity, (affected, actual) ->
                     affected == target && committed && ownsCast() && !target.hasMetadata("BendingMovementImmunity")
                     && Methods.canTargetOpponent(player, target, this)
                     && com.projectsevenhavens.airbending.AirMovementRoute.permitted(this, target.getLocation(), actual));
-            if (moved && due(lifted, target.getUniqueId(), tick)) target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, 60, 1));
+            if (moved) {
+                UUID key = target.getUniqueId();
+                long[] effect = new long[3];
+                if (BloodRules.lumen_lift(tick, lifted.getOrDefault(key, 0L), lifted.containsKey(key), lifted.size() >= CAP, effect)) {
+                    lifted.put(key, effect[0]);
+                    target.addPotionEffect(new PotionEffect(PotionEffectType.LEVITATION, (int) effect[1], (int) effect[2]));
+                }
+            }
         }
-        if (!committed || !ownsCast() || !Methods.canTargetOpponent(player, target, this)) return;
-        double damage = allDamage + (SpiritFieldTargets.monster(target) ? hostileDamage : 0);
-        if (target instanceof Player other) {
-            var profile = BendingPlayer.getBendingPlayer(other);
-            if (profile != null && profile.hasElement(SpiritElement.DARK)) damage += darkDamage;
+        var gate1901 = BloodGate.Shelter_affect_gate2.observe(committed);
+        if (gate1901.probe == 2) gate1901 = gate1901.observe(ownsCast());
+        if (gate1901.probe == 3) gate1901 = gate1901.observe(Methods.canTargetOpponent(player, target, this));
+        if (gate1901.accept()) return;
+        boolean monster = SpiritFieldTargets.monster(target);
+        var profile = target instanceof Player other ? BendingPlayer.getBendingPlayer(other) : null;
+        UUID id = target.getUniqueId();
+        long[] next = new long[1];
+        double damage = BloodRules.halo_shelter_hit(tick, struck.getOrDefault(id, 0L), struck.containsKey(id),
+                struck.size() >= CAP, allDamage, monster, hostileDamage,
+                profile != null && profile.hasElement(SpiritElement.DARK), darkDamage, next);
+        if (damage > 0) {
+            struck.put(id, next[0]);
+            DamageHandler.damageEntity(target, damage, this);
         }
-        if (damage > 0 && due(struck, target.getUniqueId(), tick)) DamageHandler.damageEntity(target, damage, this);
-    }
-
-    private static boolean due(Map<UUID,Long> seen, UUID id, long tick) {
-        if (seen.getOrDefault(id, 0L) > tick || !seen.containsKey(id) && seen.size() >= CAP) return false;
-        seen.put(id, tick + 20);
-        return true;
     }
 
     private boolean clear(Location begin, Location end) {
         Vector step = end.toVector().subtract(begin.toVector());
-        return com.projectsevenhavens.airbending.AirMovementRoute.clear(this, begin, step, .1);
+        return com.projectsevenhavens.airbending.AirMovementRoute.clear(this, begin, step, clearance);
     }
 
     @Override public void remove() {
@@ -367,26 +525,43 @@ public final class Shelter extends LightAbility {
     }
     @Override public long getCooldown() { return cooldown; }
     private double shellSize() {
-        return light != null ? 0 : EffectTravel.reach(getRunningTicks() - formed + 1, 1, finite(radius, .1, 12, 3));
+        return BloodRules.finalcoronas_shell(light != null, getRunningTicks(), formed, radius, false);
+    }
+    private double shellSquared() {
+        return BloodRules.finalcoronas_shell(light != null, getRunningTicks(), formed, radius, true);
     }
 
     @Override public Location getLocation() { return light != null ? light.head() : center == null ? null : center.clone(); }
     @Override public double getCollisionRadius() { return shellSize(); }
-    @Override public boolean isCollidable() { return light == null && committed && !isRemoved(); }
+    @Override public boolean isCollidable() {
+        var policy = BloodGate.Shelter_isCollidable;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> light == null;
+                case 2 -> committed;
+                case 3 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
     @Override public String getName() { return "Shelter"; }
     @Override public String getAbilityType() { return DEFENSE; }
-    @Override public boolean isExplosiveAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isIgniteAbility() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
+    @Override public boolean isExplosiveAbility() { return com.projectsevenhavens.util.BloodCatalog.Shelter.isExplosiveAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Shelter.isHarmlessAbility; }
+    @Override public boolean isIgniteAbility() { return com.projectsevenhavens.util.BloodCatalog.Shelter.isIgniteAbility; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Shelter.isSneakAbility; }
 
     public static final class DamageWatch implements Listener {
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
         public void onDamage(EntityDamageEvent event) {
             if (event.getFinalDamage() <= 0) return;
             for (Shelter shelter : getAbilities(Shelter.class)) {
-                if (shelter.committed && shelter.light == null && shelter.removeOnDamage
-                        && event.getEntity().getUniqueId().equals(shelter.recipient)) shelter.knockedOut = true;
+                var effectGate348 = BloodGate.Shelter_onDamage_effect1.observe(shelter.committed);
+                if (effectGate348.probe == 2) effectGate348 = effectGate348.observe(shelter.light == null);
+                if (effectGate348.probe == 3) effectGate348 = effectGate348.observe(shelter.removeOnDamage);
+                if (effectGate348.probe == 4) effectGate348 = effectGate348.observe(event.getEntity().getUniqueId().equals(shelter.recipient));
+                if (effectGate348.accept()) shelter.knockedOut = true;
             }
         }
     }

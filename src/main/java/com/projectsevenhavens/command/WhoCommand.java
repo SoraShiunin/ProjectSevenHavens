@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -85,7 +88,9 @@ public class WhoCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.hasPermission(sender) || !this.correctLength(sender, args.size(), 0, 1)) {
+		var liveBranch268 = BloodGate.WhoCommand_execute_branch1.observe(this.hasPermission(sender));
+		if (liveBranch268.probe == 2) liveBranch268 = liveBranch268.observe(this.correctLength(sender, args.size(), 0, 1));
+		if (liveBranch268.accept()) {
 			return;
 		} else if (args.size() == 1 && isName(sender, args.getFirst())) {
 			String name = args.getFirst();
@@ -118,6 +123,7 @@ public class WhoCommand extends BendingCommand {
 					}
 				}
 				Set<Element> tempElements = new HashSet<>(bp.getTempElements().keySet());
+				tempElements.removeIf(element -> !bp.hasTempElement(element));
 				if (tempElements.contains(Element.AVATAR)) {
 					tempElements.remove(Element.AVATAR);
 					Arrays.stream(Element.getAllElements()).filter(Element::isAvatarElement).forEach(tempElements::add);
@@ -139,8 +145,9 @@ public class WhoCommand extends BendingCommand {
 			if (players.isEmpty()) {
 				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.noPlayersOnline);
 			} else {
-				int pages = (players.size() + 7) / 8;
-                if (page < 1 || page > pages) {
+				MenuPage window = menuPage(players.size(), 8, page);
+				int pages = window.pages();
+                if (!window.valid()) {
                     sender.sendMessage(UiColors.WARNING + "Choose a page between 1 and " + pages + ".");
                     return;
                 }
@@ -189,7 +196,9 @@ public class WhoCommand extends BendingCommand {
 	 * @param player The Player to look up
 	 */
 	private void whoPlayer(final CommandSender sender, OfflinePlayer player) {
-		if (!player.isOnline() && !player.hasPlayedBefore()) {
+		var liveBranch269 = BloodGate.WhoCommand_whoPlayer_branch1.observe(player.isOnline());
+		if (liveBranch269.probe == 2) liveBranch269 = liveBranch269.observe(player.hasPlayedBefore());
+		if (liveBranch269.accept()) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerUnknown.replace("{target}", player.getName()));
 			return;
 		}
@@ -204,7 +213,9 @@ public class WhoCommand extends BendingCommand {
 				return;
 			}
 			Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
-				if (!canReply(sender) || !currentProfile(sender, bPlayer)) return;
+				var liveBranch270 = BloodGate.WhoCommand_whoPlayer_branch2.observe(canReply(sender));
+				if (liveBranch270.probe == 2) liveBranch270 = liveBranch270.observe(currentProfile(sender, bPlayer));
+				if (liveBranch270.accept()) return;
 				Player online = Bukkit.getPlayer(player.getUniqueId());
 				if (!visible(sender, online)) {
 					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.playerUnknown.replace("{target}", player.getName()));
@@ -354,7 +365,10 @@ public class WhoCommand extends BendingCommand {
 					}
 				}
 
-				if (!bPlayer.getElements().isEmpty() || bPlayer.hasElement(Element.ENERGY) || !blockedSubs.isEmpty()) ChatUtil.sectionBreak(sender);
+				var liveBranch271 = BloodGate.WhoCommand_whoPlayer_branch3.observe(bPlayer.getElements().isEmpty());
+				if (liveBranch271.probe == 2) liveBranch271 = liveBranch271.observe(bPlayer.hasElement(Element.ENERGY));
+				if (liveBranch271.probe == 3) liveBranch271 = liveBranch271.observe(blockedSubs.isEmpty());
+				if (liveBranch271.accept()) ChatUtil.sectionBreak(sender);
 				sender.sendMessage(UiColors.TITLE + "Abilities: ");
 				var binds = bPlayer.savedBinds();
 				for (int i = 1; i <= 9; i++) {
@@ -383,31 +397,22 @@ public class WhoCommand extends BendingCommand {
 	private String getTime(Element element, OfflineBendingPlayer bPlayer) {
 		boolean hasBase = element instanceof SubElement ? bPlayer.getSubElements().contains((SubElement) element) : bPlayer.getElements().contains(element);
 
-		if (hasBase || !bPlayer.hasTempElement(element)) return "";
-
-		if (element.isAvatarElement() && bPlayer.hasTempElement(Element.AVATAR)) {
-			long time = bPlayer.getTempElements().get(Element.AVATAR) - System.currentTimeMillis();
-			String timeString = TimeUtil.formatTime(time);
-			return " " + UiColors.WARNING + "(" + timeString + ")";
-		}
-
-		if (element instanceof SubElement) {
-			long time = bPlayer.getTempSubElements().get(element);
-			if (time == -1L) return ""; //The subelement is linked to the parent element, so don't bother adding a time
-
-			String timeString = TimeUtil.formatTime(time - System.currentTimeMillis());
-			return " " + UiColors.WARNING + "(" + timeString + ")";
-		}
-
-		long time = bPlayer.getTempElements().get(element) - System.currentTimeMillis();
-		String timeString = TimeUtil.formatTime(time);
-
-		return " " + UiColors.WARNING + "(" + timeString + ")";
+		boolean timed = !hasBase && bPlayer.hasTempElement(element);
+		boolean avatar = timed && element.isAvatarElement() && bPlayer.hasTempElement(Element.AVATAR);
+		boolean child = element instanceof SubElement;
+		// An inherited Avatar grant can lapse between the two probes and has no member entry.
+		long ownEnd = !timed || avatar ? 0L : bPlayer.getTempElementTime(element);
+		long avatarEnd = avatar ? bPlayer.getTempElementTime(Element.AVATAR) : 0L;
+		long[] clock = new long[1];
+		if (!BloodRules.chat_expiry(hasBase, timed, avatar, child, ownEnd, avatarEnd, System.currentTimeMillis(), clock)) return "";
+		return " " + UiColors.WARNING + "(" + TimeUtil.formatTime(clock[0]) + ")";
 	}
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 1 || !sender.hasPermission("bending.command.who")) {
+		var liveBranch272 = BloodGate.WhoCommand_getTabCompletion_branch1.observe(args.size() >= 1);
+		if (liveBranch272.probe == 2) liveBranch272 = liveBranch272.observe(sender.hasPermission("bending.command.who"));
+		if (liveBranch272.accept()) {
 			return new ArrayList<String>();
 		}
 

@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.ability.util.ChargeParticles;
 import java.util.ArrayList;
@@ -38,6 +42,7 @@ public class FireBurst extends FireAbility {
 	private double anglePhi;
 	private double particlesPercentage;
 	private ArrayList<FireBlast> blasts;
+	private int rayLimit;
 
 	public FireBurst(final Player player) {
 		super(player);
@@ -52,17 +57,19 @@ public class FireBurst extends FireAbility {
 		this.particlesPercentage = getConfig().getDouble("Abilities.Fire.FireBurst.ParticlesPercentage");
 		this.blasts = new ArrayList<>();
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, FireBurst.class)
-				|| getAbilities(FireBurst.class).size() + FireBlast.activeBursts() >= 128) {
-			return;
-		}
+		var gate1207 = BloodGate.FireBurst_FireBurst_gate1.observe(this.bPlayer == null);
+		if (gate1207.probe == 2) gate1207 = gate1207.observe(this.bPlayer.canBend(this));
+		if (gate1207.probe == 3) gate1207 = gate1207.observe(hasAbility(player, FireBurst.class));
+		if (gate1207.accept()) return;
+		rayLimit = BloodRules.firestorm_capacity(getAbilities(FireBurst.class).size(), FireBlast.activeBursts());
+		if (rayLimit <= 0) return;
 
 		this.castWorld = player.getWorld();
 		this.start(false);
 	}
 
 	public static void coneBurst(final Player player) {
-		if (!player.isSneaking()) return;
+		if (BloodGate.FireBurst_sneakEdge.observe(player.isSneaking()).accept()) return;
 		final FireBurst burst = getAbility(player, FireBurst.class);
 		if (burst != null) burst.resolveCharge(true);
 	}
@@ -73,49 +80,65 @@ public class FireBurst extends FireAbility {
 	}
 
 	public boolean isPreparing() {
-		return isStarted() && !isRemoved() && !chargeResolved;
+		var policy = BloodGate.FireBurst_isPreparing;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isStarted();
+		        case 2 -> isRemoved();
+		        case 3 -> chargeResolved;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean ownsCharge() {
-		return isPreparing() && getRunningTicks() <= Math.max(1200L, chargeTime / 50 + 20L)
-				&& player.isOnline() && !player.isDead()
-				&& player.getWorld() == castWorld && bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
-	}
-
-	private boolean chargeReady() {
-		// The existing millisecond setting is still a strict boundary, evaluated in game ticks.
-		if (!charged && getRunningTicks() > Math.max(0, chargeTime) / 50) charged = true;
-		return charged;
+		var decision666 = BloodGate.FireBurst_ownsCharge_decision1.observe(isPreparing());
+		if (decision666.probe == 2) decision666 = decision666.observe(BloodRules.fire_charge_valid(getRunningTicks(), chargeTime));
+		if (decision666.probe == 3) decision666 = decision666.observe(player.isOnline());
+		if (decision666.probe == 4) decision666 = decision666.observe(player.isDead());
+		if (decision666.probe == 5) decision666 = decision666.observe(player.getWorld() == castWorld);
+		if (decision666.probe == 6) decision666 = decision666.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (decision666.probe == 7) decision666 = decision666.observe(isRemoved());
+		return decision666.accept();
 	}
 
 	private void resolveCharge(final boolean cone) {
-		if (chargeResolved || isRemoved()) return;
-		if (!ownsCharge() || !getName().equalsIgnoreCase(bPlayer.getBoundAbilityName())) {
-			chargeResolved = true;
+		var gate1208 = BloodGate.FireBurst_resolveCharge_gate1.observe(chargeResolved);
+		if (gate1208.probe == 2) gate1208 = gate1208.observe(isRemoved());
+		if (gate1208.accept()) return;
+		var decision667 = BloodGate.FireBurst_resolveCharge_decision1.observe(ownsCharge());
+		if (decision667.probe == 2) decision667 = decision667.observe(getName().equalsIgnoreCase(bPlayer.getBoundAbilityName()));
+		boolean owned = decision667.accept();
+		int action = BloodRules.embers_burst(owned, cone ? 2 : 1, charged, getRunningTicks(), chargeTime);
+		if (action == 0) return;
+		chargeResolved = true;
+		if (action < 0) {
 			remove();
 			return;
 		}
-		if (!chargeReady()) {
-			if (!cone) {
-				chargeResolved = true;
-				remove();
-			}
-			return;
-		}
-		chargeResolved = true; // Claim the input before spending or invoking child ability callbacks.
-		launch(cone);
+		charged = true;
+		launch(action == 3);
 	}
 
 	private boolean loadedPoint(final Location point) {
 		final World world = point.getWorld();
-		return world != null && world == castWorld && world == player.getWorld()
-				&& point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
-				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+		var decision668 = BloodGate.FireBurst_loadedPoint_decision1.observe(world != null);
+		if (decision668.probe == 2) decision668 = decision668.observe(world == castWorld);
+		if (decision668.probe == 3) decision668 = decision668.observe(world == player.getWorld());
+		if (decision668.probe == 4) decision668 = decision668.observe(point.getBlockY() >= world.getMinHeight());
+		if (decision668.probe == 5) decision668 = decision668.observe(point.getBlockY() < world.getMaxHeight());
+		if (decision668.probe == 6) decision668 = decision668.observe(world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4));
+		return decision668.accept();
 	}
 
 	private void launch(final boolean cone) {
 		final Location eye = GeneralMethods.getBendingEye(player);
-		if (!loadedPoint(eye) || GeneralMethods.isRegionProtectedFromBuild(this, eye) || isRemoved() || !loadedPoint(eye)) {
+		var gate1209 = BloodGate.FireBurst_launch_gate1.observe(loadedPoint(eye));
+		if (gate1209.probe == 2) gate1209 = gate1209.observe(GeneralMethods.isRegionProtectedFromBuild(this, eye));
+		if (gate1209.probe == 3) gate1209 = gate1209.observe(isRemoved());
+		if (gate1209.probe == 4) gate1209 = gate1209.observe(loadedPoint(eye));
+		if (gate1209.accept()) {
 			remove();
 			return;
 		}
@@ -128,68 +151,85 @@ public class FireBurst extends FireAbility {
 		Vector forward = eye.getDirection();
 		final var group = new FireBlast.BurstGroup();
 		final List<Block> safeBlocks = List.of(); // Burst ignition follows the owner's current position.
-		double thetaStep = Math.clamp(angleTheta, 2, 180);
-		double phiStep = Math.clamp(anglePhi, 2, 180);
-		while (180 / thetaStep * (360 / phiStep) * 2 / Math.PI > 1536) {
-			thetaStep *= 1.1;
-			phiStep *= 1.1;
+		double[] angles = new double[92];
+		int rows = BloodRules.torch_rows(angleTheta, anglePhi, Math.PI, angles);
+		// Native plans keep original ray order. Only trig and live Spigot
+		// callbacks remain here, including each successful child's group join.
+		int[] ends = new int[Math.max(0, rows - 1)];
+		double[] latitude = new double[ends.length * 2];
+		for (int i = 0; i < ends.length; i++) {
+			double angle = Math.toRadians(angles[i+1]);
+			latitude[2*i] = Math.sin(angle);
+			latitude[2*i+1] = Math.cos(angle);
 		}
-		for (double theta = 0; theta <= 180 && blasts.size() < 2048; theta += thetaStep) {
-			double latitude = Math.toRadians(theta);
-			double sin = Math.sin(latitude);
-			double step = phiStep / Math.max(1e-8, sin);
-			for (double phi = 0; phi < 360 && blasts.size() < 2048; phi += step) {
-				double azimuth = Math.toRadians(phi);
-				Vector direction = new Vector(Math.cos(azimuth) * sin, Math.cos(latitude), Math.sin(azimuth) * sin);
-				if (cone && direction.dot(forward) < Math.cos(Math.toRadians(30)) - 1e-12) continue;
-				if (isRemoved()) return;
-				if (!loadedPoint(eye) || !player.isOnline() || player.isDead()) {
-					remove();
-					return;
-				}
-				FireBlast blast = new FireBlast(eye, direction, player, damage, safeBlocks, this);
-				if (!blast.isStarted() || blast.isRemoved()) continue;
-				blast.joinBurst(group);
-				blast.setShowParticles(cone);
-				blasts.add(blast);
+		double[] row = new double[181 * 3];
+		double[] rays = new double[ends.length * row.length];
+		int inputs = BloodRules.firestorm_spokes(angles[0], latitude, ends, row, rays);
+		if (inputs < 0) throw new IllegalStateException("Incomplete FireBurst longitude sweep");
+		for (int k = 0; k < inputs; k += 3) {
+			double azimuth = Math.toRadians(rays[k]);
+			rays[k] = Math.cos(azimuth);
+			rays[k+2] = Math.sin(azimuth);
+		}
+		int end = BloodRules.firestorm_rays(cone, forward.getX(), forward.getY(), forward.getZ(),
+				Math.cos(Math.toRadians(30)), latitude, ends, row, rays);
+		if (end < 0) throw new IllegalStateException("Incomplete FireBurst projection");
+		for (int k = 0; k < end && blasts.size() < rayLimit; k += 3) {
+			Vector direction = new Vector(rays[k], rays[k+1], rays[k+2]);
+			if (isRemoved()) return;
+			var gate1210 = BloodGate.FireBurst_launch_gate2.observe(loadedPoint(eye));
+			if (gate1210.probe == 2) gate1210 = gate1210.observe(player.isOnline());
+			if (gate1210.probe == 3) gate1210 = gate1210.observe(player.isDead());
+			if (gate1210.accept()) {
+				remove();
+				return;
 			}
+			FireBlast blast = new FireBlast(eye, direction, player, damage, safeBlocks, this);
+			var gate1211 = BloodGate.FireBurst_launch_gate3.observe(blast.isStarted());
+			if (gate1211.probe == 2) gate1211 = gate1211.observe(blast.isRemoved());
+			if (gate1211.accept()) continue;
+			blast.joinBurst(group);
+			blast.setShowParticles(cone);
+			blasts.add(blast);
 		}
-		if (!isRemoved() && blasts.stream().anyMatch(blast -> !blast.isRemoved())) {
+		boolean removed = isRemoved();
+		int effects = BloodRules.firestorm_finish(removed,
+				!removed && blasts.stream().anyMatch(blast -> !blast.isRemoved()), cone);
+		if ((effects & 1) != 0) {
 			ExplosionDebris.burst(this, eye, getFireType() == Material.SOUL_FIRE ? Material.SEA_LANTERN : Material.OCHRE_FROGLIGHT);
 		}
 		bPlayer.addCooldown(this);
 		remove();
-		if (!cone) handleSmoothParticles();
+		if ((effects & 2) != 0) handleSmoothParticles();
 	}
 
 	/** Visibility belongs to the individual ray; no delayed tasks outlive a burst. */
 	public void handleSmoothParticles() {
-		double visible = Math.clamp(particlesPercentage, 0, 100);
-		if (visible <= 0) return;
-		for (int i = 0; i < blasts.size(); i++) {
-			blasts.get(i).showAfter((long) (i % (100.0 / visible)));
-		}
+		long[] delays = new long[blasts.size()];
+		if (!BloodRules.torch_show(particlesPercentage, delays)) return;
+		for (int i = 0; i < delays.length; i++) blasts.get(i).showAfter(delays[i]);
 	}
 
 	@Override
 	public boolean consumesSustainedStamina() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireBurst.consumesSustainedStamina;
 	}
 
 	@Override
 	public void progress() {
 		if (chargeResolved) return;
 		// Only the accepted release event launches a sphere; an unobserved posture change cancels the charge.
-		if (!ownsCharge() || !player.isSneaking()) {
+		int state = BloodRules.embers_burst(ownsCharge() && player.isSneaking(), 0, charged, getRunningTicks(), chargeTime);
+		if (state < 0) {
 			chargeResolved = true;
 			remove();
 			return;
 		}
-		boolean ready = chargeReady();
+		boolean ready = charged = state == 1;
 		final Location location = GeneralMethods.pointAhead(player, 1);
 		if (loadedPoint(location)) {
 			ChargeParticles.gather(location.clone().subtract(0, .4, 0), getRunningTicks(),
-					Math.max(0, chargeTime) / 50 + 1, ready, 6,
+					BloodRules.fire_charge_tick(chargeTime), ready, 6,
 					at -> playFirebendingParticles(at, 1, .01, .01, .01));
 			if (ready) emitFirebendingLight(location);
 		}
@@ -212,12 +252,12 @@ public class FireBurst extends FireAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.FireBurst.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireBurst.isHarmlessAbility;
 	}
 
 	public boolean isCharged() {

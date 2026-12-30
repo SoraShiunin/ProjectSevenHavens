@@ -1,0 +1,134 @@
+// Passive commands. Walk each ancestry branch in its declared order. The
+// first disabled toggle wins, and a global lock has no player remedy.
+priv const profilegate_op_bending: i32 = 1
+priv const profilegate_op_passives: i32 = 2
+priv const profilegate_op_parents: i32 = 3
+priv const profilegate_op_parent: i32 = 4
+priv const profilegate_op_element: i32 = 5
+priv const profilegate_op_individuals: i32 = 6
+
+pub fn profilegate_toggle(disabled: bool, global_lock: bool, passives: bool, multi: bool, child: bool) -> i32 {
+    let gate = commands_passive(disabled, passives, true, true)
+    if gate == 1 { return if global_lock { 0 } else { profilegate_op_bending } }
+    if gate == 2 { return profilegate_op_passives }
+    let own = fatigue_then(profilegate_op_element, profilegate_op_individuals)
+    if multi { return fatigue_then(profilegate_op_parents, own) }
+    if child { return fatigue_then(profilegate_op_parent, own) }
+    own
+}
+
+priv const profilegate_op_on: i32 = 1
+priv const profilegate_op_off: i32 = 2
+priv const profilegate_op_saved_on: i32 = 3
+priv const profilegate_op_saved_off: i32 = 4
+priv const profilegate_op_remedy: i32 = 5
+priv const profilegate_op_title: i32 = 6
+priv const profilegate_op_label: i32 = 7
+priv const profilegate_op_turn_on: i32 = 8
+priv const profilegate_op_turn_off: i32 = 9
+
+// A suppressed passive can still have a saved preference. Never offer an
+// individual toggle on a suppressed entry, even on a typed update.
+pub fn profilegate_status(blocked: bool, saved: bool, browser: bool, updated: bool) -> i32 {
+    let tail: i32 = 0
+    if !blocked { tail = if saved { profilegate_op_turn_off } else { profilegate_op_turn_on } }
+    tail = fatigue_then(profilegate_op_label, tail)
+    if !browser { tail = fatigue_then(profilegate_op_title, tail) }
+    if !blocked { return fatigue_then(if saved { profilegate_op_on } else { profilegate_op_off }, tail) }
+    if !browser { tail = fatigue_then(profilegate_op_remedy, tail) }
+    if updated { tail = fatigue_then(if saved { profilegate_op_saved_on } else { profilegate_op_saved_off }, tail) }
+    tail
+}
+
+priv const profilegate_op_loading: i32 = 1
+priv const profilegate_op_list: i32 = 2
+priv const profilegate_op_usage: i32 = 3
+priv const profilegate_op_available: i32 = 4
+priv const profilegate_op_enable: i32 = 5
+priv const profilegate_op_disable: i32 = 6
+priv const profilegate_op_updated: i32 = 7
+priv const profilegate_op_refresh: i32 = 8
+
+pub fn profilegate_passive(loaded: bool, count: i32, enable: bool, disable: bool) -> i32 {
+    if !loaded { return profilegate_op_loading }
+    if count == 0 { return profilegate_op_list }
+    if count != 2 || (!enable && !disable) { return profilegate_op_usage }
+    let report = fatigue_then(profilegate_op_updated, profilegate_op_refresh)
+    let edit = if enable { profilegate_op_enable } else { profilegate_op_disable }
+    fatigue_then(profilegate_op_available, fatigue_then(edit, report))
+}
+
+// Copy. Each asynchronous continuation consumes only the unprocessed tail.
+// A self-copy can load an offline source. Assignment requires two online
+// players and checks the target editor before reporting a missing player.
+priv const profilegate_op_permission: i32 = 1
+priv const profilegate_op_player: i32 = 2
+priv const profilegate_op_lookup: i32 = 3
+priv const profilegate_op_assign_permission: i32 = 4
+priv const profilegate_op_exact: i32 = 5
+priv const profilegate_op_known: i32 = 6
+priv const profilegate_op_self_editor: i32 = 7
+priv const profilegate_op_other_editor: i32 = 8
+priv const profilegate_op_online: i32 = 9
+priv const profilegate_op_copy: i32 = 10
+priv const profilegate_op_assign: i32 = 11
+priv const profilegate_op_sender: i32 = 12
+priv const profilegate_op_recipient: i32 = 13
+priv const profilegate_op_partial: i32 = 14
+
+pub fn profilegate_copy(count: i32) -> i64 {
+    let report = players_first(profilegate_op_recipient, profilegate_op_partial.to_i64())
+    if count == 1 {
+        let apply = players_first(profilegate_op_copy, report)
+        let checks = players_first(profilegate_op_known, players_first(profilegate_op_self_editor, apply))
+        let lookup = players_first(profilegate_op_lookup, checks)
+        return players_first(profilegate_op_permission, players_first(profilegate_op_player, lookup))
+    }
+    if count != 2 { return 0 }
+    let apply = players_first(profilegate_op_assign, players_first(profilegate_op_sender, report))
+    let checks = players_first(profilegate_op_other_editor, players_first(profilegate_op_online, apply))
+    players_first(profilegate_op_assign_permission, players_first(profilegate_op_exact, checks))
+}
+
+// Temporary grants. Snapshot both levels before changing either one.
+// Removing a parent may revoke a child. Resolve each eligibility check
+// against the live profile and suppress missing-grant errors in bulk.
+priv const profilegate_op_snapshot: i32 = 1
+priv const profilegate_op_children: i32 = 2
+priv const profilegate_op_prune: i32 = 3
+priv const profilegate_op_empty: i32 = 4
+priv const profilegate_op_missing: i32 = 5
+priv const profilegate_op_remove: i32 = 6
+priv const profilegate_op_confirm: i32 = 7
+priv const profilegate_op_notify: i32 = 8
+
+pub fn profilegate_temporary(snapshot: bool, bulk: bool, active: bool) -> i32 {
+    if snapshot {
+        let apply = fatigue_then(profilegate_op_prune, profilegate_op_empty)
+        return fatigue_then(profilegate_op_snapshot, fatigue_then(profilegate_op_children, apply))
+    }
+    if !active { return if bulk { 0 } else { profilegate_op_missing } }
+    let report = fatigue_then(profilegate_op_confirm, profilegate_op_notify)
+    fatigue_then(profilegate_op_remove, report)
+}
+
+// Energy. Reject stale asynchronous completions before any permission
+// feedback. Inspect storage only if restoration failed for a resolved ID.
+priv const profilegate_op_session: i32 = 1
+priv const profilegate_op_access: i32 = 2
+priv const profilegate_op_unknown: i32 = 3
+priv const profilegate_op_restore: i32 = 4
+priv const profilegate_op_locked: i32 = 5
+priv const profilegate_op_unlocked: i32 = 6
+
+pub fn profilegate_energy(current: bool, player: bool, resolved: bool) -> i32 {
+    if !current { return 0 }
+    let result = profilegate_op_unknown
+    if resolved {
+        let failure = fatigue_then(profilegate_op_locked, profilegate_op_unlocked)
+        result = fatigue_then(profilegate_op_restore, failure)
+    }
+    let access = fatigue_then(profilegate_op_access, result)
+    if player { return fatigue_then(profilegate_op_session, access) }
+    access
+}

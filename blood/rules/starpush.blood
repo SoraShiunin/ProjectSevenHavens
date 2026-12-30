@@ -1,0 +1,90 @@
+// Earth extraction and contact. Plans run from the low nibble upwards.
+// Sample the slot between the bendability and player permission hooks.
+// Restoring passive sand changes the source and needs a different check
+// sequence before refreshing the appearance and applying the metal bonus.
+pub fn starpush_extract(restored: bool) -> i64 {
+    if restored {
+        // active, loaded, earth, original material, dry, no tile, refresh
+        return intent_four(9,2,4,10) + 65536 * intent_four(11,12,13,0)
+    }
+    // world, loaded, appearance, earth, slot, permission, region, layer, active
+    let gates = intent_four(1,2,3,4) + 65536 * intent_four(5,6,7,8)
+    gates + 65536 * (65536 * intent_four(9,14,0,0))
+}
+
+// Metal augments only a qualified hit. Even a vetoed damage event stops
+// progression, but only confirmed damage can impart the captured impulse.
+pub fn starpush_impact(metal: bool, qualified: bool) -> i64 {
+    let tail = intent_four(2,3,4,0)
+    if metal && qualified { return players_first(1,tail) }
+    tail
+}
+
+// EarthGrab retires its floor before observing the live mode. Movement,
+// trap and armor callbacks must finish before the final commitment check.
+pub fn starpush_release(trap: bool) -> i64 {
+    if trap { return intent_four(1,2,3,4) }
+    4
+}
+
+// Catapult accepts a face shifted by this cast. Other faces must still
+// match both the original layer identity and the unshifted block state.
+// 1 verify material, 2 sample collision top, 3 capture and notify the team.
+pub fn starpush_mark(owned: bool, y: i32, takeoff: i32, original: bool) -> i64 {
+    if owned { return intent_four(2,3,0,0) }
+    if !original || y != takeoff.wrapping_sub(1) { return 0 }
+    intent_four(1,2,3,0)
+}
+
+// A crest teleport can remove the shockwave. Start a new pending display
+// only after that callback, then validate the live handle before adoption.
+// 1 spawn, 2 validate, 3 reclaim, 4 non-persistent, 5 instant, 6 smooth.
+pub fn starpush_crest(removed: bool, reused: bool) -> i64 {
+    if removed { return 0 }
+    if reused { return intent_four(2,3,5,0) }
+    intent_four(1,2,4,6)
+}
+
+// A sphere needs a dry grounded player, a selectable solid below the
+// feet and an exposed settled layer whenever the block is temporary.
+pub fn starpush_foundation(contact: bool, top: f64, feet: f64, gap: f64) -> i64 {
+    if contact {
+        if frost_abs(top-feet) > gap { return 0 }
+        return intent_four(11,12,0,0)
+    }
+    // Flight and immersion checks precede EarthSurf and block queries.
+    let guards = intent_four(1,2,3,4) + 65536 * intent_four(5,6,7,8)
+    guards + 65536 * (65536 * intent_four(9,10,0,0))
+}
+
+// The world ceiling records absent snow. Otherwise ask the host to
+// capture the cell and apply the same cover policy as a later borrowing.
+pub fn starpush_cover(loaded: bool, y: i32, ceiling: i32) -> i32 {
+    if !loaded { return 0 }
+    if y.wrapping_add(1) >= ceiling { return bedrock_op_empty }
+    bedrock_op_snow
+}
+
+// DensityShift uses red sand only over red sandstone. Ordinary sand
+// needs no new layer, and a pre-existing red sand cell becomes plain sand.
+pub fn starpush_sand(red_stone: bool, red_sand: bool, sand: bool) -> i64 {
+    if (red_stone && red_sand) || (!red_stone && sand) { return 0 }
+    // 1 plain or 2 red, 3 region event, 4 owner, 5 unchanged terrain,
+    // 6 support, 7 install and record a new layer.
+    let plan = intent_four(3,4,5,6) + 65536 * intent_four(7,0,0,0)
+    if red_stone { return players_first(2,plan) }
+    players_first(1,plan)
+}
+
+// Push selects any matching stone. A volley selects only flying pieces.
+// Retiring one piece can invoke callbacks. Check the live set afterwards
+// and allow a volley with pending launches to continue without a piece.
+pub fn starpush_collision(removing: bool, volley: bool) -> i64 {
+    if !removing { return 0 }
+    // 1 collidable, 2 flying match, 3 any match, 4 retire, 5 empty,
+    // 6 check continuation, 7 stop owner.
+    if volley {
+        return intent_four(1,2,4,5) + 65536 * intent_four(6,7,0,0)
+    }
+    intent_four(3,4,5,7)
+}

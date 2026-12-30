@@ -1,0 +1,107 @@
+// Team moves. Cache only the order of the checks. Re-read both profiles,
+// the link and selected slots on every call, including after payment.
+priv const finalflowfront_op_active: i32 = 1
+priv const finalflowfront_op_enabled: i32 = 2
+priv const finalflowfront_op_linked: i32 = 3
+priv const finalflowfront_op_distance: i32 = 4
+priv const finalflowfront_op_opener: i32 = 5
+priv const finalflowfront_op_finisher: i32 = 6
+priv const finalflowfront_op_survived: i32 = 7
+
+pub fn finalflowfront_maintenance() -> i32 {
+    let source = finalflowfront_op_active + finalflowfront_op_enabled*16 + finalflowfront_op_linked*256
+    let roles = finalflowfront_op_distance + finalflowfront_op_opener*16 + finalflowfront_op_finisher*256
+    source + roles*4096 + finalflowfront_op_survived*16777216
+}
+
+// Preserve the vertical short circuit. A lone 6 requests the world
+// validation only. A complete plan continues with visibility and grants.
+pub fn finalflowfront_cloud(x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, height: f64, radius_sq: f64) -> i64 {
+    let checks = flowing_cover(ey-y,height)
+    if checks == 0 { return 0 }
+    if general_square(x-ex,y-ey,z-ez) > radius_sq { return 6 }
+    checks
+}
+
+// The incoming stream is primed immediately at coincident endpoints.
+// Keep the original displacement until JVM cosine samples are supplied.
+pub fn finalflowfront_intake(x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, tick: i32, pi: f64, mut line: [f64]) -> i32 {
+    line[18] = nx-x
+    line[19] = ny-y
+    line[20] = nz-z
+    line[21] = std.f64.sqrt(general_square(line[18],line[19],line[20]))
+    flowing_intake(line[21],tick,pi,mut line)
+}
+
+// A glancing impact can still approach an exhausted excavation budget.
+// Check the budget independently of the visible approach distance.
+pub fn finalflowfront_contact(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, cuts: i32, limit: i32, mut jet: [f64]) -> i32 {
+    let distance = std.f64.sqrt(general_square(x-tx,y-ty,z-tz))
+    let budget = if cuts < limit { limit } else { 0 }
+    breach_contact(distance,budget,mut jet)
+}
+
+priv const finalflowfront_op_fracture: i32 = 1
+priv const finalflowfront_op_hostile: i32 = 2
+priv const finalflowfront_op_site: i32 = 3
+priv const finalflowfront_op_surface: i32 = 4
+
+pub fn finalflowfront_wall(settled: bool, ice: bool, earth: bool) -> i32 {
+    let material = flowing_contact(settled,ice,earth)
+    if material == 0 { return 0 }
+    let checks = finalflowfront_op_hostile + finalflowfront_op_site*16 + finalflowfront_op_surface*256
+    if material == 2 { return finalflowfront_op_fracture + checks*16 }
+    checks
+}
+
+// Bank height comes from the original support cell, before the region
+// hook. The reach check uses the live range after that hook.
+pub fn finalflowfront_bank(elevation: i32, range: f64, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64) -> i32 {
+    if elevation < 0 || elevation > 1 { return -1 }
+    if general_square(x-ex,y-ey,z-ez) > range*range { 0 } else { 1 }
+}
+
+pub fn finalflowfront_rescue(mut profile: [f64], mut times: [i32]) -> bool {
+    if !armswing_rescue(mut profile,mut times) { return false }
+    profile[2] = 0.05
+    profile[3] = 0.06
+    profile[4] = 0.04
+    profile[5] = 0.12
+    profile[6] = 0.98
+    profile[7] = 0.0001
+    true
+}
+
+priv const finalflowfront_op_channel: i32 = 1
+priv const finalflowfront_op_verify: i32 = 2
+priv const finalflowfront_op_stop: i32 = 3
+priv const finalflowfront_op_carry: i32 = 4
+priv const finalflowfront_op_wait: i32 = 5
+priv const finalflowfront_op_aim: i32 = 6
+priv const finalflowfront_op_extend: i32 = 7
+priv const finalflowfront_op_pickup: i32 = 8
+
+// Validate the channel before expiring an existing ride. Only the paired
+// charge phase needs a fresh sight ray. Never charge the rider twice.
+pub fn finalflowfront_progress(now: i64, age: i64, riding: i64, arrival: i64, duration: i32, charge: i32, solo: bool, length: f64, mut frame: [f64]) -> i32 {
+    let phase = flood_rescue(now,age,riding,arrival,duration,charge,solo,length,mut frame)
+    if phase == 0 { return 0 }
+    let plan = finalflowfront_op_channel + finalflowfront_op_verify*16
+    if phase < 0 { return plan + finalflowfront_op_stop*256 }
+    if phase == 1 { return plan + finalflowfront_op_carry*256 }
+    let follow = finalflowfront_op_extend + finalflowfront_op_pickup*16
+    if phase == 2 { follow = finalflowfront_op_aim + follow*16 }
+    plan + finalflowfront_op_wait*256 + follow*4096
+}
+
+// All swept movement stays in the original lane. Preserve the swimmer's
+// vertical speed while using the actual listener-visible starting point.
+pub fn finalflowfront_carry(x: f64, y: f64, z: f64, ex: f64, ez: f64, dx: f64, dz: f64, vx: f64, vy: f64, vz: f64, speed: f64, length: f64, mut motion: [f64]) -> i32 {
+    let action = flood_carry(x-ex,z-ez,dx,dz,vx,vz,speed,length,mut motion)
+    if action > 0 {
+        motion[3] = x + motion[0]
+        motion[4] = y + vy
+        motion[5] = z + motion[1]
+    }
+    action
+}

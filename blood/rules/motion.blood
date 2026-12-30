@@ -1,0 +1,144 @@
+// Movement effects and per-viewer light decisions. Keep time in signed
+// server ticks or integer milliseconds as supplied by each host subsystem.
+pub fn motion_light_request(raw: i32, ambient: i32, air: bool, water: bool) -> i32 {
+    let requested = std.num.clamp(raw, 1, 15)
+    if ambient >= requested || (!air && !water) { return 0 }
+    requested
+}
+
+// A dead player cannot receive a new lease. Already-sent light still
+// has to be restored after death. Bukkit supplies view-distance checks.
+pub fn motion_light_add(now: i64, duration: i64, requested: i32, dead: bool, brightness: i32, until: i64) -> i64 {
+    if dead { return -1 }
+    terrain_relight(now, duration, requested, brightness, until)
+}
+
+// -1 keeps the current override, 0 drops it silently. Other results carry
+// a four-bit level and either direct (16) or grouped (32) delivery.
+// Level zero restores the true cell and retires the override.
+pub fn motion_light_tick(now: i64, until: i64, brightness: i32, sent: i32, same_world: bool, unobstructed: bool, visible: bool, batching: bool) -> i32 {
+    if !same_world { return 0 }
+    let level = terrain_light_step(now, until, brightness, sent, unobstructed && visible)
+    if level == 0 && sent == 0 { return 0 }
+    if level < 0 { return -1 }
+    if batching && unobstructed { level + 32 } else { level + 16 }
+}
+
+// The permanent duration is a sentinel. Finite negative durations other
+// than that sentinel still enter the deadline queue and expire on its next poll.
+pub fn motion_flight_start(start: i64, duration: i64, permanent: i32, mut scheduled: [i64]) -> bool {
+    if scheduled.len() < 1 { return false }
+    scheduled[0] = terrain_flight_expiry(start, duration)
+    duration != permanent.to_i64()
+}
+
+// Return -1 to stop at the queue's first future entry. Remove an existing
+// grant (bit 0) and restore the original player state only on last exit (bit 1).
+pub fn motion_flight_end(timer: bool, now: i64, deadline: i64, owners: i32, found: bool) -> i32 {
+    if timer && now < deadline { return -1 }
+    let removed: i32 = if found { 1 } else { 0 }
+    if owners == removed { removed + 2 } else { removed }
+}
+
+// 0 rejects, 1 attaches, 2 retires stale owners and repeats admission once.
+// Cleanup callbacks are allowed to acquire a new hold during retirement.
+pub fn motion_acquire(active: i32, owners: i32, same_target: bool, same_world: bool, retried: bool) -> i32 {
+    if !retried && (!same_target || !same_world) { return 2 }
+    if terrain_hold_allowed(active, owners, same_target, same_world) { 1 } else { 0 }
+}
+
+// An invalid target drops all holds. An ended cast drops only its own hold.
+pub fn motion_target(dead: bool, mounted: bool, invulnerable: bool, immune: bool, movement_immune: bool, player: bool, online: bool, creative: bool, spectator: bool, protected_player: bool, removed: bool) -> i32 {
+    if dead || mounted || invulnerable || immune || movement_immune { return 0 }
+    if player && (!online || creative || spectator || protected_player) { return 0 }
+    if removed { 2 } else { 1 }
+}
+
+pub fn motion_owner(grab: bool, self_cast: bool, player: bool, teammate: bool, pvp: bool, visible: bool) -> bool {
+    if !grab && self_cast { return true }
+    !teammate && (!player || (pvp && visible))
+}
+
+// Only an explicit untimed stop gets a zero counter. The attack policy
+// lives on each active restraint, so an overlapping full stop still wins.
+pub fn motion_stop(registered: bool, running: bool, timed: bool, duration: i64, grab: bool, mut restraint: [i64]) -> i32 {
+    if !registered || running || restraint.len() < 2 { return 0 }
+    restraint[0] = if timed { std.num.max(1, duration) } else { 0 }
+    restraint[1] = 0
+    if grab { 1 } else { 2 }
+}
+
+// One tether layout per frame. [0..48) = fraction/width pairs,
+// [48..72) = phase, [72..96) = leaf handedness per stem segment,
+// [96..120) = leaf phases then sizes, followed by immediate/rigidity/growth.
+pub fn motion_stem(length: f64, plant: bool, age: f64, catching: bool, links: i32, held: bool, coils: i32, mut layout: [f64]) -> i32 {
+    if layout.len() < 123 { return 0 }
+    let count = moving_stem(length, plant, mut layout)
+    if count <= 0 { return 0 }
+    let n = count.to_u64()
+    let leaf: u64 = 0
+    for i in 0..n {
+        layout[48+i] = layout[2*i] * 5.0 - age * 0.09
+        layout[72+i] = 0.0
+        if plant && i%2 == 0 && i+1 < n {
+            layout[72+i] = if leaf%2 == 0 { 1.0 } else { -1.0 }
+            layout[96+leaf] = leaf.to_f64() * 2.4 + age * 0.06
+            layout[108+leaf] = if leaf%3 == 0 { 0.24 } else { 0.19 }
+            leaf += 1
+        }
+    }
+    layout[120] = if catching || links == 0 || (held && coils == 0) { 1.0 } else { 0.0 }
+    // Living stems stay near their burnable centerline.
+    layout[121] = if plant { 0.16 } else { 1.0 }
+    layout[122] = if links < count { 1.0 } else { 0.0 }
+    count
+}
+
+// Consume Java's trig triples in place. No per-knot native calls and no
+// extra heap allocation for a growing vine. The shared point rule also
+// drives single samples requested by spirit links.
+pub fn motion_curve(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, length: f64, count: i32, layout: [f64], state: [f64], mut scratch: [f64], mut points: [f64]) -> bool {
+    if count < 0 || count > 24 || layout.len() < 123 || points.len() < 3*count.to_u64() { return false }
+    for i in 0..count.to_u64() {
+        let p = i*3
+        if !moving_point(x, y, z, dx, dy, dz, length, layout[2*i], 0.0, layout[121], points[p], points[p+1], points[p+2], state, mut scratch) { return false }
+        points[p] = scratch[0]
+        points[p+1] = scratch[1]
+        points[p+2] = scratch[2]
+    }
+    true
+}
+
+// Reserve a complete shot. Budget pressure suppresses the entire display,
+// leaving the owning cast's actual flight and particle trail independent.
+pub fn motion_reserve(ice: bool, enabled: bool, active: i32) -> i32 {
+    let count: i32 = if ice { 2 } else { 3 }
+    if enabled && active <= 256 - count { count } else { 0 }
+}
+
+// Three part poses, normalized heading, launch contraction, material slots.
+// ICE uses packed and blue ice, LIGHT uses all three palette channels,
+// DARK repeats the accent on its second orbiting satellite.
+pub fn motion_projectile(shape: i32, frame: i32, dx: f64, dy: f64, dz: f64, launching: bool, mut pose: [f64]) -> bool {
+    if pose.len() < 34 { return false }
+    let length = std.f64.sqrt(moving_norm2(dx, dy, dz))
+    if !length.is_finite() || length < 0.000001 { return false }
+    pose[27] = dx / length
+    pose[28] = dy / length
+    pose[29] = dz / length
+    pose[30] = if launching { 0.45 } else { 1.0 }
+    let count = moving_shot(shape, frame, mut pose)
+    if count == 2 {
+        pose[31] = 0.0
+        pose[32] = 1.0
+    } else if shape == 1 {
+        pose[31] = 2.0
+        pose[32] = 3.0
+        pose[33] = 4.0
+    } else {
+        pose[31] = 5.0
+        pose[32] = 6.0
+        pose[33] = 6.0
+    }
+    true
+}

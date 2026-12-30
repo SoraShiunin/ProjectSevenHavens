@@ -1,0 +1,122 @@
+// TideParcel. Choose the shorter selection ray for a reachable drop. A
+// terrain mark keeps the full selection range until its own deadline.
+pub fn harvest_parcel(mut stats: [f64], mut counts: [i32]) -> bool {
+    if stats.len() < 9 || counts.len() < 7 { return false }
+    if !flood_parcel_settings(mut stats, mut counts) { return false }
+    stats[6] = std.f64.minimum(stats[0], stats[1])
+    stats[7] = stats[1]*stats[1]
+    stats[8] = 4.0
+    counts[3] = 256
+    counts[4] = 60
+    counts[5] = 12
+    counts[6] = 10
+    true
+}
+
+priv const harvest_op_available: i32 = 1
+priv const harvest_op_arc: i32 = 2
+priv const harvest_op_match: i32 = 3
+priv const harvest_op_active: i32 = 4
+priv const harvest_op_claim: i32 = 5
+priv const harvest_op_suspend: i32 = 6
+priv const harvest_op_bottle: i32 = 7
+priv const harvest_op_draw: i32 = 8
+priv const harvest_op_hold: i32 = 9
+priv const harvest_op_cooldown: i32 = 10
+priv const harvest_op_release: i32 = 11
+priv const harvest_op_refund: i32 = 12
+
+// Intake and removal have different payment deadlines. A bottle remains
+// reserved for the whole hold. A terrain draw commits its cooldown at once.
+pub fn harvest_claim(terrain: bool) -> i64 {
+    let tail: i64 = 0
+    if terrain { tail = harvest_op_cooldown.to_i64() }
+    tail = players_first(harvest_op_hold, tail)
+    tail = players_first(if terrain { harvest_op_draw } else { harvest_op_bottle }, tail)
+    tail = players_first(harvest_op_suspend, tail)
+    tail = players_first(harvest_op_claim, tail)
+    tail = players_first(harvest_op_active, tail)
+    if terrain { tail = players_first(harvest_op_match, tail) }
+    tail = players_first(harvest_op_arc, tail)
+    players_first(harvest_op_available, tail)
+}
+
+pub fn harvest_release(drop: bool, bottle: bool, paid: bool) -> i32 {
+    let tail: i32 = 0
+    if bottle {
+        if paid { tail = harvest_op_cooldown }
+        tail = fatigue_then(harvest_op_refund, tail)
+    }
+    if drop { tail = fatigue_then(harvest_op_release, tail) }
+    tail
+}
+
+// Positive counts emit splashes. A negative sign reserves a sample for
+// contact publication even during quiet ticks, so the head alone can freeze.
+pub fn harvest_thread(enabled: bool, length: f64, previous: f64, speed: f64, tick: i64, mut trail: [f64], mut effects: [i32]) -> i32 {
+    let count = flood_trail(enabled, length, previous, speed, mut trail)
+    if count <= 0 || count.to_u64() > effects.len() { return 0 }
+    let spray = tick % 2 == 0
+    for i in 0..count.to_u64() {
+        effects[i] = if spray { 1 } else { 0 }
+    }
+    effects[0] = if spray { -4 } else { -1 }
+    count
+}
+
+// WaterControl. Keep the two natural neighbours distinct from temporary
+// ice and plant sources. Snapshot the cast limits before source selection.
+pub fn harvest_control(reach: f64, mut limits: [i32]) -> f64 {
+    if limits.len() < 6 { return 0.0 }
+    limits[0] = 2
+    limits[1] = 9
+    limits[2] = 36
+    limits[3] = 128
+    limits[4] = -5
+    limits[5] = 5
+    std.num.clamp(reach, 1.0, 32.0)
+}
+
+pub fn harvest_steer(x: f64, y: f64, z: f64, hx: f64, hy: f64, hz: f64, dx: f64, dy: f64, dz: f64, reach: f64, speed: f64, age: i64, mut plan: [f64]) -> i32 {
+    if plan.len() < 9 { return 0 }
+    plan[7] = if age % 5 == 0 { 1.0 } else { 0.0 }
+    plan[8] = 0.000001
+    tidepool_steer(x, y, z, hx, hy, hz, dx, dy, dz, reach, speed, age, mut plan)
+}
+
+priv const harvest_op_ride: i32 = 1
+priv const harvest_op_hostile: i32 = 2
+priv const harvest_op_air: i32 = 3
+priv const harvest_op_water: i32 = 4
+priv const harvest_op_catapult: i32 = 5
+
+// Self-riding bypasses hostility, other players retain independent lift.
+pub fn harvest_rider(owner: bool, ride: bool, player: bool) -> i32 {
+    if owner { return if ride { harvest_op_ride } else { 0 } }
+    if !player { return harvest_op_hostile }
+    let airborne = fatigue_then(harvest_op_catapult, harvest_op_hostile)
+    fatigue_then(harvest_op_air, fatigue_then(harvest_op_water, airborne))
+}
+
+priv const harvest_op_maintain: i32 = 1
+priv const harvest_op_ice: i32 = 2
+priv const harvest_op_permission: i32 = 3
+priv const harvest_op_toggle: i32 = 4
+priv const harvest_op_convert: i32 = 5
+priv const harvest_op_frozen: i32 = 6
+priv const harvest_op_sound: i32 = 7
+priv const harvest_op_retire: i32 = 8
+
+// Only a confirmed conversion begins the frozen phase. Retirement still
+// follows a cooldown callback which has removed the caster.
+pub fn harvest_freeze(active: bool, busy: bool, converted: bool) -> i32 {
+    if !active { return 0 }
+    if converted {
+        let finish = fatigue_then(harvest_op_sound, harvest_op_retire)
+        return fatigue_then(harvest_op_frozen, fatigue_then(harvest_op_cooldown, finish))
+    }
+    if busy { return 0 }
+    let checks = fatigue_then(harvest_op_toggle, harvest_op_convert)
+    let gates = fatigue_then(harvest_op_permission, checks)
+    fatigue_then(harvest_op_maintain, fatigue_then(harvest_op_ice, gates))
+}

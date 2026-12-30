@@ -1,0 +1,193 @@
+// Spirit conversion, possession and neutral travel. World effects and accepted
+// input events stay ordered by the host. Distances are in blocks, clocks in ticks.
+priv fn primal_bound(v: f64, lo: f64, hi: f64) -> f64 {
+    std.f64.maximum(lo, std.f64.minimum(v, hi))
+}
+
+pub fn primal_transform(hp: f64, maximum: f64, ratio: f64) -> bool {
+    std.f64.is_finite(maximum) && maximum > 0.0 && hp > 0.0 && hp <= maximum * ratio
+}
+
+// Local pairs in the Java species table, independent of Bukkit enum order.
+// Drowned can be purified, but a dolphin does not turn back into a drowned.
+// Negative output requests the occasional Allay roll, only for generic Purify.
+pub fn primal_species(light: bool, kind: i32) -> i32 {
+    if light {
+        if kind >= 0 && kind < 14 && kind % 2 == 0 { return kind + 1 }
+        return -1
+    }
+    if kind >= 1 && kind < 14 && kind != 11 && kind % 2 == 1 { return kind - 1 }
+    14
+}
+
+// Send progress only on the exact threshold or a five-tick refresh. Preserve
+// the charge-ready palette even when the action bar is not being updated.
+pub fn primal_conversion(elapsed: i64, charge: i64, mut orbit: [f64]) -> i64 {
+    orbit[0] = elapsed.to_f64() * 50.0 / 180.0
+    orbit[1] = 0.4 + (elapsed % 32).to_f64() / 20.0
+    orbit[2] = if elapsed >= charge { 1.0 } else { 0.0 }
+    if elapsed != charge && elapsed % 5 != 0 { return -1 }
+    std.num.min(100, elapsed * 100 / charge)
+}
+
+// Possess accepts a release on tick 200 but the held gesture has expired
+// then. Vanish can continue holding until the end of that tick.
+pub fn primal_charge(age: i64, charge_ms: i64, held: bool, strict_end: bool) -> i32 {
+    if !held || age > 200 || (strict_end && age == 200) { return -1 }
+    if age * 50 >= charge_ms { return 1 }
+    0
+}
+
+// Project the complete move before sampling. Substep lengths intentionally
+// accumulate in order, preserving the short final ray at floating boundaries.
+pub fn primal_projection(speed: f64, reach: f64, traveled: f64, mut plan: [f64]) -> i32 {
+    let step = std.f64.minimum(speed, 1.5)
+    if !std.f64.is_finite(step) || !(step > 0.0) || traveled + step > reach { return 0 }
+    plan[0] = step
+    let d: f64 = 0.0
+    let n: u64 = 0
+    while d < step {
+        let length = std.f64.minimum(0.15, step - d)
+        n += 1
+        plan[n] = length
+        d += length
+    }
+    n.to_i32()
+}
+
+pub fn primal_durability(broken: i32, capacity: i32) -> i32 {
+    let pct = (1.0 - broken.to_f64() / capacity.to_f64()) * 100.0
+    if pct >= 60.0 { return 3 }
+    if pct >= 40.0 { return 2 }
+    if pct > 25.0 { return 1 }
+    0
+}
+
+pub fn primal_final_blow(elapsed: i64, duration: i64, low: f64, high: f64) -> f64 {
+    let fraction = primal_bound(elapsed.to_f64() / duration.to_f64(), 0.0, 1.0)
+    let damage = low + (high - low) * fraction
+    if std.f64.is_finite(damage) && damage > 0.0 { damage } else { 0.0 }
+}
+
+pub fn primal_scale_payment(hp: f64, food: i32, cost: f64, hunger: i32) -> bool {
+    std.f64.is_finite(cost) && cost >= 0.0 && cost <= 200.0 && hunger >= 0 && hunger <= 20 && !(hp <= cost) && food >= hunger
+}
+
+// Include any living body in the front-to-back test. The first player can
+// obstruct a selectable mob even though players themselves cannot be scaled.
+pub fn primal_scale_aim(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, size: f64, radius: f64, nearest: f64) -> bool {
+    let dist = x*x + y*y + z*z
+    if dist > radius*radius || dist >= nearest { return false }
+    let t = primal_bound(x*ax + y*ay + z*az, 0.0, radius)
+    let width = std.f64.maximum(0.8, size / 2.0)
+    let dx = x - ax*t
+    let dy = y - ay*t
+    let dz = z - az*t
+    !(dx*dx + dy*dy + dz*dz > width*width)
+}
+
+pub fn primal_scale_ring(age: i64, shrink: bool, size: f64, mut angles: [f64]) -> f64 {
+    let close = primal_bound(age.to_f64() / 16.0, 0.0, 1.0)
+    let flow = if shrink { close } else { 1.0 - close }
+    let pi: f64 = 3.141592653589793
+    for i in 0..6 {
+        angles[i] = i.to_f64()*pi / 3.0 + close*pi
+    }
+    0.08 + flow * std.f64.minimum(1.6, 0.7 + size*0.5)
+}
+
+// Only a paid Swap can fire another shot, including on the last tick.
+pub fn primal_swap_fire(cooling: bool, launched: i32, limit: i32, age: i64, next_shot: i64) -> bool {
+    !cooling && launched > 0 && launched < limit && age >= next_shot && age <= 100
+}
+
+pub fn primal_swap_motion(speed: f64, reach: f64, traveled: f64, mut direction: [f64]) -> f64 {
+    let step = std.f64.minimum(primal_bound(speed, 0.05, 2.0), std.f64.minimum(reach, 32.0) - traveled)
+    if !std.f64.is_finite(step) || step <= 1e-8 { return 0.0 }
+    for i in 0..3 {
+        direction[i] *= step
+    }
+    step
+}
+
+// Phase requires an input after recovery. Opposite directions cancel.
+pub fn primal_phase_start(age: i64, next_crossing: i64, forward: bool, backward: bool, left: bool, right: bool, jump: bool) -> bool {
+    age >= next_crossing && (forward != backward || left != right || jump)
+}
+
+// Samples are spaced 1/8 block apart. Lock at 3/4 block, then only land on
+// even steps, never inside a wall or before passing at least one solid column.
+pub fn primal_phase_step(step: i32, solid: bool, columns: i32) -> i32 {
+    if columns > 2 { return -1 }
+    if step == 6 {
+        if solid { return 1 }
+        return -1
+    }
+    if step < 8 || step % 2 != 0 || solid || columns == 0 { return 0 }
+    2
+}
+
+pub fn primal_phase_duration(age: i64, duration: i64, hp: f64, minimum: i32) -> bool {
+    hp >= minimum.to_f64() && age * 50 <= std.num.min(duration, 15000)
+}
+
+pub fn primal_levitate(age: i64, duration: i64, distance: f64, reach: f64, hp: f64, initial: f64, loss: f64) -> bool {
+    let radius = primal_bound(reach, 0.0, 32.0)
+    distance <= radius*radius && hp >= initial - loss && age * 50 <= std.num.min(duration, 60000)
+}
+
+pub fn primal_blink(reach: f64, divide: bool, hp: f64, threshold: f64, divisor: i32) -> f64 {
+    let limit = std.f64.minimum(reach, 16.0)
+    if divide && hp < threshold { return limit / std.num.max(1, divisor).to_f64() }
+    limit
+}
+
+pub fn primal_vanish(age: i64, duration: i64, sneaking: bool) -> bool {
+    !sneaking || age * 50 >= std.num.min(duration, 5000)
+}
+
+pub fn primal_drift(speed_squared: f64, displacement: f64, distance: f64, radius: f64) -> bool {
+    std.f64.is_finite(speed_squared) && speed_squared <= 0.250001 && !(displacement > 0.000001) && distance <= radius*radius
+}
+
+// Skyrocket transitions only after leaving the ground. Manual dives allow
+// early descent. Touchdown takes precedence over any dive input.
+pub fn primal_skyrocket(age: i64, airborne: bool, grounded: bool, diving: bool) -> i32 {
+    if grounded {
+        if airborne { return 3 }
+        return 0
+    }
+    if diving || age > 12 { return 2 }
+    1
+}
+
+pub fn primal_flat(x: f64, z: f64, mut result: [f64]) -> bool {
+    let squared = x*x + z*z
+    if !(squared > 1e-10) { return false }
+    let distance = std.f64.sqrt(squared)
+    result[0] = x / distance
+    result[1] = z / distance
+    true
+}
+
+// Preserve x-major crater order. The cap applies to changed blocks and
+// cannot be applied here since protection hooks may reject any candidate.
+pub fn primal_crater(radius: f64, bound: i32, mut offsets: [i32]) -> i32 {
+    if bound < 0 || bound > 8 { return 0 }
+    let i: u64 = 0
+    let x = -bound
+    while x <= bound {
+        let z = -bound
+        while z <= bound {
+            let square = x*x + z*z
+            if square >= 1 && square.to_f64() <= radius * radius {
+                offsets[i] = x
+                offsets[i+1] = z
+                i += 2
+            }
+            z += 1
+        }
+        x += 1
+    }
+    i.to_i32()
+}

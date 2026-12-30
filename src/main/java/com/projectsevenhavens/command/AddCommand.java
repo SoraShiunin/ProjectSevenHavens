@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -65,7 +68,10 @@ public class AddCommand extends BendingCommand {
 		if (other ? !hasPermission(sender, "others") : !hasPermission(sender) || !isPlayer(sender)) return;
 		boolean all = args.getFirst().equalsIgnoreCase("all");
 		Element requested = all ? null : Element.fromString(args.getFirst());
-		if (!all && (requested == null || requested == Element.GLOBAL)) {
+		var liveBranch131 = BloodGate.AddCommand_execute_branch1.observe(all);
+		if (liveBranch131.probe == 2) liveBranch131 = liveBranch131.observe(requested == null);
+		if (liveBranch131.probe == 3) liveBranch131 = liveBranch131.observe(requested == Element.GLOBAL);
+		if (liveBranch131.accept()) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + invalidElement);
 			return;
 		}
@@ -82,15 +88,21 @@ public class AddCommand extends BendingCommand {
 			Player online = profile instanceof BendingPlayer active ? active.getPlayer() : null;
 			boolean self = online == sender;
 			String base = other ? "bending.command.add.others" : "bending.command.add";
-			if (!other && !self || !sender.hasPermission(base)) return;
+			var liveBranch132 = BloodGate.AddCommand_execute_branch2.observe(other);
+			if (liveBranch132.probe == 2) liveBranch132 = liveBranch132.observe(self);
+			if (liveBranch132.probe == 3) liveBranch132 = liveBranch132.observe(sender.hasPermission(base));
+			if (liveBranch132.accept()) return;
 			List<Element> wanted = all ? Arrays.asList(Element.getAllElements())
 					: requested == Element.AVATAR ? ElementEdits.AVATAR : List.of(requested);
 			var allowed = wanted.stream().filter(e -> e != Element.GLOBAL && e != Element.AVATAR && mayAdd(sender, e)).toList();
 			// A temporary grant does not count as a permanent one.
 			var existing = profile.savedElements();
-			var grants = allowed.stream().filter(e -> e instanceof SubElement
-					? !profile.getSubElements().contains(e) : !existing.contains(e)).toList();
-			if (multiple && !grants.isEmpty()) {
+			int[] owned = allowed.stream().mapToInt(e -> (e instanceof SubElement
+					? profile.getSubElements().contains(e) : existing.contains(e)) ? 1 : 0).toArray();
+			int[] indices = new int[owned.length];
+			int plan = BloodRules.commands_grants(multiple, owned, indices);
+			var grants = java.util.stream.IntStream.range(0, Math.abs(plan)).mapToObj(i -> allowed.get(indices[i])).toList();
+			if (plan < 0) {
 				String command = "/b add " + (all ? "all" : "avatar") + (other ? " " + profile.getName() : "");
 				String names = String.join(", ", grants.stream().map(Element::getDisplayName).toList());
 				if (!reviews.confirmed(sender, profile, command, grants, confirming,
@@ -100,7 +112,9 @@ public class AddCommand extends BendingCommand {
 			for (Element element : grants) {
 				if (ElementEdits.change(sender, profile, element, Result.ADD, () -> currentProfile(sender, profile)
 						&& sender.hasPermission(base) && mayAdd(sender, element))) added.add(element.toString());
-				if (!currentProfile(sender, profile) || profile.isPermaRemoved()) return;
+				var liveBranch133 = BloodGate.AddCommand_execute_branch3.observe(currentProfile(sender, profile));
+				if (liveBranch133.probe == 2) liveBranch133 = liveBranch133.observe(profile.isPermaRemoved());
+				if (liveBranch133.accept()) return;
 			}
 			String target = UiColors.LINK + profile.getName() + UiColors.POSITIVE;
 			if (allowed.isEmpty()) {
@@ -138,10 +152,15 @@ public class AddCommand extends BendingCommand {
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
 		boolean others = sender.hasPermission("bending.command.add.others");
 		if (args.size() == 1 && others) return getOnlinePlayerNames(sender);
-		if (!args.isEmpty() || !others && !sender.hasPermission("bending.command.add")) return List.of();
+		var liveBranch134 = BloodGate.AddCommand_getTabCompletion_branch1.observe(args.isEmpty());
+		if (liveBranch134.probe == 2) liveBranch134 = liveBranch134.observe(others);
+		if (liveBranch134.probe == 3) liveBranch134 = liveBranch134.observe(sender.hasPermission("bending.command.add"));
+		if (liveBranch134.accept()) return List.of();
 		List<String> result = new ArrayList<>();
 		for (Element element : Element.getAllElements()) {
-			if (element != Element.GLOBAL && mayAdd(sender, element)) result.add(element.getName());
+			var liveBranch135 = BloodGate.AddCommand_getTabCompletion_branch2.observe(element != Element.GLOBAL);
+			if (liveBranch135.probe == 2) liveBranch135 = liveBranch135.observe(mayAdd(sender, element));
+			if (liveBranch135.accept()) result.add(element.getName());
 		}
 		if (!result.isEmpty()) result.add("all");
 		for (SubElement child : Element.getAllSubElements()) if (mayAdd(sender, child)) result.add(child.getName());

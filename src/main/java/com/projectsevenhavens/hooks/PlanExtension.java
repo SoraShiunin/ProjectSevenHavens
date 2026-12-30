@@ -1,5 +1,7 @@
 package com.projectsevenhavens.hooks;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import com.djrapitops.plan.extension.CallEvents;
 import com.djrapitops.plan.extension.Caller;
 import com.djrapitops.plan.extension.DataExtension;
@@ -88,7 +90,11 @@ public class PlanExtension implements DataExtension {
     )
     public String elementsShort(UUID playerUUID) {
         OfflineBendingPlayer bPlayer = getPlayer(playerUUID);
-        return bPlayer.getElements().isEmpty() ? "Nonbender" : (bPlayer.getElements().size() > 1 ? com.projectsevenhavens.Element.AVATAR.getColor() + "Avatar" : bPlayer.getElements().get(0).getColor() + bPlayer.getElements().get(0).getName());
+        return switch (BloodRules.records_identity(true, bPlayer.getElements().size(), false, false, false, false, false)) {
+            case 2 -> Element.AVATAR.getColor() + "Avatar";
+            case 1 -> bPlayer.getElements().get(0).getColor() + bPlayer.getElements().get(0).getName();
+            default -> "Nonbender";
+        };
     }
 
     @NumberProvider(
@@ -173,15 +179,23 @@ public class PlanExtension implements DataExtension {
                 .columnOne("Temp Element", Icon.called("layer-group").build())
                 .columnTwo("Duration", Icon.called("clock").build());
 
-        for (Element element : bPlayer.getTempElements().keySet()) {
-            long duration = System.currentTimeMillis() - bPlayer.getTempElements().get(element);
-            table.addRow(element.getColor() + element.getName(), TimeUtil.formatTime(duration));
+        var grants = new java.util.ArrayList<java.util.Map.Entry<? extends Element, Long>>();
+        grants.addAll(bPlayer.getTempElements().entrySet());
+        int parents = grants.size();
+        grants.addAll(bPlayer.getTempSubElements().entrySet());
+        if (grants.isEmpty()) return table.build();
+        long[] times = new long[Math.multiplyExact(grants.size(), 2)];
+        for (int i = 0; i < grants.size(); i++) {
+            times[i * 2] = grants.get(i).getValue();
+            times[i * 2 + 1] = System.currentTimeMillis();
         }
-        for (Element.SubElement subElement : bPlayer.getTempSubElements().keySet()) {
-            long duration = bPlayer.getTempSubElements().get(subElement);
-            if (duration > 0) table.addRow(subElement.getName(), TimeUtil.formatTime(System.currentTimeMillis() - duration));
+        int used = BloodRules.records_grants(times, parents);
+        for (int i = 0; i < used; i += 2) {
+            int row = (int) times[i];
+            Element element = grants.get(row).getKey();
+            String label = row < parents ? element.getColor() + element.getName() : element.getName();
+            table.addRow(label, TimeUtil.formatTime(times[i + 1]));
         }
-
         return table.build();
     }
 

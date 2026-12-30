@@ -28,17 +28,17 @@ extends TetherAbility {
 
     @Override
     protected boolean isAreaTether() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.PrimalDarkTether.isAreaTether;
     }
 
     @Override
     protected boolean sharesEffects() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PrimalDarkTether.sharesEffects;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PrimalDarkTether.isHarmlessAbility;
     }
 
     @Override

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.storage;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.HashMap;
@@ -20,6 +22,26 @@ public record PlayerProfile(String elements, String subelements, boolean removed
     /** Resolve retired names at the saved-slot boundary, without registering aliases or rewriting player data. */
     public static String savedAbilityName(String name) {
         return "LuminousCorruption".equalsIgnoreCase(name) ? "Lumen" : name;
+    }
+
+    /** Both profile and preset rows use the same nine-slot representation. */
+    public static void readSlots(java.sql.ResultSet row, Map<Integer, String> slots) throws SQLException {
+        String[] moves = new String[9];
+        for (int i = 0; i < moves.length; i++) moves[i] = savedAbilityName(row.getString("slot" + (i + 1)));
+        for (int slot : occupiedSlots(moves, false)) slots.put(slot, moves[slot - 1]);
+    }
+
+    /** Returns one-based occupied slots, or null for a disallowed external preset. */
+    public static int[] occupiedSlots(String[] moves, boolean starter) {
+        if (moves.length > 9 || moves.length == 0) return null;
+        int[] facts = new int[moves.length * 2];
+        for (int i = 0; i < moves.length; i++) {
+            String move = moves[i];
+            facts[i * 2] = move == null || move.isBlank() ? 1 : 0;
+            facts[i * 2 + 1] = "null".equalsIgnoreCase(move) ? 1 : 0;
+        }
+        int count = com.projectsevenhavens.util.BloodRules.profile_slots(facts, starter);
+        return count < 0 ? null : java.util.Arrays.copyOf(facts, count);
     }
 
     public static PlayerProfile read(Connection db, UUID uuid, String name, boolean includeCooldowns) throws SQLException {
@@ -43,21 +65,19 @@ public record PlayerProfile(String elements, String subelements, boolean removed
                     boolean enabled = row.getBoolean("bending_enabled");
                     if (!row.wasNull()) bendingEnabled = enabled;
                 }
-                for (int i = 1; exists && i <= 9; i++) {
-                    String move = savedAbilityName(row.getString("slot" + i));
-                    if (move != null && !move.isBlank() && !"null".equalsIgnoreCase(move)) slots.put(i, move);
-                }
+                if (exists) readSlots(row, slots);
             }
         }
-        if (!exists) {
-            if (name == null) throw new SQLException("No profile or player name for " + id);
+        int action = BloodRules.records_profile(exists, name != null, java.util.Objects.equals(name, previous));
+        if (action == BloodRules.RECORDS_OP_MISSING) throw new SQLException("No profile or player name for " + id);
+        if (action == BloodRules.RECORDS_OP_CREATE) {
             try (var create = db.prepareStatement("INSERT INTO psh_players (uuid, player, slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8, slot9) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
                 create.setString(1, id);
                 create.setString(2, name);
                 for (int i = 3; i <= 11; i++) create.setString(i, "null");
                 create.executeUpdate();
             }
-        } else if (name != null && !name.equals(previous)) {
+        } else if (action == BloodRules.RECORDS_OP_RENAME) {
             try (var update = db.prepareStatement("UPDATE psh_players SET player = ? WHERE uuid = ?")) {
                 update.setString(1, name);
                 update.setString(2, id);
@@ -92,8 +112,10 @@ public record PlayerProfile(String elements, String subelements, boolean removed
         db.submit(connection -> {
             boolean auto = connection.getAutoCommit();
             if (!auto) throw new SQLException("Cannot replace timed rows inside an unrelated transaction");
-            connection.setAutoCommit(false);
+            boolean active = false;
             try {
+                connection.setAutoCommit(false);
+                active = true;
                 try (var remove = connection.prepareStatement(delete)) {
                     remove.setString(1, uuid.toString());
                     remove.executeUpdate();
@@ -110,11 +132,23 @@ public record PlayerProfile(String elements, String subelements, boolean removed
                     }
                 }
                 connection.commit();
-            } catch (SQLException | RuntimeException failure) {
-                connection.rollback();
-                throw failure;
-            } finally {
+                active = false;
                 connection.setAutoCommit(true);
+            } catch (SQLException | RuntimeException failure) {
+                if (active) {
+                    try {
+                        // JDBC may commit pending work when auto-commit is enabled.
+                        connection.rollback();
+                        connection.setAutoCommit(true);
+                    } catch (SQLException | RuntimeException cleanup) {
+                        if (failure != cleanup) failure.addSuppressed(cleanup);
+                        db.discardConnection(connection, failure);
+                    }
+                } else {
+                    // A mode change failed before the transaction or after commit.
+                    db.discardConnection(connection, failure);
+                }
+                throw failure;
             }
             return null;
         });

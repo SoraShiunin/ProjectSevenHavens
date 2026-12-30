@@ -6,6 +6,7 @@ import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Cow;
+import org.bukkit.entity.Display;
 import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.ability.CoreAbility;
@@ -105,10 +106,17 @@ final class EarthChecks {
         });
     }
 
+    // SourceFocus orbits are private to the caster and can outlast the cast by eight ticks.
+    // Count public models during play, but keep the all-display checks at teardown.
+    private long publicDisplays() {
+        return q.world.getEntitiesByClass(Display.class).stream()
+                .filter(d -> d.isValid() && d.isVisibleByDefault()).count();
+    }
+
     private void eruption(Block cap, Location burst) {
         int models = 0, chips = 0;
         for (var piece : q.world.getEntitiesByClass(BlockDisplay.class)) {
-            if (!piece.isValid()) continue;
+            if (!piece.isValid() || !piece.isVisibleByDefault()) continue;
             var size = piece.getTransformation().getScale();
             q.require(piece.getBlock().getMaterial() == Material.STONE && !piece.isPersistent() && !piece.hasGravity(),
                     "unexpected eruption display " + piece.getBlock());
@@ -123,7 +131,7 @@ final class EarthChecks {
                 models++;
             }
         }
-        q.require(models == 1 && chips == 14 && q.displays() == 15, "rupture models=" + models + " chips=" + chips);
+        q.require(models == 1 && chips == 14 && publicDisplays() == 15, "rupture models=" + models + " chips=" + chips);
         lastBurst = CoreAbility.getCurrentTick();
     }
 
@@ -141,12 +149,13 @@ final class EarthChecks {
             q.sneak(q.one, true);
             q.active("EarthLaunch");
         });
-        q.until("show charge before payment", 5, () -> q.displays() == 5);
+        q.until("show charge before payment", 5, () -> publicDisplays() == 5 && Stamina.remaining(q.one) == Stamina.maximum());
         q.once("releasing sneak cancels", () -> {
             q.sneak(q.one, false);
-            q.require(!q.live("EarthLaunch") && q.displays() == 0 && q.bp(q.one).isOnCooldown("EarthLaunch")
+            q.require(!q.live("EarthLaunch") && publicDisplays() == 0 && q.bp(q.one).isOnCooldown("EarthLaunch")
                     && Stamina.remaining(q.one) == Stamina.maximum(), "cancel left a charge or spent stamina");
         });
+        q.until("private focus expires after cancellation", 10, () -> q.displays() == 0);
 
         q.group("EarthLaunch");
         q.once("hold for full charge", () -> {
@@ -155,7 +164,7 @@ final class EarthChecks {
             q.top(q.one, q.b(7,0,8));
             q.sneak(q.one, true);
         });
-        q.until("charged ground", 8, () -> q.active("EarthLaunch").getRunningTicks() >= 4 && q.displays() == 5);
+        q.until("charged ground", 8, () -> q.active("EarthLaunch").getRunningTicks() >= 4 && publicDisplays() == 5);
         q.once("punch ruptures only under grounded bodies", () -> {
             var grounded = cow(8.5,1,8.5);
             var airborne = cow(6.5,2,8.5);
@@ -188,7 +197,7 @@ final class EarthChecks {
             double before = Stamina.remaining(q.one);
             tap();
             paid(before, 0);
-            q.require(!q.active("EarthLine").isCollidable() && q.displays() == 0
+            q.require(!q.active("EarthLine").isCollidable() && publicDisplays() == 0 && q.displays() == 2
                     && clean(q.b(7,0,7), Material.STONE), "premature eruption");
         });
         q.once("punch straight ahead", () -> {
@@ -309,6 +318,17 @@ final class EarthChecks {
 
     private void toss() {
         q.group("Toss");
+        q.once("place a falling target and an airborne bystander", () -> {
+            // Toss requires native ground contact at selection and again when the warning ends.
+            target = q.spawn(q.at(7.5,1.15,9.5), Cow.class);
+            target.setAdult();
+            target.setAware(false);
+            target.setGravity(true);
+            target.setNoDamageTicks(0);
+            other = cow(9.5,2,9.5);
+        });
+        q.until("target settles on stone", 12, () -> target.isOnGround()
+                && Math.abs(target.getLocation().getY() - q.floor - 1) < .001);
         q.once("EarthBlast punch", () -> {
             q.edit("Abilities.Earth.Toss.Duration", 400L);
             q.bind("EarthBlast");
@@ -322,17 +342,27 @@ final class EarthChecks {
         });
         q.once("release toward a landing cell", () -> {
             q.top(q.one, q.b(7,0,14));
-            var grounded = cow(7.5,1,9.5);
-            var airborne = cow(9.5,2,9.5);
             double before = Stamina.remaining(q.one);
             q.sneak(q.one, false);
+            paid(before, 0);
+            q.require(q.active("Toss").getLocation().getBlock().equals(q.b(7,0,14))
+                    && !q.bp(q.one).isOnCooldown("Toss"), "wrong warning destination or premature cooldown");
+        });
+        q.until("eight-tick warning then one paid throw", 10, () -> {
             var toss = q.active("Toss");
-            paid(before, 24);
-            var motion = grounded.getVelocity();
-            q.require(toss.getLocation().getBlock().equals(q.b(7,0,14)) && motion.getY() > .5 && motion.getZ() > .5
-                    && Math.abs(motion.getX()) < .01 && grounded.getHealth() == 10 && airborne.getHealth() == 10
-                    && airborne.getVelocity().lengthSquared() < .001 && q.bp(q.one).isOnCooldown("Toss"),
+            var motion = target.getVelocity();
+            if (!q.bp(q.one).isOnCooldown("Toss")) {
+                paid(Stamina.maximum(), 0);
+                q.require(target.isOnGround() && motion.getY() <= 0 && Math.abs(motion.getZ()) < .01,
+                        "early Toss impulse " + motion);
+                return false;
+            }
+            paid(Stamina.maximum(), 24);
+            q.require(toss.getRunningTicks() >= 8 && toss.getLocation().getBlock().equals(q.b(7,0,14))
+                    && motion.getY() > .5 && motion.getZ() > .5 && Math.abs(motion.getX()) < .01
+                    && target.getHealth() == 10 && other.getHealth() == 10 && other.getVelocity().lengthSquared() < .001,
                     "wrong launch " + motion + " destination " + toss.getLocation());
+            return true;
         });
         q.until("two temporary steps behind the thrown target", 10, () -> !q.live("Toss")
                 && EarthLayers.settledSource(q.b(7,2,8)) && EarthLayers.settledSource(q.b(7,1,8))
@@ -527,7 +557,7 @@ final class EarthChecks {
         paid(before, 28);
         var surge = q.active(SandSurge.class);
         q.require(surge.getSourceBlock().equals(q.b(7,0,8)) && surge.getLocations().size() == 20
-                && q.displays() == 20 && q.bp(q.one).isOnCooldown("SandSurge"), "wrong surge dimensions");
+                && publicDisplays() == 20 && q.bp(q.one).isOnCooldown("SandSurge"), "wrong surge dimensions");
     }
 
     private void surge() {
@@ -585,7 +615,7 @@ final class EarthChecks {
             sand.handleCollision(hit.getCollision());
             var left = sand.getLocations();
             q.require(left.size() == 5 && left.stream().allMatch(at -> at.getBlockX() == 6)
-                    && q.displays() == 5 && wave.isCollidable(), "remaining sand=" + left.size());
+                    && publicDisplays() == 5 && wave.isCollidable(), "remaining sand=" + left.size());
             var miss = new AbilityCollisionEvent(new Collision(sand, wave, false, false, left.getFirst(), point));
             Bukkit.getPluginManager().callEvent(miss);
             q.require(miss.isCancelled(), "Surge contact accepted three blocks away");

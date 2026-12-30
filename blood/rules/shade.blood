@@ -1,0 +1,122 @@
+// Neutral spirit movement and levitation, primal ore exchange, and Dark Spirit
+// charge, stance and aura rules. Bukkit owns live routes and event boundaries.
+priv fn shade_speed(n: f64) -> f64 {
+    if n < 0.0 { 0.0 } else if n > 3.0 { 3.0 } else { n }
+}
+
+// Agility starts with a raw aim vector. Only the original dash normalizes
+// again at launch, using the old single-precision speed and fixed lift.
+// 0 = dash, 1 = soar, 2 = Wilds dash, 3 = Wilds soar.
+// Return 0 to end, 1 for a dash, 2 for flight, 3 for flight with sound.
+pub fn shade_agility(mode: i32, preview: bool, tick: i64, duration: i64, speed: f64, x: f64, y: f64, z: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 3 { return 0 }
+    let flight = mode == 1 || mode == 3
+    if !preview && flight {
+        if mode == 1 && tick * 50 > duration { return 0 }
+        if mode == 3 && tick > duration { return 0 }
+    }
+    let scale = shade_speed(speed)
+    if mode >= 2 && !std.f64.is_finite(speed) { scale = 0.0 }
+    if mode == 0 && !preview {
+        let length = std.f64.sqrt(x*x + y*y + z*z)
+        let rounded = scale.to_f32().to_f64()
+        motion[0] = x / length * rounded
+        motion[2] = z / length * rounded
+    } else {
+        motion[0] = x * scale
+        motion[2] = z * scale
+    }
+    motion[1] = if mode == 0 { 0.2 } else { y * scale }
+    if !flight { return 1 }
+    if tick % 5 == 0 { 3 } else { 2 }
+}
+
+// Wilds reads ticks and limits the cast to one minute. Float uses the
+// historical millisecond setting with ceiling division and an int tick cap.
+pub fn shade_float_settings(wilds: bool, duration: i64, power: i32, cooldown: i64, mut settings: [i32]) -> i64 {
+    if settings.len() < 2 { return cooldown }
+    settings[1] = std.num.clamp(power, 0, 4)
+    if wilds {
+        settings[0] = std.num.clamp(duration, 1, 1200).to_i32()
+        return std.num.max(0, cooldown)
+    }
+    let ms = std.num.clamp(duration, 1, 107374182350)
+    settings[0] = (1 + (ms - 1) / 50).to_i32()
+    cooldown
+}
+
+// 1 renews the caster's leased buff, 2 and 3 emit a short vanilla pulse.
+// Only the latter expires naturally after a toggle or an interrupted cast.
+pub fn shade_float(wilds: bool, committed: bool, bound: bool, online: bool, dead: bool, age: i64, duration: i32) -> i32 {
+    if !committed || !bound || !online || dead || age > duration.to_i64() { return 0 }
+    if !wilds { return 1 }
+    if age % 5 == 0 { 3 } else { 2 }
+}
+
+// Positive quantities are gold ore. The single star uses a negative
+// discriminator so that a one-item iron stack cannot select the wrong result.
+pub fn shade_exchange(iron: bool, diamond: bool, plain: bool, amount: i32, maximum: i32) -> i32 {
+    if !plain || amount < 1 || amount > maximum { return 0 }
+    if iron { return amount }
+    if diamond && amount == 64 { return -1 }
+    0
+}
+
+// Shadow has a nearest-tick expiry, inclusive, unlike either Float variant.
+// Round only after bounding the millisecond input to prevent overflow.
+pub fn shade_shadow(duration: i64, mut effects: [i32]) -> i64 {
+    if effects.len() < 4 { return 0 }
+    effects[0] = 90
+    effects[1] = 2
+    effects[2] = 0
+    effects[3] = 5
+    std.num.max(1, (std.num.clamp(duration, 0, 60000) + 25) / 50)
+}
+
+// The release hook must independently check age, even on a punch received
+// between progress frames. The post-charge grace window is inclusive.
+pub fn shade_charge(age: i64, required: i64, started: bool, removed: bool, launching: bool) -> i32 {
+    if !started || removed || launching || age > std.num.max(200, required + 20) { return -1 }
+    if age < required { 0 } else { 1 }
+}
+
+// Return the active stance phase before any permission or protection hook.
+// A selected stance starts its particle cadence on tick zero.
+pub fn shade_stance(age: i32, closing: bool, removed: bool, same_world: bool, online: bool, dead: bool, selected: bool) -> i32 {
+    if closing || removed || !same_world || !online || dead || !selected { return 0 }
+    if age % 12 == 0 { 2 } else { 1 }
+}
+
+// The passive follows the player but retains its original search center.
+// Advance the front and emit all nine angular samples in original order.
+pub fn shade_aura(size: f64, limit: f64, speed: f64, displacement: f64, rotation: i32, radians: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 11 { return false }
+    let step = if std.f64.is_finite(speed) { std.num.clamp(speed, 0.05, 2.0) } else { 0.5 }
+    let radius = std.num.min(limit, size + step)
+    frame[0] = radius
+    frame[1] = std.num.min(48.0, displacement + limit + 3.0)
+    for i in 0..9 {
+        let degrees = i.to_i32() * 40 - 180
+        frame[2+i] = degrees.to_f64() * radians + rotation.to_f64()
+    }
+    radius >= limit
+}
+
+// Exactly two blocks counts. A later point wins an equal-distance tie so
+// that the occlusion ray starts at the same place as the original aura.
+pub fn shade_contact(points: [f64], count: i32, x: f64, y: f64, z: f64) -> i32 {
+    let best: i32 = -1
+    let closest: f64 = 4.0
+    if count < 0 || count.to_u64() > points.len() / 3 { return -1 }
+    for i in 0..count.to_u64() {
+        let dx = points[3*i] - x
+        let dy = points[3*i+1] - y
+        let dz = points[3*i+2] - z
+        let distance = dx*dx + dy*dy + dz*dz
+        if distance <= closest {
+            best = i.to_i32()
+            closest = distance
+        }
+    }
+    best
+}

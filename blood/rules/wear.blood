@@ -1,0 +1,47 @@
+// Borrowed equipment cannot cross an inventory boundary. A right click
+// denies only use of the held item, preserving the block's own interaction.
+// Kinds: transfer, inventory edit, two-sided swap, hand equip, dispenser.
+pub fn wear_guard(kind: i32, primary: bool, secondary: bool, alternate: bool) -> i32 {
+    let blocked = primary
+    if kind == 1 { blocked = blocked || secondary || alternate }
+    if kind == 2 || kind == 3 || kind == 4 { blocked = blocked || secondary }
+    if !blocked { return 0 }
+    if kind == 3 { 2 } else { 1 }
+}
+
+// Initial glow followed by a golden-angle spiral. Each record contains
+// azimuth, radius, elevation phase and a palette flag. Keep the final
+// Math samples on the server for identical particle positions.
+pub fn wear_motes(age: i64, count: i32, first: i32, spread: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 2 || first < 0 { return 0 }
+    frame[0] = spread * 0.4
+    frame[1] = std.num.max(1, count / 3).to_f64()
+    if first >= count { return 0 }
+    let size = std.num.min((frame.len() - 2) / 4, (count-first).to_u64())
+    for i in 0..size {
+        let n = first.to_u64()+i
+        let angle = n.to_f64() * 2.3999632297 + age.to_f64() * 0.07
+        let p = 2+4*i
+        frame[p] = angle
+        frame[p+1] = spread * std.f64.sqrt((n.to_f64() + 0.5) / count.to_f64())
+        frame[p+2] = angle * 0.7
+        frame[p+3] = if n%3 == 0 { 1.0 } else { 0.0 }
+    }
+    size.to_i32()
+}
+
+// Missing pieces bypass the sample clock. A material transition also
+// bypasses the quiet pose filter even if the visible center is unchanged.
+pub fn wear_publish(sample: bool, closed: bool, valid: bool, changed: bool) -> bool {
+    sample || closed || !valid || changed
+}
+
+// Installation and teleport are separate callback boundaries. After an
+// insertion the slot must be vacant. After a teleport it must still be ours.
+// 0 rejects a detached piece, 1 accepts, 2 retires the current slot.
+pub fn wear_display(placing: bool, accepted: bool, closed: bool, owns_slot: bool, valid: bool, same_world: bool, distance_sq: f64) -> i32 {
+    if placing { return if !closed && owns_slot && valid { 1 } else { 0 } }
+    if !owns_slot { return 0 }
+    if !accepted || closed || !valid || !same_world || distance_sq > 0.01 { return 2 }
+    1
+}

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -7,6 +9,7 @@ import com.projectsevenhavens.ability.MultiAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.util.ChatUtil;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 import com.projectsevenhavens.wilds.Wilds;
 import net.md_5.bungee.api.ChatColor;
@@ -50,14 +53,17 @@ final class AbilityModeHelp {
     static List<String> lines(CommandSender viewer, CoreAbility ability, BendingPlayer profile) {
         String name = ability.getName();
         // These choices cycle on one bind. Numbering them would suggest a slot change.
-        if (name.equals("DaggerThrow") || name.equals("EnergyBeam")) {
-            if (name.equals("EnergyBeam") && !Wilds.flag(ability, "color-effects", true)) return List.of();
+        boolean beam = name.equals("EnergyBeam");
+        int kind = BloodRules.commands_modes(name.equals("DaggerThrow"), beam,
+                beam && Wilds.flag(ability, "color-effects", BloodTuning.Wilds_AbilityModeHelp_ColorEffects), name.equals("LightForm"), name.equals("SelfScale"));
+        if (kind == 0) return List.of();
+        if (kind == 1) {
             return ConfigManager.languageConfig.get().getStringList(languagePath(ability) + ".Variants")
                     .stream().map(line -> UiColors.DOT + UiColors.TEXT + line).toList();
         }
-        List<Mode> modes = switch (name) {
-            case "LightForm" -> LIGHT_FORM;
-            case "SelfScale" -> SELF_SCALE;
+        List<Mode> modes = switch (kind) {
+            case 2 -> LIGHT_FORM;
+            case 3 -> SELF_SCALE;
             default -> registeredModes(ability);
         };
         var lines = new ArrayList<String>(modes.size());

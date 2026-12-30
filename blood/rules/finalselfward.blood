@@ -1,0 +1,118 @@
+// Neutral spirit input, reach, contact and deferred reactions.
+// Paint samples the block center with an extra block of reach, while
+// drawing always stops at the configured tip.
+pub fn finalselfward_reach(raw: f64, sampling: bool, squared: f64) -> f64 {
+    let reach = ghosts_setting(raw, 3.0, 0.25, 3.0)
+    if sampling {
+        reach += 1.0
+        if squared > reach * reach { return -1.0 }
+    }
+    reach
+}
+
+pub fn finalselfward_mark(tick: i64, duration: i64, rgb: i32, size: f64, mut ink: [f64]) -> i64 {
+    ink[0] = (rgb & 16777215).to_f64()
+    ink[1] = ghosts_setting(size, 1.0, 0.01, 4.0)
+    tick.wrapping_add((std.num.clamp(duration, 50, 60000) + 25) / 50)
+}
+
+// Keep the original deque order for live protection queries. No query
+// is made for an expired mark, even on a frame without a render.
+pub fn finalselfward_expire(tick: i64, mut deadlines: [i64]) -> i32 {
+    let expired: i32 = 0
+    for i in 0..deadlines.len() {
+        if deadlines[i] <= tick {
+            deadlines[i] = 1
+            expired += 1
+        } else {
+            deadlines[i] = 0
+        }
+    }
+    expired
+}
+
+pub fn finalselfward_render(age: i64, interval: i32, drawing: bool, remaining: i32) -> i32 {
+    if remaining == 0 && !drawing { return -1 }
+    if remaining == 0 || age % std.num.max(1, interval).to_i64() != 0 { return 0 }
+    32 * 32
+}
+
+// Contacts claim a swing only within the same owner's input tick.
+pub fn finalselfward_swing(same_owner: bool, previous: i64, tick: i64, old_contact: bool, old_target: bool, contact: bool, target: bool) -> i32 {
+    ghosts_scale_input(same_owner && previous == tick, old_contact, old_target, contact, target)
+}
+
+pub fn finalselfward_scale(distance_sq: f64, left: f64, right: f64) -> bool {
+    !(distance_sq > statechange_reach(left, false) * statechange_reach(right, false))
+}
+
+// The second selection remains legal through the timeout tick.
+pub fn finalselfward_selection(age: i64, timeout: i32) -> i32 {
+    if age > timeout.to_i64() { return 0 }
+    if age % 10 == 0 { 2 } else { 1 }
+}
+
+pub fn finalselfward_agility(duration: i32, cooldown: i64, mut timing: [i32]) -> i64 {
+    timing[0] = std.num.clamp(duration, 1, 1200)
+    std.num.clamp(cooldown, 0, 60000)
+}
+
+pub fn finalselfward_soar(tick: i64, mut trail: [f64]) -> i32 {
+    if tick % 2 != 0 { return 0 }
+    trail[0] = 0.7
+    trail[1] = 0.2
+    3
+}
+
+// Ground impact and the forward break use different fallbacks, but
+// share one payment-independent contact budget and obstruction probe.
+pub fn finalselfward_impact(front: bool, radius: f64, damage: f64, x: f64, z: f64, mut plane: [f64]) -> i32 {
+    let base_radius: f64 = if front { 6.0 } else { 4.0 }
+    let base_damage: f64 = if front { 6.0 } else { 5.0 }
+    plane[4] = ghosts_setting(radius, base_radius, 1.0, 8.0)
+    plane[5] = ghosts_setting(damage, base_damage, 0.0, 200.0)
+    magnitude_plane(x, z, mut plane)
+}
+
+pub fn finalselfward_body(tick: i64, leaving: bool, beam: i64, held: bool, duration: i32, mut rays: [f64]) -> i32 {
+    if beam >= 0 { rays[2] = ghosts_setting(rays[2], 20.0, 1.0, 32.0) }
+    ghosts_body(tick, leaving, beam, held, std.num.clamp(duration, 1, 200), mut rays)
+}
+
+pub fn finalselfward_jump(x: f64, z: f64, velocity: f64, mut impulse: [f64]) -> bool {
+    size_jump_impulse(x, z, ghosts_setting(velocity, 1.6, 0.5, 3.0), mut impulse)
+}
+
+pub fn finalselfward_charge(tick: i64, started: i64, mode: i32, held: bool, scale: f64, ticks: i32, mut frame: [f64], mut controls: [i32]) -> i64 {
+    size_charge(tick, started, mode, held, scale, std.num.clamp(ticks, 1, 200), mut frame, mut controls)
+}
+
+pub fn finalselfward_resize(grow: bool, factor: f64, ticks: i32) -> f64 {
+    spirit_resize(grow, factor, std.num.clamp(ticks, 1, 1200))
+}
+
+// A fresh passive hit and a settled loss have the same positivity
+// requirement. Keep the two cooldowns independent across nested hits.
+pub fn finalselfward_accept(online: bool, damage: f64) -> bool {
+    online && damage > 0.0 && std.f64.is_finite(damage)
+}
+
+pub fn finalselfward_retire(pending: i32, tick: i64, dark_ready: i64, light_ready: i64) -> bool {
+    pending == 0 && dark_ready <= tick && light_ready <= tick
+}
+
+// Append the feet offset, sweep width and incremental distances to the
+// existing blink lattice. Only nonfinite input rejects before vehicle checks.
+pub fn finalselfward_blink(reach: f64, mut path: [f64]) -> i32 {
+    if !std.f64.is_finite(reach) || path.len() < 258 { return -1 }
+    let rows = soul_blink(reach, mut path)
+    path[224] = 0.35
+    path[225] = 0.35
+    let previous: f64 = 0.0
+    for i in 0..rows.to_u64() {
+        let endpoint = path[7*i]
+        path[226+i] = endpoint - previous
+        previous = endpoint
+    }
+    rows
+}

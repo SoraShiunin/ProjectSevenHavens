@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -82,12 +85,14 @@ public final class ElementMenu implements Listener {
 		active = menu;
 		var elements = plugin.getCommand("elements");
 		elements.setExecutor((sender, command, label, args) -> {
-			if (args.length > 1) return false;
-			if (active == menu) menu.command.showMenu(sender, args.length == 0 ? null : args[0]);
+			int action = BloodRules.registergate_open(args.length, active == menu, false, sender instanceof Player);
+			if (action < 0) return false;
+			if (action > 0) menu.command.showMenu(sender, action == 1 ? null : args[0]);
 			return true;
 		});
 		elements.setTabCompleter((sender, command, label, args) -> {
-			if (args.length != 1 || !(sender instanceof Player player) || !player.hasPermission("bending.command.choose")) return List.of();
+			if (BloodRules.registergate_open(args.length, active == menu, true, sender instanceof Player) != 3
+					|| !(sender instanceof Player player) || !player.hasPermission("bending.command.choose")) return List.of();
 			return BendingTabComplete.getPossibleCompletions(args, CHOICES.stream().filter(c -> c.allowed(player))
 					.map(c -> c.element.getName()).toList());
 		});
@@ -175,7 +180,9 @@ public final class ElementMenu implements Listener {
 	private static ItemStack choiceItem(Choice choice, BendingPlayer profile, String instruction) {
 		var lore = new ArrayList<String>();
 		for (SubElement branch : Element.getSubElements()) {
-			if (!branch.childOf(choice.element) || !profile.hasSubElementPermission(branch)) continue;
+			var liveBranch189 = BloodGate.ElementMenu_choiceItem_branch1.observe(branch.childOf(choice.element));
+			if (liveBranch189.probe == 2) liveBranch189 = liveBranch189.observe(profile.hasSubElementPermission(branch));
+			if (liveBranch189.accept()) continue;
 			if (lore.isEmpty()) lore.add(UiColors.MUTED + text("Branches", "Available branches"));
 			lore.add("  " + branch.getColor() + branch.getDisplayName());
 		}
@@ -185,8 +192,10 @@ public final class ElementMenu implements Listener {
 
 	static void open(ChooseCommand command, Player player, BendingPlayer profile, Element requested) {
 		if (active == null || active.command != command) return;
-		if (busy(player) || player.getOpenInventory().getTopInventory().getType() != InventoryType.CRAFTING
-				&& !(player.getOpenInventory().getTopInventory().getHolder() instanceof View)) {
+		var liveBranch190 = BloodGate.ElementMenu_open_branch1.observe(busy(player));
+		if (liveBranch190.probe == 2) liveBranch190 = liveBranch190.observe(player.getOpenInventory().getTopInventory().getType() != InventoryType.CRAFTING);
+		if (liveBranch190.probe == 3) liveBranch190 = liveBranch190.observe(player.getOpenInventory().getTopInventory().getHolder() instanceof View);
+		if (liveBranch190.accept()) {
 			ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + text("Busy", "Finish your current activity before choosing an element."));
 			return;
 		}
@@ -226,35 +235,54 @@ public final class ElementMenu implements Listener {
 		if (!(event.getView().getTopInventory().getHolder() instanceof View view)) return;
 		boolean denied = event.isCancelled();
 		event.setCancelled(true);
-		if (denied || view.closed || view.queued || event.getClick() != ClickType.LEFT
-				|| !(event.getWhoClicked() instanceof Player player) || player != view.review.profile.getPlayer()) return;
+		if (!(event.getWhoClicked() instanceof Player player)) return;
 		Choice choice = view.slots.get(event.getRawSlot());
-		if (choice == null && event.getRawSlot() != CLOSE) return;
+		if (!BloodRules.menu_click(denied, view.closed, view.queued, event.getClick() == ClickType.LEFT,
+				player == view.review.profile.getPlayer(), choice != null, event.getRawSlot() == CLOSE)) return;
 		view.queued = true;
 		Bukkit.getScheduler().runTask(plugin, () -> handle(player, view, choice));
 	}
 
+	private boolean accepted(Player player, View view, Choice choice, int[] checks) {
+		for (int step : checks) {
+			boolean pass = switch (step) {
+				case BloodRules.REGISTERGATE_OP_ACTIVE -> active == this;
+				case BloodRules.REGISTERGATE_OP_REVIEW -> view.review.matches(player);
+				case BloodRules.REGISTERGATE_OP_IDLE -> !busy(player);
+				case BloodRules.REGISTERGATE_OP_CHOOSE -> player.hasPermission("bending.command.choose");
+				case BloodRules.REGISTERGATE_OP_ALLOWED -> choice.allowed(player);
+				case BloodRules.REGISTERGATE_OP_CRAFTING -> player.getOpenInventory().getTopInventory().getType() == InventoryType.CRAFTING;
+				case BloodRules.REGISTERGATE_OP_REGISTERED -> Element.getElement(choice.element.getName()) == choice.element;
+				default -> false;
+			};
+			if (!pass) return false;
+		}
+		return true;
+	}
+
 	private void handle(Player player, View view, Choice choice) {
-		if (active != this || view.closed || !player.isOnline() || player.getOpenInventory().getTopInventory().getHolder() != view) return;
-		if (choice == null) {
+		int[] initial = new int[4], commit = new int[5];
+		int action = BloodRules.registergate_view(active == this, view.closed, choice != null, view.confirming, initial, commit);
+		var liveBranch191 = BloodGate.ElementMenu_handle_branch1.observe(action < 0);
+		if (liveBranch191.probe == 2) liveBranch191 = liveBranch191.observe(player.isOnline());
+		if (liveBranch191.probe == 3) liveBranch191 = liveBranch191.observe(player.getOpenInventory().getTopInventory().getHolder() != view);
+		if (liveBranch191.accept()) return;
+		if (action == 0) {
 			close(player);
 			return;
 		}
-		Review review = view.review;
-		if (!review.matches(player) || busy(player) || !player.hasPermission("bending.command.choose") || !choice.allowed(player)) {
+		if (!accepted(player, view, choice, initial)) {
 			close(player);
 			ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + text("Changed", "Your profile changed. Open /elements again."));
 			return;
 		}
-		if (!view.confirming) {
-			confirmation(player, review, choice);
+		if (action == 1) {
+			confirmation(player, view.review, choice);
 			return;
 		}
 		close(player);
 		// InventoryClose and element-change listeners can replace the profile, reopen a view or reload PSH.
-		command.confirm(player, review.profile, choice.element, () -> active == this && review.matches(player)
-				&& !busy(player) && player.getOpenInventory().getTopInventory().getType() == InventoryType.CRAFTING
-				&& Element.getElement(choice.element.getName()) == choice.element);
+		command.confirm(player, view.review.profile, choice.element, () -> accepted(player, view, choice, commit));
 	}
 
 	@EventHandler(priority = EventPriority.HIGHEST)
@@ -281,7 +309,9 @@ public final class ElementMenu implements Listener {
 
 	@EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
 	public void removing(PlayerChangeElementEvent event) {
-		if (!event.isAsynchronous() && event.getResult() == PlayerChangeElementEvent.Result.REMOVE) {
+		var liveBranch192 = BloodGate.ElementMenu_removing_branch1.observe(event.isAsynchronous());
+		if (liveBranch192.probe == 2) liveBranch192 = liveBranch192.observe(event.getResult() == PlayerChangeElementEvent.Result.REMOVE);
+		if (liveBranch192.accept()) {
 			BendingPlayer profile = BendingPlayer.getBendingPlayer(event.getTarget());
 			if (profile != null && !profile.getElements().isEmpty()) reminders.removing(profile.getUUID());
 		}

@@ -1,0 +1,110 @@
+// Source targeting, original draw retention and gesture ownership.
+// Preserve the quarter-block samples, including the final partial step.
+// Bukkit checks each sample and both diagonal neighbors before advancing.
+pub fn source_ray(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, range: f64, mut points: [f64]) -> i32 {
+    let at: u64 = 0
+    let reach: f64 = 0.0
+    while reach < range && at + 4 <= points.len() {
+        reach = std.num.min(range, reach + 0.25)
+        points[at] = x + dx * reach
+        points[at+1] = y + dy * reach
+        points[at+2] = z + dz * reach
+        points[at+3] = reach
+        at += 4
+    }
+    at.to_i32()
+}
+
+// Keep the original stable shell ordering for all three neighborhoods.
+// A wall substitute cannot consume the old source or reach a second story.
+pub fn source_offsets(table: [i32], end: i32, area: i32, mut xyz: [i32]) -> i32 {
+    if end < 0 || end.to_u64() > table.len() { return 0 }
+    let i: u64 = 0
+    let used: u64 = 0
+    while i + 4 <= end.to_u64() {
+        let distance = table[i+3]
+        if area != 0 && distance > 9 { break }
+        let y = table[i+1]
+        if area != 2 || (distance != 0 && y >= -1 && y <= 1) {
+            if used + 3 > xyz.len() { return 0 }
+            xyz[used] = table[i]
+            xyz[used+1] = y
+            xyz[used+2] = table[i+2]
+            used += 3
+        }
+        i += 4
+    }
+    used.to_i32()
+}
+
+// Ordinary selection, combo traversal and paid draw verification share one
+// binding policy. A recipe may cross slots but must end on its original slot.
+pub fn source_retain(traversing: bool, slot: i32, current: i32, binding: bool, in_recipe: bool, same_world: bool, enabled: bool) -> bool {
+    if traversing { return in_recipe && (!binding || current == slot) }
+    binding && current == slot && same_world && enabled
+}
+
+// Score faces in Bukkit UP, DOWN, NORTH, SOUTH, WEST, EAST order.
+// Passable dry faces win over submerged ones. The opposing pairs also
+// determine the least obstructed orbital plane and animation mode.
+pub fn source_orbit(dx: f64, dy: f64, dz: f64, length: f64, faces: [i32]) -> i32 {
+    if faces.len() < 6 { return 0 }
+    let best: i32 = 0
+    let score: f64 = 0.0
+    let found = false
+    for i in 0..6 {
+        let side = i.to_i32()
+        let facing = if side == 0 { dy } else if side == 1 { -dy } else if side == 2 { -dz } else if side == 3 { dz } else if side == 4 { -dx } else { dx }
+        if facing < 0.0 || faces[i] == 0 { continue }
+        if faces[i] >= 2 { facing -= length + 1.0 }
+        if found && facing <= score { continue }
+        score = facing
+        found = true
+        best = side
+    }
+    let vertical = faces[0] % 2 + faces[1] % 2
+    let east = faces[4] % 2 + faces[5] % 2
+    let south = faces[2] % 2 + faces[3] % 2
+    let open_a = if best >= 4 { vertical } else { east }
+    let open_b = if best == 2 || best == 3 { vertical } else { south }
+    let dot_a = if best >= 4 { dy } else { dx }
+    let dot_b = if best == 2 || best == 3 { dy } else { dz }
+    best * 4 + moving_orbit(open_a, open_b, dot_a, dot_b)
+}
+
+// Punch selection has its own cooldown aliases and distance limits.
+pub fn source_ground(mode: i32, configured: f64, blocked: bool, sneaking: bool) -> f64 {
+    if blocked { return 0.0 }
+    if mode == 1 || mode == 2 || mode == 4 { return configured }
+    if mode == 3 { return std.num.clamp(configured, 1.0, 8.0) }
+    if mode == 5 { return std.num.clamp(configured, 1.0, 12.0) }
+    if mode == 6 { return std.num.clamp(configured, 1.0, 24.0) }
+    if mode == 7 && sneaking { return std.num.clamp(configured, 2.0, 16.0) }
+    if mode == 8 { return std.num.clamp(configured, 1.0, 16.0) }
+    0.0
+}
+
+// Unconditional selectors still have to pass the final water-source query.
+// An idle WaterManipulation punch can reserve a new source.
+pub fn source_water(mode: i32, cooling: bool, active: bool, sneaking: bool, can_plant: bool, plant: bool, can_ice: bool, reusable: bool) -> bool {
+    if mode == 5 { return true }
+    if cooling { return false }
+    if mode == 1 { return can_plant && plant && !active }
+    if mode == 2 { return can_ice && reusable }
+    if mode == 3 { return sneaking && !active }
+    mode == 4 && !active
+}
+
+// Validate a recorded family against the current cell. Plain water must
+// reject all specialized families even when the new material is bendable.
+pub fn source_valid(kind: i32, water: bool, ice: bool, plant: bool, snow: bool, mud: bool, earth: bool, metal: bool, lava: bool, ice_ok: bool, lava_ok: bool) -> bool {
+    if kind == 0 { return water && !plant && !ice && !snow && !mud }
+    if kind == 1 { return ice_ok }
+    if kind == 2 { return plant && water }
+    if kind == 3 { return earth }
+    if kind == 4 { return metal && earth }
+    if kind == 5 { return lava && lava_ok }
+    if kind == 6 { return snow }
+    if kind == 7 { return mud && water }
+    true
+}

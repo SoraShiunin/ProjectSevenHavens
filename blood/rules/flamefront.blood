@@ -1,0 +1,211 @@
+// HeatControl and FireManipulation. Keep Bukkit queries, protection hooks,
+// lease changes and inventory commits on their original side of each debit.
+pub fn flamefront_open(heat: bool, active: i32) -> bool {
+    if heat { active < 256 } else { active < 128 }
+}
+
+// Extinguish radius, solidification radius, pulse range and hard-target range.
+// Negative melt range and invalid floating inputs reach the same host checks.
+pub fn flamefront_limit(mode: i32, value: f64) -> f64 {
+    if mode == 1 { return fire_bound(value, 0.0, 8.0) }
+    if mode == 3 { return fire_bound(value, 1.0, 8.0) }
+    if mode == 2 { return if value > 32.0 { 32.0 } else { value } }
+    fire_bound(value, 0.0, 32.0)
+}
+
+// Negative intervals are equivalent to zero under blaze_heat's one-tick floor.
+pub fn flamefront_heat(mode: i32, paid: bool, age: i64, held: bool, food: bool, last: i64, interval: i64, pulse: bool, radius: i32, limit: f64, cooled: i32) -> i32 {
+    let delay = seed_round(interval.to_f64() / 50.0)
+    blaze_heat(mode, paid, age, held, food, last, delay, pulse, radius, limit, cooled)
+}
+
+// Evaluate release only after the wave and its callbacks. Only a paid
+// extinguisher recovers on removal, even when it removed just its own fire.
+pub fn flamefront_release(held: bool, age: i64, radius: f64) -> bool {
+    !held && age.to_f64() >= radius
+}
+
+pub fn flamefront_recover(removed: bool, paid: bool, extinguishing: bool) -> bool {
+    !removed && paid && extinguishing
+}
+
+// Start melt's closed sphere at the actual block coordinate. Unlike the
+// extinguish wave, the host clips height at each live read.
+pub fn flamefront_bounds(x: i32, y: i32, z: i32, extent: i32, mut cells: [i32], mut bounds: [i32]) -> bool {
+    if cells.len() < 4 || bounds.len() < 5 { return false }
+    cells[0] = x.wrapping_sub(extent)
+    cells[1] = y.wrapping_sub(extent)
+    cells[2] = z.wrapping_sub(extent)
+    cells[3] = 0
+    bounds[0] = cells[1]
+    bounds[1] = cells[2]
+    bounds[2] = x.wrapping_add(extent)
+    bounds[3] = y.wrapping_add(extent)
+    bounds[4] = z.wrapping_add(extent)
+    true
+}
+
+// Bukkit converts ray samples to block integers. Replace them with chunk
+// probes, including both neighboring chunks for diagonal crossings. A step
+// reaches its distance only after ALL its probes have been accepted.
+pub fn flamefront_chunks(x: i32, z: i32, low: i32, high: i32, mut path: [i32]) -> i32 {
+    let last_x = x >> 4
+    let last_z = z >> 4
+    let k: u64 = 0
+    while k + 4 < path.len() {
+        let y = path[k+1]
+        if y < low || y >= high { break }
+        let cx = path[k] >> 4
+        let cz = path[k+2] >> 4
+        path[k] = cx
+        path[k+1] = cz
+        path[k+2] = if cx != last_x && cz != last_z { 1 } else { 0 }
+        path[k+3] = last_x
+        path[k+4] = last_z
+        last_x = cx
+        last_z = cz
+        k += 5
+    }
+    k.to_i32()
+}
+
+// Preserve UP, DOWN, NORTH, SOUTH, EAST, WEST ordering. Missing neighbors
+// outside build height are skipped. Unloaded horizontal neighbors veto drying.
+pub fn flamefront_sponge(x: i32, y: i32, z: i32, low: i32, high: i32, mut cells: [i32]) -> i32 {
+    if cells.len() < 18 { return 0 }
+    let k: u64 = 0
+    for face in 0..6 {
+        let nx = x
+        let ny = y
+        let nz = z
+        if face == 0 { ny = y.wrapping_add(1) }
+        if face == 1 { ny = y.wrapping_sub(1) }
+        if face == 2 { nz = z.wrapping_sub(1) }
+        if face == 3 { nz = z.wrapping_add(1) }
+        if face == 4 { nx = x.wrapping_add(1) }
+        if face == 5 { nx = x.wrapping_sub(1) }
+        if ny < low || ny >= high { continue }
+        cells[k] = nx
+        cells[k+1] = ny
+        cells[k+2] = nz
+        k += 3
+    }
+    k.to_i32()
+}
+
+pub fn flamefront_stack(amount: i32, limit: i32) -> bool {
+    amount > 0 && amount <= limit
+}
+
+// The signed output amount identifies whether to use the recipe result
+// (negative) or a clone of the old stack (positive). Keep zero untouched.
+// The held slot is debited first, so an exhausted hand can receive output.
+pub fn flamefront_cook(held: i32, amount: i32, capacity: i32, warned: bool, mut slots: [i32], mut changes: [i32]) -> i32 {
+    let remaining = blaze_cook(held, amount, capacity, mut slots, mut changes)
+    if remaining < 0 { return if warned { -2 } else { -1 } }
+    for i in 0..changes.len() {
+        if changes[i] == 0 { continue }
+        if slots[i] == 0 {
+            changes[i] = -changes[i]
+        } else {
+            changes[i] = slots[i] + changes[i]
+        }
+    }
+    remaining
+}
+
+pub fn flamefront_smoke(blocked: bool, age: i64) -> i32 {
+    if !blocked { return 2 }
+    if age % 4 == 0 { 1 } else { 0 }
+}
+
+// 0 leaves air for snow or Nether ice, 1 creates water, 2 also registers a reusable source.
+// Exposure must be checked on the actual lease before publishing it.
+pub fn flamefront_thaw(snow: bool, nether: bool, natural: bool, duration: i64, mut clock: [i64]) -> i32 {
+    if clock.len() > 0 { clock[0] = std.num.clamp(duration, 50, 600000) }
+    if snow || nether { return 0 }
+    if natural { 2 } else { 1 }
+}
+
+// Starting at an unassigned anchor keeps the current radius. A move resets
+// it, while retargeting the same location retains the previous handle.
+pub fn flamefront_anchor(known: bool, same: bool) -> i32 {
+    if !known { return -1 }
+    if same { 0 } else { 1 }
+}
+
+// A negative delay retires a LavaFlow lease. Positive schedules the usual
+// stone/cobblestone settlement, with a fresh protection check at that time.
+pub fn flamefront_settle(flow: bool) -> i32 {
+    if flow { -20 } else { 20 }
+}
+
+// Resolve both shield settings after charge modifiers. Neither is attributed.
+pub fn flamefront_settings(sparks: i32, minimum: i32, mut plan: [i32]) -> i32 {
+    if plan.len() >= 3 {
+        plan[0] = std.num.clamp(sparks, 1, 16)
+        plan[1] = 256
+        plan[2] = -10
+    }
+    std.num.clamp(minimum, 20, 1200)
+}
+
+// FireManipulation. A clear aim must travel at least half a block. Payment
+// is requested for the first valid point only, before rechecking ownership.
+pub fn flamefront_point(valid: bool, paid: bool, mut profile: [f64]) -> i32 {
+    if profile.len() < 4 { return 0 }
+    profile[0] = 12.0
+    profile[1] = 0.25
+    profile[2] = 0.5
+    profile[3] = 1.2
+    torch_payment(valid, paid)
+}
+
+pub fn flamefront_aim(distance2: f64) -> bool {
+    distance2 >= 0.25
+}
+
+// Discarded strands do not vote against arrival. Even a coincident location
+// that replaced another in the map must contribute to the arrival vote.
+pub fn flamefront_gather(count: i32, pending: i32) -> i32 {
+    if count == 0 { return -1 }
+    if pending == 0 { 1 } else { 0 }
+}
+
+// Strip one charging strand and spare the cast when any others survive.
+// Missing keys leave even the last strand intact.
+pub fn flamefront_collision(charging: bool, firing: bool, located: bool, present: bool, count: i32) -> i32 {
+    if !charging || firing || !located { return 0 }
+    let lost: i32 = if present { 1 } else { 0 }
+    if count > lost { 2 } else { 1 }
+}
+
+pub fn flamefront_stream(held: bool, released: i64, tick: i64, speed: f64, sparks: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 6 { return 0 }
+    let steps = embers_stream(held, released, tick, speed, sparks, mut plan)
+    plan[2] = 0.1
+    plan[3] = 0.5
+    plan[4] = 1.0
+    plan[5] = 2.0
+    steps
+}
+
+// The damage window opens independently of shield formation. The entity
+// budget resets per point and the successful-hit ledger is shared by the cast.
+pub fn flamefront_window(age: i64, minimum: i32, size: i32, limit: i32) -> i32 {
+    if age < minimum.to_i64() || size >= limit { 0 } else { 64 }
+}
+
+pub fn flamefront_contact(age: i64, last: i64) -> bool {
+    age.wrapping_sub(last) >= 10
+}
+
+// Invalidation during damage preempts both hit registration and drying.
+pub fn flamefront_result(valid: bool, removed: bool, before: f64, after: f64) -> i32 {
+    if !valid { return if removed { -1 } else { -2 } }
+    if after < before { 1 } else { 0 }
+}
+
+pub fn flamefront_sound(age: i64) -> bool {
+    age % 8 == 0
+}

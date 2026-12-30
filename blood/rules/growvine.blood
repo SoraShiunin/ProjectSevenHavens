@@ -1,0 +1,129 @@
+// Reshape dispatches one operation at each point where hooks can replace
+// the mode or the pending queue. High bits carry ring or cell counts.
+priv const growvine_op_close: i32 = 1
+priv const growvine_op_clear: i32 = 2
+priv const growvine_op_continue: i32 = 3
+priv const growvine_op_walk: i32 = 4
+priv const growvine_op_expand: i32 = 5
+priv const growvine_op_meter: i32 = 6
+priv const growvine_op_water: i32 = 7
+priv const growvine_op_edit: i32 = 8
+priv const growvine_op_finish: i32 = 9
+priv const growvine_op_display: i32 = 10
+priv const growvine_op_remember: i32 = 11
+
+pub fn growvine_frame(stage: i32, mode: i32, active: bool, cultivated: bool, tick: i64, spread: bool, radius: i32, maximum: i32, pending: i32, flowing: bool, budget: i32, interval: i64, mut timing: [i64]) -> i32 {
+    // Layer removal and stopping a channel can each change the active mode.
+    if stage == 5 && mode >= 0 { return growvine_op_continue }
+    if stage == 5 || stage == 6 {
+        return if mode < 0 { growvine_op_walk } else { growvine_op_remember }
+    }
+    let step = reeds_frame(stage, mode, active, cultivated, tick, spread, radius, maximum, pending, flowing, budget, interval, mut timing)
+    if stage == 0 { return if step < 0 { growvine_op_close } else { growvine_op_clear } }
+    if stage == 1 {
+        if step == 0 { return growvine_op_display }
+        if step > 0 { return growvine_op_expand | (step << 4) }
+        return growvine_op_meter
+    }
+    if stage == 3 { return if step == 1 { growvine_op_finish } else { growvine_op_display } }
+    if step < 0 { return growvine_op_water | ((-step-1) << 4) }
+    growvine_op_edit | (step << 4)
+}
+
+// Each proposal must still match its original block. Bloom additionally
+// needs a donor, the upper half uses the lower half's support, and walking
+// is the only mode allowed to complete outside a selected channel.
+priv const growvine_op_donor: i32 = 1
+priv const growvine_op_matches: i32 = 2
+priv const growvine_op_support: i32 = 3
+priv const growvine_op_grow: i32 = 4
+priv const growvine_op_spread: i32 = 5
+priv const growvine_op_mode: i32 = 6
+priv const growvine_op_accept: i32 = 7
+pub fn growvine_growth(donor: bool, watered: bool, walking: bool) -> i32 {
+    let queue = growvine_op_accept
+    if !walking { queue = (queue << 4) | growvine_op_mode }
+    let proposal = if donor { growvine_op_spread } else { growvine_op_grow }
+    queue = (queue << 4) | proposal
+    if watered { queue = (queue << 4) | growvine_op_support }
+    queue = (queue << 4) | growvine_op_matches
+    if donor { queue = (queue << 4) | growvine_op_donor }
+    queue
+}
+
+// The first non-passable cell ends the support search, even if it is
+// unsuitable. A liquid ends it before testing passability. The signed
+// lower bound is inclusive and must not extend past the world floor.
+pub fn growvine_support(top: i32, depth: i32) -> i64 {
+    (top.wrapping_sub(depth).to_i64() << 32) | intent_four(1, 2, 3, 4)
+}
+
+pub fn growvine_soil(name: [i32]) -> bool {
+    general_exact(name, "GRASS_BLOCK") || general_exact(name, "DIRT") || general_exact(name, "COARSE_DIRT")
+        || general_exact(name, "ROOTED_DIRT") || general_exact(name, "PODZOL") || general_exact(name, "MYCELIUM")
+        || general_exact(name, "MOSS_BLOCK") || general_exact(name, "MUD") || general_exact(name, "MUDDY_MANGROVE_ROOTS")
+}
+
+// Drain validation order, low nibble first. Protection plugins can unload
+// or change cells. Re-read the root even when it was the original source.
+// 1 available, 2 permitted, 3 loaded, 4 non-ice, 5 matching top half.
+pub fn growvine_drain(mut checks: [i32]) -> i32 {
+    if checks.len() < 4 { return 0 }
+    checks[0] = intent_four(1, 2, 3, 4).to_i32()
+    checks[1] = intent_four(1, 2, 3, 0).to_i32()
+    checks[2] = intent_four(1, 5, 2, 1).to_i32()
+    checks[3] = 1
+    1
+}
+
+// Whip foliage follows the whole source name for azalea and mangrove.
+// Other species may start at the beginning or at a stripped log prefix.
+pub fn growvine_species(name: [i32]) -> i32 {
+    for i in 0..name.len() {
+        if general_token(name, "AZALEA", i) { return 1 }
+    }
+    for i in 0..name.len() {
+        if general_token(name, "MANGROVE", i) { return 2 }
+    }
+    if general_token(name, "BAMBOO", 0) || general_exact(name, "COCOA") { return 3 }
+    if general_exact(name, "SWEET_BERRY_BUSH") { return 4 }
+    let pos: u64 = if general_token(name, "STRIPPED_", 0) { 9 } else { 0 }
+    if general_token(name, "DARK_OAK", pos) { return 5 }
+    if general_token(name, "PALE_OAK", pos) { return 6 }
+    if general_token(name, "SPRUCE", pos) { return 4 }
+    if general_token(name, "BIRCH", pos) { return 7 }
+    if general_token(name, "ACACIA", pos) { return 8 }
+    if general_token(name, "JUNGLE", pos) { return 3 }
+    if general_token(name, "CHERRY", pos) { return 9 }
+    0
+}
+
+// Publish and material lookup use the same ordered probes. Bit zero
+// designates the tip. Retain the rounded block center as a separate
+// addition from the physical clearance beyond the face.
+pub fn growvine_contacts(mut probes: [i32], mut geometry: [f64]) -> f64 {
+    if probes.len() < 3 || geometry.len() < 19 { return -1.0 }
+    let faces: i32 = 0
+    for i in 0..6 {
+        let face = i.to_i32()
+        flying_offset(ivy_projection(face, 1.0, 0.0, 0.0), ivy_projection(face, 0.0, 1.0, 0.0),
+            ivy_projection(face, 0.0, 0.0, 1.0), 0.0, true, i*3, mut geometry)
+        faces = (faces << 1) | 2
+    }
+    probes[0] = faces
+    probes[1] = faces | 1
+    probes[2] = faces
+    geometry[18] = 0.5
+    0.5
+}
+
+// Reserve a whole plant exactly once. Use live counts after the region
+// hook, which may have closed this plant or admitted a different one.
+pub fn growvine_draw(closed: bool, admitted: bool, used: i32, size: i32, reserved: i32, limit: i32, mut state: [i32]) -> i32 {
+    if closed || state.len() < 2 { return -1 }
+    let total = if admitted { reserved } else { reserved.wrapping_add(size) }
+    if !admitted && total > limit { return -1 }
+    state[0] = total
+    state[1] = used.wrapping_add(1)
+    used
+}

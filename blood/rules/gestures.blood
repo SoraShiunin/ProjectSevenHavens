@@ -1,0 +1,164 @@
+// Recipe admission and cast dispatch. A plan row is [failure, success].
+// Terminals are 0 (let another recipe try), -1 (abort the gesture) and
+// -2 (accepted). All changes to the world happen between rows. Build one
+// plan per matching recipe, never one native call per permission or hook.
+priv fn gestures_edge(mut plan: [i32], row: u64, no: i32, yes: i32) -> () {
+    plan[row * 2] = no
+    plan[row * 2 + 1] = yes
+}
+
+pub fn gestures_cast(debug: bool, shield: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 56 { return -1 }
+    if !debug {
+        // Permission, held shield, physical sources, eligible inputs.
+        gestures_edge(mut plan, 1, 0, if shield { 2 } else { 3 })
+        gestures_edge(mut plan, 2, 0, 3)
+        gestures_edge(mut plan, 3, 0, 4)
+        gestures_edge(mut plan, 4, 0, 5)
+        // Stale input invalidates the dispatch. A replaced registration
+        // or a refused start leaves this gesture available to other casts.
+        gestures_edge(mut plan, 5, -1, 6)
+        gestures_edge(mut plan, 6, 0, 7)
+        gestures_edge(mut plan, 7, 0, 8)
+        gestures_edge(mut plan, 8, -2, -2)
+        return 1
+    }
+    // Operator slots try the alternate only if the primary is ineligible.
+    let gate: i32 = if shield { 11 } else { 12 }
+    gestures_edge(mut plan, 9, 10, gate)
+    gestures_edge(mut plan, 10, -1, gate)
+    gestures_edge(mut plan, 11, -1, 12)
+    gestures_edge(mut plan, 12, -1, 13)
+    // Row 13 dispatches by the current final click after canBend hooks.
+    for i in 0..16 { plan[40 + i] = 16 }
+    plan[40 + 5] = 15
+    plan[40 + 6] = 14
+    plan[40 + 7] = 14
+    gestures_edge(mut plan, 14, 16, 16)
+    gestures_edge(mut plan, 15, -1, 16)
+    // Recheck identity, operator rights, profile, registration and shield.
+    // Debug slots clear history even when the constructor later declines.
+    gestures_edge(mut plan, 16, -1, 17)
+    gestures_edge(mut plan, 17, -1, 18)
+    gestures_edge(mut plan, 18, -1, 19)
+    gestures_edge(mut plan, 19, 7, 7)
+    gestures_edge(mut plan, 7, -1, -2)
+    9
+}
+
+// Check the player before the protected-region query. Distinguish stale
+// logins and missing owners (reject only) from disabled casting (forget).
+// The host follows this sequence lazily to avoid invoking later hooks.
+pub fn gestures_admission(mut plan: [i32]) -> i32 {
+    if plan.len() < 68 { return 0 }
+    gestures_edge(mut plan, 1, 0, 2)   // owns and online
+    gestures_edge(mut plan, 2, 3, -1)  // dead
+    gestures_edge(mut plan, 3, 4, -1)  // spectator
+    gestures_edge(mut plan, 4, 5, -1)  // permanently removed
+    gestures_edge(mut plan, 5, -1, 6)  // world access
+    gestures_edge(mut plan, 6, 7, -1)  // global suppression
+    gestures_edge(mut plan, 7, -1, 8)  // personal toggle
+    gestures_edge(mut plan, 8, 9, -1)  // chi block
+    gestures_edge(mut plan, 9, 10, -1) // exhaustion
+    gestures_edge(mut plan, 10, 0, 11) // owner exists
+    gestures_edge(mut plan, 11, -1, 12) // owning element
+    gestures_edge(mut plan, 12, 0, 13) // acquire recursion guard
+    gestures_edge(mut plan, 13, 0, 14) // same profile after protection
+    gestures_edge(mut plan, 14, -2, -1) // blocked
+    // Operator bindings exclude NPCs, add-ons, automatic recipes and hidden
+    // helpers. Registration is queried only after both permissions succeed.
+    gestures_edge(mut plan, 15, 0, 16)
+    gestures_edge(mut plan, 16, 0, 17)
+    gestures_edge(mut plan, 17, 18, 0)
+    gestures_edge(mut plan, 18, 19, 0)
+    gestures_edge(mut plan, 19, 20, 0)
+    gestures_edge(mut plan, 20, 0, 21)
+    gestures_edge(mut plan, 21, 0, 22)
+    gestures_edge(mut plan, 22, 0, -2)
+    // Legacy recipes can have labels with no standalone ability. For
+    // built-ins require an eligible owner then each distinct input, in order.
+    gestures_edge(mut plan, 23, -2, 24)
+    gestures_edge(mut plan, 24, 0, 25)
+    gestures_edge(mut plan, 25, 0, 26)
+    gestures_edge(mut plan, 26, 0, 27)
+    gestures_edge(mut plan, 27, -2, 28)
+    gestures_edge(mut plan, 28, 27, 29)
+    gestures_edge(mut plan, 29, 0, 30)
+    gestures_edge(mut plan, 30, 0, 31)
+    gestures_edge(mut plan, 31, 0, 32)
+    gestures_edge(mut plan, 32, 0, 27)
+    1
+}
+
+// Compact native match engine for plain recipes. Host tokens are local to
+// this comparison and use exact String equality, including hash collisions.
+// History rows are [tick, ability, click], recipe rows [ability, click].
+priv fn gestures_suffix(inputs: [i64], recipe: [i32], width: u64, now: i64, window: i64) -> bool {
+    let count = inputs.len() / 3
+    if width == 0 || width > count || width > recipe.len() / 2 { return false }
+    let previous = now
+    for i in 0..width {
+        let row = (count - 1 - i) * 3
+        let expected = (width - 1 - i) * 2
+        let tick = inputs[row]
+        if now.wrapping_sub(tick) > window || (i > 0 && previous.wrapping_sub(tick) > 40) { return false }
+        if inputs[row + 1] != recipe[expected].to_i64() { return false }
+        if !combo_step(inputs[row + 2], recipe[expected + 1].to_i64(), 1) { return false }
+        previous = tick
+    }
+    true
+}
+
+priv fn gestures_partial(inputs: [i64], recipe: [i32], now: i64, window: i64) -> bool {
+    let steps = recipe.len() / 2
+    if steps < 3 { return false }
+    let width = std.num.min(inputs.len() / 3, steps - 1)
+    while width >= 2 {
+        if gestures_suffix(inputs, recipe, width, now, window) { return true }
+        width -= 1
+    }
+    false
+}
+
+pub fn gestures_recipe(inputs: [i64], primary: [i32], alternate: [i32], now: i64, raw_window: i32, reserve: bool) -> i32 {
+    let window = chain_window(raw_window).to_i64()
+    if gestures_suffix(inputs, primary, primary.len() / 2, now, window) { return -1 }
+    if gestures_suffix(inputs, alternate, alternate.len() / 2, now, window) { return -2 }
+    if reserve && (gestures_partial(inputs, primary, now, window) || gestures_partial(inputs, alternate, now, window)) { return -3 }
+    0
+}
+
+// Automatic links are documented recipes but not manual gesture finishers.
+// A second PrimalLink is a separate, manually offered move.
+pub fn gestures_automatic(connections: bool, primal: bool, merge: bool) -> bool {
+    connections || (primal && !merge)
+}
+
+// Contact eligibility uses Java's case-insensitive spelling comparisons.
+pub fn gestures_contact(valid: bool, dead: bool, same_world: bool, strike: bool, kick: bool) -> bool {
+    valid && !dead && same_world && (strike || kick)
+}
+
+// Team roles are only reserved after validating a live pair. When solo is
+// explicitly allowed the same connection occupies both roles. Requests:
+// 0 validate, 1 reserve, 2 check ownership, 3 expire, 4 opt out, 5 release.
+pub fn gestures_team(request: i32, solo: bool, owner: bool, partner: bool, cooperative: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 24 { return 0 }
+    if request == 4 { return if chain_pair(2, partner, cooperative) { 10 } else { 0 } }
+    if request == 5 {
+        if !owner { return 0 }
+        return if solo { 11 } else { 12 }
+    }
+    if request == 2 && !chain_pair(1, owner, partner) { return 0 }
+    if request == 3 && !owner { return 0 }
+    let refused: i32 = if request == 3 { 10 } else { 0 }
+    let accepted: i32 = if request == 1 { 7 } else { -1 }
+    gestures_edge(mut plan, 1, refused, if solo { 2 } else { 3 })
+    gestures_edge(mut plan, 2, refused, 4)
+    gestures_edge(mut plan, 3, refused, 4)
+    gestures_edge(mut plan, 4, refused, if solo { accepted } else { 5 })
+    gestures_edge(mut plan, 5, refused, 6)
+    gestures_edge(mut plan, 6, refused, accepted)
+    gestures_edge(mut plan, 7, 0, 8)
+    1
+}

@@ -1,0 +1,22 @@
+// Ordered checks for wilds. Every parameter is a live observation in the Spigot adapter.
+// gates_all, gates_any and gates_not preserve lazy evaluation in declaration order.
+
+priv fn gates_rule_WildsControls_handle_gate1(q_name_isEmpty: i32, q_profile_canCurrentlyBendWithWeapons: i32) -> i32 {
+    gates_all(gates_not(q_name_isEmpty), gates_not(q_profile_canCurrentlyBendWithWeapons))
+}
+
+priv fn gates_rule_TechniqueInputs_handle_decision1(q_cast_Present: i32, q_probes_2_Differs_0: i32, q_cast_holding: i32) -> i32 {
+    gates_all(gates_all(q_cast_Present, q_probes_2_Differs_0), q_cast_holding)
+}
+
+priv fn gates_rule_Wilds_permits_decision1(q_required_1_Is_0: i32, q_player_isOp: i32, q_required_2_Is_0: i32, q_player_hasPermission_bending_avatar: i32) -> i32 {
+    gates_all(gates_any(q_required_1_Is_0, q_player_isOp), gates_any(q_required_2_Is_0, q_player_hasPermission_bending_avatar))
+}
+
+priv fn gates_rule_TechniqueInputs_interrupt_effect1(q_cast_Present: i32, q_cast_holding: i32) -> i32 {
+    gates_all(q_cast_Present, q_cast_holding)
+}
+
+priv fn gates_rule_WildsControls_bindingChanged_effect1(q_previous_Present: i32, q_BloodRules_hostile_slot_slot_player_getInventory_getHeldItemSlot: i32) -> i32 {
+    gates_all(q_previous_Present, q_BloodRules_hostile_slot_slot_player_getInventory_getHeldItemSlot)
+}

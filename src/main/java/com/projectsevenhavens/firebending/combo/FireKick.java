@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -45,8 +49,12 @@ public class FireKick extends FireAbility implements ComboAbility {
 	public FireKick(final Player player) {
 		super(player);
 
-		if (this.bPlayer == null || !FireComboStream.ribbonAvailable() || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| (this.bPlayer.isOnCooldown(this) && !this.bPlayer.isAvatarState())) return;
+		var gate1406 = BloodGate.FireKick_FireKick_gate1.observe(this.bPlayer == null);
+		if (gate1406.probe == 2) gate1406 = gate1406.observe(FireComboStream.ribbonAvailable());
+		if (gate1406.probe == 3) gate1406 = gate1406.observe(this.bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate1406.probe == 4) gate1406 = gate1406.observe(this.bPlayer.isOnCooldown(this));
+		if (gate1406.probe == 5) gate1406 = gate1406.observe(this.bPlayer.isAvatarState());
+		if (gate1406.accept()) return;
 		final Location start = player.getLocation().add(0, .75, 0);
 		if (!this.allowedOrigin(start)) return;
 
@@ -62,7 +70,9 @@ public class FireKick extends FireAbility implements ComboAbility {
 		this.destination = start;
 		this.aim = GeneralMethods.getBendingEye(player).getDirection();
 		this.start();
-		if (this.isStarted() && !this.isRemoved()) {
+		var gate1407 = BloodGate.FireKick_FireKick_gate2.observe(this.isStarted());
+		if (gate1407.probe == 2) gate1407 = gate1407.observe(this.isRemoved());
+		if (gate1407.accept()) {
 			bPlayer.addCooldown(this);
 			if (isRemoved()) return;
 			start.getWorld().playSound(start, Sound.ITEM_FIRECHARGE_USE, .55F, 1.15F);
@@ -71,17 +81,22 @@ public class FireKick extends FireAbility implements ComboAbility {
 
 	private boolean allowedOrigin(final Location start) {
 		var world = start.getWorld();
-		return world != null && world == player.getWorld()
-				&& start.getBlockY() >= world.getMinHeight() && start.getBlockY() < world.getMaxHeight()
-				&& world.isChunkLoaded(start.getBlockX() >> 4, start.getBlockZ() >> 4)
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, start);
+		var decision748 = BloodGate.FireKick_allowedOrigin_decision1.observe(world != null);
+		if (decision748.probe == 2) decision748 = decision748.observe(world == player.getWorld());
+		if (decision748.probe == 3) decision748 = decision748.observe(start.getBlockY() >= world.getMinHeight());
+		if (decision748.probe == 4) decision748 = decision748.observe(start.getBlockY() < world.getMaxHeight());
+		if (decision748.probe == 5) decision748 = decision748.observe(world.isChunkLoaded(start.getBlockX() >> 4, start.getBlockZ() >> 4));
+		if (decision748.probe == 6) decision748 = decision748.observe(GeneralMethods.isRegionProtectedFromBuild(this, start));
+		return decision748.accept();
 	}
 
 	public static FireKick completeCombo(final Player player, final FireBlastCharged reservation) {
 		boolean started = false;
 		try {
 			FireKick kick = new FireKick(player);
-			started = kick.isStarted() && !kick.isRemoved();
+			var decision749 = BloodGate.FireKick_completeCombo_decision1.observe(kick.isStarted());
+			if (decision749.probe == 2) decision749 = decision749.observe(kick.isRemoved());
+			started = decision749.accept();
 			return kick;
 		} finally {
 			if (reservation != null) reservation.completeKickReservation(started);
@@ -95,39 +110,54 @@ public class FireKick extends FireAbility implements ComboAbility {
 
 	@Override
 	public double getCollisionRadius() {
-        return .65;
+        return com.projectsevenhavens.util.BloodCatalog.FireKick.getCollisionRadius;
     }
 
     @Override
     public boolean isCollidable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.FireKick.isCollidable;
 	}
+
+	private final double[] emissionAngles = new double[35];
 
 	@Override
 	public void progress() {
 		this.tasks.removeIf(task -> task instanceof FireComboStream stream && stream.isCancelled());
 		age = (int) getRunningTicks();
-		if (age > 180 || !this.bPlayer.canBendIgnoreBindsCooldowns(this) || !this.allowedOrigin(destination)) { remove(); return; }
-		Vector desired = GeneralMethods.getBendingEye(player).getDirection();
-		double angle = aim.angle(desired);
-		if (angle <= Math.toRadians(8)) aim.copy(desired);
-		else {
-			Vector axis = aim.clone().crossProduct(desired);
-			if (axis.lengthSquared() < 1E-8) axis = Math.abs(aim.getY()) < .9 ? aim.clone().crossProduct(new Vector(0,1,0)) : aim.clone().crossProduct(new Vector(1,0,0));
-			aim.rotateAroundAxis(axis.normalize(), Math.toRadians(8)).normalize();
+		int due = BloodRules.combojet_fan(age, true, emitted, aim.getX(), aim.getZ(), emissionAngles);
+		long actions = BloodRules.speed_fan(true, due, emitted, emissionAngles[34]);
+		for (; actions != 0; actions >>>= 4) {
+			switch ((int) (actions & 15)) {
+				case BloodRules.SPEED_OP_REMOVE -> { remove(); return; }
+				case BloodRules.SPEED_OP_VALIDATE -> {
+					var gate1408 = BloodGate.FireKick_progress_gate1.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+					if (gate1408.probe == 2) gate1408 = gate1408.observe(this.allowedOrigin(destination));
+					if (gate1408.accept()) { remove(); return; }
+				}
+				case BloodRules.SPEED_OP_STEER -> {
+					Vector desired = GeneralMethods.getBendingEye(player).getDirection();
+					double budget = Math.toRadians(8);
+					double[] axis = new double[3];
+					if (BloodRules.combojet_steer(aim.angle(desired), budget, aim.getX(), aim.getY(), aim.getZ(),
+							desired.getX(), desired.getY(), desired.getZ(), axis)) {
+						aim.rotateAroundAxis(new Vector(axis[0], axis[1], axis[2]), budget).normalize();
+					} else aim.copy(desired);
+				}
+				case BloodRules.SPEED_OP_WINDUP -> playFirebendingParticles(destination, 3, .08, .08, .08);
+				case BloodRules.SPEED_OP_EMIT -> {
+					while (emitted < due) {
+						FireComboStream stream = new FireComboStream(player, this, aim, destination, range, speed);
+						stream.setKickHeading(aim, Math.toRadians(emissionAngles[emitted]));
+						stream.setDamage(damage);
+						stream.runTaskTimer(ProjectSevenHavens.plugin, 0, 1L);
+						tasks.add(stream);
+						emitted++;
+					}
+				}
+				case BloodRules.SPEED_OP_DRAIN -> { if (tasks.isEmpty()) remove(); }
+				default -> throw new IllegalStateException("Unknown fan action");
+			}
 		}
-		// All active branches follow the same bounded turn, retaining their individual angles.
-		if (age <= 3) { playFirebendingParticles(destination, 3, .08, .08, .08); return; }
-		int due = Math.min(17, (int) Math.ceil(17 * (age - 3) / 8.0));
-		while (emitted < due) {
-			FireComboStream stream = new FireComboStream(player, this, aim, destination, range, speed);
-			stream.setKickHeading(aim, Math.toRadians(-32 + 4 * emitted));
-			stream.setDamage(damage);
-			stream.runTaskTimer(ProjectSevenHavens.plugin, 0, 1L);
-			tasks.add(stream);
-			emitted++;
-		}
-		if (emitted == 17 && tasks.isEmpty()) remove();
 	}
 
 	@Override
@@ -142,23 +172,8 @@ public class FireKick extends FireAbility implements ComboAbility {
 	@Override
 	public void handleCollision(final Collision collision) {
 		if (collision.isRemovingFirst()) {
-			final ArrayList<BukkitRunnable> newTasks = new ArrayList<>();
-			final double collisionDistanceSquared = Math.pow(this.getCollisionRadius() + collision.getAbilitySecond().getCollisionRadius(), 2);
-			// Remove all of the streams that are by this specific ourLocation.
-			// Don't just do a single stream at a time or this algorithm becomes O(n^2) with Collision's detection algorithm.
-			for (final BukkitRunnable task : this.getTasks()) {
-				if (task instanceof FireComboStream) {
-					final FireComboStream stream = (FireComboStream) task;
-					if (stream.getLocation().distanceSquared(collision.getLocationSecond()) > collisionDistanceSquared) {
-						newTasks.add(stream);
-					} else {
-						stream.cancel();
-					}
-				} else {
-					newTasks.add(task);
-				}
-			}
-			this.setTasks(newTasks);
+			setTasks(FireComboStream.survivors(getTasks(), getCollisionRadius(),
+					collision.getAbilitySecond().getCollisionRadius(), collision.getLocationSecond()));
 		}
 	}
 
@@ -176,12 +191,12 @@ public class FireKick extends FireAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.FireKick.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireKick.isHarmlessAbility;
 	}
 
 	@Override

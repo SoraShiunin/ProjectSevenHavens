@@ -1,0 +1,191 @@
+// Strike clocks are sampled twice. A damage listener can change both counters
+// before the hit is committed. A lethal hit still counts towards the barrage.
+pub fn knife_barrage_open(damage: f64, reach: f64, interval: i64, mut config: [f64]) -> i64 {
+    if config.len() == 0 || !std.f64.is_finite(damage) || damage <= 0.0 || std.f64.is_nan(reach) { return 0 }
+    config[0] = chi_limit(reach, 0.0, 8.0)
+    chi_interval(interval)
+}
+
+@overflow(wrap)
+pub fn knife_barrage_advance(limit: i32, hits: i32, now: i64, due: i64, interval: i64, mut state: [i64]) -> i32 {
+    if state.len() < 1 { return -1 }
+    let phase = chi_barrage(limit, hits, now, due)
+    if phase == 1 { state[0] = now + interval }
+    phase
+}
+
+@overflow(wrap)
+pub fn knife_barrage_commit(limit: i32, hits: i32, mut state: [i32]) -> f32 {
+    if state.len() < 2 { return 0.0 }
+    state[0] = hits + 1
+    state[1] = std.num.clamp(limit, 1, 32)
+    chi_strike_pitch(hits)
+}
+
+// Preserve the caster's original vector for targets behind the muzzle or at
+// point blank range. Only the assisted vector is normalized before scaling.
+pub fn knife_launch(speed: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let squared = chi_length2(dx,dy,dz)
+    if squared > 0.001 && dx*x+dy*y+dz*z > 0.0 {
+        let length = std.f64.sqrt(squared)
+        motion[0] = dx / length * speed
+        motion[1] = dy / length * speed
+        motion[2] = dz / length * speed
+    } else {
+        motion[0] = x * speed
+        motion[1] = y * speed
+        motion[2] = z * speed
+    }
+    true
+}
+
+// Spigot can report a shot at either end of a flight step. Keep the two
+// clearance checks separate from the actual ray query against the live world.
+// Return 0 for an invalid path, 1 for a start report and 2 for a face report.
+pub fn knife_face(x: f64, y: f64, z: f64, distance2: f64, mut ray: [f64]) -> i32 {
+    let speed = std.f64.sqrt(chi_length2(x,y,z))
+    let covered = std.f64.sqrt(distance2)
+    if covered > speed + 0.01 || ray.len() < 4 { return 0 }
+    ray[0] = x / speed
+    ray[1] = y / speed
+    ray[2] = z / speed
+    if covered < 1e-6 {
+        ray[3] = speed + 0.01
+        return 1
+    }
+    ray[3] = covered + 0.01
+    2
+}
+
+pub fn knife_contact(x: f64, y: f64, z: f64, entry: f64, mut shift: [f64]) -> i32 {
+    if !std.f64.is_finite(entry) || shift.len() < 3 { return -1 }
+    if entry <= 0.0 { return 0 }
+    let length = std.f64.sqrt(chi_length2(x,y,z))
+    let offset = std.f64.sqrt(entry)
+    shift[0] = x / length * offset
+    shift[1] = y / length * offset
+    shift[2] = z / length * offset
+    1
+}
+
+// Sort only after all hostile and visibility callbacks. Equal distances keep
+// world iteration order. A bounded insertion queue never grows beyond 32.
+pub fn knife_targets(distance: [f64], mut order: [i32]) -> i32 {
+    if order.len() < 32 { return 0 }
+    let count: u64 = 0
+    for i in 0..distance.len() {
+        let at = count
+        while at > 0 {
+            let previous = order[at-1]
+            let d = distance[previous.to_u64()]
+            if std.f64.is_nan(distance[i]) || distance[i] >= d { break }
+            if at < 32 { order[at] = previous }
+            at -= 1
+        }
+        if at < 32 { order[at] = i.to_i32() }
+        if count < 32 { count += 1 }
+    }
+    count.to_i32()
+}
+
+// The cloud expands by one cell each tick, excluding the configured edge.
+// Trig tables use the host Math functions so clearance rays keep their tips.
+pub fn knife_cloud(age: i64, limit: f64, trig: [f64], mut shell: [f64]) -> f64 {
+    let radius = (age + 1).to_f64()
+    if radius >= chi_limit(limit, 1.0, 8.0) || shell.len() < 96 || trig.len() < 64 { return 0.0 }
+    for i in 0..32 {
+        let y = 1.0 - (i.to_f64() + 0.5) / 16.0
+        let side = std.f64.sqrt(1.0 - y*y)
+        shell[3*i] = side * trig[2*i] * radius
+        shell[3*i+1] = y * radius
+        shell[3*i+2] = side * trig[2*i+1] * radius
+    }
+    radius
+}
+
+// Field ring in a frame perpendicular to the actual arrow motion. The
+// near-vertical case changes only the right vector's X component.
+pub fn knife_field(age: i64, x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, trig: [f64], mut ring: [f64]) -> bool {
+    if age % 2 != 0 || chi_length2(x,y,z) < 0.0001 || ring.len() < 60 || trig.len() < 40 { return false }
+    let edge = if z*z+x*x < 0.0001 { 1.0 } else { -z }
+    let width = std.f64.sqrt(edge*edge + x*x)
+    let rx = edge / width
+    let rz = x / width
+    let ux = 0.0*z - rz*y
+    let uy = rz*x - rx*z
+    let uz = rx*y - 0.0*x
+    let height = std.f64.sqrt(chi_length2(ux,uy,uz))
+    for i in 0..20 {
+        let r = 1.25 * trig[2*i]
+        let u = 1.25 * trig[2*i+1]
+        ring[3*i] = (cx + rx*r) + ux / height * u
+        ring[3*i+1] = (cy + 0.0*r) + uy / height * u
+        ring[3*i+2] = (cz + rz*r) + uz / height * u
+    }
+    true
+}
+
+// Electro arcs include both endpoints. A rope's wool samples omit both.
+pub fn knife_line(rope: bool, x: f64, y: f64, z: f64, mut offsets: [f64]) -> i32 {
+    let samples: i32 = 24
+    let first: i32 = 1
+    let count: i32 = 23
+    if !rope {
+        let length = std.f64.sqrt(chi_length2(x,y,z))
+        samples = chi_limit(std.f64.ceil(length / 0.25), 1.0, 32.0).to_i32()
+        first = 0
+        count = samples + 1
+    }
+    if offsets.len() < (count*3).to_u64() { return 0 }
+    for i in 0..count.to_u64() {
+        let factor = (i.to_i32()+first).to_f64() / samples.to_f64()
+        offsets[3*i] = x * factor
+        offsets[3*i+1] = y * factor
+        offsets[3*i+2] = z * factor
+    }
+    count
+}
+
+// Check tether ownership, age and maximum jump before checking the live route.
+pub fn knife_tether(held: i32, original: i32, riding: bool, tick: i64, lifetime: i32, x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, mut travel: [f64]) -> bool {
+    if !chi_grapple_live(held, original, riding, tick, lifetime) || travel.len() < 3 { return false }
+    travel[0] = x-px
+    travel[1] = y-py
+    travel[2] = z-pz
+    !(chi_length2(travel[0],travel[1],travel[2]) > 64.0)
+}
+
+// Flight and impact checks share the same step limits. A vanishingly short
+// step still crosses protection boundaries but requires no source sweep.
+pub fn knife_flight(distance2: f64, reach: f64, x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 3 { return -1 }
+    motion[0] = x-px
+    motion[1] = y-py
+    motion[2] = z-pz
+    let stride = chi_length2(motion[0],motion[1],motion[2])
+    if !chi_dagger_bounds(distance2, stride, reach) { return -1 }
+    if stride > 0.0001 { 1 } else { 0 }
+}
+
+// A native arrow event with both a body and a block takes the body path.
+// Empty impacts still run flight reactions, invalid velocities never do.
+pub fn knife_collision(x: f64, y: f64, z: f64, block_hit: bool, body_hit: bool) -> i32 {
+    let squared = chi_length2(x,y,z)
+    if !std.f64.is_finite(squared) || squared > 36.0 { return -1 }
+    if block_hit && !body_hit {
+        if squared <= 0.0001 { return -1 }
+        return 1
+    }
+    0
+}
+
+// Debit the volley only after all launch listeners and both payments.
+// The first shot owns the cast cue, each subsequent shot renews its window.
+@overflow(wrap)
+pub fn knife_paid(used: i32, tick: i64, delay: i32, mut clocks: [i64]) -> i32 {
+    if clocks.len() < 2 { return used }
+    clocks[0] = tick
+    clocks[1] = tick + std.num.max(1,delay).to_i64()
+    used + 1
+}

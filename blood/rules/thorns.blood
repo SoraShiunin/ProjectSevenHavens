@@ -1,0 +1,125 @@
+// PlantControl and VineSwing share a contact line but use different
+// attachment heights and contact widths. Look range can be modified
+// between selection and confirmation, so resample it on every ray.
+pub fn thorns_height(hand: bool, height: f64) -> f64 {
+    let fraction = if hand { 0.74 } else { 0.52 }
+    let limit = if hand { 1.12 } else { 0.85 }
+    let offset = height * fraction
+    if offset > limit { limit } else { offset }
+}
+
+pub fn thorns_aim(reach: f64, mut ray: [f64]) -> f64 {
+    ray[0] = 0.18
+    std.num.clamp(reach, 1.0, 24.0)
+}
+
+pub fn thorns_stem(role: i32, square: f64) -> i32 {
+    if role == 1 {
+        if square > 1.25 * 1.25 { return 1 }
+        return 0
+    }
+    2
+}
+
+// Store the radius outside the samples. The same contact publisher
+// handles a partial tendril or a complete hand-to-anchor segment.
+pub fn thorns_line(x: f64, y: f64, z: f64, distance: f64, hand: bool, mut points: [f64]) -> i32 {
+    let count = seed_contacts(x, y, z, distance, hand, mut points)
+    if count < 0 || count.to_u64() * 3 >= points.len() { return -1 }
+    let radius_index = points.len() - 1
+    points[radius_index] = if hand { 0.45 } else { 0.64 }
+    count
+}
+
+// A catch always produces leaves if the display was unavailable.
+// Check the current clock after the display hook, not before.
+pub fn thorns_leaves(catching: bool, tick: i64) -> bool {
+    catching || tick % 2 == 0
+}
+
+pub fn thorns_cooldown(raw: i64) -> i64 {
+    std.num.max(raw, 0)
+}
+
+// The commitment plan runs only after a paid draw has survived its
+// callback. Publish the subject before remembering the actual source.
+priv const thorns_op_bind: i32 = 1
+priv const thorns_op_remember: i32 = 2
+priv const thorns_op_time: i32 = 3
+priv const thorns_op_cool: i32 = 4
+priv const thorns_op_place: i32 = 5
+pub fn thorns_bind(paid: bool, active: bool, mut actions: [i32]) -> i32 {
+    let result = ivy_commit(false, paid, active)
+    if result <= 0 { return result }
+    actions[0] = thorns_op_bind
+    actions[1] = thorns_op_remember
+    actions[2] = thorns_op_time
+    actions[3] = thorns_op_cool
+    actions[4] = thorns_op_place
+    5
+}
+
+// Motion authorisation is deliberately inside the live motion hook.
+// Unlike arrival, exact equality with the drift threshold rejects the
+// impulse. A second movement check precedes the initial payment.
+priv const thorns_op_actor: i32 = 1
+priv const thorns_op_validate: i32 = 2
+priv const thorns_op_drift: i32 = 3
+priv const thorns_op_clear: i32 = 4
+priv const thorns_op_pay: i32 = 5
+pub fn thorns_motion(x: f64, y: f64, z: f64, reach: f64, speed: f64, clearance: f64, opening: bool, look_x: f64, look_z: f64, mut impulse: [f64], mut gates: [i32]) -> i32 {
+    let state = ivy_swing(x, y, z, reach, speed, clearance, opening, look_x, look_z, mut impulse)
+    if state == 0 { return 0 }
+    impulse[4] = 0.000001
+    gates[0] = thorns_op_actor
+    gates[1] = thorns_op_validate
+    gates[2] = thorns_op_drift
+    gates[3] = thorns_op_clear
+    if state != 2 { return 4 }
+    gates[4] = thorns_op_pay
+    5
+}
+
+// Use the underside if clear, otherwise try a side. Check the chosen
+// face both before and after the ability start event.
+priv const thorns_op_under: i32 = 1
+priv const thorns_op_side: i32 = 2
+priv const thorns_op_reach: i32 = 3
+priv const thorns_op_start: i32 = 4
+priv const thorns_op_recheck: i32 = 5
+priv const thorns_op_grow: i32 = 6
+pub fn thorns_pivot(grass: bool, dead_bush: bool, mut actions: [i32]) -> f64 {
+    if grass || dead_bush { return 0.0 }
+    actions[0] = thorns_op_under
+    actions[1] = thorns_op_side
+    actions[2] = thorns_op_reach
+    actions[3] = thorns_op_start
+    actions[4] = thorns_op_recheck
+    actions[5] = thorns_op_grow
+    1.2
+}
+
+priv const thorns_op_lift: i32 = 7
+priv const thorns_op_swing: i32 = 8
+priv const thorns_op_render: i32 = 9
+// No motion on the initial tick. Before attachment, query distance
+// only after checking the live hand. The first airborne frame latches
+// the lifted flag before motion and display callbacks can re-enter.
+pub fn thorns_step(tick: i64, attached: i64, duration: i32, grounded: bool, lifted: bool, reach: f64, square: f64, mut actions: [i32]) -> i32 {
+    let phase = seed_vine(tick, attached, duration, grounded, lifted, reach, square)
+    if phase < 0 { return -1 }
+    if phase == 0 {
+        actions[0] = thorns_op_grow
+        return 1
+    }
+    if phase == 2 {
+        actions[0] = thorns_op_lift
+        actions[1] = thorns_op_swing
+        actions[2] = thorns_op_render
+        return 3
+    }
+    actions[0] = thorns_op_swing
+    actions[1] = thorns_op_render
+    2
+}
+

@@ -1,0 +1,115 @@
+// Martial input dispatch. The route is the cached tools_routes value
+// in WildsInput.InputPlan order. A second toggle in one server tick
+// still consumes the input. All signed tick values are valid.
+priv const jabcast_op_jab: i32 = 1
+priv const jabcast_op_toggle: i32 = 2
+priv const jabcast_op_down: i32 = 3
+priv const jabcast_op_up: i32 = 4
+priv const jabcast_op_consumed: i32 = 5
+
+pub fn jabcast_input(route: i32, legal_target: bool, repeated: bool, previous: i64, tick: i64) -> i32 {
+    if route == jabcast_op_jab && legal_target { return jabcast_op_jab }
+    if route == jabcast_op_toggle {
+        if repeated && previous == tick { return jabcast_op_consumed }
+        return jabcast_op_toggle
+    }
+    if route == jabcast_op_down || route == jabcast_op_up { return route }
+    0
+}
+
+// Contact selection precedes the active-chain lookup. Only use input
+// can aim in the absence of an actual victim. A running chain owns a
+// rejected contact too, so no second opening attempt may follow it.
+priv const jabcast_op_aim: i32 = 1
+priv const jabcast_op_existing: i32 = 2
+priv const jabcast_op_open: i32 = 3
+priv const jabcast_op_reach: i32 = 4
+priv const jabcast_op_start: i32 = 5
+priv const jabcast_op_active: i32 = 6
+priv const jabcast_op_strike: i32 = 7
+priv const jabcast_op_abort: i32 = 8
+
+pub fn jabcast_contact(actual: bool, use_input: bool) -> i64 {
+    if !actual && !use_input { return 0 }
+    // Only a failed first strike on a still-active cast reaches abort.
+    let order = players_first(jabcast_op_strike,jabcast_op_abort.to_i64())
+    order = players_first(jabcast_op_active,order)
+    order = players_first(jabcast_op_start,order)
+    order = players_first(jabcast_op_reach,order)
+    order = players_first(jabcast_op_open,order)
+    order = players_first(jabcast_op_existing,order)
+    if actual { return order }
+    players_first(jabcast_op_aim,order)
+}
+
+// Cancel body hits even for a detached head. Only a live, owned cast
+// can accept an attachment. Re-read cancellation after owner lookup.
+// Attach success terminates the plan before cancellation and removal.
+priv const jabcast_op_cancel: i32 = 1
+priv const jabcast_op_owner: i32 = 2
+priv const jabcast_op_allowed: i32 = 3
+priv const jabcast_op_block: i32 = 4
+priv const jabcast_op_attach: i32 = 5
+priv const jabcast_op_remove: i32 = 6
+
+pub fn jabcast_hit(body_hit: bool) -> i64 {
+    let order = players_first(jabcast_op_cancel,jabcast_op_remove.to_i64())
+    order = players_first(jabcast_op_attach,order)
+    order = players_first(jabcast_op_block,order)
+    order = players_first(jabcast_op_allowed,order)
+    order = players_first(jabcast_op_owner,order)
+    if body_hit { return players_first(jabcast_op_cancel,order) }
+    order
+}
+
+// Inventory edits use the exact launch snapshot. A zero-stack offhand
+// is written through its setter. Empty storage is cleared with null.
+// The original stack becomes the one recoverable item only after debit.
+priv const jabcast_op_offhand: i32 = 1
+priv const jabcast_op_storage: i32 = 2
+priv const jabcast_op_empty: i32 = 3
+
+@overflow(wrap)
+pub fn jabcast_debit(index: i32, quantity: i32, mut amounts: [i32]) -> i32 {
+    amounts[0] = quantity-1
+    amounts[1] = 1
+    if index == -1 { return jabcast_op_offhand }
+    if amounts[0] == 0 { return jabcast_op_empty }
+    jabcast_op_storage
+}
+
+// Warrior and Acrobat have identical teardown rules. The first nibble
+// marks entry into the non-reentrant cleanup. The remaining operations
+// run after the mandatory ability end event, even on an effect failure.
+// Query the live profile after that event and the world after cooldown.
+priv const jabcast_op_clear: i32 = 1
+priv const jabcast_op_detached: i32 = 2
+priv const jabcast_op_selected: i32 = 3
+priv const jabcast_op_end: i32 = 4
+priv const jabcast_op_recover: i32 = 5
+priv const jabcast_op_sound: i32 = 6
+
+pub fn jabcast_exit(ending: bool, removed: bool, player: bool) -> i64 {
+    if ending || removed { return 0 }
+    let order = players_first(jabcast_op_recover,jabcast_op_sound.to_i64())
+    order = players_first(jabcast_op_end,order)
+    order = players_first(jabcast_op_selected,order)
+    players_first(if player { jabcast_op_clear } else { jabcast_op_detached },order)
+}
+
+// Disconnect tears down pending input before releasing live casts.
+// Each lookup is deliberately delayed until previous removals finish.
+priv const jabcast_op_pending: i32 = 1
+priv const jabcast_op_rope: i32 = 2
+priv const jabcast_op_held: i32 = 3
+priv const jabcast_op_jump: i32 = 4
+priv const jabcast_op_wall: i32 = 5
+priv const jabcast_op_passive: i32 = 6
+
+pub fn jabcast_leave() -> i64 {
+    let order = players_first(jabcast_op_wall,jabcast_op_passive.to_i64())
+    order = players_first(jabcast_op_jump,order)
+    order = players_first(jabcast_op_held,order)
+    order = players_first(jabcast_op_rope,order)
+    players_first(jabcast_op_pending,order)
+}

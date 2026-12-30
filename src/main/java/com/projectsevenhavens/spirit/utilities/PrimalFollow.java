@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.Manager;
 import com.projectsevenhavens.util.FlightHandler;
 import java.util.HashMap;
@@ -22,10 +26,14 @@ record PrimalFollow(GameMode mode, boolean allowFlight, boolean flying, float fl
     static PrimalFollow capture(Player player) {
         GameMode mode = player.getGameMode();
         // A temporary flight ability could otherwise become a permanent flight grant on return.
-        if (mode != GameMode.SURVIVAL && mode != GameMode.ADVENTURE
-                || Manager.getManager(FlightHandler.class).getInstance(player) != null
-                || player.getPersistentDataContainer().has(RETURN) || pending(player)
-                || player.isFlying() && !player.getAllowFlight()) return null;
+        var liveBranch623 = BloodGate.PrimalFollow_capture_branch1.observe(mode != GameMode.SURVIVAL);
+        if (liveBranch623.probe == 2) liveBranch623 = liveBranch623.observe(mode != GameMode.ADVENTURE);
+        if (liveBranch623.probe == 3) liveBranch623 = liveBranch623.observe(Manager.getManager(FlightHandler.class).getInstance(player) != null);
+        if (liveBranch623.probe == 4) liveBranch623 = liveBranch623.observe(player.getPersistentDataContainer().has(RETURN));
+        if (liveBranch623.probe == 5) liveBranch623 = liveBranch623.observe(pending(player));
+        if (liveBranch623.probe == 6) liveBranch623 = liveBranch623.observe(player.isFlying());
+        if (liveBranch623.probe == 7) liveBranch623 = liveBranch623.observe(player.getAllowFlight());
+        if (liveBranch623.accept()) return null;
         return new PrimalFollow(mode, player.getAllowFlight(), player.isFlying(), player.getFlySpeed());
     }
 
@@ -49,19 +57,31 @@ record PrimalFollow(GameMode mode, boolean allowFlight, boolean flying, float fl
         player.saveData();
         if (!changeMode(player, GameMode.SPECTATOR)) return false;
         player.setSpectatorTarget(null);
-        return player.getGameMode() == GameMode.SPECTATOR && player.getSpectatorTarget() == null;
+        var decision1009 = BloodGate.PrimalFollow_enter_decision1.observe(player.getGameMode() == GameMode.SPECTATOR);
+        if (decision1009.probe == 2) decision1009 = decision1009.observe(player.getSpectatorTarget() == null);
+        return decision1009.accept();
     }
 
     private static PrimalFollow read(Player player) {
         String value = player.getPersistentDataContainer().get(RETURN, PersistentDataType.STRING);
         if (value == null) return null;
         String[] parts = value.split(",", -1);
-        if (parts.length != 4 || !(parts[0].equals("SURVIVAL") || parts[0].equals("ADVENTURE"))
-                || !(parts[1].equals("true") || parts[1].equals("false"))
-                || !(parts[2].equals("true") || parts[2].equals("false"))) return null;
-        float speed = Float.parseFloat(parts[3]);
+        var gate2159 = BloodGate.PrimalFollow_read_gate1.observe(parts.length != 4);
+        if (gate2159.probe == 2) gate2159 = gate2159.observe(parts[0].equals("SURVIVAL"));
+        if (gate2159.probe == 3) gate2159 = gate2159.observe(parts[0].equals("ADVENTURE"));
+        if (gate2159.probe == 4) gate2159 = gate2159.observe(parts[1].equals("true"));
+        if (gate2159.probe == 5) gate2159 = gate2159.observe(parts[1].equals("false"));
+        if (gate2159.probe == 6) gate2159 = gate2159.observe(parts[2].equals("true"));
+        if (gate2159.probe == 7) gate2159 = gate2159.observe(parts[2].equals("false"));
+        if (gate2159.accept()) return null;
+        float speed;
+        try {
+            speed = Float.parseFloat(parts[3]);
+        } catch (NumberFormatException malformed) {
+            return null;
+        }
         boolean allow = Boolean.parseBoolean(parts[1]), flying = Boolean.parseBoolean(parts[2]);
-        if (!Float.isFinite(speed) || Math.abs(speed) > 1 || flying && !allow) return null;
+        if (!BloodRules.tether_saved_flight(speed, allow, flying)) return null;
         return new PrimalFollow(GameMode.valueOf(parts[0]), allow, flying, speed);
     }
 
@@ -75,8 +95,12 @@ record PrimalFollow(GameMode mode, boolean allowFlight, boolean flying, float fl
         var data = player.getPersistentDataContainer();
         UUID id = player.getUniqueId();
         Player current = Bukkit.getPlayer(id);
-        if (current != null && current != player) return;
-        if (original == null && !data.has(RETURN)) {
+        var liveBranch624 = BloodGate.PrimalFollow_restore_branch1.observe(current != null);
+        if (liveBranch624.probe == 2) liveBranch624 = liveBranch624.observe(current != player);
+        if (liveBranch624.accept()) return;
+        var liveBranch625 = BloodGate.PrimalFollow_restore_branch2.observe(original == null);
+        if (liveBranch625.probe == 2) liveBranch625 = liveBranch625.observe(data.has(RETURN));
+        if (liveBranch625.accept()) {
             PENDING.remove(id, player);
             return;
         }
@@ -94,11 +118,13 @@ record PrimalFollow(GameMode mode, boolean allowFlight, boolean flying, float fl
                 if (!changeMode(player, saved.mode)) return;
             }
             // A stale journal on a normal login must not grant flight that was since revoked.
-            if ((spectator || !first) && player.getGameMode() == saved.mode) {
+            if (BloodRules.tether_restore_flight(spectator, first, player.getGameMode() == saved.mode)) {
                 player.setAllowFlight(saved.allowFlight);
                 player.setFlying(saved.flying);
                 player.setFlySpeed(saved.flySpeed);
-                if (player.getAllowFlight() != saved.allowFlight || player.isFlying() != saved.flying) return;
+                var gate2160 = BloodGate.PrimalFollow_restore_gate1.observe(player.getAllowFlight() != saved.allowFlight);
+                if (gate2160.probe == 2) gate2160 = gate2160.observe(player.isFlying() != saved.flying);
+                if (gate2160.accept()) return;
             }
             data.remove(RETURN);
             player.saveData();
@@ -110,13 +136,18 @@ record PrimalFollow(GameMode mode, boolean allowFlight, boolean flying, float fl
 
     static void retry(boolean stopping) {
         for (Player player : List.copyOf(PENDING.values())) {
-            if (!player.isOnline() || Bukkit.getPlayer(player.getUniqueId()) != player) {
+            var gate2161 = BloodGate.PrimalFollow_retry_gate1.observe(player.isOnline());
+            if (gate2161.probe == 2) gate2161 = gate2161.observe(Bukkit.getPlayer(player.getUniqueId()) != player);
+            if (gate2161.accept()) {
                 PENDING.remove(player.getUniqueId(), player);
                 continue;
             }
             restore(player, null);
             // Movement remains locked during retries. Do not leave an unrestricted spectator on disable.
-            if (stopping && pending(player) && player.getGameMode() == GameMode.SPECTATOR)
+            var liveBranch626 = BloodGate.PrimalFollow_retry_branch1.observe(stopping);
+            if (liveBranch626.probe == 2) liveBranch626 = liveBranch626.observe(pending(player));
+            if (liveBranch626.probe == 3) liveBranch626 = liveBranch626.observe(player.getGameMode() == GameMode.SPECTATOR);
+            if (liveBranch626.accept())
                 player.kickPlayer("PrimalLink could not restore your game mode. Reconnect for recovery.");
         }
     }

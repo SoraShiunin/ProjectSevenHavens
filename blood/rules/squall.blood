@@ -1,0 +1,304 @@
+// AirSpout control and headroom, AirBurst fronts and ray fans, AirBreath channel and recoil.
+// Spout durations round up. Breath uses Math.round on the original millisecond ratio.
+pub fn squall_expired(age: i64, duration: i64, breath: bool) -> bool {
+    if !breath { return duration > 0 && age >= combo_ticks(duration) }
+    if duration <= 0 { return age >= 0 }
+    let raw = duration.to_f64() / 50.0
+    let floor = std.f64.floor(raw)
+    let ticks = floor.to_i64()
+    if raw - floor >= 0.5 { ticks += 1 }
+    age >= ticks
+}
+
+pub fn squall_spout_collision(dx: f64, dy: f64, dz: f64, radius: f64, height: f64) -> bool {
+    std.f64.sqrt(dx*dx + dz*dz) <= radius && dy > 0.0 && dy < height
+}
+
+pub fn squall_support(start: i32, bottom: i32, top: i32, height: f64, mut span: [i32]) -> bool {
+    let h = if std.f64.is_nan(height) { 0.0 } else { gust_limit(height, -2147483648.0, 24.0) }
+    let depth = std.num.min(32, h.to_i32() + 5)
+    span[0] = std.num.min(start, top.wrapping_sub(1))
+    span[1] = std.num.max(bottom, start.wrapping_sub(depth))
+    span[0] >= span[1]
+}
+
+pub fn squall_flight(controlled: bool, feet: f64, support: i32, height: f64) -> i32 {
+    if controlled { return 2 }
+    if feet - support.to_f64() > height { 0 } else { 1 }
+}
+
+priv fn squall_key(positive: bool, negative: bool) -> f64 {
+    if positive == negative { return 0.0 }
+    if positive { 1.0 } else { -1.0 }
+}
+
+pub fn squall_control(target: f64, floor: i32, height: f64, feet: f64, forward: bool, back: bool, left: bool, right: bool, jump: bool, sneak: bool, cosine: f64, sine: f64, mut column: [f64]) -> bool {
+    let level = wind_column(target, floor.to_f64()+1.0, height, feet, jump, sneak, squall_key(forward,back), squall_key(left,right), cosine, sine, mut column)
+    column[3] = level
+    jump && column[1] > 0.0
+}
+
+// Controlled movement has a 0.2 horizontal speed and a 0.4 vertical cap.
+// Sweeping each horizontal plane in order keeps half-block ceilings effective.
+pub fn squall_roof(x: f64, y: f64, z: f64, box_top: f64, dx: f64, dy: f64, dz: f64, mut planes: [f64]) -> i32 {
+    let head = gust_max(y + 0.3, box_top)
+    planes[0] = head
+    planes[1] = head + dy + 0.1
+    let length = std.f64.sqrt(wind_size(dx,dy,dz))
+    let count = if std.f64.is_nan(length) { 1 } else { vortex_samples(length) }
+    let k: u64 = 2
+    for i in 0..=count.to_u64() {
+        let scale = i.to_f64() / count.to_f64()
+        let px = x + dx * scale
+        let pz = z + dz * scale
+        planes[k] = px - 0.3
+        planes[k+1] = px + 0.3
+        planes[k+2] = pz - 0.3
+        planes[k+3] = pz + 0.3
+        k += 4
+    }
+    k.to_i32()
+}
+
+pub fn squall_motion(owner: bool, controlled: bool, removed: bool, online: bool, dead: bool, same_world: bool, square: f64) -> i32 {
+    if !owner || !controlled || removed || !online || dead || !same_world || !std.f64.is_finite(square) { return -1 }
+    gust_limit(std.f64.ceil(std.f64.sqrt(square) / 0.2), 1.0, 2147483647.0).to_i32()
+}
+
+pub fn squall_motion_samples(dx: f64, dy: f64, dz: f64, first: i32, steps: i32, mut offsets: [f64]) -> i32 {
+    let count = std.num.min((steps-first).to_u64()+1, offsets.len()/3)
+    for i in 0..count {
+        let scale = (first.to_f64() + i.to_f64()) / steps.to_f64()
+        offsets[3*i] = dx * scale
+        offsets[3*i+1] = dy * scale
+        offsets[3*i+2] = dz * scale
+    }
+    (3*count).to_i32()
+}
+
+pub fn squall_arms(age: i64, angle: f64, layer: i32, mut angles: [f64]) -> f64 {
+    let fraction = (layer.to_f64()+0.5) / 10.0
+    let phase = age.to_f64()*0.11 + angle + fraction*1.1
+    for arm in 0..4 {
+        angles[arm] = phase + arm.to_f64()*std.f64.PI / 2.0
+    }
+    phase
+}
+
+pub fn squall_draw_time(now: i64, stamp: i64, age: i64) -> i64 {
+    age.wrapping_sub(std.num.max(0, now.wrapping_sub(stamp)) / 50)
+}
+
+// One fall owns a single opportunity. Reset only on landing or below threshold.
+pub fn squall_fall(grounded: bool, distance: f64, threshold: f64, attempted: bool) -> i32 {
+    if grounded || !std.f64.is_finite(distance) || distance < 1.0
+            || distance < gust_limit(threshold, 1.0, 1024.0) { return -1 }
+    if attempted { 0 } else { 1 }
+}
+
+pub fn squall_burst_settings(threshold: f64, mut angles: [f64]) -> f64 {
+    for i in 0..2 { angles[i] = gust_max(1.0, angles[i]) }
+    gust_limit(threshold, 1.0, 1024.0)
+}
+
+pub fn squall_pending(started: bool, removed: bool, falling: bool, wave: bool, resolved: bool) -> bool {
+    started && !removed && !falling && !wave && !resolved
+}
+
+pub fn squall_show(removed: bool, same_world: bool, started: bool, cancelled: bool) -> bool {
+    !removed && same_world && started && !cancelled
+}
+
+// Round through absolute world coordinates before testing the cone edge.
+// 0 skip, 1 intercept, 2 intercept and draw. Protection checks stay ordered.
+pub fn squall_wave(previous: f64, extent: f64, expansion: f64, cone: bool, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, angles: [f64], mut front: [f64], mut commands: [i32]) -> bool {
+    let finished = sky_front(previous, extent, expansion, angles, mut front)
+    for i in 0..96 {
+        let dx = x + front[3*i+1] - x
+        let dy = y + front[3*i+2] - y
+        let dz = z + front[3*i+3] - z
+        if cone && !sky_cone(false, dx, dy, dz, ax, ay, az) {
+            commands[i] = 0
+        } else {
+            commands[i] = if i % 2 == 0 { 2 } else { 1 }
+        }
+    }
+    finished
+}
+
+pub fn squall_damage_confirmed(drift: f64, before: f64, health: f64, absorption: f64) -> bool {
+    !(drift > 0.000001 || health + absorption >= before)
+}
+
+// One bounded page of a latitude. The initial pole emits exactly one ray.
+pub fn squall_azimuth(spacing: f64, sine: f64, mut row: [f64]) -> i32 {
+    let step = if sine == 0.0 { 360.0 } else { spacing / sine }
+    let phi = row[0]
+    let k: u64 = 1
+    while phi < 360.0 && k + 4 <= row.len() {
+        row[k] = phi
+        phi += step
+        k += 4
+    }
+    row[0] = phi
+    k.to_i32()
+}
+
+// The angle uses the original vector before normalization. The JVM applies
+// the same float-rounded arccosine as Bukkit's Vector.angle.
+pub fn squall_rays(sine: f64, cosine: f64, cone: bool, ax: f64, ay: f64, az: f64, end: i32, mut row: [f64]) -> i32 {
+    let aim = std.f64.sqrt(wind_size(ax,ay,az))
+    let i: u64 = 1
+    while i < end.to_u64() {
+        let x = row[i] * sine
+        let y = cosine
+        let z = row[i+1] * sine
+        let length = std.f64.sqrt(wind_size(x,y,z))
+        if cone { row[i+3] = gust_limit((x*ax + y*ay + z*az) / (length*aim), -1.0, 1.0) }
+        row[i] = x / length
+        row[i+1] = y / length
+        row[i+2] = z / length
+        i += 4
+    }
+    (end-1)/4
+}
+
+// A stopped channel cannot spend stamina. Failed payments close with cooldown.
+pub fn squall_channel(immediate: bool, interrupted: bool, paid: bool, ticks: i32, mut state: [i32]) -> i32 {
+    if immediate { return -1 }
+    if interrupted || !paid { return 0 }
+    state[0] = ticks.wrapping_add(1)
+    1
+}
+
+pub fn squall_reach(age: i64, growth: i64, reach: f64) -> f64 {
+    if growth > 0 { return gust_breath_reach(age, growth, reach) }
+    if !std.f64.is_finite(reach) { return 0.0 }
+    contact_reach(age, 1.5, reach)
+}
+
+pub fn squall_radius(distance: f64, radius: f64, reach: f64, splash: bool) -> f64 {
+    let width = radius * (distance / reach)
+    if splash { gust_max(1.0, width) } else { width }
+}
+
+// The trace and visible cone use half-block steps. The secondary terrain
+// pass uses whole blocks and a fresh eye direction after the effect hooks.
+pub fn squall_samples(x: f64, y: f64, z: f64, reach: f64, spacing: f64, first: f64, mut samples: [f64]) -> i32 {
+    let k: u64 = 0
+    let d = first
+    while d <= reach && k + 4 <= samples.len() {
+        samples[k] = d
+        samples[k+1] = x*d
+        samples[k+2] = y*d
+        samples[k+3] = z*d
+        k += 4
+        d += spacing
+    }
+    k.to_i32()
+}
+
+// 0 pass through, 1 stop short, 2 lava, 3 extinguish, 4 excavate, 5 solid.
+pub fn squall_impact(blocked: bool, lava: bool, candle: bool, excavate: bool, solid: bool, distance: f64, stride: f64, mut result: [f64]) -> i32 {
+    if blocked {
+        result[0] = gust_max(0.0, distance - stride)
+        return 1
+    }
+    result[0] = distance
+    if lava { return 2 }
+    if candle { return 3 }
+    if excavate { return 4 }
+    if solid { 5 } else { 0 }
+}
+
+pub fn squall_basis(x: f64, y: f64, z: f64, mut basis: [f64]) -> bool {
+    let a = y*0.0 - z
+    let b = z*0.0 - x*0.0
+    let c = x - y*0.0
+    let vertical = wind_size(a,b,c) < 0.000001
+    if vertical {
+        a = y*0.0 - z*0.0
+        b = z - x*0.0
+        c = x*0.0 - y
+    }
+    let mag = std.f64.sqrt(wind_size(a,b,c))
+    a = a / mag
+    b = b / mag
+    c = c / mag
+    basis[0] = a
+    basis[1] = b
+    basis[2] = c
+    let u = y*c - z*b
+    let v = z*a - x*c
+    let w = x*b - y*a
+    let size = std.f64.sqrt(wind_size(u,v,w))
+    basis[3] = u / size
+    basis[4] = v / size
+    basis[5] = w / size
+    vertical
+}
+
+pub fn squall_density(distance: f64, reach: f64, radius: f64, extent: f64, mut section: [f64]) -> f64 {
+    let density = 0.25 + 0.75 * (distance / reach)
+    section[0] = squall_radius(distance, radius, extent, false)
+    section[1] = 0.35 * density
+    density
+}
+
+pub fn squall_launch(launched: bool, ground: bool, x: f64, y: f64, z: f64, power: f64, mut path: [f64]) -> bool {
+    let lift = gust_limit(power, 0.0, 3.0)
+    if launched || !ground || !(y < -0.5) || !(lift > 0.0) { return false }
+    path[0] = x * -lift
+    path[1] = y * -lift
+    path[2] = z * -lift
+    path[3] = x * 0.04
+    path[4] = y * 0.04
+    path[5] = z * 0.04
+    true
+}
+
+pub fn squall_redirect(x: f64, y: f64, z: f64, power: f64, factor: f64, mut velocity: [f64]) -> f64 {
+    let force = power * factor
+    velocity[0] += x * force
+    velocity[1] += y * force
+    velocity[2] += z * force
+    force
+}
+
+// Inspect the applied velocity, since the motion event can replace the proposal.
+pub fn squall_transfer(fireball: bool, mut applied: [f64]) -> i32 {
+    let square = wind_size(applied[0], applied[1], applied[2])
+    if square < 0.0000000001 { return 0 }
+    if !fireball { return 1 }
+    let length = std.f64.sqrt(square)
+    for i in 0..3 { applied[i] = applied[i] / length }
+    2
+}
+
+priv fn squall_goal(duration: i64) -> i64 {
+    if duration <= 0 { return 0 }
+    combo_ticks(duration)
+}
+
+pub fn squall_phase(falling: bool, distance: f64, threshold: f64, wave: bool, held: bool, seen: bool, age: i64, duration: i64, charged: bool) -> i32 {
+    sky_burst(falling, distance, threshold, wave, held, seen, age, squall_goal(duration), charged)
+}
+
+pub fn squall_release(age: i64, duration: i64, charged: bool, cone: bool) -> i32 {
+    gust_burst_charge(age, squall_goal(duration), charged, cone)
+}
+
+// Payment can trigger cancellation. A wave needs a surviving caster in the
+// original world. Legacy fan releases commit at payment, before child rays.
+pub fn squall_commit(wave: bool, paid: bool, removed: bool, same_world: bool, cone: bool) -> i32 {
+    if !paid { return 0 }
+    if wave {
+        if removed || !same_world { return 0 }
+        return 3
+    }
+    if cone { 1 } else { 2 }
+}
+
+pub fn squall_supporting(feet: f64, ground: i32, height: f64, extra: f64) -> bool {
+    feet - ground.to_f64() <= height + extra
+}

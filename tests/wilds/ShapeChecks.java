@@ -40,10 +40,15 @@ final class ShapeChecks {
         checks.gardenModes();
     }
 
+    private String terrain(Block cell) {
+        return cell.getBlockData().getAsString() + " temp=" + TempBlock.isTempBlock(cell)
+                + " recovery=" + TempBlock.hasRecoveryRecord(cell);
+    }
+
     private void permanent(Block cell, Material expected) {
         q.require(cell.getType() == expected && !TempBlock.isTempBlock(cell) && !TempBlock.hasRecoveryRecord(cell),
                 "expected permanent " + expected + " at " + cell.getX() + "," + (cell.getY() - q.floor)
-                        + "," + cell.getZ() + " got " + cell.getBlockData());
+                        + "," + cell.getZ() + " got " + terrain(cell));
     }
 
     private void tunnel(Block cell, String name) {
@@ -98,13 +103,32 @@ final class ShapeChecks {
 
     private void mole() {
         q.group("EarthMole");
-        q.once("bind above supported stone", () -> q.bind("EarthMole"));
-        q.until("standing at shaft", 12, () -> q.one.isOnGround());
+        // Setup can inherit the previous group's grounded bit until the client
+        // acknowledges its teleport. Both the opener and descend() check ground.
+        q.once("bind above supported stone", () -> {
+            q.bind("EarthMole");
+            q.face(q.one, q.at(7.5, 2, 4.5), null);
+        });
+        q.until("airborne above shaft", 12, () -> !q.one.isOnGround());
+        q.once("land at shaft", () -> q.face(q.one, q.at(7.5, 1, 4.5), null));
+        int[] grounded = {0};
+        q.until("standing at shaft", 12, () -> {
+            if (!q.one.isOnGround()) {
+                grounded[0] = 0;
+                return false;
+            }
+            q.require(q.one.getLocation().distanceSquared(q.at(7.5, 1, 4.5)) < .001, "wrong shaft entry");
+            return ++grounded[0] >= 2;
+        });
         q.once("hold to descend", () -> {
+            q.require(q.one.isOnGround(), "lost footing before the hold");
             q.sneak(q.one, true);
             q.active("EarthMole");
         });
         q.until("four-block drop and two-high forward passage", 8, () -> {
+            if (!q.live("EarthMole")) q.log("MOLE feet=" + q.one.getLocation().toVector()
+                    + " grounded=" + q.one.isOnGround() + " sneaking=" + q.one.isSneaking()
+                    + " lip=" + terrain(q.b(7, 0, 4)) + " support=" + terrain(q.b(7, -4, 4)));
             q.active("EarthMole");
             if (!q.b(7, -3, 5).getType().isAir()) return false;
             q.require(q.one.getLocation().getBlockY() == q.floor - 3, "unexpected depth");
@@ -357,6 +381,9 @@ final class ShapeChecks {
 
         q.group("ShapeEarth Platform");
         q.once("leave a disconnected corner behind", () -> {
+            // All three wide shapes sweep this earlier IceWalk pocket. A pending
+            // restoration fences the whole edit even when the arena looks empty.
+            permanent(q.b(7, 1, 9), Material.AIR);
             open("ShapeEarth", true, 9);
             q.slot(q.one, 3);
             q.put(q.b(6, 0, 8), Material.GLASS);
@@ -373,6 +400,7 @@ final class ShapeChecks {
 
         q.group("ShapeEarth Ramp");
         q.once("three rows lift to successive heights", () -> {
+            permanent(q.b(7, 1, 9), Material.AIR);
             open("ShapeEarth", true, 9);
             q.slot(q.one, 5);
             q.top(q.one, q.b(7, 0, 8));
@@ -386,6 +414,7 @@ final class ShapeChecks {
 
         q.group("ShapeEarth PushPull");
         q.once("push a freestanding wall", () -> {
+            permanent(q.b(7, 1, 9), Material.AIR);
             open("ShapeEarth", true, 9);
             q.slot(q.one, 6);
             for (int x = 6; x <= 8; x++) for (int y = 1; y <= 3; y++) q.put(q.b(x, y, 8), Material.COBBLESTONE);
@@ -477,33 +506,49 @@ final class ShapeChecks {
 
     private void repressure() {
         q.group("Repressure");
-        q.once("punch erodes just one cell", () -> {
+        q.once("punch sends a front toward intact stone", () -> {
             q.bind("Repressure");
             q.top(q.one, q.b(7, 0, 6));
             q.put(q.b(6, 0, 6), Material.DIRT);
             q.put(q.b(8, 0, 6), Material.SAND);
             q.protect(q.b(8, 0, 7));
             q.punch(q.one);
+            permanent(q.b(7, 0, 6), Material.STONE);
+            q.require(q.live("Repressure") && !q.bp(q.one).isOnCooldown("Repressure Click")
+                    && Stamina.remaining(q.one) == Stamina.maximum(), "click charged before arrival");
+        });
+        q.until("punch erodes just one cell on arrival", 8, () -> {
+            if (q.live("Repressure")) return false;
             permanent(q.b(7, 0, 6), Material.GRAVEL);
             permanent(q.b(6, 0, 6), Material.DIRT);
             q.require(q.bp(q.one).isOnCooldown("Repressure Click") && !q.bp(q.one).isOnCooldown("Repressure Area"),
                     "click and area timers coupled");
+            q.require(Math.abs(Stamina.maximum() - Stamina.remaining(q.one) - 6) < .001, "click cost");
+            return true;
         });
         q.once("repeat punch blocked while area is ready", () -> {
             double before = Stamina.remaining(q.one);
             q.punch(q.one);
             permanent(q.b(7, 0, 6), Material.GRAVEL);
-            q.require(Stamina.remaining(q.one) == before, "repeat charged");
+            q.require(!q.live("Repressure") && Stamina.remaining(q.one) == before, "repeat started or charged");
         });
-        q.once("sneak advances gravel once and skips protected or final cells", () -> {
+        q.once("tap sneak sends an independent area front", () -> {
+            double before = Stamina.remaining(q.one);
             q.sneak(q.one, true);
             q.sneak(q.one, false);
+            permanent(q.b(7, 0, 6), Material.GRAVEL);
+            q.require(q.live("Repressure") && !q.bp(q.one).isOnCooldown("Repressure Area")
+                    && Stamina.remaining(q.one) == before, "area charged before arrival");
+        });
+        q.until("sneak advances gravel once and skips protected or final cells", 8, () -> {
+            if (q.live("Repressure")) return false;
             for (int x = 6; x <= 8; x++) for (int z = 5; z <= 7; z++)
                 permanent(q.b(x, 0, z), z == 6 && x >= 7 ? Material.SAND
                         : x == 8 && z == 7 ? Material.STONE : Material.GRAVEL);
             permanent(q.b(7, 0, 8), Material.STONE);
             q.require(!q.live("Repressure") && q.bp(q.one).isOnCooldown("Repressure Area")
                     && Math.abs(Stamina.maximum() - Stamina.remaining(q.one) - 12) < .001, "patch cost or recovery");
+            return true;
         });
     }
 
@@ -543,7 +588,16 @@ final class ShapeChecks {
             return arc.getType() == Material.WATER && TempBlock.isTempBlock(arc);
         });
         q.until("reuse the water to grow grass", 16, () -> {
-            if (q.b(8, 1, 8).getType() != Material.SHORT_GRASS) return false;
+            Block sprout = q.b(8, 1, 8);
+            if (sprout.getType() != Material.SHORT_GRASS) {
+                if (q.elapsed == 15) q.log("BOOST_TIMEOUT live=" + q.live("Reshape")
+                        + " cooldown=" + q.bp(q.one).isOnCooldown("Reshape Boost")
+                        + " spent=" + (Stamina.maximum() - Stamina.remaining(q.one))
+                        + " soil=" + terrain(q.b(8, 0, 8)) + " plant=" + terrain(sprout)
+                        + " supported=" + Material.SHORT_GRASS.createBlockData().isSupported(sprout)
+                        + " route=" + terrain(q.b(9, 1, 8)) + " source=" + terrain(q.b(10, 0, 8)));
+                return false;
+            }
             permanent(q.b(10, 0, 8), Material.WATER);
             permanent(q.b(9, 1, 8), Material.AIR);
             permanent(q.b(8, 1, 8), Material.SHORT_GRASS);

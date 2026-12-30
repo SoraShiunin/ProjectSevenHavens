@@ -1,0 +1,235 @@
+// WaterSpoutWave, WaterSpout and WaterBubble. World reads stay at the
+// point of use: selection, spending, motion and region hooks can end a cast.
+priv const spout_op_select: i32 = 1
+priv const spout_op_focus: i32 = 2
+priv const spout_op_short: i32 = 3
+priv const spout_op_hold: i32 = 4
+priv const spout_op_pull: i32 = 5
+priv const spout_op_gather: i32 = 6
+priv const spout_op_ring: i32 = 7
+priv const spout_op_glow: i32 = 8
+priv const spout_op_contract: i32 = 9
+priv const spout_op_ride: i32 = 10
+priv const spout_op_end: i32 = 11
+priv const spout_op_clear: i32 = 12
+
+// A click has one chance to claim the gesture before the column can try
+// to take over. Reread the gesture after closing a column or switching input.
+pub fn spout_stage(after: i32, ok: bool, gesture: i32, anim: i32, paid: bool, sneak: bool, age: i64) -> i32 {
+    if after == 0 {
+        if !ok || (!paid && age > 200) { return spout_op_end }
+        return spout_op_clear
+    }
+    if after == spout_op_select {
+        let choice = surge_prepare(ok, sneak, age)
+        if choice == -2 { return spout_op_short }
+        if choice == 2 { return spout_op_hold }
+        if choice == 3 { return spout_op_pull }
+        return spout_op_focus
+    }
+    if after == spout_op_gather || after == spout_op_ring {
+        if after == spout_op_gather && anim == 2 { return spout_op_ring }
+        if paid && ok { return spout_op_glow }
+        return 0
+    }
+    let stage = sea_wave(gesture, anim, paid, sneak)
+    if stage < 0 { return spout_op_end }
+    if stage == 1 && after == spout_op_clear { return spout_op_select }
+    if stage == 2 || stage == 3 { return spout_op_gather }
+    if stage == 4 { return spout_op_contract }
+    if stage == 5 { return spout_op_ride }
+    0
+}
+
+pub fn spout_ride_frame(ticks: i32, duration: i64, sneak: bool, speed: f64, ice: bool, x: f64, y: f64, z: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 4 { return false }
+    let rate: f64 = if ice { 16.0 } else { 17.0 }
+    if !torrent_ride(ticks, duration, sneak, speed, rate, x, y, z, mut motion) { return false }
+    motion[3] = ticks.wrapping_add(1).to_f64()
+    true
+}
+
+pub fn spout_ride_valid(length2: f64, released: bool, shrinking: bool) -> bool {
+    length2.is_finite() && length2 > 0.000000000001 && released && !shrinking
+}
+
+// Return the angles in traversal order. The server evaluates Math.sin/cos
+// and samples the actual world for each emission, including nested callbacks.
+pub fn spout_arcs(ride: bool, clock: i32, tick: i32, pocket: bool, pi: f64, mut angles: [f64]) -> i32 {
+    if ride && clock % 2 != 0 { return 0 }
+    let count: u64 = if pocket { 10 } else { 20 }
+    if angles.len() < count { return 0 }
+    for i in 0..count {
+        if ride {
+            angles[i] = tick.to_f64() * 0.12 + pi * 2.0 * i.to_f64() / 20.0
+        } else {
+            let divisor: f64 = if pocket { 5.0 } else { 10.0 }
+            angles[i] = i.to_f64() * pi / divisor
+        }
+    }
+    count.to_i32()
+}
+
+// The initial broad phase only runs every third owner tick. Contact and
+// sphere size must use the current radii after each protection callback.
+pub fn spout_wake(age: i64, radius: f64, mut bounds: [f64]) -> bool {
+    if age % 3 != 0 || bounds.len() < 1 { return false }
+    bounds[0] = radius * 1.5 + 3.0
+    true
+}
+
+pub fn spout_hit(distance2: f64, reach: f64, victims: i32, sphere: f64, mut bounds: [f64]) -> bool {
+    if !(distance2 <= reach * reach * 2.25) || victims >= 128 || bounds.len() < 1 { return false }
+    bounds[0] = if sphere < 1.0 { 1.0 } else if sphere > 4.0 { 4.0 } else { sphere }
+    true
+}
+
+pub fn spout_lease(sphere: bool, thaw: bool, trail: i64, duration: i64, jitter: i64) -> i64 {
+    if !sphere { return std.num.max(1, trail) }
+    if !thaw { return 0 }
+    std.num.max(1, duration.wrapping_add(jitter))
+}
+
+pub fn spout_gesture(phase: i32, shrinking: bool, free: bool, phase_change: bool) -> i32 {
+    if phase == 1 { return 1 }
+    if phase != 2 || !shrinking { return 0 }
+    if free && phase_change { 2 } else { 1 }
+}
+
+// WaterSpout activation is a sequence of live probes with a single debit.
+// A cancelled wave (never started but removed) cannot fall through to flight.
+priv const spout_op_support: i32 = 1
+priv const spout_op_start: i32 = 2
+priv const spout_op_validate: i32 = 3
+priv const spout_op_spend: i32 = 4
+priv const spout_op_base: i32 = 5
+priv const spout_op_fly: i32 = 6
+priv const spout_op_miss: i32 = 7
+
+pub fn spout_launch(after: i32, started: bool, gone: bool, success: bool) -> i32 {
+    if after == 0 {
+        if started != gone { return 0 }
+        return spout_op_support
+    }
+    if after == spout_op_support {
+        if !success { return spout_op_miss }
+        return spout_op_start
+    }
+    if after == spout_op_start {
+        if !started || gone { return 0 }
+        return spout_op_validate
+    }
+    if !success { return spout_op_end }
+    if after == spout_op_validate {
+        if gone { return spout_op_end }
+        return spout_op_spend
+    }
+    if after == spout_op_spend { return spout_op_base }
+    if after == spout_op_base && !gone { return spout_op_fly }
+    spout_op_end
+}
+
+// A support or protection callback may have released the flight lease.
+pub fn spout_live_column(held: bool, removed: bool, same_world: bool) -> bool {
+    held && !removed && same_world
+}
+
+// A capped visible column is shorter than its support search. Keep the
+// fractional height for attribute modifiers and emit only whole block levels.
+pub fn spout_levels(height: f64, feet: f64, base: f64, limit: f64) -> i32 {
+    if height == -1.0 || feet > base + limit + 2.0 { return -1 }
+    if !(height > 0.0) { return 0 }
+    std.f64.minimum(std.f64.floor(height), 2147483647.0).to_i32()
+}
+
+pub fn spout_descent(feet: f64, base: i32) -> i32 {
+    let drop = feet - base.to_f64()
+    if !(drop > 3.0) { return 0 }
+    let duration = std.f64.minimum(std.f64.ceil(drop * 8.0), 2147483647.0).to_i32()
+    std.num.clamp(duration.wrapping_add(10), 1, 200)
+}
+
+pub fn spout_sweep_steps(square: f64, radius: f64) -> i32 {
+    if !square.is_finite() || square > 16384.0 || !radius.is_finite() || radius < 0.0 || radius > 8.0 { return -1 }
+    std.f64.ceil(std.f64.sqrt(square) / 0.2).to_i32()
+}
+
+pub fn spout_spray_due(enabled: bool, age: i64, now: i64, last: i64, interval: i64) -> bool {
+    enabled && age % 2 == 0 && now >= last.wrapping_add(interval)
+}
+
+// Page the helix, carrying the exact sum into the next page. A callback can
+// change the public angle, so the host adds the live rotation per sample.
+pub fn spout_spray(feet: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 4 { return 0 }
+    let y = frame[0]
+    let end: u64 = 2
+    frame[1] = wave_scale(0.3,17)
+    while y < feet + 0.15 && end + 1 < frame.len() {
+        frame[end] = y
+        frame[end + 1] = y * 3.0
+        y += 0.4
+        end += 2
+    }
+    frame[0] = y
+    end.to_i32()
+}
+
+// WaterBubble. A shrinking pocket is independent of the current bound slot.
+// Recheck the live pockets after closing one, as a removal hook may recast.
+priv const spout_op_refresh: i32 = 1
+priv const spout_op_replace: i32 = 2
+priv const spout_op_air: i32 = 3
+priv const spout_op_open: i32 = 4
+
+pub fn spout_pocket_open(fresh: bool, active: bool, same_world: bool, count: i32, air: bool) -> i32 {
+    if fresh && active {
+        if same_world { return spout_op_refresh }
+        return spout_op_replace
+    }
+    if active || count >= 32 { return 0 }
+    if air { spout_op_air } else { spout_op_open }
+}
+
+pub fn spout_pocket_ready(valid: bool, detached: bool, bound: bool, paid: bool, age: i64) -> bool {
+    valid && (detached || bound) && (paid || age <= 2400)
+}
+
+// Keep immediate removal distinct from the final step of a paid shrink.
+// The final step still publishes its smaller radius before ending the cast.
+priv const spout_op_cancel: i32 = 1
+priv const spout_op_follow: i32 = 2
+priv const spout_op_shrink: i32 = 3
+priv const spout_op_finish: i32 = 4
+
+// A failed debit always closes the cast. With a successful debit a pocket
+// whose callback changed worlds abandons this edit, whereas a terminated
+// gathering wave cannot publish a charged ring.
+priv const spout_op_commit: i32 = 5
+pub fn spout_commit(accepted: bool, current: bool, pocket: bool) -> i32 {
+    if !accepted { return spout_op_cancel }
+    if current { return spout_op_commit }
+    if pocket { 0 } else { spout_op_cancel }
+}
+
+pub fn spout_pocket_step(shrinking: bool, held: bool, crouching: bool, paid: bool, empty: bool, age: i64, last: i64, timeout: i64, radius: f64, limit: f64, speed: f64, mut next: [f64]) -> i32 {
+    let step = sea_pocket(shrinking, held, crouching, paid, empty, age, last, timeout, radius, limit, speed, mut next)
+    if step == -2 { return spout_op_cancel }
+    if step < 0 { return spout_op_finish }
+    if step > 0 { return spout_op_shrink }
+    spout_op_follow
+}
+
+// Recheck after the displacement callbacks. Positive values are the ordered
+// span buffer capacity, -1 ends the pocket and -2 emits a detached ripple.
+pub fn spout_pocket_resume(detached: bool, empty: bool, age: i64, radius: f64) -> i32 {
+    if detached {
+        if empty { return -1 }
+        if age % 2 == 0 { return -2 }
+        return 0
+    }
+    if !(radius > 0.0) { return 4 }
+    let extent = std.f64.minimum(std.f64.ceil(radius), 2147483647.0).to_i32()
+    let width = extent.wrapping_mul(2).wrapping_add(1)
+    width.wrapping_mul(width).wrapping_mul(4)
+}

@@ -1,0 +1,240 @@
+// Grapple and Cling share the same ray. A swept grapple reaches a little
+// past its tip, while visibility tests stop exactly at the anchor surface.
+pub fn armswing_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, impact: bool, mut ray: [f64]) -> f64 {
+    if ray.len() < 6 { return 0.0 }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    ray[0] = dx
+    ray[1] = dy
+    ray[2] = dz
+    let d = std.f64.sqrt(limbs_square(dx, dy, dz))
+    if (impact && d < 0.00001) || (!impact && !(d > 0.001)) { return 0.0 }
+    ray[3] = dx/d
+    ray[4] = dy/d
+    ray[5] = dz/d
+    if impact { d+0.00001 } else { d }
+}
+
+// Resolve the last body pull and stall counters together before attempting
+// the motion callback. Arrival still applies one last pull.
+pub fn armswing_pull(x: f64, y: f64, z: f64, height: f64, tx: f64, ty: f64, tz: f64, best: f64, stalled: i32, mut motion: [f64]) -> i32 {
+    if motion.len() < 5 { return -1 }
+    motion[0] = tx-x
+    motion[1] = ty-y
+    motion[2] = tz-z
+    let distance = std.f64.sqrt(limbs_square(tx-x,ty-y,tz-z))
+    frost_grapple(distance, best, stalled, y, height, ty, wave_scale(0.75,17), mut motion)
+}
+
+// An obstruction stops a line. Water and plants skip a cell. Reaching
+// the cap or overlapping the rider may retain an already queued cell.
+pub fn armswing_cell(occupied: bool, open: bool, queued: i32, bx: i32, by: i32, bz: i32, x: f64, y: f64, z: f64) -> i32 {
+    if occupied {
+        if open { return 0 }
+        return -1
+    }
+    if queued >= 128 { return 2 }
+    let a = bx.to_f64()
+    let b = by.to_f64()
+    let c = bz.to_f64()
+    if a < x+0.35 && a+1.0 > x-0.35 && b < y+1.9 && b+1.0 > y && c < z+0.35 && c+1.0 > z-0.35 { return 2 }
+    1
+}
+
+// Freeze and Spear. Compute the final endpoint separately from the sampling
+// positions, as the last fractional distance may round differently.
+pub fn armswing_sweep(speed: f64, remaining: f64, radius: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 198 { return 0 }
+    let count = aqua_shot(speed, remaining, radius, mut plan)
+    let i = count.to_u64()
+    while i > 0 {
+        i -= 1
+        let d = plan[3+i]
+        plan[6+3*i] = x+dx*d
+        plan[7+3*i] = y+dy*d
+        plan[8+3*i] = z+dz*d
+    }
+    let step = plan[0]
+    plan[3] = x+dx*step
+    plan[4] = y+dy*step
+    plan[5] = z+dz*step
+    count
+}
+
+// A contact needs both a visible cell overlap and a clear line from the
+// actual head to the nearest body point. Generate the intervening probes
+// in the original incremental order, excluding both endpoints.
+pub fn armswing_touch(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, radius: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, infinity: f64, mut ray: [f64]) -> i32 {
+    if ray.len() < 7 { return -1 }
+    let contact = damage_entry(cx,cy,cz,cx,cy,cz,radius,x0,y0,z0,x1,y1,z1,infinity)
+    if !contact.is_finite() { return -1 }
+    let length = aqua_contact(x,y,z,x0,y0,z0,x1,y1,z1,mut ray)
+    ray[6] = length
+    if length == 0.0 { return 0 }
+    let d: f64 = 0.2
+    let i: u64 = 7
+    while d < length {
+        if i+3 > ray.len() { return -1 }
+        ray[i] = ray[3]*d
+        ray[i+1] = ray[4]*d
+        ray[i+2] = ray[5]*d
+        i += 3
+        d += 0.2
+    }
+    i.to_i32()
+}
+
+// The Whirlpool never expands its surviving water column. Reject an
+// out-of-range channel before sampling the pool, then recalculate the
+// funnel and entity search volume from the remaining connected depth.
+pub fn armswing_pool(mut stats: [f64], duration: i32) -> i32 {
+    if stats.len() < 2 { return 0 }
+    stats[0] = torrent_limit(stats[0],1.0,8.0)
+    stats[1] = torrent_limit(stats[1],1.0,24.0)
+    std.num.clamp(duration,1,2400)
+}
+
+pub fn armswing_column(limit: i32, y: f64, distance2: f64, reach: f64, mut probes: [f64]) -> i32 {
+    if distance2 > 4.0*reach*reach { return -1 }
+    let count = std.num.clamp(limit,1,12)
+    if probes.len() < count.to_u64() { return -1 }
+    for i in 0..count.to_u64() {
+        probes[i] = y-i.to_f64()
+    }
+    count
+}
+
+pub fn armswing_funnel(age: i64, radius: f64, depth: i32, pi: f64, y: f64, mut rows: [f64]) -> i32 {
+    if depth < 2 || depth > 12 || rows.len() < 123 { return -1 }
+    rows[120] = y-(depth.to_f64()-1.0)/2.0
+    rows[121] = depth.to_f64()/2.0+1.0
+    rows[122] = flood_front(age,radius,depth)
+    flood_funnel(age,radius,depth,pi,mut rows)
+}
+
+// Undertow settings are bounded before selecting water or opening a link.
+pub fn armswing_rescue(mut stats: [f64], mut times: [i32]) -> bool {
+    if stats.len() < 2 || times.len() < 2 { return false }
+    stats[0] = torrent_limit(stats[0],1.0,16.0)
+    stats[1] = torrent_limit(stats[1],0.01,0.35)
+    times[0] = std.num.clamp(times[0],1,100)
+    times[1] = std.num.clamp(times[1],1,100)
+    true
+}
+
+// Keep the lane's endpoints anchored to the entry water, moving the
+// proposed end outward until the rider's entire footprint is afloat.
+pub fn armswing_lane(x: f64, z: f64, bx: f64, bz: f64, half: f64, mut marks: [f64]) -> i32 {
+    if marks.len() < 50 { return 0 }
+    let count = flood_lane(bx-x,bz-z,half,mut marks)
+    if count <= 2 { return count }
+    if count > 18 { return 0 }
+    let i = count.to_u64()-2
+    while i > 0 {
+        i -= 1
+        let d = marks[2+i]
+        marks[2+3*i] = d
+        marks[3+3*i] = x+marks[0]*d
+        marks[4+3*i] = z+marks[1]*d
+    }
+    2+(count-2)*3
+}
+
+// For a shore preview move the complete player box into the water.
+// Real swimmers keep their true height while sweeping the same corridor.
+pub fn armswing_corridor(length: f64, dx: f64, dz: f64, preview: bool, ex: f64, ey: f64, ez: f64, x: f64, y: f64, z: f64, mut lane: [f64]) -> i32 {
+    if lane.len() < 5 { return 0 }
+    let count = std.f64.ceil(length/0.4).to_i32()
+    let stride = length/count.to_f64()
+    lane[0] = dx*stride
+    lane[1] = dz*stride
+    lane[2] = ex-x
+    lane[3] = if preview { ey-y } else { 0.0 }
+    lane[4] = ez-z
+    count
+}
+
+// The solo window relaxes the bank hold only once Sneak is released.
+// Waiting players only need the full corridor check every fifth tick.
+pub fn armswing_channel(solo: bool, released: bool, riding: i64, age: i64, offset: f64, reach: f64, supported: bool, elevation: f64) -> i32 {
+    if solo {
+        if !supported || std.f64.abs(elevation) >= 0.06 { return -1 }
+        if released {
+            if riding >= 0 { return 1 }
+            if !(offset <= (reach+1.0)*(reach+1.0)) { return -1 }
+            if age%5 == 0 { return 2 }
+            return 3
+        }
+    }
+    0
+}
+
+// Joining partway along the foam changes both direction and remaining
+// distance. Only a valid, nonzero remainder may trigger payment.
+pub fn armswing_join(dx: f64, dz: f64, reach: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let length = std.f64.sqrt(dx*dx+dz*dz)
+    motion[0] = length
+    if length < 0.25 || length > reach { return false }
+    let factor = 1.0/length
+    motion[1] = dx*factor
+    motion[2] = dz*factor
+    true
+}
+
+// Emit the periodic line and its final, larger foam mark as a single plan.
+pub fn armswing_foam(solo: bool, now: i64, arrived: i64, window: i32, age: i64, length: f64, x: f64, z: f64, dx: f64, dz: f64, mut marks: [f64]) -> i32 {
+    if marks.len() < 66 { return -1 }
+    let count = flood_foam(solo,now,arrived,window,age,length,mut marks)
+    if count <= 0 { return count }
+    let n = count.to_u64()
+    if 2*n+2 > marks.len() { return -1 }
+    marks[n] = length
+    let i = n+1
+    while i > 0 {
+        i -= 1
+        let d = marks[i]
+        marks[2*i] = x-dx*d
+        marks[2*i+1] = z-dz*d
+    }
+    (n+1).to_i32()
+}
+
+// FastSwim. A new press may wait through cooldown. Releasing before the
+// first usable tick must not acquire a hold or start a cooldown.
+pub fn armswing_press(bending: bool, held: bool, cooling: bool, usable: bool) -> i32 {
+    if !bending { return -1 }
+    if !held { return 0 }
+    if cooling { return 1 }
+    if !usable { return -1 }
+    2
+}
+
+// An actual velocity listener can alter the proposed vector. Place the wake
+// only after the accepted step, using the vector still held by the cast.
+pub fn armswing_wake(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut position: [f64]) -> bool {
+    if position.len() < 3 { return false }
+    let distance = std.f64.sqrt(limbs_square(dx,dy,dz))
+    position[0] = x-dx/distance*0.38
+    position[1] = y-dy/distance*0.38
+    position[2] = z-dz/distance*0.38
+    true
+}
+
+// Return a negative action to release or ignore. Otherwise a positive
+// lifetime creates a new lease and zero refreshes the existing one.
+pub fn armswing_jet(swimming: bool, wet: bool, allowed: bool, existing: bool, amplifier: i32, mut effect: [i32]) -> i32 {
+    if effect.len() < 1 { return -1 }
+    let power = glacier_jet(swimming,wet,allowed,existing,amplifier)
+    if power < 0 { return power }
+    effect[0] = power
+    if existing { 0 } else { 25 }
+}
+
+// Exposed temporary ice and snow absorb falls without a bendability
+// query. Air and snow blocks receive this exemption only below the feet.
+pub fn armswing_surface(exposed: bool, below: bool, air: bool, packed: bool, plant: bool, wet: bool, water: bool, ice: bool, snow: bool) -> i32 {
+    if exposed || (below && (air || packed)) { return 1 }
+    glacier_surface(plant,wet,water,ice,snow)
+}

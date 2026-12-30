@@ -1,0 +1,92 @@
+// Heat techniques share the same reach cap. Prepare the trace radius and
+// spark speed for ChiReading or the initial fuel gate for HeatRelay.
+pub fn finalchiread_targeting(reach: f64, relay: bool, energy: i32, mut plan: [f64]) -> f64 {
+    if plan.len() < 2 { return 0.0 }
+    if relay {
+        plan[0] = if energy > 0 { 1.0 } else { 0.0 }
+    } else {
+        plan[0] = 0.4
+        plan[1] = 1.0
+    }
+    fire_bound(reach, 0.0, 24.0)
+}
+
+// ChiReading targets a single creature. After acquisition, allow one extra
+// block of separation and skip the obstruction probe for a coincident eye.
+pub fn finalchiread_line(x: f64, y: f64, z: f64, reach: f64, tracking: bool, mut line: [f64]) -> i32 {
+    let limit = if tracking { reach + 1.0 } else { reach }
+    let square = x*x + y*y + z*z
+    if !(square <= limit*limit) || line.len() < 4 { return -1 }
+    if square < 0.000001 { return 0 }
+    let distance = std.f64.sqrt(square)
+    line[0] = x/distance
+    line[1] = y/distance
+    line[2] = z/distance
+    line[3] = distance
+    1
+}
+
+// The delivery callback precedes this decision. -2 means commit, -1 draws
+// only the orbit and a nonnegative result also sends the examining percentage.
+pub fn finalchiread_charge(age: i64, charge: i32) -> i64 {
+    if age >= charge.to_i64() { return -2 }
+    if age % 4 != 0 || charge == 0 { return -1 }
+    age.wrapping_mul(100) / charge.to_i64()
+}
+
+// Return charge/commit in bit zero and the six-tick pulse in bit one.
+// Payment still precedes the fresh freeze reading in the host.
+pub fn finalchiread_warmth(age: i64, charge: i32, thaw: i32, mut frame: [f64]) -> i32 {
+    let phase = fire_warmth(age, charge)
+    if phase < 0 || frame.len() < 3 { return -1 }
+    if phase == 0 {
+        frame[0] = -0.4 + age.to_f64()*0.6/charge.to_f64()
+    } else {
+        frame[1] = 0.15
+        frame[2] = std.num.clamp(thaw, 1, 1200).to_f64()
+    }
+    if age % 6 == 0 { phase + 2 } else { phase }
+}
+
+// Relay heat is conserved in energy units even across different stove types.
+pub fn finalchiread_transfer(source: i32, fast_source: bool, target: i32, fast_target: bool, capacity: i32, limit: i32, mut balances: [i32]) -> i32 {
+    let debit: i32 = if fast_source { 2 } else { 1 }
+    let credit: i32 = if fast_target { 2 } else { 1 }
+    fire_heat_transfer(source, debit, target, credit, capacity, limit, mut balances)
+}
+
+// FieryCalm uses the same bounded factor for event attributes, direct
+// scaling and tick durations. Tick ties round toward positive infinity.
+pub fn finalchiread_scale(mode: i32, value: f64, configured: f64, low: i32, high: i32) -> f64 {
+    let factor = fire_bound(configured, 0.0, 10.0)
+    if mode == 0 { return factor }
+    let scaled = value * factor
+    if mode == 1 { return if scaled.is_finite() { scaled } else { value } }
+    if scaled != scaled { return std.num.clamp(0, low, high).to_f64() }
+    let base = std.f64.floor(scaled)
+    let rounded = if scaled >= base + 0.5 { base + 1.0 } else { base }
+    fire_bound(rounded, low.to_f64(), high.to_f64())
+}
+
+// Comet release is strictly after the charge tick, before the 600-tick cutoff.
+pub fn finalchiread_comet(charge: i32, speed: f64, reach: f64, radius: f64, mut setup: [f64]) -> i32 {
+    if setup.len() < 3 { return -1 }
+    setup[0] = fire_bound(speed, 0.05, 8.0)
+    setup[1] = fire_bound(reach, 0.1, 128.0)
+    setup[2] = fire_bound(radius, 0.1, 8.0)
+    std.num.min(charge, 599)
+}
+
+pub fn finalchiread_sweep(speed: f64, reach: f64, travelled: f64, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 6 { return 0 }
+    plan[5] = 0.8
+    blazejet_sweep(speed, reach - travelled, x, y, z, mut plan)
+}
+
+// Accumulate only after all host collision callbacks accept this sweep.
+pub fn finalchiread_fuse(age: i64, travelled: f64, distance: f64, reach: f64, radius: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return -1 }
+    let arrival = travelled + distance
+    plan[1] = arrival
+    blazejet_fuse(age, arrival, reach, radius, mut plan)
+}

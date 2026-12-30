@@ -1,5 +1,11 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.HashMap;
@@ -37,7 +43,7 @@ public final class AirWallImpact extends BukkitRunnable {
     public static void velocityBefore(PlayerVelocityEvent event) {
         AirWallImpact impact = ACTIVE.get(event.getPlayer().getUniqueId());
         if (impact == null) return;
-        if (OBSERVATIONS.size() >= 128) {
+        if (!BloodTuning.Quota_AirWallImpact_OBSERVATIONS.admit(OBSERVATIONS.size())) {
             impact.finish();
             return;
         }
@@ -48,9 +54,14 @@ public final class AirWallImpact extends BukkitRunnable {
         Observation before = OBSERVATIONS.remove(event);
         AirWallImpact impact = ACTIVE.get(event.getPlayer().getUniqueId());
         if (impact == null) return;
-        if (event.isCancelled() || before == null || before.impact() != impact
-                || !Double.isFinite(event.getVelocity().lengthSquared())
-                || before.velocity().distanceSquared(event.getVelocity()) > .000001) impact.finish();
+        boolean cancelled = event.isCancelled();
+        var decision149 = BloodGate.AirWallImpact_velocityAfter_decision1.observe(cancelled);
+        if (decision149.probe == 2) decision149 = decision149.observe(before != null);
+        if (decision149.probe == 3) decision149 = decision149.observe(before.impact() == impact);
+        boolean same = decision149.accept();
+        double magnitude = same ? event.getVelocity().lengthSquared() : 0;
+        double change = same && Double.isFinite(magnitude) ? before.velocity().distanceSquared(event.getVelocity()) : 0;
+        if (!BloodRules.draft_observation(cancelled, same, magnitude, change)) impact.finish();
     }
 
     public static void clear() {
@@ -81,33 +92,84 @@ public final class AirWallImpact extends BukkitRunnable {
         this.delay = delay;
         this.scheduled = scheduled;
         var settings = ConfigManager.getConfig();
-        boolean longFlight = ability.getName().equals("AirSweep") || returnedGust(ability);
-        this.duration = Math.clamp(settings.getInt(config + "WallImpactTicks", longFlight ? 600 : 40), delay + 1, 600);
-        this.barriers = settings.getBoolean(config + "WallDamageBarriers", !longFlight);
-        this.minimum = Math.clamp(returnedGust(ability) ? Wilds.number(ability, "wall-minimum-distance", 5)
-                : settings.getDouble(config + "WallDamageMinimumDistance", 5), 0, 128);
-        this.cap = Math.clamp(Wilds.number(ability, "wall-damage-cap", longFlight ? 5 : 90), 0, 90);
-        this.rate = Math.clamp(Wilds.number(ability, "wall-damage-per-block", 1), 0, 20);
+        boolean sweep = ability.getName().equals("AirSweep");
+        int[] defaults = new int[2];
+        boolean barrierDefault = BloodRules.finaltalent_wall_profile(sweep, !sweep && returnedGust(ability), defaults);
+        int ticks = settings.getInt(config + "WallImpactTicks", defaults[0]);
+        this.barriers = settings.getBoolean(config + "WallDamageBarriers", barrierDefault);
+        double[] settingsRow = {
+            returnedGust(ability) ? Wilds.number(ability, "wall-minimum-distance", BloodTuning.Wilds_AirWallImpact_WallMinimumDistance)
+                    : settings.getDouble(config + "WallDamageMinimumDistance", BloodTuning.Read_AirWallImpact_WallDamageMinimumDistance),
+            Wilds.number(ability, "wall-damage-cap", defaults[1]),
+            Wilds.number(ability, "wall-damage-per-block", BloodTuning.Wilds_AirWallImpact_WallDamagePerBlock)
+        };
+        duration = BloodRules.draft_wall_settings(ticks, delay, settingsRow);
+        minimum = settingsRow[0]; cap = settingsRow[1]; rate = settingsRow[2];
         this.previous = target.getLocation();
         this.previousVelocity = velocity.clone();
     }
 
     private static boolean returnedGust(CoreAbility ability) {
-        return "SwiftStream".equals(ability.getName()) || "AirSlam".equals(ability.getName());
+        var policy = BloodGate.AirWallImpact_returnedGust;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> "SwiftStream".equals(ability.getName());
+                case 2 -> "AirSlam".equals(ability.getName());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
+
+    private static class ContactRules {
+        static final int[] ROUTE = new int[30];
+        static final int START = BloodRules.finaltalent_contact(ROUTE);
     }
 
     public static boolean allowed(CoreAbility ability, LivingEntity target) {
         Player caster = ability.getPlayer();
-        if (caster == null || !caster.isOnline() || caster.isDead()
-                || !target.isValid() || target.isDead() || target.getWorld() != caster.getWorld()
-                || target != caster && (target.hasMetadata("BendingImmunity")
-                || target instanceof org.bukkit.entity.ArmorStand stand && stand.isMarker())
-                || GeneralMethods.isRegionProtectedFromBuild(ability, target.getLocation())) return false;
-        if (!(target instanceof Player player) || player == caster) return true;
-        return player.isOnline() && caster.canSee(player) && player.getGameMode() != org.bukkit.GameMode.CREATIVE
-                && player.getGameMode() != org.bukkit.GameMode.SPECTATOR
-                && caster.getWorld().getPVP() && !BendingBoardManager.isTeammate(caster, player)
-                && !Commands.invincible.contains(player.getName());
+        if (caster == null) return false;
+        int op = ContactRules.START;
+        while (op > 0) {
+            boolean result = switch (op) {
+                case 1 -> caster.isOnline();
+                case 2 -> caster.isDead();
+                case 3 -> target.isValid();
+                case 4 -> target.isDead();
+                case 5 -> target.getWorld() == caster.getWorld();
+                case 6 -> target == caster;
+                case 7 -> target.hasMetadata("BendingImmunity");
+                case 8 -> target instanceof org.bukkit.entity.ArmorStand stand && stand.isMarker();
+                case 9 -> {
+                    Location contact = target.getLocation();
+                    var world = contact.getWorld();
+                    yield GeneralMethods.isRegionProtectedFromBuild(ability, contact)
+                            || target.getWorld() != world || caster.getWorld() != world;
+                }
+                case 10 -> target instanceof Player && target != caster;
+                case 11 -> {
+                    Player player = (Player) target;
+                    boolean online = player.isOnline();
+                    var decision150 = BloodGate.AirWallImpact_allowed_decision1.observe(online);
+                    if (decision150.probe == 2) decision150 = decision150.observe(caster.canSee(player));
+                    boolean visible = decision150.accept();
+                    var decision151 = BloodGate.AirWallImpact_allowed_decision2.observe(visible);
+                    if (decision151.probe == 2) decision151 = decision151.observe(player.getGameMode() == org.bukkit.GameMode.CREATIVE);
+                    boolean creative = decision151.accept();
+                    var decision152 = BloodGate.AirWallImpact_allowed_decision3.observe(visible);
+                    if (decision152.probe == 2) decision152 = decision152.observe(creative);
+                    if (decision152.probe == 3) decision152 = decision152.observe(player.getGameMode() == org.bukkit.GameMode.SPECTATOR);
+                    boolean spectator = decision152.accept();
+                    yield BloodRules.draft_opponent(online, visible, creative, spectator);
+                }
+                case 12 -> caster.getWorld().getPVP();
+                case 13 -> BendingBoardManager.isTeammate(caster, (Player) target);
+                case 14 -> Commands.invincible.contains(target.getName());
+                default -> throw new IllegalStateException("Unknown wall contact check");
+            };
+            op = ContactRules.ROUTE[op * 2 + (result ? 1 : 0)];
+        }
+        return op == -1;
     }
 
     public static boolean opposingProjectile(CoreAbility ability, org.bukkit.entity.Projectile projectile) {
@@ -130,14 +192,15 @@ public final class AirWallImpact extends BukkitRunnable {
         overwritten(target);
         String config = "Abilities.Air." + ability.getName() + ".";
         var settings = ConfigManager.getConfig();
+        double[] limits = new double[2];
         if (!settings.getBoolean("Properties.HorizontalCollisionPhysics.Enabled")
-                || !Wilds.flag(ability, "wall-damage", true)
-                || ability.getPlayer() == target || ACTIVE.size() >= 512
-                || delay < 0 || delay > 40 || !Double.isFinite(velocity.lengthSquared())
-                || target.isInsideVehicle() || target instanceof Player player && voluntarilyMoving(player)
+                || !Wilds.flag(ability, "wall-damage", BloodTuning.Wilds_AirWallImpact_WallDamage)
+                || !BloodRules.finaltalent_launch(ability.getPlayer() == target, ACTIVE.size(), delay,
+                        velocity.lengthSquared(), target.isInsideVehicle(), limits)
+                || target instanceof Player player && voluntarilyMoving(player)
                 || !AirMovementRoute.loaded(target.getLocation())
-                || horizontal(velocity).lengthSquared() < .0025
-                || target.getVelocity().distanceSquared(velocity) > .000001
+                || horizontal(velocity).lengthSquared() < limits[0]
+                || target.getVelocity().distanceSquared(velocity) > limits[1]
                 || !allowed(ability, target) || !scheduled && !GustContact.movable(ability, target)
                 || !scheduled && ability.isRemoved()) return null;
         var impact = new AirWallImpact(ability, target, velocity, delay, config, scheduled);
@@ -148,7 +211,9 @@ public final class AirWallImpact extends BukkitRunnable {
     /** Advance from the owning ability's progress loop, without a separate Bukkit task. */
     public boolean advance() {
         if (ACTIVE.get(target.getUniqueId()) != this) return false;
-        if (ability.isRemoved() || !GustContact.movable(ability, target)) {
+        var gate248 = BloodGate.AirWallImpact_advance_gate1.observe(ability.isRemoved());
+        if (gate248.probe == 2) gate248 = gate248.observe(GustContact.movable(ability, target));
+        if (gate248.accept()) {
             finish();
             return false;
         }
@@ -159,12 +224,18 @@ public final class AirWallImpact extends BukkitRunnable {
     @Override
     public void run() {
         long tick = CoreAbility.getCurrentTick();
-        if (tick == observed) return;
-        long age = tick - started;
-        if (tick < observed || tick - observed > 2 || age > duration || ACTIVE.get(target.getUniqueId()) != this
-                || !ability.getPlayer().isOnline() || ability.getPlayer().isDead() || !target.isValid() || target.isInsideVehicle()
-                || target.getWorld() != previous.getWorld() || !AirMovementRoute.loaded(target.getLocation())
-                || !allowed(ability, target)) {
+        int observation = BloodRules.draft_wall_tick(tick, observed, started, duration);
+        if (observation == 0) return;
+        var gate249 = BloodGate.AirWallImpact_run_gate1.observe(observation < 0);
+        if (gate249.probe == 2) gate249 = gate249.observe(ACTIVE.get(target.getUniqueId()) != this);
+        if (gate249.probe == 3) gate249 = gate249.observe(ability.getPlayer().isOnline());
+        if (gate249.probe == 4) gate249 = gate249.observe(ability.getPlayer().isDead());
+        if (gate249.probe == 5) gate249 = gate249.observe(target.isValid());
+        if (gate249.probe == 6) gate249 = gate249.observe(target.isInsideVehicle());
+        if (gate249.probe == 7) gate249 = gate249.observe(target.getWorld() != previous.getWorld());
+        if (gate249.probe == 8) gate249 = gate249.observe(AirMovementRoute.loaded(target.getLocation()));
+        if (gate249.probe == 9) gate249 = gate249.observe(allowed(ability, target));
+        if (gate249.accept()) {
             finish();
             return;
         }
@@ -174,40 +245,42 @@ public final class AirWallImpact extends BukkitRunnable {
         }
         Location current = target.getLocation();
         Vector delta = current.toVector().subtract(previous.toVector());
-        Vector velocity = horizontal(target.getVelocity());
-        Vector moved = horizontal(delta);
-        double along = moved.dot(direction);
-        double speed = horizontal(previousVelocity).length();
-        if (delta.length() > Math.max(.75, previousVelocity.length() * 1.35 + .2)
-                || along < -.03 || moved.clone().subtract(direction.clone().multiply(along)).lengthSquared() > .0324
-                || velocity.length() > speed + .12 || velocity.dot(direction) < -.03
-                || velocity.clone().subtract(direction.clone().multiply(velocity.dot(direction))).lengthSquared() > .0324) {
-            finish();
-            return;
-        }
-        distance += Math.max(0, along);
+        Vector velocity = target.getVelocity();
+        double[] impact = {distance, 0, 0};
+        int phase = BloodRules.finaltalent_impact(tick, started, delay, direction.getX(), direction.getZ(),
+                delta.getX(), delta.getY(), delta.getZ(), velocity.getX(), velocity.getZ(),
+                previousVelocity.getX(), previousVelocity.getY(), previousVelocity.getZ(), minimum, cap, rate, impact);
+        if (phase < 0) { finish(); return; }
+        distance = impact[0];
         observed = tick;
-        if (age < delay) {
-            previous = current;
-            return;
-        }
-        boolean slowed = velocity.length() < speed * .5 || moved.length() < speed * .4;
-        if (distance >= minimum && slowed && touchingWall()) {
-            double damage = Math.min(cap, Math.max(0, distance - minimum) * rate);
+        int result = BloodRules.draft_wall_resolve(phase, impact[2] != 0 && touchingWall(), impact[1]);
+        if (result < 0) {
             finish();
-            if (damage > 0 && allowed(ability, target)) DamageHandler.damageEntity(target, damage, ability);
+            var effectGate28 = BloodGate.AirWallImpact_run_effect1.observe(result == -2);
+            if (effectGate28.probe == 2) effectGate28 = effectGate28.observe(allowed(ability, target));
+            if (effectGate28.accept()) DamageHandler.damageEntity(target, impact[1], ability);
             return;
         }
         previous = current;
+        if (result == 0) return;
         previousVelocity = target.getVelocity();
-        if (speed < .04 || distance > 128) finish();
+        if (result == 2) finish();
     }
 
     private static boolean voluntarilyMoving(Player player) {
-        if (player.isFlying() || player.isGliding() || player.isSwimming()) return true;
+        var gate250 = BloodGate.AirWallImpact_voluntarilyMoving_gate1.observe(player.isFlying());
+        if (gate250.probe == 2) gate250 = gate250.observe(player.isGliding());
+        if (gate250.probe == 3) gate250 = gate250.observe(player.isSwimming());
+        if (gate250.accept()) return true;
         try {
             var input = player.getCurrentInput();
-            return input == null || input.isForward() || input.isBackward() || input.isLeft() || input.isRight() || input.isJump();
+            var decision153 = BloodGate.AirWallImpact_voluntarilyMoving_decision1.observe(input == null);
+            if (decision153.probe == 2) decision153 = decision153.observe(input.isForward());
+            if (decision153.probe == 3) decision153 = decision153.observe(input.isBackward());
+            if (decision153.probe == 4) decision153 = decision153.observe(input.isLeft());
+            if (decision153.probe == 5) decision153 = decision153.observe(input.isRight());
+            if (decision153.probe == 6) decision153 = decision153.observe(input.isJump());
+            return decision153.accept();
         } catch (LinkageError unavailable) {
             return false;
         }
@@ -215,21 +288,34 @@ public final class AirWallImpact extends BukkitRunnable {
 
     private boolean touchingWall() {
         var box = target.getBoundingBox();
-        if (box.getWidthX() > 8 || box.getWidthZ() > 8 || box.getHeight() > 12) return false;
-        box.shift(direction.clone().multiply(.12));
+        double[] bounds = {box.getMinX(), box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(), box.getMaxZ()};
+        int[] cells = new int[6];
+        if (!BloodRules.sky_probe(true, direction.getX(), direction.getY(), direction.getZ(), bounds, cells)) return false;
+        box.resize(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]);
         var world = target.getWorld();
-        for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
-            for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
-                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-                for (int y = (int) Math.floor(box.getMinY() + .02); y <= Math.floor(box.getMaxY() - .02); y++) {
-                    if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
+        int[] columns = new int[24*4];
+        int used, first = 0;
+        do {
+            used = BloodRules.draft_columns(first, cells, columns);
+            for (int i = 0; i < used; i += 4) {
+                if (!world.isChunkLoaded(columns[i+2], columns[i+3])) return false;
+                int x = columns[i], z = columns[i+1];
+                for (int y = cells[1]; y <= cells[4]; y++) {
+                    var gate251 = BloodGate.AirWallImpact_touchingWall_gate1.observe(y < world.getMinHeight());
+                    if (gate251.probe == 2) gate251 = gate251.observe(y >= world.getMaxHeight());
+                    if (gate251.accept()) return false;
                     var block = world.getBlockAt(x, y, z);
-                    if (!barriers && block.getType() == Material.BARRIER) continue;
-                    if (!block.isPassable() && !block.isLiquid()
-                            && block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return true;
+                    var gate252 = BloodGate.AirWallImpact_touchingWall_gate2.observe(barriers);
+                    if (gate252.probe == 2) gate252 = gate252.observe(block.getType() == Material.BARRIER);
+                    if (gate252.accept()) continue;
+                    var gate253 = BloodGate.AirWallImpact_touchingWall_gate3.observe(block.isPassable());
+                    if (gate253.probe == 2) gate253 = gate253.observe(block.isLiquid());
+                    if (gate253.probe == 3) gate253 = gate253.observe(block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z)));
+                    if (gate253.accept()) return true;
                 }
             }
-        }
+            first += used/4;
+        } while (used == columns.length);
         return false;
     }
 
@@ -238,6 +324,8 @@ public final class AirWallImpact extends BukkitRunnable {
     }
 
     public void finish() {
-        if (ACTIVE.remove(target.getUniqueId(), this) && scheduled) cancel();
+        var effectGate29 = BloodGate.AirWallImpact_finish_effect1.observe(ACTIVE.remove(target.getUniqueId(), this));
+        if (effectGate29.probe == 2) effectGate29 = effectGate29.observe(scheduled);
+        if (effectGate29.accept()) cancel();
     }
 }

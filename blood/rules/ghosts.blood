@@ -1,0 +1,345 @@
+// Neutral and Primal Spirit casts. Bukkit callbacks can invalidate a cast,
+// so decisions are recomputed from live snapshots at each payment or hit.
+priv fn ghosts_setting(value: f64, fallback: f64, low: f64, high: f64) -> f64 {
+    if std.f64.is_finite(value) { spirit_bound(value, low, high) } else { fallback }
+}
+
+// Count reservations only when the minimum post-cast health is possible.
+// The primal rift has a separate large/small payment rule.
+pub fn ghosts_summons(primal: bool, requested: i32, cost: i64, hp: f64, windup: i32, mut plan: [f64]) -> i32 {
+    if cost < 0 || (!primal && hp - cost.to_f64() < 2.0) { return 0 }
+    let count = std.num.clamp(requested, 0, 16)
+    if !primal {
+        plan[0] = std.num.clamp(windup, 0, 1200).to_f64()
+        for i in 0..count.to_u64() {
+            plan[i + 1] = i.to_f64() * 3.141592653589793 * 2.0 / count.to_f64()
+        }
+    }
+    count
+}
+
+// Negative windup denotes the original rift. Its ten-tick grace expires
+// strictly after the deadline, unlike the two charged portals. Return
+// -1 close, 0 gather, 1 open, 2 direct existing summons.
+pub fn ghosts_portal(tick: i64, opened: i64, windup: i32, duration: i64, charged_rift: bool, mut limits: [i32]) -> i32 {
+    let ticks = std.num.clamp(duration / 50, 1, 1200)
+    if windup < 0 {
+        limits[0] = ticks.to_i32() + 10
+        if tick > ticks + 10 { return -1 }
+        if opened < 0 { return 1 }
+        return 2
+    }
+    if charged_rift { ticks = duration }
+    limits[0] = ticks.to_i32()
+    if opened >= 0 && tick - opened >= ticks { return -1 }
+    if tick < windup.to_i64() { return 0 }
+    if opened < 0 { return 1 }
+    2
+}
+
+// Regular rifts reacquire every second. Empty or cross-world rows never
+// win, and ties keep the first candidate in Bukkit encounter order.
+pub fn ghosts_hunt(cycle: i32, radius: i32, mut limits: [i32]) -> bool {
+    limits[1] = std.num.clamp(radius, 0, 48)
+    limits[2] = 128
+    cycle % 20 == 0
+}
+
+pub fn ghosts_prey(distances: [f64]) -> i32 {
+    let best: f64 = 0.0
+    let selected: i32 = -1
+    for i in 0..distances.len() {
+        let d = distances[i]
+        if d >= 0.0 && std.f64.is_finite(d) && (selected < 0 || d < best) {
+            best = d
+            selected = i.to_i32()
+        }
+    }
+    selected
+}
+
+pub fn ghosts_vex_target(radius: i32, height: i32, offset: f64, distance2: f64) -> bool {
+    let r = std.num.clamp(radius, 1, 32).to_f64()
+    let h = std.num.clamp(height, 0, 32).to_f64()
+    offset >= -h && offset <= h && distance2 <= r*r
+}
+
+// SelfScale. The slot values follow the seven displayed mode slots.
+// A punch can request exit at any size, but combat actions require Huge.
+pub fn ghosts_punch(mode: i32, beam: i64, leaving: bool, factor: f64, jumped: i64, windup: i64, grounded: bool) -> i32 {
+    if beam >= 0 || leaving { return 0 }
+    if mode == 6 { return 6 }
+    if factor < 7.0 - 1e-6 { return 0 }
+    if mode == 1 && jumped < 0 && grounded { return 1 }
+    if mode == 2 && windup < 0 { return 2 }
+    if mode == 3 { return 3 }
+    0
+}
+
+// Exit outranks the beam. A fired beam locks out all ordinary mode actions.
+// -1 remove, 0 ordinary mode, 1 or 2 restore with optional prompt, 3 beam.
+pub fn ghosts_body(tick: i64, leaving: bool, beam: i64, held: bool, duration: i32, mut rays: [f64]) -> i32 {
+    if leaving {
+        if tick % 20 == 0 { return 2 }
+        return 1
+    }
+    if beam < 0 { return 0 }
+    if !held || tick - beam >= duration.to_i64() { return -1 }
+    rays[0] = if tick % 2 == 0 { 1.0 } else { 0.0 }
+    rays[1] = if (tick - beam) % 10 == 0 { 1.0 } else { 0.0 }
+    let reach = rays[2]
+    for i in 0..24 { rays[2 + i] = reach * (i + 1).to_f64() / 24.0 }
+    3
+}
+
+// Speed and synergy are applied after resize. Return the synergy action:
+// -1 release, 0 maintain, 1 upkeep payment due.
+pub fn ghosts_traits(tick: i64, factor: f64, paired: bool, mut traits: [i32]) -> i32 {
+    traits[0] = if factor <= 1.0 / 7.0 + 1e-6 { 2 } else { 1 }
+    if factor < 7.0 - 1e-6 { return -1 }
+    if paired && tick % 20 == 0 { return 1 }
+    0
+}
+
+// Airborne must be observed before an impact. Landing takes priority over
+// timeout. The break windup is checked after any jump impact callbacks.
+pub fn ghosts_jump(tick: i64, jumped: i64, airborne: bool, grounded: bool) -> i32 {
+    if airborne && grounded { return 2 }
+    if tick - jumped > 200 { return -1 }
+    if airborne || !grounded { return 1 }
+    0
+}
+
+// The first held tick starts at zero charge. Release readiness saturates
+// until cooldown, safe restoration and payment conditions permit the beam.
+pub fn ghosts_charge(tick: i64, started: i64, mode: i32, held: bool, scale: f64, ticks: i32, mut frame: [f64]) -> i64 {
+    if mode != 4 || !held || !(scale > 1.0) { return -1 }
+    let start_tick = if started < 0 { tick } else { started }
+    let fraction = std.f64.minimum(1.0, (tick - start_tick).to_f64() / ticks.to_f64())
+    frame[0] = 0.5 * (1.0 - fraction)
+    frame[1] = fraction
+    start_tick
+}
+
+// Break is a forward cone. Jump impacts are radial. Use Bukkit's exact
+// horizontal projection for the cutoff and compute the impulse once.
+pub fn ghosts_impact(front: bool, dot: f64, radius: f64, mut vector: [f64]) -> bool {
+    let square = spirit_square(vector[0], vector[1], vector[2])
+    if square > radius*radius || (front && dot <= 0.4) { return false }
+    if square > 1e-6 {
+        let length = std.f64.sqrt(square)
+        for i in 0..3 { vector[i] = vector[i] / length * 0.8 }
+    } else {
+        for i in 0..3 { vector[i] = 0.0 }
+    }
+    vector[1] += 0.4
+    true
+}
+
+// Screech starts counting pulses only when the front has reached full range.
+// Distances and particle spread are paired for the eight visible samples.
+pub fn ghosts_screech(tick: i64, reach: f64, age: i64, period: i32, mut wave: [f64]) -> i32 {
+    let edge = contact_reach(tick, 1.35, reach)
+    if edge <= 0.0 { return 0 }
+    let draw = edge < reach || age % 3 == 0
+    if draw {
+        for i in 0..8 {
+            let n = (i + 1).to_f64()
+            wave[2*i] = n * edge / 8.0
+            wave[2*i + 1] = n * 0.06
+        }
+    }
+    if edge < reach { return 1 }
+    let action: i32 = if draw { 3 } else { 2 }
+    if age % period.to_i64() == 0 { return action + 2 }
+    action
+}
+
+// The angle stays in degrees until Java's cosine conversion.
+pub fn ghosts_channel(range: f64, degrees: f64, damage: f64, period: i32, xp: i32, cooldown: i64, mut config: [f64]) -> i64 {
+    config[0] = ghosts_setting(range, 8.0, 1.0, 24.0)
+    config[1] = ghosts_setting(degrees, 30.0, 5.0, 60.0)
+    config[2] = ghosts_setting(damage, 1.0, 0.0, 100.0)
+    config[3] = std.num.clamp(period, 1, 1200).to_f64()
+    config[4] = std.num.clamp(xp, 0, 20).to_f64()
+    std.num.max(cooldown, 0)
+}
+
+pub fn ghosts_veil(hp: f64, maximum: f64, base: f64, divider: f64, bonus: f64) -> f64 {
+    if !(maximum > 0.0) || hp != hp { return 1.0 }
+    let health = spirit_bound(hp / std.f64.maximum(1.0, maximum), 0.0, 1.0)
+    let multiplier = base + health * divider
+    if hp >= maximum { multiplier += bonus }
+    ghosts_setting(multiplier, 1.0, 1.0, 10.0)
+}
+
+// Vortex: apply the configured pull each live tick. Emit four shrinking
+// rings at the start and every fourth tick, including the final tick.
+pub fn ghosts_vortex(age: i64, duration: i32, limit: f64, mut rings: [f64]) -> i32 {
+    if age > duration.to_i64() { return -1 }
+    let radius = contact_reach(age, 1.0, limit)
+    rings[0] = radius
+    if radius <= 0.0 { return 0 }
+    if age != 1 && age % 4 != 0 { return 1 }
+    let phase = (age % 40).to_f64() / 40.0
+    for i in 0..32 {
+        let row = (i / 8).to_f64()
+        let r = radius * (0.15 + 0.85 * ((row + 1.0 - phase) / 4.0))
+        rings[1 + 3*i] = (i % 8).to_f64() * 3.141592653589793 / 4.0 + age.to_f64() * 0.06 + row * 0.4
+        rings[2 + 3*i] = r
+        rings[3 + 3*i] = 0.25 + (1.0 - r / radius) * 1.4
+    }
+    2
+}
+
+// Energy Veil and the passive mitigation setting are independent of
+// equipment. Preserve NaN for the original unvalidated fall setting.
+pub fn ghosts_fall(value: f64) -> f64 {
+    if value != value { return value }
+    spirit_bound(value, 0.0, 1.0)
+}
+
+// Java casts a positive double to long by truncating with saturation.
+// Negative and NaN results both yield zero after cooldown bounds.
+priv fn ghosts_delay(value: f64) -> i64 {
+    if !(value > 0.0) { return 0 }
+    if value >= 9223372036854775808.0 { return std.i64.MAX }
+    value.to_i64()
+}
+
+// Return -1 for disabled sibling cooldowns. A real zero still dispatches
+// the cooldown event. Levitation adds its base before truncation.
+pub fn ghosts_levitation(elapsed: i64, base: i64, own: bool, agility: bool, phase: bool, own_rate: f64, agility_rate: f64, phase_rate: f64, mut linked: [i64]) -> i64 {
+    let ms = elapsed.to_f64()
+    linked[0] = if agility { ghosts_delay(ms * agility_rate) } else { -1 }
+    linked[1] = if phase { ghosts_delay(ms * phase_rate) } else { -1 }
+    if own { return ghosts_delay(ms * own_rate + base.to_f64()) }
+    std.num.max(base, 0)
+}
+
+pub fn ghosts_phase(elapsed: i64, multiplier: f64, vanish: bool, rate: f64, mut linked: [i64]) -> i64 {
+    let ms = elapsed.to_f64()
+    linked[0] = if vanish { ghosts_delay(ms * rate) } else { -1 }
+    let raw = ms * multiplier
+    if !(raw > 0.0) { return 0 }
+    if raw >= 600000000.0 { return 600000000 }
+    let ticks = raw.to_i64()
+    if ticks.to_f64() < raw { return ticks + 1 }
+    ticks
+}
+
+// Expiry takes priority over early cancellation. Resistance is accepted
+// once per tick by the host, then resolves wear and possible self recoil.
+pub fn ghosts_possession(age: i64, duration: i64, sneak: bool, tick: i64) -> i32 {
+    if age >= std.num.clamp(combo_ticks(duration), 1, 1200) { return -1 }
+    if sneak { return 0 }
+    if tick % 5 == 0 { return 2 }
+    1
+}
+
+pub fn ghosts_resist(wear: i32, durability: i32, damage: f64) -> i32 {
+    if wear < durability { return 0 }
+    if std.f64.is_finite(damage) && damage > 0.0 { return 2 }
+    1
+}
+
+// Punch restraint tier controls each debuff, recoil and particle count.
+// The host revalidates the victim after every potion event.
+pub fn ghosts_struck(hp: f64, maximum: f64, mut effects: [i32]) -> i32 {
+    let tier = spirit_struck(hp, maximum)
+    effects[0] = if tier == 3 { 3 } else { 1 }
+    effects[1] = if tier > 0 { 1 } else { 0 }
+    effects[2] = if tier == 3 { 1 } else { 0 }
+    if tier == 3 { return 10 }
+    if tier > 0 { return 2 }
+    0
+}
+
+// Target rays stop at fifty blocks with a fractional last segment. A
+// redirect may consume the single steer, or repeat for the unlimited mode.
+pub fn ghosts_ray(reach: f64, mut segments: [f64]) -> i32 {
+    let end = if reach != reach { 0.0 } else { std.f64.minimum(50.0, reach) }
+    let n: u64 = 0
+    while n.to_f64() < end {
+        segments[n] = std.f64.minimum(1.0, end - n.to_f64())
+        n += 1
+    }
+    n.to_i32()
+}
+
+pub fn ghosts_flight(speed: f64, range: f64, radius: f64, swap: bool) -> bool {
+    std.f64.is_finite(speed) && speed > 0.0 && std.f64.is_finite(range) && range > 0.0 && std.f64.is_finite(radius) && (swap || radius >= 0.0)
+}
+
+pub fn ghosts_volley(count: i32, maximum: i32, recovered: bool, same_world: bool) -> i32 {
+    if recovered || !same_world || count >= maximum { return 0 }
+    if count + 1 >= maximum { return 2 }
+    1
+}
+
+pub fn ghosts_steer(sneak: bool, single: bool, unlimited: bool, redirected: bool) -> bool {
+    sneak && (unlimited || (single && !redirected))
+}
+
+// Project a potential swap contact onto this particular step, before
+// checking solid cover from the projected point to the entity center.
+pub fn ghosts_contact(dx: f64, dy: f64, dz: f64, length: f64, mut vector: [f64]) -> f64 {
+    let t = spirit_bound(dx * vector[0] + dy * vector[1] + dz * vector[2], 0.0, length)
+    vector[0] *= t
+    vector[1] *= t
+    vector[2] *= t
+    t
+}
+
+// Contact precedence in a single tick: a vetoed contact still beats an
+// aimed swing. A real hit can then fill in the missing contact target.
+pub fn ghosts_scale_input(same: bool, old_contact: bool, old_target: bool, contact: bool, target: bool) -> i32 {
+    if !same { return 2 }
+    if contact && (!old_contact || (!old_target && target)) { return 1 }
+    0
+}
+
+pub fn ghosts_paint(tick: i64, drawing: bool, suppressed: bool, sneak: bool, interval: i32) -> i32 {
+    if suppressed && sneak { return -1 }
+    if drawing && tick % std.num.max(interval, 1).to_i64() == 0 { return 1 }
+    0
+}
+
+// Generate cloud-shell coordinates in the original sample order. Angles
+// go through the same Math.sin/cos calls as the original client effects.
+pub fn ghosts_slam(radius: f64, mut points: [f64]) -> i32 {
+    for i in 0..32 {
+        let y = 1.0 - 2.0 * (i.to_f64() + 0.5) / 32.0
+        points[3*i] = radius * std.f64.sqrt(1.0 - y*y)
+        points[3*i + 1] = 0.5 + radius * y
+        points[3*i + 2] = i.to_f64() * 2.399963229728653
+    }
+    32
+}
+
+// MomentumExchange rejects a farther candidate before any protection
+// callbacks, and applies the same strict line width as the public helper.
+pub fn ghosts_momentum(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64, nearest: f64) -> bool {
+    let square = spirit_square(x,y,z)
+    if square >= nearest || square > reach * reach { return false }
+    spirit_aim(x,y,z,ax,ay,az,reach,width/2.0 + 0.25)
+}
+
+pub fn ghosts_momentum_settings(reach: f64, speed: f64, vertical: f64, timeout: i32, cooldown: i64, mut plan: [f64]) -> i64 {
+    plan[0] = ghosts_setting(reach, 10.0, 1.0, 32.0)
+    plan[1] = ghosts_setting(speed, 0.9, 0.1, 1.5)
+    plan[2] = ghosts_setting(vertical, 0.5, 0.1, 0.7)
+    plan[3] = std.num.clamp(timeout, 1, 180).to_f64()
+    std.num.max(cooldown, 0)
+}
+
+// Offer checks run before and after the cancellable eligibility queries.
+// Return the bounded consent duration only if both reservations are free.
+pub fn ghosts_offer(caster: bool, recipient: bool, reservations: i32, duration: i32) -> i32 {
+    if caster || recipient || reservations >= 256 { return 0 }
+    std.num.clamp(duration, 20, 600)
+}
+
+pub fn ghosts_accept(same_caster: bool, same_target: bool, same_offer: bool, now: i64, expiry: i64) -> bool {
+    same_caster && same_target && same_offer && now < expiry
+}

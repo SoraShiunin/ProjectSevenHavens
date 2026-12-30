@@ -1,0 +1,172 @@
+// A pillar advances by one complete mass. The two clocks intentionally differ:
+// RaiseEarth uses its cached rounded interval, Collapse the current speed.
+@overflow(wrap)
+pub fn pillars_tick(ticks: i64, last: i64, interval: i64, speed: f64, rising: bool, mut clock: [i64]) -> bool {
+    if clock.len() < 1 || !stone_column_due(ticks, last, interval, speed, rising) { return false }
+    clock[0] = ticks * 50
+    true
+}
+
+// 0 wait, 1 end, 2 refresh mass, 3 precision stop, 4 sample construction.
+// A precision input limits travel after shifting the full column.
+@overflow(wrap)
+pub fn pillars_progress(removed: bool, waiting: bool, moved: bool, rising: bool, precision: bool, construction: bool, depth: i32, mut motion: [f64]) -> i32 {
+    if waiting || removed { return 0 }
+    if !moved || motion.len() < 2 { return 1 }
+    motion[0] = if rising { 1.0 } else { -1.0 }
+    motion[1] = (depth - 1).to_f64()
+    if !rising && precision { return 3 }
+    if rising && construction { return 4 }
+    2
+}
+
+// JVM supplies exact cos/sin pairs for i * PI / 5. Offsets are relative to
+// the permitted dust origin, which can be modified by a protection hook.
+pub fn pillars_dust(circle: [f64], mut dust: [f64]) -> i32 {
+    if circle.len() < 20 || dust.len() < 20 { return 0 }
+    for p in 0..20 { dust[p] = 0.39 * circle[p] }
+    20
+}
+
+pub fn pillars_wall(x: f64, z: f64, width: i32, mut offsets: [f64]) -> i32 {
+    if offsets.len() < 49 { return 0 }
+    let count = cliffs_wall(x, z, width, mut offsets)
+    offsets[48] = std.num.max(1, count / 2).to_f64()
+    count
+}
+
+// A wall follows the exposed ground: descend through snow and passable cover,
+// or climb contiguous earth. Each hook can change the next height limit.
+// For collapse walls take at most eight additional connected cells below.
+pub fn pillars_seek(rising: bool, height: i32, travel: i32, open_cell: bool, captured: bool) -> i32 {
+    if !rising {
+        if captured && travel < std.num.min(8, height) { return -1 }
+        return 0
+    }
+    let amount = if travel < 0 { -travel } else { travel }
+    if amount + 1 >= std.num.min(16, height) { return 0 }
+    if travel <= 0 && open_cell && !captured { return -1 }
+    if travel >= 0 && captured { return 1 }
+    0
+}
+
+pub fn pillars_fan(radius: f64, height: i32, mut cells: [i32], mut bounds: [i32]) -> i32 {
+    if bounds.len() < 2 || !std.f64.is_finite(radius) || radius <= 0.0 { return 0 }
+    bounds[0] = std.num.clamp(height, 0, 16)
+    bounds[1] = 128
+    stone_collapse(radius, mut cells)
+}
+
+// Signed distance from the leading block toward the supporting mass, so the
+// host walks only as far as the first failed live capture.
+pub fn pillars_span(height: i32, rising: bool, wall: bool) -> i32 {
+    let lower: i32 = if wall && rising { 1 } else { 0 }
+    let size = std.num.clamp(height, lower, 16)
+    if rising { -size } else { size }
+}
+
+// Destination and cover probes. On a permanent rise only, an attached plant
+// also needs permission in its next cell. The descending top is sampled after
+// the entire source column, including when there was no snow at startup.
+pub fn pillars_guard(depth: i32, rising: bool, mut probes: [i32]) -> bool {
+    if depth < 1 || depth > 16 || probes.len() < 3 { return false }
+    probes[0] = if rising { 1 } else { -1 }
+    probes[1] = depth
+    probes[2] = if rising { 0 } else { 1 }
+    true
+}
+
+pub fn pillars_cover(rising: bool, reversible: bool, air: bool, snow: bool, below_limit: bool, loaded: bool) -> i32 {
+    if rising { return if !reversible && !air && !snow { 1 } else { 0 } }
+    if !below_limit { return 0 }
+    if !loaded { return -1 }
+    if snow { 1 } else { 0 }
+}
+
+// Plan a complete preflight from the same material snapshot. Every move reads
+// one new head and vacates its tail. A borrowed settled layer is legal only on
+// step zero. Codes 1 and 2 require open surface or passable head, 3 earth.
+// Header: source map, validate top snow, permanent preflight, row count.
+// Rows: relative offset, permission, before index, after index, hardening.
+pub fn pillars_prepare(shifting: bool, active: bool, steps: i32, depth: i32, rising: bool, reversible: bool, kinds: [i32], mut rows: [i32]) -> i32 {
+    if shifting { return 0 }
+    if !active || steps >= depth || depth < 1 || depth > 16 { return -1 }
+    if kinds.len() < depth.to_u64() || rows.len() < (4 + 5 * (depth + 1)).to_u64() { return -1 }
+    let first = steps == 0
+    rows[0] = if first { 1 } else { 0 }
+    rows[1] = if first && !rising { 1 } else { 0 }
+    rows[2] = if reversible { 0 } else { 1 }
+    rows[3] = depth + 1
+    let count = (depth + 1).to_u64()
+    for i in 0..count {
+        let p = 4 + 5 * i
+        let n = i.to_i32()
+        rows[p] = n
+        rows[p+1] = if n > 0 { 3 } else if first && rising { 1 } else { 2 }
+        rows[p+2] = n - 1
+        rows[p+3] = if n == depth { -1 } else { n }
+        rows[p+4] = if n == depth { 0 } else { kinds[i] >> 11 }
+    }
+    1
+}
+
+// Prepaid siblings skip both the stamina hook and cooldown. A recursive
+// payment must fail even during the first sibling's cooldown notification.
+// 0 refused, 1 paid, 2 charge ability, 3 charge combo.
+pub fn pillars_checkout(paying: bool, active: bool, paid: bool, lane: bool, combo: bool, mut hooks: [i32]) -> i32 {
+    if paying || !active || hooks.len() < 2 { return 0 }
+    if paid { return 1 }
+    hooks[0] = if lane { 1 } else { 0 }
+    hooks[1] = if combo { 0 } else { 1 }
+    if combo { 3 } else { 2 }
+}
+
+// Rider lift, payment boundary and terrain transaction. Slots 0..2 are the
+// wait counter, recheck after spending, and remember-source instruction.
+// The remaining slots hold the committed travel, permanent ownership span
+// and rider scan limit. Advance the host cursor only after a successful write.
+pub fn pillars_advance(up: bool, occupants: i32, waits: i32, paid: bool, reversible: bool, steps: i32, combo: bool, lane: bool, builder: bool, mut state: [i32], mut push: [f64]) -> i32 {
+    if state.len() < 6 || push.len() < 2 { return 0 }
+    let action = lands_shift(up, occupants, waits, paid, reversible, steps, combo, lane, mut state)
+    if action == 0 { return 0 }
+    push[0] = if up { 0.75 } else { -0.75 }
+    push[1] = 1.75
+    state[3] = if action == 1 { steps } else { steps + 1 }
+    state[4] = if action == 3 && builder { state[3] } else { 0 }
+    state[5] = 128
+    action
+}
+
+// Recheck the post-callback position, including overlap on all three axes.
+pub fn pillars_aligned(x: i32, y: i32, z: i32, radius: f64, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64) -> bool {
+    let cx = x.to_f64()
+    let cy = y.to_f64()
+    let cz = z.to_f64()
+    bx > cx - radius && ax < cx + radius && by > cy - radius && ay < cy + radius && bz > cz - radius && az < cz + radius
+}
+
+// Match the long tick divisor, including the zero-divisor case.
+pub fn pillars_sound(tick: i64, reduction: i32) -> i32 {
+    let divisor = reduction.to_i64() + 2
+    if divisor == 0 { return -1 }
+    if divisor == -1 || tick % divisor == 0 { 1 } else { 0 }
+}
+
+// Only the raised portion above the original ground is a construction.
+@overflow(wrap)
+pub fn pillars_raised(height: i32, steps: i32, mut cells: [i32]) -> bool {
+    let ground = height - steps
+    for i in 0..cells.len() {
+        cells[i] = if cells[i] > ground { 1 } else { 0 }
+    }
+    true
+}
+
+// Delay all expiry until the final sibling closes.
+@overflow(wrap)
+pub fn pillars_finish(count: i32, duration: i64, mut remaining: [i32]) -> i32 {
+    if remaining.len() < 1 { return 0 }
+    remaining[0] = count - 1
+    if remaining[0] != 0 { return 0 }
+    if duration <= 0 { 1 } else { 2 }
+}

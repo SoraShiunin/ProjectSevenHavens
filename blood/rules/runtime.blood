@@ -1,0 +1,151 @@
+// Ordered cast commit. Registration is fenced on both sides of the
+// attribute event because the event or a stamina listener can retire a cast.
+priv const runtime_op_rest: i32 = 1
+priv const runtime_op_charge: i32 = 2
+priv const runtime_op_start: i32 = 3
+priv const runtime_op_attach: i32 = 4
+priv const runtime_op_notice: i32 = 5
+
+pub fn runtime_activation(veto: bool, online: bool, revoked: bool, dead: bool, afterglow: bool, same_world: bool, current: bool, perma: bool, started: bool, passive: bool, charge: bool) -> i32 {
+    let policy = players_activation(veto, online, revoked, dead, afterglow, same_world, current, perma, started, passive, charge)
+    if policy == 0 { return 0 }
+    let steps = runtime_op_attach
+    if (policy & 4) != 0 { steps += runtime_op_notice * 16 }
+    steps = runtime_op_start + 16 * steps
+    if (policy & 2) != 0 { steps = runtime_op_charge + 16 * steps }
+    if (policy & 1) != 0 { steps = runtime_op_rest + 16 * steps }
+    steps
+}
+
+// Rows are supplied in event priority order. Each row has an operator and
+// JVM value kind, independent long/int and double/float conversions. A SET
+// can change the accumulator type. Return its original reference by index
+// when no subsequent arithmetic produces a new boxed value.
+pub fn runtime_attributes(count: i32, tags: [i32], mut whole: [i64], mut real: [f64]) -> i32 {
+    if count <= 0 { return 0 }
+    let rows = count.to_u64() + 1
+    if tags.len() < rows * 2 || real.len() < rows * 2 || whole.len() < rows * 2 { return -7 }
+    let kind = tags[1]
+    let integral = whole[0]
+    let decimal = real[0]
+    let result: i32 = 0
+    for i in 1..rows {
+        let p = i * 2
+        let op = tags[p]
+        let operand = tags[p + 1]
+        if op == 4 {
+            if kind == 0 { return i.to_i32() }
+            kind = operand
+            integral = whole[p]
+            decimal = real[p]
+            result = i.to_i32()
+            continue
+        }
+        if kind == 0 || operand == 0 { return -5 }
+        if op == 3 && real[p] == 0.0 { return -6 }
+        if kind == 1 {
+            decimal = general_attribute(op, decimal, real[p])
+        } else if kind == 2 {
+            decimal = general_attribute_float(op, decimal.to_f32(), real[p + 1].to_f32()).to_f64()
+        } else if kind == 3 || kind == 4 {
+            if op < 2 {
+                let delta = if kind == 4 { whole[p + 1] } else { whole[p] }
+                integral = general_attribute_int(op, integral, delta)
+                if kind == 4 { integral = integral.to_i32().to_i64() }
+            } else {
+                let promoted = general_attribute(op, integral.to_f64(), real[p])
+                integral = if kind == 4 { promoted.to_i32().to_i64() } else { promoted.to_i64() }
+            }
+        } else {
+            // AttributeModifier treats arithmetic on any other Number as integer zero.
+            integral = 0
+            kind = 4
+        }
+        result = -kind
+    }
+    whole[0] = integral
+    real[0] = decimal
+    result
+}
+
+// Sweep one validated motion. The initial length fixes the sample count.
+// Recompute the suffix when a callback has redirected the original vector.
+pub fn runtime_sweep(count: i32, start: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut points: [f64]) -> bool {
+    if count < 1 || start < 0 || points.len() < count.to_u64() * 3 { return false }
+    for i in start.to_u64()..count.to_u64() {
+        let ratio = (i + 1).to_f64() / count.to_f64()
+        points[3 * i] = x + dx * ratio
+        points[3 * i + 1] = y + dy * ratio
+        points[3 * i + 2] = z + dz * ratio
+    }
+    true
+}
+
+// Preserve the N, E, S, W query order even with mutable protection hooks.
+// For each face emit a mask of earlier winners that exclude it. A tie keeps
+// the earlier face. The host can skip those block reads before calling hooks.
+priv fn runtime_wall_gap(origin: f64, neighbor: i32) -> f64 {
+    let delta = neighbor.to_f64() + 0.5 - origin
+    if delta < 0.0 { -delta } else { delta }
+}
+
+pub fn runtime_wall_faces(x: f64, z: f64, bx: i32, bz: i32) -> i32 {
+    let north = runtime_wall_gap(z, bz.wrapping_sub(1))
+    let east = runtime_wall_gap(x, bx.wrapping_add(1))
+    let south = runtime_wall_gap(z, bz.wrapping_add(1))
+    let west = runtime_wall_gap(x, bx.wrapping_sub(1))
+    let mask: i32 = 0
+    if east >= north { mask += 16 }
+    if south >= north { mask += 256 }
+    if south >= east { mask += 512 }
+    if west >= north { mask += 4096 }
+    if west >= east { mask += 8192 }
+    if west >= south { mask += 16384 }
+    mask
+}
+
+pub fn runtime_wall_destination(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, low: i32, high: i32, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    let height = y + dy
+    let cell = height.to_i32()
+    if height < cell.to_f64() { cell = cell.wrapping_sub(1) }
+    if cell < low || cell >= high { return false }
+    point[0] = x + dx
+    point[1] = height
+    point[2] = z + dz
+    true
+}
+
+pub fn runtime_preview(stance: bool, avatar: bool, lit: bool, sensing: bool, tremor: bool, forced: bool, cooldown: bool, source: bool) -> i32 {
+    let style: i32 = if stance || avatar || lit || (sensing && tremor) { 1 } else { 0 }
+    if forced || cooldown || source { style += 2 }
+    style
+}
+
+// Internal helpers must never shadow the named move regardless of jar order.
+// Disabled definitions are still available for class-based mechanisms.
+// Addons load combinations immediately. Built-ins are resolved once all moves
+// exist because the combination can reference a later definition.
+priv const runtime_op_named: i32 = 1
+priv const runtime_op_combo: i32 = 2
+priv const runtime_op_multi: i32 = 4
+priv const runtime_op_passive: i32 = 8
+
+pub fn runtime_registration(external: bool, addon: bool, helper: bool, enabled: bool, combo: bool, multi: bool, passive: bool) -> i32 {
+    if external && !addon { return -1 }
+    if !enabled || helper { return 0 }
+    let roles = runtime_op_named
+    if external && combo { roles += runtime_op_combo }
+    if multi { roles += runtime_op_multi }
+    if passive { roles += runtime_op_passive }
+    roles
+}
+
+// Same-world punches toggle an active wall run off. An obsolete run must
+// be retired before checking the new world's movement and permissions.
+pub fn runtime_wall_punch(has_profile: bool, cooling: bool, active: bool, same_world: bool) -> i32 {
+    if !has_profile || cooling { return 0 }
+    if !active { return 1 }
+    if same_world { return 2 }
+    3
+}

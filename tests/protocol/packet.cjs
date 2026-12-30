@@ -8,7 +8,13 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
    const base=read().length;
    cmd('packetprobe');
    await until(/PACKET_CHECK END STATE/,12,base);
-   return read().slice(base).split('\n').find(l=>l.includes('PACKET_CHECK STATE AuditOne'))||'';
+   const states=read().slice(base).split('\n').filter(l=>l.includes('PACKET_CHECK STATE AuditOne '));
+   check(states.length===1,'Missing or ambiguous caster state');
+   const fields=/STATE AuditOne slot=(\d+) bind=(\S*) stamina=\S+ board=(true|false) plant=(true|false) elements=(.*?) active=\[([^\]]*)\] health=\S+ pos=\S+ aim=(\S+) rows=(.*)/.exec(states[0]);
+   check(fields,'Malformed caster state: '+states[0]);
+   const [,slot,bind,board,plant,elements,active,aim,rows]=fields;
+   const names=value=>value ? value.split(/,\s*/) : [];
+   return {slot:Number(slot),bind,board:board==='true',plant:plant==='true',elements:names(elements),active:names(active),aim,rows};
  }
  async function start(move,fire){
    const base=read().length;
@@ -35,7 +41,7 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  for(const line of ['b choose air','b bind AirBlast 1','b add spirit','b bind Agility2 2','b bind Float2 3','b bind SpiritStruck 4','b b AirShield 5','b b AirSuction 6','b b Tornado 7','b h AirBlast','b help Agility2','b help EarthDome','b help Twister','b status','b status feedback'])await playerCommand(line);
  a.slot(0);a.look(0,0);await wait(350);
  const first=await sample();
- check(first.includes('bind=AirBlast')&&first.includes('Air')&&first.includes('Spirit'),'client element and bind commands: '+first);
+ check(first.slot===1 && first.bind==='AirBlast' && first.elements.includes('Air') && first.elements.includes('Spirit'),'client element and bind commands: '+JSON.stringify(first));
  check(messages.some(s=>s.includes('feedback on'))&&messages.some(s=>s.includes('Slot 1')),'missing status or feedback text');
  const help=messages.join(' ');
  check(/Left click while aiming at an entity/i.test(help) && /Tap sneak to select/i.test(help), 'AirBlast help text');
@@ -46,12 +52,12 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
    'EarthDome self and projected recipes');
  check(/Recipe: AirShield .*Tornado \(left-click\)/.test(help)
    && /Alternate recipe: AirShield .*AirBlast \(left-click\)/.test(help), 'Twister recipes');
- check(first.includes('board=true'),'ordinary sidebar absent: '+first);
- const rows=first.split(' rows=')[1]||'';
+ check(first.board,'ordinary sidebar absent: '+JSON.stringify(first));
+ const rows=first.rows;
  check(['AirBlast','Agility2','Float2','SpiritStruck'].every(s=>rows.includes(s))&&!/stamina/i.test(rows),
    'incorrect board rows: '+rows);
- await playerCommand('b board');check((await sample()).includes('board=false'),'hide sidebar');
- await playerCommand('b board');check((await sample()).includes('board=true'),'restore sidebar');
+ await playerCommand('b board');check((await sample()).board===false,'hide sidebar');
+ await playerCommand('b board');check((await sample()).board===true,'restore sidebar');
  mark('commands, ability help, combo recipes, saved binds and sidebar toggle passed');
  // Same client frame. A stale head would send the gust south.
  const core=await start('AirBlast',()=>{a.look(-90,0);a.punch()});
@@ -65,11 +71,11 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  check(hud.some(bar=>/stamina/i.test(JSON.stringify(bar))),'missing stamina boss packet');
  // Only the AirStream recipe may punch through a maintained AirShield.
  a.slot(4);a.look(0,0);await wait(400);
- check((await sample()).includes('bind=AirShield'),'AirShield shortcut bind');
+ check((await sample()).bind==='AirShield','AirShield shortcut bind');
  const shield=await start('AirShield',()=>a.sneak(true));
  check(shield.after.includes('active=true'),'AirShield did not hold');
  a.slot(5);await wait(200);
- check((await sample()).includes('bind=AirSuction'),'AirSuction shortcut bind');
+ check((await sample()).bind==='AirSuction','AirSuction shortcut bind');
  const sequence=read().length;
  a.punch();await wait(220);
  a.slot(0);await wait(220);
@@ -77,10 +83,10 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  const during=read().slice(sequence);
  check(!/PACKET_CHECK START AuditOne (AirBlast|AirSuction) /.test(during),'ordinary cast leaked into AirStream');
  check(stream.after.includes('active=true') && stream.charge>0,'unpaid or missing AirStream');
- const owners=(await sample()).split(' active=')[1]?.split(' health=')[0]||'';
+ const owners=(await sample()).active;
  check(owners.includes('AirStream')&&!owners.includes('AirShield'),'AirStream did not take over from shield');
  a.sneak(false);await wait(450);
- check(!(await sample()).includes('active=[AirStream'),'AirStream did not release');
+ check(!(await sample()).active.includes('AirStream'),'AirStream did not release');
  mark('AirStream reserved input, payment, takeover and release passed');
 
  // Exercise both stock finishers with real slots and punches. Let the previous
@@ -91,14 +97,14 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
    await start('AirShield',()=>a.sneak(true));
    a.sneak(false);await wait(180);
    a.slot(6);await wait(200);
-   check((await sample()).includes('bind=Tornado'),'missing Tornado shortcut');
+   check((await sample()).bind==='Tornado','missing Tornado shortcut');
    const tornado=await start('Tornado',()=>a.sneak(true));
    check(tornado.after.includes('active=true'),'Tornado did not hold');
    if(alternate){a.slot(0);await wait(200)}
    const twister=await start('Twister',()=>a.punch());
    check(twister.charge>0 && twister.after.includes('active=true'),'Twister missing or unpaid');
    check(!read().slice(twister.base).includes('PACKET_CHECK START AuditOne AirBlast '),'AirBlast leaked into Twister');
-   const running=(await sample()).split(' active=')[1]?.split(' health=')[0]||'';
+   const running=(await sample()).active;
    check(running.includes('Twister') && !running.includes('Tornado'),'Twister did not take over');
    a.sneak(false);await wait(230);
    mark('Twister via '+(alternate?'AirBlast':'Tornado')+' passed');
@@ -106,7 +112,7 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
 
  a.slot(1);a.look(0,-5);
  await wait(1800);
- check((await sample()).includes('bind=Agility2'),'Spirit slot unavailable');
+ check((await sample()).bind==='Agility2','Spirit slot unavailable');
  const dash=await start('Agility2',()=>a.punch());
  await until(/PACKET_CHECK COOLDOWN AuditOne Agility2Dash ADDED/,8,dash.base);
  check(dash.charge>0,'unpaid Agility2 dash');
@@ -120,22 +126,22 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  check(soar.after.includes('active=true'),'Soar not holding on sneak');
  a.sneak(false);
  await until(/PACKET_CHECK COOLDOWN AuditOne Agility2Soar ADDED/,12,soar.base);
- const timers=(await sample()).split(' rows=')[1]||'';
+ const timers=(await sample()).rows;
  check(timers.includes('Dash') && timers.includes('Soar'), 'independent cooldowns not shown on sidebar: '+timers);
  mark('separate spirit dash and soar controls and blocked cast passed');
  a.slot(2);await wait(750);
- check((await sample()).includes('bind=Float2'),'Float2 bind unavailable');
+ check((await sample()).bind==='Float2','Float2 bind unavailable');
  const float=await start('Float2',()=>a.punch());
  check(float.after.includes('active=true'),'Float2 not active');
  a.sneak(true);await wait(300);a.sneak(false);
  await until(/PACKET_CHECK COOLDOWN AuditOne Float2 ADDED/,12,float.base);
- check(!(await sample()).includes('active=[Float2'),'Float2 did not cancel');
+ check(!(await sample()).active.includes('Float2'),'Float2 did not cancel');
  cmd('minecraft:tp AuditOne 1.5 120 1.5 0 0');
  cmd('minecraft:tp AuditTwo 1.5 120 3.5 180 0');
  await wait(800);
  a.slot(3);a.move(0,0,0,true);b.move(0,0,0,true);a.lookAt(b.position.x,b.position.y+1,b.position.z);
  await wait(750);
- check((await sample()).includes('bind=SpiritStruck'),'SpiritStruck bind unavailable');
+ check((await sample()).bind==='SpiritStruck','SpiritStruck bind unavailable');
  const struck=await start('SpiritStruck',()=>{a.attack(b.entityId);a.punch()});
  check(read().slice(struck.base).includes('DAMAGE AuditOne AuditTwo ENTITY_ATTACK'),'missing actual melee contact');
  check(struck.after.includes('active=true'),'SpiritStruck failed to hold');
@@ -153,10 +159,15 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  cmd('minecraft:tp AuditTwo 24.5 120 9.5 180 0');
  await wait(750);
  a.move(0,0,0,true); b.move(0,0,0,true);
- for(const line of ['b add earth','b add water','b add chi','b bind RaiseEarth 8','b bind Torrent 9',
-   'b help Torrent','b help OctopusForm','b help RapidPunch']) await playerCommand(line);
- check((await sample()).includes('plant=true'),'Stock Water grant did not include plant access');
- check(messages.filter(line=>line.includes('16 nearby plant blocks')).length>=2,'Missing ring plant costs in /b help');
+ for(const line of ['b add earth','b add water','b add chi','b bind RaiseEarth 8','b bind Torrent 9']) await playerCommand(line);
+ for(const move of ['Torrent','OctopusForm']) {
+   const from=messages.length;
+   await playerCommand('b help '+move);
+   check(messages.slice(from).some(line=>line.includes('Use water, one natural ice block, or 16 blocks of bent ice, placed ice or plants.')),
+     'Missing natural ice and finite-source costs in /b help '+move);
+ }
+ await playerCommand('b help RapidPunch');
+ check((await sample()).plant,'Stock Water grant did not include plant access');
  check(messages.some(line=>line.includes('hit counter')),'Missing RapidPunch feedback help');
  a.slot(7); a.lookAt(17.5,120.32,7.5); await wait(300);
  const column=await start('RaiseEarth',()=>a.punch());
@@ -168,7 +179,7 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  ]) {
    if (move==='OctopusForm') await playerCommand('b bind OctopusForm 9');
    a.slot(8); a.lookAt(x,y,1.5); await wait(300);
-   check((await sample()).includes('bind='+move),move+' unavailable in slot 9');
+   check((await sample()).bind===move,move+' unavailable in slot 9');
    const pull=await start(move,()=>a.punch());
    check(pull.after.includes('active=true'),move+' lost its plant selection');
    check(read().slice(pull.base).includes('PACKET_CHECK SELECTED '+move+' '+source),move+' missed '+source);
@@ -194,7 +205,7 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
    a.sneak(false); await wait(480);
    mark(move+' formed from '+source+' via punch and sneak, travelled through '+[...cells]+' and paid '+cost+' on arrival');
  }
- // A real cooldown and two uses of a single source. The second sneak looks away from all water.
+ // The second sneak looks away from water. A ready punch can also draw without sneaking.
  await playerCommand('b bind WaterManipulation 9');
  await playerCommand('b help WaterManipulation');
  check(messages.some(line=>line.includes('steers all your flying streams')), 'Missing steering help');
@@ -202,8 +213,8 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  // Intersect the exposed surface. A ray toward the middle clips the nearer stone lip at z=5.
  a.slot(8); a.lookAt(20.5,119.94,6.5); await wait(350);
  const waterState=await sample();
- check(waterState.includes('bind=WaterManipulation'), 'WaterManipulation missing');
- check(waterState.includes('aim=WATER@20,119,6'),'Water aim did not reach the surface '+waterState);
+ check(waterState.bind==='WaterManipulation', 'WaterManipulation missing');
+ check(waterState.aim==='WATER@20,119,6','Water aim did not reach the surface '+waterState.aim);
  const wm=read().length;
  a.sneak(true);
  await until(/PACKET_CHECK WATER initial/,5,wm);
@@ -212,33 +223,66 @@ module.exports=async({cmd,until,read,wait,check,a,b})=>{
  a.sneak(true);
  await until(/PACKET_CHECK WATER recalled/,4,wm);
  a.sneak(false); await wait(475);
+ const second=read().length;
  a.punch();
- await until(/PACKET_CHECK WATER pair/,4,wm);
+ // Keep the IDs of both northbound shots. A newly drawn head must not stand in
+ // for one of them when the observer later sees two eastbound streams.
+ await until(/PACKET_CHECK WATER pair(?:[\s\S]*?PACKET_CHECK WATER trace .* setup=false){2}/,4,second);
+ const waterStarts=/PACKET_CHECK START AuditOne WaterManipulation /g;
+ const waterCharges=/PACKET_CHECK COOLDOWN AuditOne WaterManipulation ADDED /g;
+ const paidShots=(log,n)=>(log.match(waterStarts)||[]).length===n && (log.match(waterCharges)||[]).length===n;
+ const heads=(log,heading)=>new Set([...log.matchAll(/PACKET_CHECK WATER trace .*?head=(\d+) .*?dir=([^,]+),[^,]+,(\S+) setup=false/g)]
+   .filter(([,,x,z])=>heading(Number(x),Number(z))).map(match=>match[1]));
+ const pairLog=read().slice(wm);
+ const north=heads(pairLog,(x,z)=>z<-.7);
+ check(paidShots(pairLog,2) && north.size===2,'WaterManipulation expected exactly two paid northbound shots before the turn');
+ const turn=read().length;
  a.look(-90,-3); a.punch();
- await until(/PACKET_CHECK WATER redirect/,4,wm);
- const wmLog=read().slice(wm);
- check((wmLog.match(/PACKET_CHECK START AuditOne WaterManipulation /g)||[]).length===2 &&
-       (wmLog.match(/PACKET_CHECK COOLDOWN AuditOne WaterManipulation ADDED /g)||[]).length===2,
-       'WaterManipulation did not launch exactly two paid shots');
- mark('WaterManipulation reused one source during cooldown and redirected both streams on an immediate turn');
+ await until(/PACKET_CHECK WATER redirect/,4,turn);
+ const east=heads(read().slice(turn),x=>x>.6);
+ check([...north].every(id=>east.has(id)),'WaterManipulation failed to redirect both original streams');
+ mark('WaterManipulation reused one source during cooldown and redirected both original streams on an immediate turn');
+ // Recovery is measured in wall time. It can expire between the pair marker
+ // and the turn packet, in which case that punch must fire the next shot too.
+ const recovered=/PACKET_CHECK COOLDOWN AuditOne WaterManipulation REMOVED /;
+ const onTurn=read().slice(turn).includes('PACKET_CHECK START AuditOne WaterManipulation ');
+ if(!onTurn){
+   const secondCharge=wm+pairLog.lastIndexOf('PACKET_CHECK COOLDOWN AuditOne WaterManipulation ADDED ');
+   const input=read().indexOf('PACKET_CHECK WATER input ',turn);
+   check(input>=turn && !recovered.test(read().slice(secondCharge,input)),
+     'WaterManipulation ready turn did not draw a third shot');
+   await until(recovered,4,secondCharge);
+   a.punch();
+ }
+ await until(/PACKET_CHECK AFTER AuditOne WaterManipulation at [\d.]+ active=true/,4,turn);
+ const third=read().slice(turn);
+ const before=Number(/PACKET_CHECK START AuditOne WaterManipulation \S+ at ([\d.]+)/.exec(third)?.[1]);
+ const after=Number(/PACKET_CHECK AFTER AuditOne WaterManipulation at ([\d.]+)/.exec(third)?.[1]);
+ check(paidShots(read().slice(wm),3) && before-after===16,'WaterManipulation expected one fresh 16-point shot after recovery');
+ mark('WaterManipulation paid for exactly one new shot '+(onTurn?'on the ready turn':'after a steering-only turn'));
  await playerCommand('b bind RapidPunch 8');
  cmd('minecraft:tp AuditTwo 17.5 120 3.5 180 0');
  await wait(700);
  a.slot(7); a.move(0,0,0,true); b.move(0,0,0,true);
  a.lookAt(b.position.x,b.position.y+1,b.position.z);
  await wait(450);
- check((await sample()).includes('bind=RapidPunch'),'RapidPunch unavailable in slot 8');
- const health=[b.health];
+ check((await sample()).bind==='RapidPunch','RapidPunch unavailable in slot 8');
+ const health=[b.health], rapidStart=messages.length;
+ check(health[0]===20,'RapidPunch target must start at full health');
  const record=value=>{if(health.at(-1)!==value)health.push(value)};
  b.on('health',record);
  const rapid=await start('RapidPunch',()=>{a.attack(b.entityId);a.punch()});
  const limit=Date.now()+3500;
- while(Date.now()<limit && (!messages.includes('RapidPunch · 4/4 hits') || health.length<5)) await wait(25);
+ while(Date.now()<limit && (!messages.slice(rapidStart).includes('RapidPunch · 4/4 hits') || health.length<5)) await wait(25);
+ // Observe at least another half-second. Regeneration is harmless, another debit is not.
+ await wait(550);
+ check(!(await sample()).active.includes('RapidPunch'),'RapidPunch remained active after its last hit');
  b.off('health',record);
- const counters=messages.filter(line=>/^RapidPunch · [1-4]\/4 hits$/.test(line));
+ const counters=messages.slice(rapidStart).filter(line=>/^RapidPunch · \d+\/4 hits$/.test(line));
  mark('RapidPunch health='+health.join(',')+' counters='+counters.length);
- check(rapid.charge===80 && counters.length===4 && counters.at(-1).includes('4/4'),'RapidPunch charge or confirmed hits');
- check(health.length>=5 && health.slice(1,5).every((value,i)=>value===health[0]-2*(i+1)),
+ check(rapid.charge===80 && counters.length===4 && counters.every((s,i)=>s==='RapidPunch · '+(i+1)+'/4 hits'),'RapidPunch charge or hit order '+counters.join(', '));
+ check(health.length>=5 && health.slice(1,5).every((value,i)=>value===health[0]-2*(i+1))
+  && health.slice(5).every((value,i)=>value>=health[4+i]),
   'Expected four separate 2-point PvP hits '+health.join(','));
  console.log('PSH_PACKET_PASS');
 }

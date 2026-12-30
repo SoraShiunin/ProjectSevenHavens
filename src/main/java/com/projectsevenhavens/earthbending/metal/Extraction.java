@@ -1,5 +1,8 @@
 package com.projectsevenhavens.earthbending.metal;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.EffectTravel;
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.board.BendingBoardManager;
@@ -26,6 +29,12 @@ import com.projectsevenhavens.util.TempBlock;
 public class Extraction extends MetalAbility {
 
 	private static ExtractionJournal journal;
+	private static final java.util.List<Material> DEPOSITS = java.util.List.of(
+			Material.IRON_ORE, Material.DEEPSLATE_IRON_ORE, Material.GOLD_ORE, Material.DEEPSLATE_GOLD_ORE,
+			Material.NETHER_QUARTZ_ORE, Material.NETHER_GOLD_ORE, Material.GILDED_BLACKSTONE,
+			Material.COPPER_ORE, Material.DEEPSLATE_COPPER_ORE);
+	private static final Material[] SUBSTRATES = {Material.STONE, Material.DEEPSLATE, Material.NETHERRACK, Material.BLACKSTONE};
+	private static final Material[] DROPS = {Material.RAW_IRON, Material.RAW_GOLD, Material.QUARTZ, Material.GOLD_NUGGET, Material.RAW_COPPER};
 
 	public static void initializeRecovery() {
 		try {
@@ -43,7 +52,15 @@ public class Extraction extends MetalAbility {
 
 	/** Query the inventory fence without loading chunks or attempting recovery. */
 	public static boolean hasPending(java.util.UUID player) {
-		return journal != null && journal.hasPending(player);
+		var policy = BloodGate.Extraction_hasPending;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> journal != null;
+		        case 2 -> journal.hasPending(player);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public static java.util.List<String> recovery(org.bukkit.command.CommandSender sender, java.util.List<String> args)
@@ -53,9 +70,18 @@ public class Extraction extends MetalAbility {
 	}
 
 	public static boolean isSourceFenced(Location location) {
-		return journal != null && journal.hasSources() && location != null
-				&& location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-				&& journal.fenced(location.getBlock());
+		var policy = BloodGate.Extraction_isSourceFenced;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> journal != null;
+		        case 2 -> journal.hasSources();
+		        case 3 -> location != null;
+		        case 4 -> location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4);
+		        case 5 -> journal.fenced(location.getBlock());
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	@Attribute("DoubleChance")
@@ -83,13 +109,18 @@ public class Extraction extends MetalAbility {
 		this.ironGolemDrops = getConfig().getInt("Abilities.Earth.Extraction.IronGolem.Drops");
 		this.ironGolemDamage = getConfig().getDouble("Abilities.Earth.Extraction.IronGolem.Damage");
 
-		if (this.bPlayer == null || !this.bPlayer.canBend(this) || hasAbility(player, Extraction.class)) {
+		var gate1085 = BloodGate.Extraction_Extraction_gate1.observe(this.bPlayer == null);
+		if (gate1085.probe == 2) gate1085 = gate1085.observe(this.bPlayer.canBend(this));
+		if (gate1085.probe == 3) gate1085 = gate1085.observe(hasAbility(player, Extraction.class));
+		if (gate1085.accept()) {
 			return;
 		}
 
-		if (journal == null || !journal.ready(player)) return;
+		var liveBranch341 = BloodGate.Extraction_open_branch1.observe(journal == null);
+		if (liveBranch341.probe == 2) liveBranch341 = liveBranch341.observe(journal.ready(player));
+		if (liveBranch341.accept()) return;
 		Location eye = GeneralMethods.getBendingEye(player);
-		double range = loadedAimRange(eye, Math.clamp(selectRange, 1, 24));
+		double range = loadedAimRange(eye, BloodRules.ore_extract(true, false, 0, selectRange));
 		if (range <= 0) return;
 		donor = aimedGolem(eye, range);
 		Location start;
@@ -99,17 +130,16 @@ public class Extraction extends MetalAbility {
 			originBlock = com.projectsevenhavens.util.BlockSource.aimed(player, range);
 			if (!canExtractOre(originBlock, eye, range)) return;
 			oreData = originBlock.getBlockData();
-			switch (oreData.getMaterial()) {
-				case IRON_ORE, DEEPSLATE_IRON_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, NETHER_QUARTZ_ORE,
-						NETHER_GOLD_ORE, GILDED_BLACKSTONE, COPPER_ORE, DEEPSLATE_COPPER_ORE -> { }
-				default -> { return; }
-			}
+			if (!DEPOSITS.contains(oreData.getMaterial())) return;
 			start = com.projectsevenhavens.interaction.SourceExit.toward(this, originBlock, eye, 0);
 			if (start == null) return;
 		}
 		returning = new EffectTravel.Flight(start, .9);
 		start(false);
-		if (originBlock != null && isStarted() && !isRemoved())
+		var effectGate186 = BloodGate.Extraction_Extraction_effect1.observe(originBlock != null);
+		if (effectGate186.probe == 2) effectGate186 = effectGate186.observe(isStarted());
+		if (effectGate186.probe == 3) effectGate186 = effectGate186.observe(isRemoved());
+		if (effectGate186.accept())
 			com.projectsevenhavens.util.BlockSource.reserveMiningClick(player, originBlock);
 	}
 
@@ -117,8 +147,11 @@ public class Extraction extends MetalAbility {
 	public static boolean pullOre(OrePull cast, PermanentTerrain.Cell edit,
 			ItemStack reward, java.util.function.BooleanSupplier valid) {
 		Player player = cast.getPlayer();
-		if (journal == null || !journal.ready(player) || !journal.available(edit.block())
-				|| planReward(player, reward) == null) return false;
+		var gate1086 = BloodGate.Extraction_pullOre_gate1.observe(journal == null);
+		if (gate1086.probe == 2) gate1086 = gate1086.observe(journal.ready(player));
+		if (gate1086.probe == 3) gate1086 = gate1086.observe(journal.available(edit.block()));
+		if (gate1086.probe == 4) gate1086 = gate1086.observe(planReward(player, reward) == null);
+		if (gate1086.accept()) return false;
 		return PermanentTerrain.authorizeOre(cast, edit, valid, () -> {
 			// A protection listener may have filled the last free slot.
 			ItemStack[] contents = planReward(player, reward);
@@ -134,25 +167,21 @@ public class Extraction extends MetalAbility {
 	private static ItemStack[] planReward(Player player, ItemStack reward) {
         var inventory = player.getInventory();
         ItemStack[] contents = inventory.getStorageContents();
-        int remaining = reward.getAmount();
-        int max = Math.min(inventory.getMaxStackSize(), reward.getMaxStackSize());
-        for (int i = 0; i < contents.length && remaining > 0; i++) {
+        int inventoryMax = inventory.getMaxStackSize();
+        int itemMax = reward.getMaxStackSize();
+        int[] slots = new int[contents.length];
+        int[] credit = new int[contents.length];
+        for (int i = 0; i < contents.length; i++) {
             ItemStack slot = contents[i];
-            if (slot == null || !slot.isSimilar(reward)) continue;
-            int add = Math.min(remaining, Math.max(0, max - slot.getAmount()));
-            if (add == 0) continue;
-            contents[i] = slot.clone();
-            contents[i].setAmount(slot.getAmount() + add);
-            remaining -= add;
+            slots[i] = slot == null || slot.getType().isAir() ? -1 : slot.isSimilar(reward) ? slot.getAmount() : -2;
         }
-        for (int i = 0; i < contents.length && remaining > 0; i++) {
-            if (contents[i] != null && !contents[i].getType().isAir()) continue;
-            int add = Math.min(remaining, max);
-            contents[i] = reward.clone();
-            contents[i].setAmount(add);
-            remaining -= add;
+        if (!BloodRules.ore_reward(reward.getAmount(), inventoryMax, itemMax, slots, credit)) return null;
+        for (int i = 0; i < contents.length; i++) {
+            if (credit[i] == 0) continue;
+            contents[i] = slots[i] == -1 ? reward.clone() : contents[i].clone();
+            contents[i].setAmount(credit[i]);
         }
-        return remaining == 0 ? contents : null;
+        return contents;
     }
 
     private int getAmount() {
@@ -161,9 +190,9 @@ public class Extraction extends MetalAbility {
 
 	private int getAmount(int max) {
 		final ThreadLocalRandom rand = ThreadLocalRandom.current();
-		int chanceMultiplier = rand.nextDouble() * 100 <= Math.clamp(this.tripleChance, 0, 100) ? 2 : (rand.nextDouble() * 100 <= Math.clamp(this.doubleChance, 0, 100) ? 1 : 0);
-		int min = chanceMultiplier * max + 1;
-		return rand.nextInt(max) + min;
+		int min = BloodRules.melt_loot(max, true, tripleChance, rand.nextDouble());
+		if (min == 0) min = BloodRules.melt_loot(max, false, doubleChance, rand.nextDouble());
+		return BloodRules.melt_yield(min, rand.nextInt(max));
 	}
 
 	@Override
@@ -173,7 +202,9 @@ public class Extraction extends MetalAbility {
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || getRunningTicks() > 60 || !bPlayer.canBend(this)) { remove(); return; }
+		var decision603 = BloodGate.Extraction_progress_decision1.observe(BloodRules.ore_extract(player.isOnline(), player.isDead(), getRunningTicks(), selectRange) == 0);
+		if (decision603.probe == 2) decision603 = decision603.observe(bPlayer.canBend(this));
+		if (decision603.accept()) { remove(); return; }
 		Location eye = GeneralMethods.getBendingEye(player);
 		if (!returning.deliver(this, eye, org.bukkit.Particle.CRIT)) return;
 		try {
@@ -184,20 +215,27 @@ public class Extraction extends MetalAbility {
 	}
 
 	private void extract() {
-		if (journal == null || !player.isOnline() || player.isDead() || !bPlayer.canBend(this) || !journal.ready(player)) return;
+		var gate1087 = BloodGate.Extraction_extract_gate1.observe(journal == null);
+		if (gate1087.probe == 2) gate1087 = gate1087.observe(player.isOnline());
+		if (gate1087.probe == 3) gate1087 = gate1087.observe(player.isDead());
+		if (gate1087.probe == 4) gate1087 = gate1087.observe(bPlayer.canBend(this));
+		if (gate1087.probe == 5) gate1087 = gate1087.observe(journal.ready(player));
+		if (gate1087.accept()) return;
 		Material type;
 		ItemStack item;
 
 		final Location eye = GeneralMethods.getBendingEye(player);
-		final double range = Math.clamp(selectRange, 1, 24);
+		final double range = BloodRules.ore_extract(true, false, 0, selectRange);
 		final double loadedRange = loadedAimRange(eye, range);
 		if (loadedRange <= 0) return;
 		var golem = donor;
 		if (golem != null) {
 			if (!eligibleGolem(golem, eye, loadedRange)) return;
-			double damage = Math.clamp(ironGolemDamage, 0, 1_000_000);
-			if (!Double.isFinite(damage) || damage <= 0) return;
-			ItemStack reward = new ItemStack(Material.IRON_NUGGET, Math.clamp(ironGolemDrops, 1, 64));
+			double[] hit = new double[1];
+			int drops = BloodRules.melt_golem(ironGolemDamage, ironGolemDrops, hit);
+			if (drops == 0) return;
+			double damage = hit[0];
+			ItemStack reward = new ItemStack(Material.IRON_NUGGET, drops);
 			ItemStack[] rewardSlots = planReward(reward);
 			if (rewardSlots == null || !journal.golem(player, golem, rewardSlots,
 					() -> !isRemoved() && player.isOnline() && !player.isDead() && bPlayer.canBend(this)
@@ -208,48 +246,16 @@ public class Extraction extends MetalAbility {
 			return;
 		}
 		final Block selected = com.projectsevenhavens.util.BlockSource.aimed(player, loadedRange);
-		if (!originBlock.equals(selected) || !canExtractOre(selected, eye, range) || !oreData.equals(selected.getBlockData())) return;
+		var gate1088 = BloodGate.Extraction_extract_gate2.observe(originBlock.equals(selected));
+		if (gate1088.probe == 2) gate1088 = gate1088.observe(canExtractOre(selected, eye, range));
+		if (gate1088.probe == 3) gate1088 = gate1088.observe(oreData.equals(selected.getBlockData()));
+		if (gate1088.accept()) return;
 		final var original = selected.getBlockData();
-		switch (original.getMaterial()) {
-		case IRON_ORE:
-			type = Material.STONE;
-			item = new ItemStack(Material.RAW_IRON, this.getAmount(2));
-			break;
-		case DEEPSLATE_IRON_ORE:
-			type = Material.DEEPSLATE;
-			item = new ItemStack(Material.RAW_IRON, this.getAmount(2));
-			break;
-		case GOLD_ORE:
-			type = Material.STONE;
-			item = new ItemStack(Material.RAW_GOLD, this.getAmount(2));
-			break;
-		case DEEPSLATE_GOLD_ORE:
-			type = Material.DEEPSLATE;
-			item = new ItemStack(Material.RAW_GOLD, this.getAmount(2));
-			break;
-		case NETHER_QUARTZ_ORE:
-			type = Material.NETHERRACK;
-			item = new ItemStack(Material.QUARTZ, this.getAmount());
-			break;
-		case NETHER_GOLD_ORE:
-			type = Material.NETHERRACK;
-			item = new ItemStack(Material.GOLD_NUGGET, this.getAmount(6));
-			break;
-		case GILDED_BLACKSTONE:
-			type = Material.BLACKSTONE;
-			item = new ItemStack(Material.GOLD_NUGGET, this.getAmount(5));
-			break;
-		case COPPER_ORE:
-			type = Material.STONE;
-			item = new ItemStack(Material.RAW_COPPER, this.getAmount(2));
-			break;
-		case DEEPSLATE_COPPER_ORE:
-			type = Material.DEEPSLATE;
-			item = new ItemStack(Material.RAW_COPPER, this.getAmount(2));
-			break;
-		default:
-			return;
-		}
+		int[] recipe = new int[2];
+		int max = BloodRules.melt_deposit(DEPOSITS.indexOf(original.getMaterial()), recipe);
+		if (max == 0) return;
+		type = SUBSTRATES[recipe[0]];
+		item = new ItemStack(DROPS[recipe[1]], max == 1 ? getAmount() : getAmount(max));
 
 		if (planReward(item) == null) return;
 		var permission = new org.bukkit.event.block.BlockBreakEvent(selected, player);
@@ -268,70 +274,78 @@ public class Extraction extends MetalAbility {
 	}
 
 	private IronGolem aimedGolem(Location eye, double range) {
-		IronGolem closest = null;
-		double nearest = Double.POSITIVE_INFINITY;
-		for (var entity : eye.getWorld().getNearbyEntities(eye, range, range, range)) {
+		var nearby = eye.getWorld().getNearbyEntities(eye, range, range, range);
+		IronGolem[] donors = new IronGolem[nearby.size()];
+		double[] distances = new double[donors.length];
+		int count = 0;
+		for (var entity : nearby) {
 			if (!(entity instanceof IronGolem golem) || !eligibleGolem(golem, eye, range)) continue;
-			double distance = golem.getBoundingBox().getCenter().distanceSquared(eye.toVector());
-			if (distance < nearest) {
-				closest = golem;
-				nearest = distance;
-			}
+			distances[count] = golem.getBoundingBox().getCenter().distanceSquared(eye.toVector());
+			donors[count++] = golem;
 		}
-		return closest;
+		if (count == 0) return null;
+		int selected = BloodRules.finalgauntlet_donor(distances, count, Double.POSITIVE_INFINITY);
+		return selected < 0 ? null : donors[selected];
 	}
 
 	private boolean eligibleGolem(IronGolem golem, Location eye, double range) {
-		if (golem.getWorld() != eye.getWorld() || !golem.isValid() || golem.isDead() || golem.isInvulnerable()
-				|| golem.hasMetadata("BendingImmunity") || BendingBoardManager.isTeammate(player, golem)) return false;
+		var gate1089 = BloodGate.Extraction_eligibleGolem_gate1.observe(golem.getWorld() != eye.getWorld());
+		if (gate1089.probe == 2) gate1089 = gate1089.observe(golem.isValid());
+		if (gate1089.probe == 3) gate1089 = gate1089.observe(golem.isDead());
+		if (gate1089.probe == 4) gate1089 = gate1089.observe(golem.isInvulnerable());
+		if (gate1089.probe == 5) gate1089 = gate1089.observe(golem.hasMetadata("BendingImmunity"));
+		if (gate1089.probe == 6) gate1089 = gate1089.observe(BendingBoardManager.isTeammate(player, golem));
+		if (gate1089.accept()) return false;
 		Location center = golem.getBoundingBox().getCenter().toLocation(eye.getWorld());
 		var delta = center.toVector().subtract(eye.toVector());
-		double along = delta.dot(eye.getDirection());
-		double distance = delta.length();
-		double radius = golem.getWidth() / 2 + .2;
-		if (along <= 0 || distance > range || delta.lengthSquared() - along * along > radius * radius
-				|| RegionProtection.isRegionProtected(this, center)) return false;
+		var aim = eye.getDirection();
+		double[] distances = new double[2];
+		var decision604 = BloodGate.Extraction_eligibleGolem_decision1.observe(BloodRules.finalgauntlet_target(true, delta.getX(), delta.getY(), delta.getZ(), aim.getX(), aim.getY(), aim.getZ(), range, golem.getWidth(), distances));
+		if (decision604.probe == 2) decision604 = decision604.observe(RegionProtection.isRegionProtected(this, center));
+		if (decision604.accept()) return false;
+		double distance = distances[1];
 		Location sight = eye.clone().setDirection(delta);
-		return loadedAimRange(sight, distance) >= distance && eye.getWorld().rayTraceBlocks(eye, delta, distance,
-				org.bukkit.FluidCollisionMode.NEVER, true) == null;
+		var decision605 = BloodGate.Extraction_eligibleGolem_decision2.observe(loadedAimRange(sight, distance) >= distance);
+		if (decision605.probe == 2) decision605 = decision605.observe(eye.getWorld().rayTraceBlocks(eye, delta, distance, org.bukkit.FluidCollisionMode.NEVER, true) == null);
+		return decision605.accept();
 	}
 
 	private boolean canExtractOre(final Block source, final Location eye, final double range) {
 		if (source == null || source.getWorld() != eye.getWorld()) return false;
 		final var world = source.getWorld();
-		return world == player.getWorld() && source.getY() >= world.getMinHeight() && source.getY() < world.getMaxHeight()
-				&& world.isChunkLoaded(source.getX() >> 4, source.getZ() >> 4)
-				&& source.getLocation().add(.5, .5, .5).distanceSquared(eye) <= range * range
-				&& journal.available(source) && !TempBlock.isTempBlock(source) && !getMovedEarth().containsKey(source)
-				&& !RegionProtection.isRegionProtected(this, source.getLocation());
+		var decision606 = BloodGate.Extraction_canExtractOre_decision1.observe(world == player.getWorld());
+		if (decision606.probe == 2) decision606 = decision606.observe(BloodRules.ore_source(source.getY(), world.getMinHeight(), world.getMaxHeight(), source.getX(), source.getZ(), eye.getX(), eye.getY(), eye.getZ(), range));
+		if (decision606.probe == 3) decision606 = decision606.observe(world.isChunkLoaded(source.getX() >> 4, source.getZ() >> 4));
+		if (decision606.probe == 4) decision606 = decision606.observe(journal.available(source));
+		if (decision606.probe == 5) decision606 = decision606.observe(TempBlock.isTempBlock(source));
+		if (decision606.probe == 6) decision606 = decision606.observe(getMovedEarth().containsKey(source));
+		if (decision606.probe == 7) decision606 = decision606.observe(RegionProtection.isRegionProtected(this, source.getLocation()));
+		return decision606.accept();
 	}
 
 	private static double loadedAimRange(final Location eye, final double range) {
 		final var world = eye.getWorld();
 		final var direction = eye.getDirection();
-		final int steps = Math.max(1, (int) Math.ceil(range / .2));
-		final double margin = .2;
-		Location previous = eye;
-		for (int step = 1; step <= steps; step++) {
-			final Location next = eye.clone().add(direction.clone().multiply(range * step / steps));
-			final double safe = range * (step - 1) / steps;
-			if (Math.min(previous.getY(), next.getY()) - margin < world.getMinHeight()
-					|| Math.max(previous.getY(), next.getY()) + margin >= world.getMaxHeight()) return safe;
-			final int minX = Location.locToBlock(Math.min(previous.getX(), next.getX()) - margin) >> 4;
-			final int maxX = Location.locToBlock(Math.max(previous.getX(), next.getX()) + margin) >> 4;
-			final int minZ = Location.locToBlock(Math.min(previous.getZ(), next.getZ()) - margin) >> 4;
-			final int maxZ = Location.locToBlock(Math.max(previous.getZ(), next.getZ()) + margin) >> 4;
-			for (int x = minX; x <= maxX; x++) {
-				for (int z = minZ; z <= maxZ; z++) if (!world.isChunkLoaded(x, z)) return safe;
+		// Both selection paths are capped at 24 blocks, or 120 segments.
+		int[] chunks = new int[120 * 4];
+		double[] safe = new double[121];
+		int count = BloodRules.melt_ore_ray(eye.getX(), eye.getY(), eye.getZ(), direction.getX(), direction.getY(),
+				direction.getZ(), range, world.getMinHeight(), world.getMaxHeight(), chunks, safe);
+		if (count < 0) return 0;
+		for (int i = 0; i < count; i++) {
+			int n = i * 4;
+			for (int x = chunks[n]; x <= chunks[n+1]; x++) {
+				for (int z = chunks[n+2]; z <= chunks[n+3]; z++) if (!world.isChunkLoaded(x, z)) return safe[i];
 			}
-			previous = next;
 		}
-		return range;
+		return safe[count];
 	}
 
 	@Override
 	public Location getLocation() {
-		if (returning != null && !returning.arrived()) return returning.head();
+		var liveBranch342 = BloodGate.Extraction_getLocation_branch1.observe(returning != null);
+		if (liveBranch342.probe == 2) liveBranch342 = liveBranch342.observe(returning.arrived());
+		if (liveBranch342.accept()) return returning.head();
 		if (originBlock != null) {
 			return this.originBlock.getLocation();
 		} else if (this.player != null) {
@@ -347,12 +361,12 @@ public class Extraction extends MetalAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Extraction.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Extraction.isHarmlessAbility;
 	}
 
 	public double getDoubleChance() {

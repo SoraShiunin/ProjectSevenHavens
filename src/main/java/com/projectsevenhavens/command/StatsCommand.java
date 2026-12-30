@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -56,27 +59,27 @@ public class StatsCommand extends BendingCommand {
 		}
 		final CoreAbility ability = CoreAbility.getAbility(args.get(1));
 		final Element element = Element.getElement(args.get(1));
-		Object object = null;
-		if (ability != null) {
-			object = ability;
-		} else if (element != null) {
-			object = element;
-		}
 		final Statistic statistic = Statistic.getStatistic(args.get(2));
 
 		final boolean containsGet = this.contains(args.get(0), Arrays.asList(getaliases));
 		final boolean containsLeaderboard = this.contains(args.get(0), Arrays.asList(leaderboardaliases));
-		if (!containsGet && !containsLeaderboard) {
-			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidLookup);
-			return;
-		} else if (object == null && !args.get(1).equalsIgnoreCase("all")) {
-			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidSearchType);
-			return;
-		} else if (statistic == null) {
-			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.invalidStatistic);
+		final int route = BloodRules.chat_statistics(containsGet, containsLeaderboard, ability != null,
+				element != null, args.get(1).equalsIgnoreCase("all"), statistic != null);
+		if (route >= 4) {
+			String error = switch (route) {
+				case 4 -> this.invalidLookup;
+				case 5 -> this.invalidSearchType;
+				default -> this.invalidStatistic;
+			};
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + error);
 			return;
 		}
-		if (containsGet) {
+		final Object object = switch (Math.abs(route)) {
+			case 1 -> ability;
+			case 2 -> element;
+			default -> null;
+		};
+		if (route > 0) {
 			Player target = null;
 			if (args.size() == 4) {
 				target = Bukkit.getPlayerExact(args.get(3));
@@ -93,7 +96,7 @@ public class StatsCommand extends BendingCommand {
 			}
 			final String message = this.getTarget(object, statistic, target);
 			ChatUtil.sendBrandingMessage(sender, ChatColor.translateAlternateColorCodes('&', message));
-		} else if (containsLeaderboard) {
+		} else {
 			final int requested;
 			try {
 				requested = args.size() == 4 ? Integer.parseInt(args.get(3)) : 1;
@@ -134,7 +137,9 @@ public class StatsCommand extends BendingCommand {
 			for (Element element : Element.getAllElements()) choices.add(element.getName());
 			for (Element sub : Element.getAllSubElements()) choices.add(sub.getName());
 			for (CoreAbility ability : CoreAbility.getAbilitiesByName()) {
-				if (ability.isEnabled() && !ability.isHiddenAbility()) choices.add(ability.getName());
+				var liveBranch247 = BloodGate.StatsCommand_getTabCompletion_branch1.observe(ability.isEnabled());
+				if (liveBranch247.probe == 2) liveBranch247 = liveBranch247.observe(ability.isHiddenAbility());
+				if (liveBranch247.accept()) choices.add(ability.getName());
 			}
 			return new ArrayList<>(choices);
 		}
@@ -179,8 +184,9 @@ public class StatsCommand extends BendingCommand {
     }
 
     private List<String> render(CommandSender sender, Object object, Statistic statistic, int page, List<Score> scores) {
-        int pages = Math.max(1, (scores.size() + 9) / 10);
-        if (page < 1 || page > pages) {
+        MenuPage window = menuPage(scores.size(), 10, page);
+        int pages = window.pages();
+        if (!window.valid()) {
             sender.sendMessage(UiColors.NEGATIVE + (pages == 1 ? "Only page 1 is available." : "Choose a page between 1 and " + pages + "."));
             return List.of();
         }
@@ -191,8 +197,7 @@ public class StatsCommand extends BendingCommand {
         ChatUtil.sectionBreak(sender);
         List<String> messages = new ArrayList<>();
         if (scores.isEmpty()) messages.add(UiColors.MUTED + "No statistics found.");
-        int first = (page - 1) * 10;
-        for (int index = first; index < Math.min(first + 10, scores.size()); index++) {
+        for (int index = window.first(); index < window.end(); index++) {
             Score score = scores.get(index);
             String name = Bukkit.getOfflinePlayer(score.uuid()).getName();
             messages.add(UiColors.MUTED.toString() + (index + 1) + ") " + UiColors.TEXT

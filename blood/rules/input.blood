@@ -1,0 +1,281 @@
+// Player input. IDs correspond to the runtime type adapter and the effect switch in BendingListener.
+// Zero skips the cast. Shared IDs intentionally combine alternate forms of the same move.
+pub fn input_action(binding: i32, pressed_sneak: bool, sprinting: bool, crouched: bool) -> i32 {
+    if pressed_sneak {
+        match binding {
+            1 => 1, // Tornado
+            2 => 2, // AirBlast
+            3 => 3, // Crosswind
+            4 => 4, // AirBurst
+            5 => 5, // AirSuction
+            6 => 6, // AirSwipe
+            7 => 7, // AirShield
+            8 => 8, // AirBreath
+            9 => 9, // Suffocate
+            10 => 10, // Bloodbending
+            11 => 11, // IceBlast
+            12 => 12, // IceSpikeBlast
+            13 => 12, // IceSpikePillar
+            14 => 12, // IceSpikePillarField
+            15 => 13, // OctopusForm
+            16 => 14, // PhaseChange
+            17 => 15, // WaterManipulation
+            18 => 16, // WaterRing
+            19 => 17, // PlantControl
+            20 => 18, // FireShots
+            21 => 19, // FireBreath
+            22 => 20, // WaterBubble
+            23 => 21, // SurgeWall
+            24 => 21, // SurgeWave
+            25 => 22, // Torrent
+            26 => 22, // TorrentWave
+            27 => 23, // WaterArms
+            28 => 24, // Mend
+            29 => 25, // HealingWaters
+            30 => 26, // FrostBreath
+            31 => 27, // Catapult
+            32 => 28, // EarthSurf
+            33 => 29, // EarthBlast
+            34 => 30, // EarthArmor
+            35 => 31, // RaiseEarth
+            36 => 31, // RaiseEarthWall
+            37 => 32, // Collapse
+            38 => 32, // CollapseWall
+            39 => 33, // Shockwave
+            40 => 34, // HighJump
+            41 => 35, // EarthTunnel
+            42 => 36, // Tremorsense
+            43 => 37, // Extraction
+            44 => 38, // LavaFlow
+            45 => 39, // EarthSmash
+            46 => 40, // MetalClips
+            47 => 41, // EarthGrab
+            48 => 42, // Blaze
+            49 => 42, // BlazeArc
+            50 => 42, // BlazeRing
+            51 => 43, // FireBlast
+            52 => 43, // FireBlastCharged
+            53 => 44, // HeatControl
+            54 => 45, // FireBurst
+            55 => 46, // FireShield
+            56 => 47, // Lightning
+            57 => 48, // Backdraft
+            58 => 49, // LightningStream
+            59 => 50, // Combustion
+            60 => 51, // FireManipulation
+            _ => 0
+        }
+    } else {
+        match binding {
+            2 => 54, // AirBlast
+            3 => 56, // Crosswind
+            4 => 58, // AirBurst
+            5 => 57, // AirSuction
+            6 => 61, // AirSwipe
+            10 => 63, // Bloodbending
+            11 => 64, // IceBlast
+            12 => 65, // IceSpikeBlast
+            13 => 65, // IceSpikePillar
+            14 => 65, // IceSpikePillarField
+            15 => 66, // OctopusForm
+            16 => 67, // PhaseChange
+            17 => 70, // WaterManipulation
+            18 => 71, // WaterRing
+            19 => 72, // PlantControl
+            20 => 95, // FireShots
+            22 => 68, // WaterBubble
+            23 => 74, // SurgeWall
+            24 => 74, // SurgeWave
+            25 => 75, // Torrent
+            26 => 75, // TorrentWave
+            27 => 23, // WaterArms
+            29 => 102, // HealingWaters
+            31 => 76, // Catapult
+            32 if sprinting => 77, // EarthSurf
+            33 => 78, // EarthBlast
+            34 => 86, // EarthArmor
+            35 => 83, // RaiseEarth
+            36 => 83, // RaiseEarthWall
+            37 => 84, // Collapse
+            38 => 84, // CollapseWall
+            39 => 85, // Shockwave
+            40 => 105, // HighJump
+            41 => 52, // EarthTunnel
+            42 => 87, // Tremorsense
+            44 => 90, // LavaFlow
+            45 => 91, // EarthSmash
+            46 => 88, // MetalClips
+            47 => 92, // EarthGrab
+            48 => 93, // Blaze
+            49 => 93, // BlazeArc
+            50 => 93, // BlazeRing
+            51 => 94, // FireBlast
+            52 => 94, // FireBlastCharged
+            53 => 97, // HeatControl
+            54 => 99, // FireBurst
+            55 => 100, // FireShield
+            58 => 53, // LightningStream
+            59 => 103, // Combustion
+            60 => 104, // FireManipulation
+            61 => 55, // AirStep
+            62 => 59, // AirScooter
+            63 => 60, // AirSpout
+            64 => 62, // FlightMultiAbility
+            65 => 69, // WaterSpout
+            66 => 69, // WaterSpoutWave
+            67 => 73, // IceBridge
+            68 => 79, // Push
+            69 => 80, // Pull
+            70 if crouched => 81, // EarthFold
+            71 => 82, // Shatter
+            72 => 85, // Ripple
+            73 => 89, // LavaSurge
+            74 => 96, // FireJet
+            75 => 98, // Illumination
+            76 => 101, // WallOfFire
+            77 => 106, // RopeArrow
+            78 => 107, // Smokescreen
+            79 => 108, // WarriorStance
+            80 => 109, // AcrobatStance
+            81 => 110, // AvatarState
+            _ => 0
+        }
+    }
+}
+
+// A native contact and an arm swing may arrive in either order. Only the matching
+// second callback is consumed. A second same-kind callback starts a fresh pair.
+pub fn input_wall_pair(seen: bool, prior_tick: i64, prior_contact: bool, tick: i64, contact: bool) -> bool {
+    seen && prior_tick == tick && prior_contact != contact
+}
+
+// A contact veto still counts as a contact. Only air can shadow an item drop or right click.
+pub fn input_suppress_swing(tick: i64, air: bool, dropped: bool, drop_tick: i64, right_click: bool, contact: bool, contact_tick: i64) -> bool {
+    (air && ((dropped && drop_tick == tick) || right_click)) || (contact && contact_tick == tick)
+}
+
+// Routes in order: Chi contact recipe, ordinary punch recipe, cancellation on
+// successful Immobilize, direct Chi cast if no recipe consumed the attack.
+pub fn input_melee_routes(chi: bool, living: bool, quick: bool, kick: bool, chi_ability: bool, immobilize: bool) -> i32 {
+    let routes: i32 = 0
+    if quick || kick {
+        if chi && living { routes = 1 }
+    } else {
+        routes = if immobilize { 6 } else { 2 }
+    }
+    if chi && chi_ability { routes += 8 }
+    routes
+}
+
+// These four defensive preparations are the sole exceptions while suffocating.
+// A release always reaches the remaining gates and the MONITOR callbacks.
+pub fn input_suffocate_veto(releasing: bool, suffocating: bool, swipe: bool, fire: bool, earth: bool, water: bool) -> bool {
+    !releasing && suffocating && !(swipe || fire || earth || water)
+}
+
+pub fn input_offhand_preset(toggled: bool, empty: bool, dead: bool, disabled_world: bool) -> bool {
+    toggled && !empty && !dead && !disabled_world
+}
+
+// 1 records a turn. 2 removes a previous turn on a look back. A position-only
+// packet can carry the stale head yaw, in which case retain the existing record.
+pub fn input_turn(head: f32, yaw: f32, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64) -> i32 {
+    if head != yaw { return 1 }
+    if x == tx && y == ty && z == tz { return 2 }
+    0
+}
+
+// The body quadrant verifies the reported yaw, never supplies a replacement.
+pub fn input_cast_turn(recorded: i64, tick: i64, prior: f32, head: f32, cancelled: bool, mounted: bool, quadrant: i32, facing: i32) -> bool {
+    recorded == tick && prior == head && !cancelled && !mounted && (quadrant & 3) == facing
+}
+
+pub fn input_jump(rise: f64) -> bool {
+    (rise < 0.035 || rise > 0.037) && (rise < 0.116 || rise > 0.118)
+}
+
+// WorldTimeEvent ordinals are day, dusk, night, dawn. On startup synthesize
+// the previous phase. Low two pairs encode from and to. Upper bits select
+// moonset, moonrise, sunset and sunrise respectively, including skipped phases.
+pub fn input_world_phase(time: i64, fixed_day: bool, previous: i32) -> i32 {
+    let phase: i32 = 3
+    if fixed_day || time >= 23750 || time <= 12250 {
+        phase = 0
+    } else if time >= 12750 && time <= 23250 {
+        phase = 2
+    } else if time < 12750 {
+        phase = 1
+    }
+    if previous == phase { return 0 }
+    let prior = if previous < 0 { (phase + 3) % 4 } else { previous }
+    let transition = prior + phase * 4
+    if prior == 2 { transition += 16 }
+    if phase == 2 { transition += 32 }
+    if prior == 0 { transition += 64 }
+    if phase == 0 { transition += 128 }
+    transition
+}
+
+
+// Apply the ward before incoming stance. Attack penalties still apply when
+// Berserker is stronger, while two outgoing bonuses never multiply together.
+pub fn input_combat_multiplier(before_ward: f64, after_ward: f64, incoming: f64, outgoing: f64, rage: f64) -> f64 {
+    let defense = (after_ward / before_ward) * incoming
+    let penalty = if outgoing < 1.0 { outgoing } else { 1.0 }
+    let bonus = if outgoing > rage { outgoing } else { rage }
+    defense * (penalty * bonus)
+}
+
+// Eligibility precedes the cap. A positive hit with a zero cap is still sent
+// through the damage handler. No travel above the threshold produces no hit.
+pub fn input_wall_impact(distance: f64, threshold: f64, speed_loss: f64, cap: f64, mut hit: [f64]) -> bool {
+    let beyond = distance - threshold
+    if hit.len() == 0 || !(beyond > 0.0) { return false }
+    let damage = beyond / speed_loss
+    if !(damage > 0.0) { return false }
+    hit[0] = if damage < cap { damage } else { cap }
+    true
+}
+
+// On supported flights forget the pending Shockwave landing. Otherwise the
+// selected landing move precedes GracefulDescent, DensityShift and HydroSink.
+pub fn input_landing(flight: bool, shockwave: bool, catapult: bool, air_burst: bool, mut checks: [i32]) -> i32 {
+    if flight { return -1 }
+    if checks.len() < 3 { return 0 }
+    checks[0] = 0
+    checks[1] = 1
+    checks[2] = 2
+    if shockwave { return 1 }
+    if catapult { return 2 }
+    if air_burst { return 3 }
+    0
+}
+
+// Acrobatics is expressed as a reduction. Spirit passives specify the fraction
+// remaining. The two sources compete only after full landing protection fails.
+pub fn input_fall_factor(spirit: f64, acrobatics: bool, reduction: f64) -> f64 {
+    if !acrobatics || !std.f64.is_finite(reduction) { return spirit }
+    let bounded = if reduction < 0.0 { 0.0 } else if reduction > 1.0 { 1.0 } else { reduction }
+    let remaining = 1.0 - bounded
+    if remaining < spirit { remaining } else { spirit }
+}
+
+// Preserve Bukkit's normalize-then-multiply order. Vertical motion is cleared
+// only when the shared AirSpout / WaterSpout horizontal limit is exceeded.
+pub fn input_spout(x: f64, z: f64, mut motion: [f64]) -> bool {
+    let square = x*x + z*z
+    if motion.len() < 2 || !(square > 0.2 * 0.2) { return false }
+    let length = std.f64.sqrt(square)
+    motion[0] = (x / length) * 0.2
+    motion[1] = (z / length) * 0.2
+    true
+}
+
+// 0 leaves the event alone. 1 blocks it. 2 explicitly allows Creative flight
+// under a priority effect, even when a flight overlay is active as well.
+pub fn input_flight_toggle(tornado: bool, bloodbent: bool, breathbent: bool, jet: bool, avatar: bool, creative: bool, overlay: bool, flying: bool) -> i32 {
+    if tornado || bloodbent || breathbent || jet || avatar {
+        return if creative { 2 } else { 1 }
+    }
+    if overlay && flying { 1 } else { 0 }
+}

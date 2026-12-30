@@ -1,0 +1,91 @@
+// Combo admission, public lookup and history withdrawal share the
+// existing immutable lifecycle table. Split compound checks without
+// changing the original rejection, acceptance or forget destinations.
+priv fn pairing_require(mut routes: [i32], row: u64, extra: i32) -> () {
+    let no = routes[row * 2]
+    let yes = routes[row * 2 + 1]
+    gestures_edge(mut routes, row, no, extra)
+    gestures_edge(mut routes, extra.to_u64(), no, yes)
+}
+
+pub fn pairing_plan(mut routes: [i32]) -> bool {
+    if routes.len() < 294 || !finalimpactfields_combo(mut routes) { return false }
+    // A profile must belong to this exact online player. Missing owners,
+    // stale sessions and a blocked region have distinct outcomes.
+    pairing_require(mut routes, 1, 104)
+    pairing_require(mut routes, 104, 105)
+    // Registration checks apply only to built-ins. An unregistered input
+    // fails before any permission, element or preview callback.
+    pairing_require(mut routes, 23, 106)
+    pairing_require(mut routes, 29, 107)
+    // Debug binds bypass normal history ownership. A normal cast must
+    // have a nonempty history with the identical last gesture.
+    gestures_edge(mut routes, 108, 43, 51)
+    pairing_require(mut routes, 49, 109)
+
+    // Ordinary ArrayLists with exact, named stock steps may be encoded
+    // without calling add-on accessors. A missing alternate counts as empty.
+    // List kind at slots 220..222: absent, custom collection, built-in.
+    // Step kind at 223..226: missing, subclass, unnamed, named.
+    routes[220] = -1
+    routes[221] = 0
+    routes[222] = 1
+    routes[223] = 0
+    routes[224] = 0
+    routes[225] = 0
+    routes[226] = 1
+    // Custom collections may observe even a size or getLast request.
+    // They must reach the ordered matcher without a final-name probe.
+    gestures_edge(mut routes, 73, 0, 114)
+    gestures_edge(mut routes, 114, -1, 74)
+
+    // A public lookup is a full match only. Preserve the existing
+    // primary-first order and never prefetch the alternate across a hook.
+    // 0 miss, -1 compact comparison, -2 ordered add-on comparison.
+    gestures_edge(mut routes, 116, 0, 117)
+    gestures_edge(mut routes, 117, -2, 118)
+    gestures_edge(mut routes, 118, 0, 119)
+    gestures_edge(mut routes, 119, 0, 120)
+    gestures_edge(mut routes, 120, -2, 121)
+    gestures_edge(mut routes, 121, -2, 122)
+    gestures_edge(mut routes, 122, 0, -1)
+
+    // Withdraw only this tick's last step. Delay its overridable click
+    // accessor until the timestamp qualifies, then remove by object.
+    let empty = routes[59 * 2]
+    let last = routes[59 * 2 + 1]
+    let check_type = routes[60 * 2 + 1]
+    gestures_edge(mut routes, 59, 123, 123)
+    gestures_edge(mut routes, 123, empty, last)
+    gestures_edge(mut routes, 60, 124, 124)
+    gestures_edge(mut routes, 124, empty, check_type)
+
+    // Rows 125-126 hold the scheduler clocks. For add-ons use a live
+    // comparison instead of sampling a matrix of unrequested callbacks.
+    gestures_edge(mut routes, 127, 0, 128)   // recipe present
+    gestures_edge(mut routes, 128, 131, 129) // partial request
+    gestures_edge(mut routes, 129, 130, 130)
+    gestures_edge(mut routes, 130, 0, 146)   // another proper prefix
+    gestures_edge(mut routes, 146, 131, 131)
+    gestures_edge(mut routes, 131, 145, 132) // nonempty
+    gestures_edge(mut routes, 132, 145, 133) // enough history
+    gestures_edge(mut routes, 133, 134, 134)
+    gestures_edge(mut routes, 134, -1, 135)  // try the next older input
+    gestures_edge(mut routes, 135, 145, 136) // tick window and gap
+    // General contact gestures take precedence over equalsWithoutTime.
+    gestures_edge(mut routes, 136, 140, 137)
+    gestures_edge(mut routes, 137, 140, 138)
+    gestures_edge(mut routes, 138, 139, 144)
+    gestures_edge(mut routes, 139, 140, 144)
+    gestures_edge(mut routes, 140, 143, 141)
+    gestures_edge(mut routes, 141, 143, 142)
+    gestures_edge(mut routes, 142, 143, 144)
+    gestures_edge(mut routes, 143, 145, 144)
+    gestures_edge(mut routes, 144, 134, 134)
+    gestures_edge(mut routes, 145, 0, 130)   // retry only for prefixes
+    true
+}
+
+pub fn pairing_timely(now: i64, newer: i64, tick: i64, window: i32, check_gap: bool) -> bool {
+    now.wrapping_sub(tick) <= window.to_i64() && (!check_gap || newer.wrapping_sub(tick) <= 40)
+}

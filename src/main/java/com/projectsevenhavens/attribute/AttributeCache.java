@@ -1,5 +1,8 @@
 package com.projectsevenhavens.attribute;
 
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.AvatarAbility;
@@ -20,10 +23,6 @@ import java.util.Optional;
 import java.util.Set;
 
 public class AttributeCache {
-
-    private static final Set<String> AVATAR_POWER_ATTRIBUTES = Set.of("range", "radius", "reach", "length",
-            "width", "height", "speed", "velocity", "power", "knockback", "knockup", "force", "pull", "push",
-            "duration", "healing", "heal", "regenduration");
 
     private Field field;
     private String attribute;
@@ -79,15 +78,17 @@ public class AttributeCache {
      */
     public void calculateAvatarStateModifier(CoreAbility ability) {
         avatarStateModifier = Optional.empty();
-        // If the ability is an AvatarAbility and requires the Avatar element, we don't want to apply the AvatarState modifier
-        if (ability instanceof AvatarAbility && ((AvatarAbility) ability).requireAvatar()) return;
-
-        if (ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.ReferenceAttributeScaling", true)
-                && field.getType() != Boolean.TYPE && field.getType() != Boolean.class) {
+        boolean required = ability instanceof AvatarAbility avatar && avatar.requireAvatar();
+        int mode = BloodRules.shared_avatar_mode(required,
+                !required && ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.ReferenceAttributeScaling", BloodTuning.Read_AvatarState_ReferenceAttributeScaling),
+                field.getType() == Boolean.TYPE || field.getType() == Boolean.class,
+                Attribute.AVATAR_STATE_TOGGLE.equals(attribute));
+        if (mode == 0) return;
+        if (mode == 1) {
             // RapidPunch's punch count is explicitly power-scaled. Other hit limits
             // (including projectile and terrain budgets) are deliberately unchanged.
-            double factor = ability instanceof com.projectsevenhavens.chiblocking.RapidPunch && attribute.equals("Hits")
-                    ? 2.5 : referenceAvatarFactor(attribute);
+            double factor = referenceAvatarFactor(attribute,
+                    ability instanceof com.projectsevenhavens.chiblocking.RapidPunch && attribute.equals("Hits"));
             if (factor != 1) {
                 avatarStateModifier = Optional.of(AttributeModification.of(AttributeModifier.MULTIPLICATION, factor,
                         AttributeModification.PRIORITY_LOW, AttributeModification.AVATAR_STATE_FACTOR));
@@ -95,9 +96,7 @@ public class AttributeCache {
             return;
         }
 
-        String configName = attribute;
-
-        if (attribute.equals(Attribute.AVATAR_STATE_TOGGLE)) configName = "IsToggle";
+        String configName = mode == 2 ? "IsToggle" : attribute;
         String elementName = ability.getElement().getName();
         if (ability.getElement() instanceof Element.SubElement) {
             elementName = ((Element.SubElement) ability.getElement()).getParentElement().getName();
@@ -126,6 +125,10 @@ public class AttributeCache {
         if (configObject instanceof Boolean && field.getType() == Boolean.TYPE) {
             avatarStateModifier = Optional.of(AttributeModification.setter((Boolean) configObject, AttributeModification.PRIORITY_LOW, AttributeModification.AVATAR_STATE_FACTOR));
         } else if (configObject instanceof Number) {
+            if (!Double.isFinite(((Number) configObject).doubleValue())) {
+                ProjectSevenHavens.log.warning("Ignoring non-finite AvatarState value for " + configPath);
+                return;
+            }
             avatarStateModifier = Optional.of(AttributeModification.of(AttributeModifier.SET, (Number) configObject, AttributeModification.PRIORITY_LOW, AttributeModification.AVATAR_STATE_FACTOR));
         } else if (stringObject != null) {
             stringObject = stringObject.replaceAll(" ", "");
@@ -145,15 +148,12 @@ public class AttributeCache {
 
     /** Shared by annotated fields and values read directly from the ability configuration. */
     public static double referenceAvatarFactor(String attribute) {
+        return referenceAvatarFactor(attribute, false);
+    }
+
+    private static double referenceAvatarFactor(String attribute, boolean punchHits) {
         String name = attribute.toLowerCase(Locale.ROOT).replace("-", "").replace("_", "");
-        if (name.contains("cost") || name.contains("budget") || name.contains("stamina")
-                || name.endsWith("selfdamage") || name.endsWith("falldamage")) return 1;
-        if (name.endsWith("damage")) return 1.5;
-        if (name.endsWith("cooldown") || name.endsWith("chargetime") || name.endsWith("chargeduration")) return .4;
-        if (AVATAR_POWER_ATTRIBUTES.contains(name) || name.endsWith("range") || name.endsWith("radius")
-                || name.endsWith("reach") || name.endsWith("knockback") || name.equals("knockbackothers")
-                || name.equals("selfpush")) return 2.5;
-        return 1;
+        return BloodRules.general_avatar(name.chars().toArray(), punchHits);
     }
 
     public Optional<AttributeModification> getAvatarStateModifier() {

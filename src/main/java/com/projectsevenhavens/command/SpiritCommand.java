@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -15,14 +18,19 @@ public final class SpiritCommand extends BendingCommand {
     }
 
     @Override public void execute(CommandSender sender, List<String> args) {
-        if (!isPlayer(sender) || !hasPermission(sender)) return;
-        if (args.size() != 1 || !args.getFirst().equalsIgnoreCase("keep")) {
+        var liveBranch245 = BloodGate.SpiritCommand_execute_branch1.observe(isPlayer(sender));
+        if (liveBranch245.probe == 2) liveBranch245 = liveBranch245.observe(hasPermission(sender));
+        if (liveBranch245.accept()) return;
+        if (BloodRules.admin_personal(4, args.size(), Commands.optionWord(args), false) != 1) {
             help(sender, true);
             return;
         }
         Player player = (Player) sender;
         var profile = BendingPlayer.getBendingPlayer(player);
-        if (profile != null && profile.getPlayer() == player && profile.spiritSwitch().keep()) {
+        var liveBranch246 = BloodGate.SpiritCommand_execute_branch2.observe(profile != null);
+        if (liveBranch246.probe == 2) liveBranch246 = liveBranch246.observe(profile.getPlayer() == player);
+        if (liveBranch246.probe == 3) liveBranch246 = liveBranch246.observe(profile.spiritSwitch().keep());
+        if (liveBranch246.accept()) {
             player.sendMessage(UiColors.POSITIVE + "Your current Spirit and ability bindings are now permanent.");
         } else {
             player.sendMessage(UiColors.WARNING + "You have no temporary Spirit change to keep.");
@@ -30,7 +38,7 @@ public final class SpiritCommand extends BendingCommand {
     }
 
     @Override protected List<String> getTabCompletion(CommandSender sender, List<String> args) {
-        return args.isEmpty() && sender instanceof Player && sender.hasPermission("bending.command.spirit")
+        return BloodRules.admin_suggestion(4, args.size(), sender instanceof Player) && sender.hasPermission("bending.command.spirit")
                 ? List.of("keep") : List.of();
     }
 }

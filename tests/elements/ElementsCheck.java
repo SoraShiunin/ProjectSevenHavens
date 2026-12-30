@@ -239,6 +239,7 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         group = name;
         once("setup", () -> {
             reset();
+            for (Player p : List.of(one,two)) BlockSource.forget(p);
             int remaining = displays();
             if (remaining != 0) throw new IllegalStateException("orphan display before " + name + " total=" + remaining
                     + " debris=" + parts("psh.debris").size() + " intake=" + parts("psh_water_intake").size());
@@ -258,7 +259,6 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
                 profile.getAbilities().clear();
                 profile.getCooldowns().clear();
                 ComboManager.forget(p);
-                BlockSource.forget(p);
                 RegionProtection.invalidate(p);
             }
             face(one, at(7.5,1,4.5), null);
@@ -297,7 +297,7 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         Stage step = stages.getFirst();
         try {
             watchRepair();
-            require(++total <= 3440 && (disconnecting || one.isOnline() && two.isOnline() && !one.isDead() && !two.isDead()), "client or overall timeout");
+            require(++total <= 3750 && (disconnecting || one.isOnline() && two.isOnline() && !one.isDead() && !two.isDead()), "client or overall timeout");
             if (!step.done.getAsBoolean()) {
                 require(++elapsed < step.timeout, "timeout " + elapsed + " ticks");
                 return;
@@ -339,6 +339,10 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
     }
 
     private void plan() {
+        group("registry");
+        once("public ability metadata and session-free queries", () -> log(RegistrySimulation.run()));
+        group("team combos");
+        once("AirNation fusion, balance and release", () -> TeamSimulation.run(one, two));
         group("stock repair");
         once("leave an ordinary thrown stone missing beyond the arena", () -> {
             Block stone = b(2,2,24);
@@ -1007,7 +1011,15 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             stream=active(LightningStream.class);
         });
         activateBeam();
-        until("first connected pulse",4,() -> stream.pulses()==1);
+        until("first pulse travels to the pool",4,() -> {
+            require(stream.pulses()<=1 && waterArcs()==0,"instant branch or extra pulse");
+            return stream.pulses()==1 && stream.getLocation().getBlock().equals(b(7,1,7));
+        });
+        // Conduction starts at depth zero on contact and spreads 2.5 cells per tick.
+        until("first pulse reaches the far water",4,() -> {
+            require(stream.pulses()==1,"missed first pulse");
+            return waterArcs()>=4;
+        });
         once("same luminous branches as Lightning", () -> {
             var chest = one.getLocation().add(0, Math.min(1, one.getHeight() * .6), 0);
             long roots = world.getEntitiesByClass(BlockDisplay.class).stream()
@@ -1181,9 +1193,14 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         until("moving, sagging native line", 9, () -> head.getLocation().getZ()>8 && parts("psh_rope_arrow").size() >= 3);
         once("uniform brown cord and upkeep", () -> {
             var pieces = parts("psh_rope_arrow");
-            require(pieces.size()<=24 && pieces.stream().allMatch(p -> !p.isPersistent()
-                    && p.getBlock().getMaterial()==Material.BROWN_WOOL
-                    && Math.abs(p.getTransformation().getScale().x-.055)<.0001), "rope appearance");
+            // TetherDisplay uses stripped bamboo. Brown wool is only the fallback particle.
+            require(pieces.size()>=3 && pieces.size()<=24, "rope links " + pieces.size());
+            for (var piece : pieces) {
+                var scale = piece.getTransformation().getScale();
+                require(!piece.isPersistent() && piece.getBlock().getMaterial()==Material.STRIPPED_BAMBOO_BLOCK
+                        && Math.abs(scale.x-.055)<.0001 && Math.abs(scale.y-.055)<.0001,
+                        "rope appearance " + piece.getBlock() + " scale=" + scale + " persistent=" + piece.isPersistent());
+            }
             double debit=before-Stamina.remaining(one);
             require(debit>20 && Math.abs(debit-20-.25*rope.getRunningTicks())<.251,"upkeep " + debit);
             log("MEASURE RopeArrow links=" + pieces.size() + " debit="+debit+" age="+rope.getRunningTicks());
@@ -1464,8 +1481,8 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             require(!CoreAbility.hasAbility(one,EarthFold.class) && before==Stamina.remaining(one)
                     && b(7,0,7).getType()==Material.STONE,"fold without sneak");
         });
-        group("instant intake");
-        once("separate distant flames vanish on activation", () -> {
+        group("expanding intake");
+        once("distant flames remain until contact", () -> {
             for(int x:List.of(4,11)) {
                 put(b(x,0,4),Material.NETHERRACK);
                 put(b(x,1,4),Material.FIRE);
@@ -1473,12 +1490,22 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             bind("Backdraft");
             sneak(one,true);
             draft=active(Backdraft.class);
-            require(b(4,1,4).getType().isAir() && b(11,1,4).getType().isAir(),
-                    "flame still present, charges="+draft.getCharges());
+            require(b(4,1,4).getType()==Material.FIRE && b(11,1,4).getType()==Material.FIRE
+                    && draft.getCharges()==0,"instant intake, charges="+draft.getCharges());
         });
-        once("release before heat has gathered", () -> {
+        // At 1.25 blocks per tick the near faces are reached on ticks two and three.
+        until("take each flame on contact and release before heat has gathered",4,() -> {
+            // CoreAbility increments its clock after progressing the frame.
+            long age=draft.getRunningTicks()-1;
+            int expected=age<2 ? 0 : age==2 ? 1 : 2;
+            require(draft.getCharges()==expected
+                    && b(4,1,4).getType()==(expected>=1 ? Material.AIR : Material.FIRE)
+                    && b(11,1,4).getType()==(expected==2 ? Material.AIR : Material.FIRE),
+                    "intake at tick "+age+" charges="+draft.getCharges());
+            if (expected<2) return false;
             sneak(one,false);
             require(!draft.isRemoved() && !draft.absorbing() && !draft.isCollidable(),"no intake delay");
+            return true;
         });
         waitTicks(2);
         once("not launched inside 200 ms", () -> require(!draft.isCollidable() && displays()==0, "instant release"));
@@ -1522,6 +1549,24 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         require(BlockSource.selectsOnPunch(one,b(7,0,7)), "sneak punch failed to reserve terrain");
         punch(one);
         sneak(one,false);
+    }
+
+    private void requireSourceFocus(Block cell) {
+        requireSourceFocus(cell, cell.getType());
+    }
+
+    private void requireSourceFocus(Block cell, Material model) {
+        var center = mid(cell);
+        var cues = world.getNearbyEntities(center, .01, .01, .01, e -> e instanceof BlockDisplay && e.isValid());
+        require(cues.size()==2 && displays()==2, "expected only a source pair at " + center.toVector()
+                + " nearby=" + cues.size() + " displays=" + displays());
+        for (var cue : cues) {
+            var dot = (BlockDisplay) cue;
+            require(dot.getLocation().distanceSquared(center)<.000001 && dot.getBlock().getMaterial()==model
+                    && !dot.isPersistent() && !dot.hasGravity() && dot.isInvulnerable()
+                    && !dot.isVisibleByDefault() && one.canSee(dot) && !two.canSee(dot),
+                    "invalid private source cue " + dot.getBlock() + " at " + dot.getLocation().toVector());
+        }
     }
 
     private void earth() {
@@ -1616,7 +1661,14 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             rule(Reaction.EARTH_FRACTURE, true);
             punch(one);
             active(Shatter.class);
-            require(b(7,2,9).getType().isAir() && standing.getHealth() == before, "no-damage opening");
+            require(b(7,2,9).getType()==Material.STONE && displays()==0, "fractured before front arrived");
+        });
+        until("fracture reaches the fold", 6, () -> {
+            require(standing.getHealth()==before, "fracture damaged occupant");
+            return b(7,2,9).getType().isAir();
+        });
+        once("no-damage opening", () -> {
+            require(b(7,2,9).getType().isAir() && standing.getHealth()==before, "no-damage opening");
             checkDebris(9, true, Material.STONE);
             fold.remove();
             for (int x=6; x<=8; x++) for (int z=7; z<=9; z++)
@@ -2038,10 +2090,12 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             face(one,at(7.5,1,4.5),null);
             punch(one);
             require(shot.isRemoved() && b(7,0,8).getType()==Material.STONE && !TempBlock.owns(b(7,0,8))
-                    && !bp(one).isOnCooldown("EarthBlast") && before==Stamina.remaining(one) && displays()==0,
+                    && !bp(one).isOnCooldown("EarthBlast") && before==Stamina.remaining(one),
                     "blocked emergence debit=" + (before-Stamina.remaining(one)) + " displays=" + displays()
                     + " source=" + b(7,0,8).getType() + " owned=" + TempBlock.owns(b(7,0,8)));
+            requireSourceFocus(b(7,0,8));
         });
+        until("blocked mark expires", 9, () -> displays()==0);
 
         for (String action : List.of("Pull","Push")) {
             group("repeated " + action);
@@ -2237,10 +2291,12 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             sneak(one,true);
             sneak(one,false);
             require(!CoreAbility.hasAbility(one,WaterRing.class) && before==Stamina.remaining(one)
-                    && !bp(one).isOnCooldown("WaterRing") && displays()==0,"short draw charged or animated");
+                    && !bp(one).isOnCooldown("WaterRing"),"short draw charged or formed a ring");
+            requireSourceFocus(b(5,0,6), Material.MOSS_BLOCK);
             for (int z=6;z<10;z++) for (int x=2;x<=5;x++) if (x!=2 || z!=9)
                 require(b(x,0,z).getType()==Material.GRASS_BLOCK, "short draw dried terrain");
         });
+        until("short draw cue expires", 7, () -> displays()==0);
 
         group("plant reserve");
         once("select a patch large enough for a ring", () -> {
@@ -2297,14 +2353,16 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             var shot = active(EarthBlast.class);
             require(!shot.isProgressing() && b(5,0,8).equals(shot.getSourceBlock())
                     && b(5,0,8).getType()==Material.ANDESITE && !TempBlock.owns(b(5,0,8))
-                    && before==Stamina.remaining(one) && !bp(one).isOnCooldown("EarthBlast") && displays()==0,
+                    && before==Stamina.remaining(one) && !bp(one).isOnCooldown("EarthBlast"),
                     "mark lifted or charged before punch");
+            requireSourceFocus(b(5,0,8));
             face(one,at(7.5,1,4.5),null);
         });
         waitTicks(6);
         once("punch launches at the marked cell", () -> {
             var shot = active(EarthBlast.class);
-            require(shot.getLocation().distanceSquared(mid(b(5,0,8)))<.01 && displays()==0, "source came to hand");
+            require(shot.getLocation().distanceSquared(mid(b(5,0,8)))<.01, "source came to hand");
+            requireSourceFocus(b(5,0,8));
             punch(one);
             require(shot.isProgressing() && b(5,0,8).getType().isAir() && TempBlock.owns(b(5,0,8))
                     && before>Stamina.remaining(one) && bp(one).isOnCooldown("EarthBlast") && displays()==0,
@@ -2670,6 +2728,14 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
                 before=Stamina.remaining(one);
                 sneak(one,true);
                 if (water) sneak(one,false);
+            });
+            // A follow-up request lasts 12 simulation ticks, but cooldowns use wall time.
+            // Keep both punches early even when Spigot is catching up on delayed ticks.
+            until("buffer two punches during natural cooldown",18,() -> {
+                var timer=bp(one).getCooldowns().get(name);
+                long left=timer==null ? 0 : timer.getCooldown()-System.currentTimeMillis();
+                require(left>0,"cooldown expired before early punches");
+                if (left>250) return false;
                 punch(one);
                 punch(one);
                 if (!water) sneak(one,false);
@@ -2680,9 +2746,19 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
                         : CoreAbility.getAbilities(one,EarthBlast.class).stream().anyMatch(s -> !s.isProgressing()
                         && !s.getSourceBlock().equals(b(7,0,8)) && !TempBlock.owns(s.getSourceBlock())),
                         "no free follow-up mark");
+                log("MEASURE " + name + " buffered with " + left + " ms remaining at tick " + CoreAbility.getCurrentTick());
+                return true;
             });
             until("early input releases exactly once at natural recovery",18,() -> {
-                if (Stamina.remaining(one) == before) return false;
+                if (Stamina.remaining(one) == before) {
+                    if (elapsed==17) {
+                        var timer=bp(one).getCooldowns().get(name);
+                        throw new IllegalStateException("no debit, cooldown ms="
+                                + (timer==null ? "retired" : timer.getCooldown()-System.currentTimeMillis())
+                                + " armed="+DynamicSources.armed(one,name)+" displays="+displays());
+                    }
+                    return false;
+                }
                 long flying = water ? CoreAbility.getAbilities(one,WaterManipulation.class).stream()
                         .filter(WaterManipulation::isProgressing).count() : CoreAbility.getAbilities(one,EarthBlast.class)
                         .stream().filter(EarthBlast::isProgressing).count();
@@ -2705,6 +2781,7 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
                 require(Stamina.remaining(one)==before && !bp(one).isOnCooldown(name)
                         && (!water || b(5,0,6).getType()==Material.GRASS_BLOCK), "disabled draw fired");
             });
+            until("cancelled selection cue expires",9,() -> displays()==0);
         }
     }
 
@@ -3029,8 +3106,16 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         return wet;
     }
 
+    private void requireEastFace(Block cell) {
+        Location eye=two.getEyeLocation();
+        var hit=world.rayTraceBlocks(eye,eye.getDirection(),1,org.bukkit.FluidCollisionMode.ALWAYS,false);
+        require(hit!=null && cell.equals(hit.getHitBlock()) && hit.getHitBlockFace()==BlockFace.EAST,
+                "expected a first-tick east face contact on "+cell.getLocation().toVector()+", got "+hit);
+    }
+
     private void interruptIntake(boolean fire) {
         group(fire ? "fire against the intake tail" : "cold against the intake head");
+        double[] prior = new double[1];
         once("draw from sixteen plants", () -> {
             for (int x=6;x<=9;x++) for (int z=13;z<=16;z++) put(b(x,0,z),Material.GRASS_BLOCK);
             beginRing(b(7,0,13));
@@ -3041,14 +3126,16 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             List<Block> wet=intakeLane();
             return wet.size()==3 && wet.getFirst().getZ()<=10;
         });
-        once("intercept before the plants are spent", () -> {
+        until("intercept before the plants are spent", 4, () -> {
             List<Block> wet=intakeLane();
             require(wet.size()==3,"missing tail before interception");
+            // At half a block per tick this head will still occupy its cell on the next pulse step.
+            if (!fire && WaterIntake.head(ring).getZ()-wet.getFirst().getZ()<.5) return false;
             Block contact=fire ? wet.getLast() : wet.getFirst();
             Location hit=mid(contact);
             bind(two,fire ? "FireBlast" : "PhaseChange",1);
-            face(two,at(11.5,1,hit.getZ()),hit);
             if (fire) {
+                face(two,at(11.5,1,hit.getZ()),hit);
                 punch(two);
                 FireBlast shot=active(two,FireBlast.class);
                 rule(Reaction.WATER_EXTINGUISHES_FIRE,false);
@@ -3066,15 +3153,30 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
                 shot.setSpeed(140);
                 shot.progress();
                 require(shot.isRemoved(),"incoming fire survived the tail");
+                require(ring.isRemoved(),"incoming fire did not interrupt the tail");
             } else {
-                double prior=Stamina.remaining(two);
+                // Aim below the fluid surface on the east face. The hit's floored X is in air.
+                face(two,at(8.45,1,hit.getZ()),hit.clone().add(.41,.12,0));
+                requireEastFace(contact);
+                prior[0]=Stamina.remaining(two);
                 rule(Reaction.COLD_FREEZES_WATER,false);
                 punch(two);
-                require(wet.equals(intakeLane()) && Stamina.remaining(two)==prior,"disabled cold cut the draw");
+                require(wet.equals(intakeLane()) && Stamina.remaining(two)==prior[0]
+                        && !CoreAbility.hasAbility(two,PhaseChange.class),"disabled cold cut the draw");
                 rule(Reaction.COLD_FREEZES_WATER,true);
                 punch(two);
-                require(Stamina.remaining(two)<prior && bp(two).isOnCooldown("PhaseChangeFreeze"),"cold did not commit");
+                active(two,PhaseChange.class);
+                require(wet.equals(intakeLane()) && Stamina.remaining(two)==prior[0],"cold skipped travel");
             }
+            return true;
+        });
+        until("verify interruption and unpaid draw",4,() -> {
+            if (!fire && CoreAbility.hasAbility(two,PhaseChange.class)) {
+                pendingRing();
+                return false;
+            }
+            if (!fire) require(Stamina.remaining(two)<prior[0] && bp(two).isOnCooldown("PhaseChangeFreeze"),
+                    "cold did not commit");
             require(ring.isRemoved() && WaterIntake.head(ring)==null && ring.remaining()==0
                     && !bp(one).isOnCooldown("WaterRing") && Stamina.remaining(one)==before && displays()==0,
                     "interrupted draw formed or spent a reserve");
@@ -3083,6 +3185,7 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
                 require(b(x,0,z).getType()==Material.GRASS_BLOCK,"interrupted draw dried a plant");
             require(CoreAbility.getAbilities(one,com.projectsevenhavens.waterbending.plant.PlantRegrowth.class).isEmpty(),
                     "interrupted draw scheduled regrowth");
+            return true;
         });
     }
 
@@ -3107,26 +3210,48 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             layer=TempBlock.get(target);
             return layer!=null && layer.surface()==ElementalPart.HELD_WATER;
         });
-        once("honor PvP and cold options", () -> {
-            bind(two,"PhaseChange",1);
-            var point=mid(layer.getBlock());
-            face(two,point.clone().add(0,-1.5,2.4),point);
-            double prior=Stamina.remaining(two);
-            boolean pvp=world.getPVP();
+        double[] prior = new double[1];
+        boolean[] pvp = new boolean[1];
+        // A remote freeze only commits when its pulse arrives. Hold PvP off through impact.
+        until("honor PvP through wall contact", 8, () -> {
+            if (elapsed==0) pvp[0]=world.getPVP();
+            boolean waiting=false;
             try {
-                world.setPVP(false);
-                punch(two);
-                require(!world.getPVP() && layer.surface()==ElementalPart.HELD_WATER && Stamina.remaining(two)==prior
+                if (elapsed==0) {
+                    bind(two,"PhaseChange",1);
+                    var point=mid(layer.getBlock());
+                    face(two,point.clone().add(0,-1.5,2.4),point);
+                    prior[0]=Stamina.remaining(two);
+                    world.setPVP(false);
+                    punch(two);
+                    active(two,PhaseChange.class);
+                }
+                require(!world.getPVP() && layer.surface()==ElementalPart.HELD_WATER && Stamina.remaining(two)==prior[0]
+                        && !bp(two).isOnCooldown("PhaseChangeFreeze")
                         && b(7,0,7).getType()==Material.WATER,"enemy phase while PvP off, wall="+layer.surface()
-                        +" river="+b(7,0,7).getType()+" prior="+prior+" after="+Stamina.remaining(two)+" pvp="+world.getPVP());
-            } finally { world.setPVP(pvp); }
+                        +" river="+b(7,0,7).getType()+" prior="+prior[0]+" after="+Stamina.remaining(two)+" pvp="+world.getPVP());
+                if (!CoreAbility.hasAbility(two,PhaseChange.class)) return true;
+                require(elapsed<7,"denied pulse did not retire");
+                waiting=true;
+                return false;
+            } finally { if (!waiting) world.setPVP(pvp[0]); }
+        });
+        once("honor PvP and cold options", () -> {
             rule(Reaction.COLD_FREEZES_WATER,false);
             punch(two);
-            require(layer.surface()==ElementalPart.HELD_WATER && Stamina.remaining(two)==prior,"disabled held cold");
+            require(layer.surface()==ElementalPart.HELD_WATER && Stamina.remaining(two)==prior[0]
+                    && !CoreAbility.hasAbility(two,PhaseChange.class),"disabled held cold");
             rule(Reaction.COLD_FREEZES_WATER,true);
             punch(two);
-            require(layer.surface()==ElementalPart.HELD_ICE && Stamina.remaining(two)<prior,
+            active(two,PhaseChange.class);
+            require(layer.surface()==ElementalPart.HELD_WATER && Stamina.remaining(two)==prior[0],"instant wall freeze");
+        });
+        until("paid cold pulse reaches wall", 6, () -> {
+            if (CoreAbility.hasAbility(two,PhaseChange.class)) return false;
+            require(layer.surface()==ElementalPart.HELD_ICE && Stamina.remaining(two)<prior[0]
+                    && bp(two).isOnCooldown("PhaseChangeFreeze"),
                     "wall phase " + layer.surface() + " cooldown=" + bp(two).isOnCooldown("PhaseChangeFreeze"));
+            return true;
         });
         waitTicks(3);
         once("melt only the frozen cell", () -> {
@@ -3136,8 +3261,14 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             bind(two,"HeatControl",2);
             face(two,point.clone().add(0,-1.5,1.55),point);
             punch(two);
+            active(two,HeatControl.class);
+            require(layer.surface()==ElementalPart.HELD_ICE,"instant wall thaw");
+        });
+        until("heat reaches the held ice", 6, () -> {
+            if (CoreAbility.hasAbility(two,HeatControl.class)) return false;
             require(layer.isExposed() && layer.getBlock().getType()==Material.WATER
                     && layer.surface()==ElementalPart.HELD_WATER,"lost wall after thaw " + layer.surface());
+            return true;
         });
         waitTicks(3);
         once("remove and verify original cell", () -> {
@@ -3213,7 +3344,11 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             require(ring.isRemoved() && displays()==0,"dismissal");
         });
         group("independent portions");
-        once("slow the shot for inspection", () -> edit("Abilities.Water.WaterRing.Speed", .4));
+        once("slow the shot for inspection", () -> {
+            edit("Abilities.Water.WaterRing.Speed", .4);
+            // Use a short configured reach so both sides of the limit fit in the arena.
+            edit("Abilities.Fire.HeatControl.Melt.Range", 2);
+        });
         formRing();
         once("launch unfrozen", () -> {
             face(two,at(10.5,1,9.5),null);
@@ -3221,33 +3356,83 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             punch(one);
             require(ring.getLocations().size()==1 && ring.remaining()==3,"liquid launch");
         });
-        until("in flight",18,() -> ring.getLocations().getFirst().getZ()>8);
+        until("in flight",18,() -> {
+            previous=ring.getLocations().getFirst();
+            // At 0.32 blocks per tick the next three samples share the next cell.
+            // Hit the east face while it still contains this moving portion.
+            return previous.getZ()>7 && previous.getZ()-previous.getBlockZ()>=.68;
+        });
         once("second bender freezes moving portion", () -> {
             Location shot=ring.getLocations().getFirst();
             require(ring.elementAt(shot)==ElementalPart.WATER_SHOT && shot.getBlock().getType()==Material.WATER
                     && TempBlock.get(shot.getBlock()).getAbility().orElse(null)==ring, "not moving water");
             bind(two,"PhaseChange",1);
-            aim(two,shot);
+            // ThermalPulse never travels on its creation tick. Aim between the
+            // two possible arrival positions, independent of cast ordering.
+            motion=shot.toVector().subtract(previous.toVector());
+            require(motion.getZ()>0 && Math.abs(shot.getX()-7.5)<.001,
+                    "expected moving portion centered on its water cell, got "+shot.toVector());
+            face(two,shot.clone().add(1,-1,0),shot.clone().add(motion.clone().multiply(1.5)));
+            requireEastFace(shot.getBlock());
+            log("RING_FROST initial shot="+shot.toVector()+" delta="+motion+" eye="+two.getEyeLocation().toVector()
+                    +" aim="+two.getEyeLocation().getDirection());
+            previous=shot;
+            prior[0]=Stamina.remaining(two);
             punch(two);
-            require(ring.elementAt(shot)==ElementalPart.ICE_SHOT && !ring.isFrozen() && ring.remaining()==3,
-                    "freezing wrong group " + ring.elementAt(shot));
+            active(two,PhaseChange.class);
+            require(ring.elementAt(shot)==ElementalPart.WATER_SHOT && prior[0]==Stamina.remaining(two),
+                    "instant or prepaid freeze");
+        });
+        until("freeze only the moving portion",4,() -> {
+            Location shot=ring.getLocations().getFirst();
+            require(!ring.isFrozen() && ring.remaining()==3,"freeze changed reserve");
+            var origin = CoreAbility.getAbility(two,PhaseChange.class);
+            log("RING_FROST tick="+elapsed+" shot="+shot.toVector()+" kind="+ring.elementAt(shot)
+                    +" cost="+(prior[0]-Stamina.remaining(two))+" cooldown="+bp(two).isOnCooldown("PhaseChangeFreeze")
+                    +" pulse="+(origin==null ? "ended" : origin.getLocation()==null ? "idle" : origin.getLocation().toVector())
+                    +" blocks="+(origin==null ? 0 : origin.getFrozenBlocks().size()));
+            if (origin != null) return false;
+            require(shot.getZ()>previous.getZ() && ring.elementAt(shot)==ElementalPart.ICE_SHOT
+                    && Stamina.remaining(two)<prior[0] && bp(two).isOnCooldown("PhaseChangeFreeze"),
+                    "freezing wrong group " + ring.elementAt(shot) + " at " + shot.toVector());
+            return true;
+        });
+        once("attempt thaw from beyond reach", () -> {
+            Location shot=ring.getLocations().getFirst();
+            bind(two,"HeatControl",2);
+            face(two,shot.clone().add(3.5,-1,0),shot.clone().add(motion.clone().multiply(3)));
+            double range = ConfigManager.getConfig().getDouble("Abilities.Fire.HeatControl.Melt.Range");
+            require(two.getEyeLocation().distance(shot) > range+.5, "expected out-of-range approach");
+            prior[0]=Stamina.remaining(two);
+            punch(two);
+            active(two,HeatControl.class);
+        });
+        until("heat expires beyond reach",6,() -> {
+            Location shot=ring.getLocations().getFirst();
+            require(prior[0]==Stamina.remaining(two) && ring.elementAt(shot)==ElementalPart.ICE_SHOT,
+                    "thawed beyond reach");
+            return !CoreAbility.hasAbility(two,HeatControl.class);
         });
         once("thaw that portion in flight", () -> {
             Location shot=ring.getLocations().getFirst();
-            bind(two,"HeatControl",2);
-            aim(two,shot);
             double range = ConfigManager.getConfig().getDouble("Abilities.Fire.HeatControl.Melt.Range");
-            require(two.getEyeLocation().distance(shot) > range+.5, "expected out-of-range approach");
-            double prior=Stamina.remaining(two);
-            punch(two);
-            require(prior==Stamina.remaining(two) && ring.elementAt(shot)==ElementalPart.ICE_SHOT,
-                    "thawed beyond reach");
-            face(two,shot.clone().add(1.35,-1,0),shot);
+            face(two,shot.clone().add(1,-1,0),shot.clone().add(motion.clone().multiply(1.5)));
             require(two.getEyeLocation().distance(shot)<range,"inside heat range");
+            previous=shot;
+            prior[0]=Stamina.remaining(two);
             punch(two);
-            require(prior>Stamina.remaining(two),"heat interaction without cost");
-            require(ring.elementAt(shot)==ElementalPart.WATER_SHOT && !ring.isFrozen() && ring.remaining()==3,
+            active(two,HeatControl.class);
+            require(prior[0]==Stamina.remaining(two) && ring.elementAt(shot)==ElementalPart.ICE_SHOT,
+                    "instant or prepaid thaw");
+        });
+        until("paid heat pulse thaws only the moving portion",4,() -> {
+            Location shot=ring.getLocations().getFirst();
+            if (CoreAbility.hasAbility(two,HeatControl.class)) return false;
+            require(prior[0]>Stamina.remaining(two),"heat interaction without cost");
+            require(shot.getZ()>previous.getZ() && ring.elementAt(shot)==ElementalPart.WATER_SHOT
+                    && !ring.isFrozen() && ring.remaining()==3,
                     "thaw failed " + ring.elementAt(shot));
+            return true;
         });
         group("reserve thaw");
         formRing();
@@ -3527,6 +3712,17 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         });
     }
 
+    private List<BlockDisplay> receiverSparks() {
+        Location eye = two.getEyeLocation();
+        return world.getEntitiesByClass(BlockDisplay.class).stream().filter(part -> {
+            if (!part.isValid() || part.getBlock().getMaterial() != Material.LIGHT_BLUE_CONCRETE_POWDER
+                    || part.getLocation().distanceSquared(eye) > 9) return false;
+            var scale = part.getTransformation().getScale();
+            return scale.x() > 0 && scale.y() > 0 && scale.z() > 0
+                    && part.getBrightness() != null && part.getBrightness().getBlockLight() == 15;
+        }).toList();
+    }
+
     private void fire() {
         group("absorb");
         once("disabled absorption neither consumes nor charges", () -> {
@@ -3577,8 +3773,13 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             bind("WallOfFire");
             punch(one);
             var wall = active(WallOfFire.class);
-            count = wall.getBlocks().size();
+            require(wall.getBlocks().isEmpty(),"wall opened before spark arrival");
+            // The unobstructed, axis-aligned wall opens radially after flight.
+            count = (2*(int)wall.getWidth()+1)*(2*(int)wall.getHeight()+1);
             require(count>2, "wall size " + count);
+        });
+        until("wall fully opens",10,() -> active(WallOfFire.class).getBlocks().size()==count);
+        once("draw from the open wall", () -> {
             bind(one,"Backdraft",2);
             sneak(one,true);
             draft=active(Backdraft.class);
@@ -3672,7 +3873,9 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             rule(Reaction.ELECTRICITY_CONDUCTS_WATER,true);
             put(b(7,1,9),Material.GLASS);
         });
-        until("second pulse",12,() -> stream.pulses()==2);
+        // The first pulse spans the 18-block launch (8 ticks). Its 8-tick
+        // repeat interval starts at full reach, even when the beam strikes water.
+        until("second pulse",16,() -> stream.pulses()==2);
         once("gap blocks current", () -> {
             require(two.getHealth()==20,"crossed dry cell");
             put(b(7,1,9),Material.WATER);
@@ -3710,6 +3913,7 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
         until("rod restored",4,() -> stream.isRemoved() && !((LightningRod)b(7,2,9).getBlockData()).isPowered());
 
         group("redirect");
+        List<BlockDisplay> chargePieces = new ArrayList<>(), catchPieces = new ArrayList<>();
         once("catch lightning", () -> {
             face(two,at(7.5,1,11.5),one.getEyeLocation());
             bind(two,"Lightning",1);
@@ -3723,9 +3927,30 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
             sneak(two,true);
             require(!active(two,Lightning.class).isCharged(),"initially charged");
         });
+        until("receiver has an orbit before the catch", 3, () -> {
+            var orbit = receiverSparks();
+            if (orbit.isEmpty()) return false;
+            require(orbit.size() == 6, "unexpected charging strokes " + orbit.size());
+            chargePieces.addAll(orbit);
+            return true;
+        });
         activateBeam();
         until("redirected before hit",4,() -> stream.isRemoved() && active(two,Lightning.class).isCharged());
-        once("no redirected damage",() -> require(two.getHealth()==20,"redirect hit"));
+        once("no redirected damage",() -> {
+            require(two.getHealth()==20,"redirect hit");
+            // Sample after another charge update, not inside the catch callback.
+            var visible = receiverSparks();
+            require(active(two, Lightning.class).isCharged() && visible.containsAll(chargePieces),
+                    "catch displaced the held charge");
+            for (var part : visible) if (!chargePieces.contains(part)) catchPieces.add(part);
+            require(catchPieces.size() == 6, "visible extra catch strokes " + catchPieces.size());
+        });
+        until("catch flash retires but the charged spark remains", DisplayMotion.TICKS, () -> {
+            var visible = receiverSparks();
+            require(active(two, Lightning.class).isCharged() && visible.containsAll(chargePieces),
+                    "charge vanished with the catch flash");
+            return catchPieces.stream().noneMatch(Entity::isValid) && visible.size() == chargePieces.size();
+        });
     }
     /** Contact through actual moving casts, in addition to the custom-component checks above. */
     private void terrainContact() {
@@ -3991,7 +4216,52 @@ public final class ElementsCheck extends JavaPlugin implements Listener {
     private void select(int slot) {
         key("SLOT " + slot, () -> one.getInventory().getHeldItemSlot() == slot - 1);
     }
+    private void clientRefreeze(boolean close) {
+        group(close ? "client refreeze on bank" : "client refreeze in open reach");
+        commandBind("PhaseChange", 1);
+        select(1);
+        Block blue = b(7,0,close ? 7 : 10);
+        once("look at natural blue ice", () -> {
+            put(blue, Material.BLUE_ICE);
+            // Both the standing and crouched ray enter the top face, even before a pose update.
+            aim(one, blue.getLocation().add(.5,.99,.85));
+            require(blue.equals(BlockSource.aimed(one, 7)), "wrong ice target");
+        });
+        key("SNEAK", () -> one.isSneaking() && blue.getType()==Material.WATER);
+        key("RELEASE", () -> !one.isSneaking());
+        once("retain exposed melt", () -> {
+            layer = TempBlock.get(blue);
+            require(layer!=null && layer.isExposedThaw() && layer.allowsOutflow(), "missing normal flowing melt");
+            aim(one,mid(blue).add(0,.47,0));
+            var eye = one.getEyeLocation();
+            var fluid = world.rayTraceBlocks(eye,eye.getDirection(),7,org.bukkit.FluidCollisionMode.ALWAYS,false);
+            require(fluid != null && blue.equals(fluid.getHitBlock()),"standing ray missed the same water");
+            var backing = world.rayTraceBlocks(eye,eye.getDirection(),4.5,org.bukkit.FluidCollisionMode.NEVER,false);
+            require(close ? backing!=null && b(7,0,8).equals(backing.getHitBlock()) : backing==null,
+                    "wrong vanilla swing target " + backing);
+        });
+        // A vanilla client sends a digging action when the solid bank behind the water is in reach.
+        key(close ? "BANK" : "PUNCH", () -> {
+            if (blue.getType()==Material.ICE) return true;
+            if (elapsed==16) require(false,"still " + blue.getType() + " exposed=" + layer.isExposedThaw() +
+                    " active=" + CoreAbility.hasAbility(one,PhaseChange.class) + " freeze=" +
+                    bp(one).isOnCooldown("PhaseChangeFreeze") + " melt=" + bp(one).isOnCooldown("PhaseChangeMelt"));
+            return false;
+        });
+        once("confirm frozen layer over the same flowing melt", () -> {
+            var ice=TempBlock.get(blue);
+            require(ice!=null && PhaseChange.getFrozenBlocksMap().get(ice)==one && !layer.isReverted()
+                    && TempBlock.getAll(blue).equals(List.of(layer,ice)),"freeze lost the original thaw");
+            require(com.projectsevenhavens.waterbending.util.WaterSourceVolume.isFinite(
+                    active(PhaseChange.class),blue),"bent ice became an infinite source");
+            log("MEASURE client PhaseChange BLUE_ICE -> WATER -> ICE, melt retained, bent ice finite, input=" + (close ? "bank" : "air"));
+        });
+    }
+
     private void nativeInputs() {
+        clientRefreeze(true);
+        clientRefreeze(false);
+
         group("client retrieve");
         commandBind("Pull", 1);
         commandBind("Push", 2);

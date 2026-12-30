@@ -1,0 +1,252 @@
+// Dark Spirit channel ownership, launch phases, payment and field effects.
+// Opening casts are counted before entering the cancellable start callback.
+pub fn malice_capacity(active: i32, pending: i64, limit: i32) -> bool {
+    active.to_i64() + pending < limit.to_i64()
+}
+
+pub fn malice_field_slot(opening_field: bool, opening_curse: bool, holding_field: bool, holding_curse: bool, fields: i32, curses: i32) -> bool {
+    !opening_field && !opening_curse && !holding_field && !holding_curse && fields + curses < 32
+}
+
+pub fn malice_claim(strike: bool, hidden: bool, rushing: bool, pulsing: bool, sap_bound: bool, draining: bool, field: bool, curse: bool, echoes: bool) -> bool {
+    strike || hidden || rushing || pulsing || (!sap_bound && draining) || field || curse || echoes
+}
+
+// Selection is timed until the follow-up is armed. Once armed only range
+// can break the lock here. Contact and homing still recheck live protection.
+pub fn malice_blast(click: bool, shift: bool, locked: bool, armed: bool, age: i64, duration: i64, distance: f64, reach: f64) -> i32 {
+    if click { return 1 }
+    if !shift { return 0 }
+    if !locked { return 2 }
+    if distance > reach || (age * 50 > duration && !armed) { return -1 }
+    0
+}
+
+pub fn malice_payment(cost: f64, health: f64) -> bool {
+    std.f64.is_finite(cost) && cost > 0.0 && health >= cost + 2.0
+}
+
+// Intoxicate: -1 cancel, 0 wait, 1 launch, 2 continue a traveling pulse.
+pub fn malice_pulse(age: i64, committed: bool, due: i64, traveling: bool, sneaking: bool, health: f64, cost: f64) -> i32 {
+    let timeout: i64 = if committed { 600 } else { 200 }
+    if !sneaking || age > timeout || !malice_payment(cost, health) { return -1 }
+    if traveling { return 2 }
+    if age < due { 0 } else { 1 }
+}
+
+pub fn malice_intoxicate(speed: f64, reach: f64, cost: f64, health: f64, mut effects: [i32]) -> bool {
+    if effects.len() < 4 { return false }
+    effects[0] = std.num.clamp(effects[0], 1, 1200)
+    for i in 1..4 {
+        effects[i] = std.num.clamp(effects[i], 0, 12000)
+    }
+    malice_payment(cost, health) && std.f64.is_finite(speed) && std.f64.is_finite(reach) && speed > 0.0 && reach > 0.0
+}
+
+// The speed/jump refreshes continue beyond the lifetime of the shards.
+// Bits 1, 2 and 4 mean refresh, clear and draw respectively. -1 ends the surge.
+pub fn malice_burst(age: i32, duration: i32, cadence: i32, count: i32, decay: f64, mut poses: [f64]) -> i32 {
+    if age >= duration { return -1 }
+    let actions: i32 = if age % 5 == 0 { 1 } else { 0 }
+    if age >= 24 { return actions + 2 }
+    if cadence < 1 || age % cadence != 0 || count < 0 || poses.len() < 1 + 5 * count.to_u64() { return actions }
+    poses[0] = 0.15 + 3.0 * (1.0 - decay)
+    let fade = dark_min(1.0, (24 - age).to_f64() / 8.0)
+    for i in 0..count.to_u64() {
+        let y = 1.0 - 2.0 * (i.to_f64() + 0.5) / count.to_f64()
+        poses[5*i+1] = y
+        poses[5*i+2] = std.f64.sqrt(1.0 - y*y)
+        poses[5*i+3] = i.to_f64() * 2.399963229728653
+        poses[5*i+4] = (0.12 + 0.06 * (i % 3).to_f64()) * fade
+        poses[5*i+5] = age.to_f64() * 0.12 + i.to_f64()
+    }
+    actions + 4
+}
+
+// Echoes waits for one interpolation interval before a rendered ring can hit.
+pub fn malice_echo_time(age: i32, travel: i32, delay: i32, cadence: i32) -> i32 {
+    let tick = age - cadence
+    if tick > travel + delay { return -2 }
+    if tick < 0 { return -1 }
+    tick
+}
+
+pub fn malice_radius(limit: f64, tick: i32, travel: i32) -> f64 {
+    dark_ring(limit, tick, travel)
+}
+
+pub fn malice_echo_ring(tick: i32, travel: i32, cadence: i32, limit: f64, direction: i32, count: i32, tau: f64, mut pose: [f64]) -> i32 {
+    if tick == travel + cadence + 1 { return -1 }
+    if tick < 0 || tick > travel || cadence < 1 || tick % cadence != 0 || count < 1 || pose.len() < 3 + 2*count.to_u64() { return 0 }
+    let radius = dark_ring(limit, tick, travel)
+    pose[0] = radius
+    pose[1] = dark_min(0.18, radius * 0.10)
+    pose[2] = direction.to_f64() * (0.35 + tick.to_f64() * 0.09)
+    let offset = if direction < 0 { 0.5 } else { 0.0 }
+    for i in 0..count.to_u64() {
+        pose[3+2*i] = (i.to_f64() + offset) * tau / count.to_f64() + (direction * tick).to_f64() * 0.012
+        pose[4+2*i] = if i % 3 == 0 { 0.28 } else { 0.20 }
+    }
+    1
+}
+
+// Infest rolls only for candidates that passed live field checks.
+// 1 grants the full set, 2 grants resistance only, 3 attempts hostile damage.
+pub fn malice_infest(player: bool, dark: bool, monster: bool, restore: bool, harm_mobs: bool, damage: f64) -> i32 {
+    if player && dark {
+        if restore { return 1 }
+        return 0
+    }
+    if !player && monster { return 2 }
+    if (player || harm_mobs) && damage > 0.0 { 3 } else { 0 }
+}
+
+pub fn malice_infest_settings(radius: f64, mut settings: [i32]) -> f64 {
+    if settings.len() < 5 { return 0.0 }
+    settings[0] = std.num.clamp(settings[0], 1, 1000)
+    settings[1] = std.num.clamp(settings[1], 1, 12000)
+    settings[2] = std.num.clamp(settings[2], 0, 10)
+    settings[3] = std.num.clamp(settings[3], 1, 12000)
+    settings[4] = std.num.clamp(settings[4], 0, 10)
+    dark_bound(radius, 0.0, 24.0)
+}
+
+// The shackle permits falling and turning. Neither an intercepted velocity
+// nor a redirected move may turn a fall into a jump or add lateral travel.
+pub fn malice_restraint(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut result: [f64]) -> bool {
+    if result.len() < 3 || (x == tx && z == tz && ty <= y) { return false }
+    result[0] = x
+    result[1] = dark_min(y, ty)
+    result[2] = z
+    true
+}
+
+pub fn malice_velocity(x: f64, y: f64, z: f64, mut limit: [f64]) -> bool {
+    if limit.len() < 1 || (x == 0.0 && z == 0.0 && !(y > 0.0)) { return false }
+    limit[0] = if y <= 0.0 { y } else { dark_min(0.0, y) }
+    true
+}
+
+pub fn malice_tether(length: f64, tick: i64, mut joints: [f64]) -> i32 {
+    if joints.len() < 66 { return 0 }
+    let spacing = dark_max(0.45, length / 32.0)
+    let count = dark_bound(-std.f64.floor(-(length / spacing)), 1.0, 32.0).to_i32()
+    joints[0] = dark_min(0.08, length * 0.025)
+    joints[1] = dark_min(0.8, length * 0.085)
+    for i in 0..count.to_u64() {
+        let t = if length > 0.0 { dark_min(1.0, (i+1).to_f64() * spacing / length) } else { 1.0 }
+        joints[2+2*i] = t
+        joints[3+2*i] = t * 5.0 - tick.to_f64() * 0.09
+    }
+    count
+}
+
+pub fn malice_wrap(age: i32, heading: f64, height: f64, pi: f64, mut joints: [f64]) -> i32 {
+    if age < 0 || joints.len() < 36 { return 0 }
+    let extent = dark_min(18.0, 1.0 + age.to_f64() * 1.5)
+    let count = (-std.f64.floor(-extent)).to_i32()
+    for i in 0..count.to_u64() {
+        let t = dark_min((i+1).to_f64(), extent) / 18.0
+        joints[2*i] = heading + t * pi * 3.0
+        joints[2*i+1] = height * 0.32 * t
+    }
+    count
+}
+
+// A capped wave still expands visually. Sweeps only occur on new ground.
+pub fn malice_nightmare(age: i64, previous: f64, radius: f64, victims: i32, mut wave: [f64]) -> i32 {
+    let reach = dark_bound(radius, 0.0, 16.0)
+    if wave.len() < 1 || !(previous < reach) { return 0 }
+    let next = dark_reach(age, 0.8, reach)
+    wave[0] = next
+    if next <= previous || victims >= 64 { 1 } else { 2 }
+}
+
+pub fn malice_spikes(rotation: i32, radius: f64, count: i32, pi: f64, tau: f64, mut frame: [f64]) -> bool {
+    if count <= 0 || frame.len() < 37 + 2 * count.to_u64() { return false }
+    for i in 0..36 {
+        frame[i] = (i.to_f64() * 10.0 - 180.0) * pi / 180.0 + rotation.to_f64()
+    }
+    frame[36] = 0.18 + 0.12 * dark_min(1.0, radius)
+    for i in 0..count.to_u64() {
+        frame[37+2*i] = i.to_f64() * tau / count.to_f64() - rotation.to_f64() * 0.035
+        frame[38+2*i] = rotation.to_f64() * 0.18 + i.to_f64() * pi
+    }
+    true
+}
+
+// Pack field tuning together so spider acquisition and pursuit use the same bounds.
+pub fn malice_field_settings(seconds: i64, mut effects: [i32], mut field: [f64]) -> bool {
+    if effects.len() < 7 || field.len() < 2 { return false }
+    effects[0] = std.num.clamp(seconds, 1, 30).to_i32() * 20
+    effects[1] = std.num.clamp(effects[1], 0, 10)
+    effects[2] = std.num.clamp(effects[2], 0, 32)
+    effects[3] = std.num.clamp(effects[3], 0, 32)
+    effects[4] = std.num.min(16, effects[4])
+    effects[5] = std.num.clamp(effects[5], 0, 1200)
+    effects[6] = std.num.clamp(effects[6], 1, 1200)
+    let radius = field[0]
+    let duration = field[1]
+    field[0] = if std.f64.is_finite(radius) { dark_bound(radius, 1.0, 12.0) } else { 1.0 }
+    field[1] = if std.f64.is_finite(duration) { dark_bound(duration, 0.0, 120.0) } else { 0.0 }
+    true
+}
+
+pub fn malice_pursuit(dx: f64, dy: f64, dz: f64, horizontal: i32, vertical: i32) -> bool {
+    let h = horizontal.to_f64()
+    let v = vertical.to_f64()
+    !(dx < -h || dx > h || dz < -h || dz > h || dy < -v || dy > v)
+}
+
+// Tile identifiers start at one and can leave gaps after failed spawns.
+pub fn malice_tiles(age: i32, count: i32, fade: f64, mut pieces: [f64]) -> bool {
+    if count <= 0 || pieces.len() < count.to_u64() * 4 { return false }
+    for i in 0..count.to_u64() {
+        let id = (i+1).to_f64()
+        let opacity = dark_bound(fade * 1.4 - 0.4 * id / count.to_f64(), 0.0, 1.0)
+        let shard = (i+1) % 3 == 0
+        pieces[4*i] = (if shard { 0.58 } else { 0.88 }) * opacity
+        pieces[4*i+1] = (if shard { 0.26 } else { 0.18 }) * opacity
+        pieces[4*i+2] = age.to_f64() * 0.008 + id
+        pieces[4*i+3] = age.to_f64() * 0.035 + id
+    }
+    true
+}
+
+pub fn malice_aura(radius: f64, seconds: f64, power: i32, mut settings: [i32]) -> f64 {
+    if settings.len() < 2 { return 0.0 }
+    settings[0] = std.num.clamp(power, 0, 15)
+    settings[1] = if seconds != seconds { 0 } else { dark_bound(seconds * 20.0, 1.0, 1200.0).to_i32() }
+    dark_bound(radius, 0.1, 12.0)
+}
+
+pub fn malice_rush(seconds: i64, power: i32, radius: f64, mut effects: [i32]) -> f64 {
+    if effects.len() < 2 { return 0.0 }
+    effects[0] = std.num.clamp(power, 0, 10)
+    effects[1] = std.num.clamp(seconds, 1, 60).to_i32() * 20
+    dark_bound(radius, 0.0, 4.0)
+}
+
+// Adopt only a debit approved by the food event, never a zero-cost or negative charge.
+pub fn malice_food(cancelled: bool, initial: i32, after: i32) -> bool {
+    !cancelled && after >= 0 && after < initial
+}
+
+pub fn malice_drain(age: i32, pi: f64, mut motes: [f64]) -> bool {
+    if motes.len() < 32 { return false }
+    for i in 0..16 {
+        motes[i*2] = i.to_f64() * pi / 8.0 + age.to_f64() * 0.03
+        motes[i*2+1] = ((i % 3).to_f64() - 1.0) * 0.5
+    }
+    true
+}
+
+pub fn malice_attached(length: f64, spacing: f64, capacity: i32, mut links: [f64]) -> i32 {
+    if length < 0.0001 || capacity < 1 || links.len() < capacity.to_u64() + 1 { return 0 }
+    let count = dark_links(length, spacing, capacity)
+    links[0] = dark_min(0.8, length * 0.085)
+    for i in 1..count.to_u64() {
+        links[i] = i.to_f64() * spacing / length
+    }
+    count
+}

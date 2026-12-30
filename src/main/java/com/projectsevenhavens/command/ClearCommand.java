@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -37,36 +40,43 @@ public class ClearCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.hasPermission(sender) || !this.correctLength(sender, args.size(), 0, 1) || !this.isPlayer(sender)) {
+		var liveBranch158 = BloodGate.ClearCommand_execute_branch1.observe(this.hasPermission(sender));
+		if (liveBranch158.probe == 2) liveBranch158 = liveBranch158.observe(this.correctLength(sender, args.size(), 0, 1));
+		if (liveBranch158.probe == 3) liveBranch158 = liveBranch158.observe(this.isPlayer(sender));
+		if (liveBranch158.accept()) {
 			return;
-		} else if (Preset.editingMode((Player) sender)) {
+		}
+		Player player = (Player) sender;
+		boolean editing = Preset.editingMode(player);
+		BendingPlayer bPlayer = editing ? null : BendingPlayer.getBendingPlayer(player);
+		int[] digits = bPlayer == null || args.isEmpty() ? new int[0] :
+				args.getFirst().chars().map(ch -> ch == '+' ? 10 : Character.digit(ch, 10)).toArray();
+		int[] occupied = new int[9];
+		if (bPlayer != null && !args.isEmpty()) {
+			var bar = bPlayer.getAbilities();
+			for (int i = 0; i < occupied.length; i++) occupied[i] = bar.get(i + 1) != null ? 1 : 0;
+		}
+		int slot = BloodRules.latch_clear(bPlayer != null, editing, args.size(), digits, occupied);
+		if (slot == -2) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.cantEditBinds);
 			return;
 		}
-
-		BendingPlayer bPlayer = BendingPlayer.getBendingPlayer((Player) sender);
-        if (bPlayer == null) {
-            ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get()
-                    .getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
-            return;
-        }
-		if (args.size() == 0) {
+		if (slot == -3) {
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get()
+					.getString("Commands.Bind.LoadingInfo", "Bending data is still loading."));
+			return;
+		}
+		if (slot == 0) {
 			ChatUtil.sendBrandingMessage(sender, bPlayer.clearBindings()
 					? UiColors.POSITIVE + this.cleared : UiColors.NEGATIVE + "Could not clear the whole loadout.");
-		} else if (args.size() == 1) {
+		} else if (slot == -4) {
+			ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + this.alreadyEmpty);
+		} else if (slot < 0) {
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongNumber);
+		} else {
 			try {
-				final int slot = Integer.parseInt(args.get(0));
-				if (slot < 1 || slot > 9) {
-					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongNumber);
-					return;
-				}
-
-				if (bPlayer.getAbilities().get(slot) != null) {
-					if (!bPlayer.clearBinding(slot)) return;
-					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.clearedSlot.replace("{slot}", UiColors.TITLE + String.valueOf(slot) + UiColors.POSITIVE));
-				} else {
-					ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + this.alreadyEmpty);
-				}
+				if (!bPlayer.clearBinding(slot)) return;
+				ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.clearedSlot.replace("{slot}", UiColors.TITLE + String.valueOf(slot) + UiColors.POSITIVE));
 			} catch (final NumberFormatException e) {
 				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongNumber);
 			}
@@ -75,11 +85,13 @@ public class ClearCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (!args.isEmpty() || !sender.hasPermission("bending.command.clear")
+		int[] slots = new int[9];
+		if (BloodRules.latch_hotbar(false, args.size(), slots) != 4
+				|| !sender.hasPermission("bending.command.clear")
 				|| !(sender instanceof Player player) || Preset.editingMode(player)) {
 			return new ArrayList<String>();
 		}
-		return Arrays.asList("123456789".split(""));
+		return Arrays.asList(Arrays.stream(slots).mapToObj(Integer::toString).toArray(String[]::new));
 	}
 
 }

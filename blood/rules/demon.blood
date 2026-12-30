@@ -1,0 +1,235 @@
+// Dark agility, pursuit and contact plans. Hooks consume one frame at a time.
+
+// Preview uses current aim without aging the cast. Dash commits its cooldown
+// before motion. Soar only makes sound on a successful fifth tick.
+pub fn demon_flight(x: f64, y: f64, z: f64, speed: f64, tick: i64, duration: i64, soaring: bool, preview: bool, mut out: [f64]) -> i32 {
+    if out.len() < 7 { return 0 }
+    let stage = dark_agility(x, y, z, speed, tick, duration, soaring && !preview, mut out)
+    if stage == 0 { return 0 }
+    if soaring && preview { return 1 }
+    if soaring {
+        out[3] = 0.3
+        out[4] = 5.0
+        return if stage == 2 { 3 } else { 2 }
+    }
+    out[3] = 1.5
+    out[4] = 0.5
+    out[5] = 0.3
+    out[6] = 0.5
+    4
+}
+
+// Initial damage and selection share one flight. Once armed, launch a
+// second core, chase until contact and infect on the following tick.
+pub fn demon_blast(click: bool, shift: bool, locked: bool, armed: bool, age: i64, duration: i64, distance: f64, reach: f64, steering: bool) -> i32 {
+    let action = malice_blast(click, shift, locked, armed, age, duration, distance, reach)
+    if action > 0 && steering { return action + 4 }
+    action
+}
+
+pub fn demon_homing(armed: bool, reached: bool, launched: bool, duration: i32, power: i32, mut poison: [i32]) -> i32 {
+    if !armed || poison.len() < 2 { return 0 }
+    if reached {
+        poison[0] = std.num.clamp(duration.to_i64() * 20, -2147483647 - 1, 2147483647).to_i32()
+        poison[1] = power
+        return 3
+    }
+    if launched { 2 } else { 1 }
+}
+
+// Configuration, paired wave clocks and the swept annulus broad phase.
+pub fn demon_echo_setup(millis: i64, darkness: i32, radius: f64, mut setup: [f64]) -> i64 {
+    if setup.len() < 2 { return 0 }
+    setup[0] = std.num.clamp(darkness, 1, 1200).to_f64()
+    setup[1] = if radius.is_finite() { dark_bound(radius, 1.0, 24.0) } else { 10.0 }
+    combo_ticks(millis)
+}
+
+pub fn demon_echo(age: i32, travel: i32, delay: i32, cadence: i32, reach: f64, height: f64, edge: f64, mut wave: [f64]) -> i32 {
+    if wave.len() < 4 { return -2 }
+    let frame = age + 1
+    wave[0] = frame.to_f64()
+    wave[1] = (frame - delay).to_f64()
+    let tick = malice_echo_time(frame, travel, delay, cadence)
+    if tick >= 0 {
+        wave[2] = dark_ring(reach, tick, travel) + edge
+        wave[3] = height + edge
+    }
+    tick
+}
+
+// Keep the nearest target in encounter order. An earlier spider can run a
+// targeting hook, so callers refresh live candidates before every decision.
+pub fn demon_prey(distances: [f64]) -> i32 {
+    let pick: i32 = -1
+    let best: f64 = 0.0
+    for i in 0..distances.len() {
+        let d = distances[i]
+        if d < 0.0 { continue }
+        if pick < 0 || d < best || (best != best && d == d) {
+            pick = i.to_i32()
+            best = d
+        }
+    }
+    pick
+}
+
+pub fn demon_field(age: i32, held: bool, duration: f64, released: i32, linger: i32, fade_ticks: i32, mut fade: [f64], mut field: [i32]) -> i32 {
+    if field.len() < 5 { return 32 }
+    let stage = dark_field(age, held, duration, released, linger, fade_ticks, mut fade)
+    field[0] = if (stage & 2) != 0 { 2 } else { 0 }
+    field[1] = 512
+    field[2] = 1
+    field[3] = -4
+    field[4] = 128
+    stage
+}
+
+// Do not consume coordinate rolls for rejected spawns.
+pub fn demon_summon(roll: f64, chance: f64, radius: f64, mut summon: [i32]) -> bool {
+    if roll >= chance || summon.len() < 6 { return false }
+    let extent = radius.to_i32()
+    summon[0] = extent
+    summon[1] = extent * 2 + 1
+    summon[2] = 1200
+    summon[3] = 400
+    summon[4] = 2
+    summon[5] = 1
+    true
+}
+
+// Onslaught bounds are sampled after movement and the resistance hook.
+// Overlaps consume budget even when the subsequent damage event is vetoed.
+pub fn demon_rush(x: f64, y: f64, z: f64, speed: f64, tick: i64, duration: f64, mut rush: [f64]) -> bool {
+    if rush.len() < 6 || !dark_onslaught(x, y, z, speed, tick, duration, mut rush) { return false }
+    rush[3] = 1.0
+    rush[4] = 0.2
+    rush[5] = 128.0
+    true
+}
+
+pub fn demon_overlap(lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, checked: i32, limit: i32) -> i32 {
+    if !(lx < bx && hx > ax && ly < by && hy > ay && lz < bz && hz > az) { return 0 }
+    if checked >= limit { return -1 }
+    checked + 1
+}
+
+// The pulse advances only after every intervening sample has been accepted.
+// Keep the two orbiting shards behind the main one, except on the launch frame.
+pub fn demon_pulse(distance: f64, step: f64, reach: f64, mut pose: [f64]) -> i32 {
+    if pose.len() < 2 { return 0 }
+    let traveled = distance + step
+    pose[0] = traveled
+    pose[1] = traveled * 2.2
+    let flags: i32 = if distance == 0.0 { 1 } else { 0 }
+    if traveled >= dark_min(32.0, reach) { flags += 2 }
+    flags
+}
+
+pub fn demon_shards(launch: bool, traveled: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, angle: f64, cosine: f64, sine: f64, mut pose: [f64]) -> i32 {
+    if pose.len() < 18 { return 0 }
+    let vertical = dy > 0.95 || dy < -0.95
+    let sx = if vertical { dy } else { -dz }
+    let sy = if vertical { -dx } else { 0.0 }
+    let sz = if vertical { 0.0 } else { dx }
+    let side = std.f64.sqrt(sx*sx + sy*sy + sz*sz)
+    sx /= side
+    sy /= side
+    sz /= side
+    let a = 0.14 * cosine
+    let b = 0.14 * sine
+    let ox = sx * a + (sy * dz - sz * dy) * b
+    let oy = sy * a + (sz * dx - sx * dz) * b
+    let oz = sz * a + (sx * dy - sy * dx) * b
+    let lag = if launch { 0.0 } else { dark_min(0.23, traveled) }
+    pose[0] = x
+    pose[1] = y
+    pose[2] = z
+    pose[3] = 0.13
+    pose[4] = 0.38
+    pose[5] = angle
+    let i: u64 = 6
+    while i < 18 {
+        let scale: f64 = if i == 6 { 1.0 } else { -1.0 }
+        pose[i] = (x - dx * lag) + ox * scale
+        pose[i+1] = (y - dy * lag) + oy * scale
+        pose[i+2] = (z - dz * lag) + oz * scale
+        pose[i+3] = 0.08
+        pose[i+4] = 0.21
+        pose[i+5] = angle * scale
+        i += 6
+    }
+    3
+}
+
+// Stamina and the final eligibility checks precede this debit. Each effect
+// can in turn fire a hook, so the host must recheck the opponent each time.
+pub fn demon_intoxicate(health: f64, cost: f64, wither: i32, hunger: i32, nausea: i32, mut doses: [i32]) -> f64 {
+    if doses.len() < 4 { return health }
+    doses[0] = wither
+    doses[1] = hunger
+    doses[2] = nausea
+    doses[3] = nausea
+    health - cost
+}
+
+// Shackle samples contact only after protection and shield hooks have run.
+pub fn demon_restraint(millis: i64, reach: f64, width: f64, mut times: [i64]) -> bool {
+    if times.len() < 2 { return false }
+    if times[0] < 0 { times[0] = 0 }
+    times[1] = std.num.clamp(millis, 50, 60000)
+    shadow_tendril(reach, width, 1.0)
+}
+
+pub fn demon_capture(steps: i32, active: i32, radius: f64, mut tip: [f64]) -> i32 {
+    if tip.len() < 6 { return 0 }
+    tip[4] = (steps + 1).to_f64()
+    tip[5] = 1024.0
+    if active >= 1024 { return 0 }
+    tip[3] = damage_radius(radius, tip[3])
+    1
+}
+
+pub fn demon_velocity(x: f64, y: f64, z: f64, floor_y: f64) -> bool {
+    x == 0.0 && z == 0.0 && y <= 0.0 && y >= floor_y
+}
+
+// Coil coordinates use the target's current base and cast entry angle.
+// Use the host's sin/cos samples without approximating its trig functions.
+pub fn demon_coil(x: f64, y: f64, z: f64, width: f64, count: i32, joints: [f64], mut pose: [f64]) -> i32 {
+    if count <= 0 || count.to_u64()*2 > joints.len() || count.to_u64()*3 > pose.len() { return 0 }
+    for i in 0..count.to_u64() {
+        pose[3*i] = x + width * pose[3*i]
+        pose[3*i+1] = y + joints[2*i+1]
+        pose[3*i+2] = z + width * pose[3*i+2]
+    }
+    count
+}
+
+// Strike's moving end is attached to the live victim. The other end
+// shortens by whole links, so preserve the spacing for a given reach.
+pub fn demon_attach(length: f64, spacing: f64, capacity: i32, pi: f64, mut links: [f64]) -> i32 {
+    if capacity <= 0 || capacity.to_u64()*3 > links.len() { return 0 }
+    let count = malice_attached(length, spacing, capacity, mut links)
+    let i = count.to_u64()
+    while i > 1 {
+        i -= 1
+        let t = links[i]
+        links[3*i] = t
+        links[3*i+1] = pi*t
+    }
+    count
+}
+
+pub fn demon_reel(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, count: i32, mut links: [f64]) -> i32 {
+    if count <= 0 || count.to_u64()*3 > links.len() { return 0 }
+    let sag = links[0]
+    for i in 1..count.to_u64() {
+        let t = links[3*i]
+        let rise = links[3*i+1] * sag
+        links[3*i] = x + dx * t
+        links[3*i+1] = (y + dy * t) - rise
+        links[3*i+2] = z + dz * t
+    }
+    count
+}

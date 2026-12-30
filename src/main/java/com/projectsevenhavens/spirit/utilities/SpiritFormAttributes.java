@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,22 +23,31 @@ public final class SpiritFormAttributes implements AutoCloseable {
     public SpiritFormAttributes(LivingEntity body) { this.body = body; }
 
     public boolean set(Attribute type, double factor) {
-        if (type.equals(Attribute.SCALE) || !Double.isFinite(factor) || factor <= 0 || factor > 3) return false;
+        if (type.equals(Attribute.SCALE)) return false;
         var instance = body.getAttribute(type);
         if (instance == null) return false;
         var prior = modifiers.get(type);
-        if (prior == null && factor == 1 || prior != null && prior.getAmount() == factor - 1) return true;
+        int action = BloodRules.tether_form(factor, prior != null, prior == null ? 0 : prior.getAmount());
+        if (action == 0) return false;
+        if (action == 1) return true;
         double fraction = type.equals(Attribute.MAX_HEALTH) ? body.getHealth() / instance.getValue() : 0;
         var replacement = new AttributeModifier(new NamespacedKey("projectsevenhavens", key + "_" + type.getKey().getKey().replace('.', '_')),
                 factor - 1, AttributeModifier.Operation.MULTIPLY_SCALAR_1, EquipmentSlotGroup.ANY);
         if (prior != null) instance.removeModifier(prior);
-        if (factor != 1 && !TemporarySpiritSize.applyTransient(instance, replacement)) {
-            if (prior == null || !TemporarySpiritSize.applyTransient(instance, prior)) modifiers.remove(type);
+        var gate2163 = BloodGate.SpiritFormAttributes_set_gate1.observe(action == 3);
+        if (gate2163.probe == 2) gate2163 = gate2163.observe(TemporarySpiritSize.applyTransient(instance, replacement));
+        if (gate2163.accept()) {
+            var liveBranch629 = BloodGate.SpiritFormAttributes_set_branch1.observe(prior == null);
+            if (liveBranch629.probe == 2) liveBranch629 = liveBranch629.observe(TemporarySpiritSize.applyTransient(instance, prior));
+            if (liveBranch629.accept()) modifiers.remove(type);
             return false;
         }
-        if (factor == 1) modifiers.remove(type);
+        if (action == 2) modifiers.remove(type);
         else modifiers.put(type, replacement);
-        if (type.equals(Attribute.MAX_HEALTH) && !body.isDead() && fraction > 0) {
+        var gate2164 = BloodGate.SpiritFormAttributes_set_gate2.observe(type.equals(Attribute.MAX_HEALTH));
+        if (gate2164.probe == 2) gate2164 = gate2164.observe(body.isDead());
+        if (gate2164.probe == 3) gate2164 = gate2164.observe(fraction > 0);
+        if (gate2164.accept()) {
             body.setHealth(Math.clamp(fraction * instance.getValue(), .001, instance.getValue()));
         }
         return true;

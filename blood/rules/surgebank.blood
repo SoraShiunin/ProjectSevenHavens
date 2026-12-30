@@ -1,0 +1,106 @@
+// Surge and WaterControl cells. Construct once per cast, then replay
+// the selected path without a native call per candidate or per check.
+// Every step that may fire a hook precedes its live ownership check.
+priv const surgebank_op_contact: i32 = 1
+priv const surgebank_op_unclaimed: i32 = 2
+priv const surgebank_op_tile: i32 = 3
+priv const surgebank_op_active: i32 = 4
+priv const surgebank_op_open: i32 = 5
+priv const surgebank_op_space: i32 = 6
+priv const surgebank_op_create: i32 = 7
+priv const surgebank_op_confirm: i32 = 8
+priv const surgebank_op_store: i32 = 9
+priv const surgebank_op_publish: i32 = 10
+priv const surgebank_op_refresh: i32 = 11
+priv const surgebank_op_exposed: i32 = 12
+priv const surgebank_op_water: i32 = 13
+priv const surgebank_op_freeze: i32 = 14
+
+// 0 liquid wall, 1 wave, 2 fresh current, 3 refreshed, 4 melting, 5 ice wall.
+// A wall queries occupancy against the live switch after reading the
+// block state, but retains the material selected before that read.
+// A wave registers ownership and its cleanup callback before publication.
+pub fn surgebank_cells(mut paths: [i64]) -> bool {
+    if paths.len() < 6 { return false }
+    let publish = players_first(surgebank_op_store, surgebank_op_publish.to_i64())
+    let lease = players_first(surgebank_op_create, players_first(surgebank_op_confirm, publish))
+    let wall = players_first(surgebank_op_tile, players_first(surgebank_op_space, lease))
+    paths[0] = players_first(surgebank_op_water, wall)
+    paths[5] = players_first(surgebank_op_freeze, wall)
+    let wave = players_first(surgebank_op_tile, players_first(surgebank_op_active, lease))
+    paths[1] = players_first(surgebank_op_contact, players_first(surgebank_op_unclaimed, wave))
+    let channel = players_first(surgebank_op_confirm, surgebank_op_store.to_i64())
+    let create = players_first(surgebank_op_active, players_first(surgebank_op_create, channel))
+    paths[2] = players_first(surgebank_op_contact, players_first(surgebank_op_open, create))
+    paths[3] = players_first(surgebank_op_exposed, surgebank_op_refresh.to_i64())
+    paths[4] = 0
+    true
+}
+
+// Store the visible phase and its local reaction together. A local
+// override survives only if the lease really switched after the edit.
+// 1 water, 2 ice, 3 update owned surface, 4 discard rejected override.
+pub fn surgebank_phases(mut paths: [i32]) -> bool {
+    if paths.len() < 2 { return false }
+    let finish = fatigue_then(3,4)
+    for i in 0..2 {
+        let surface: i32 = if i == 0 { 1 } else { 2 }
+        let override_phase: i32 = if i == 0 { 2 } else { 1 }
+        paths[i] = fatigue_then(surface,fatigue_then(override_phase,finish))
+    }
+    true
+}
+
+// Plants and exposed PhaseChange ice are terminal source checks. Other
+// natural sources scan clockwise, stopping on the required clean neighbor.
+// A denied, temporary or recovering neighbor never advances the tally.
+priv const surgebank_op_plant: i32 = 1
+priv const surgebank_op_ice: i32 = 2
+priv const surgebank_op_pool: i32 = 3
+
+pub fn surgebank_source(plant: bool, plants: bool, layer: bool, required: i32, mut probes: [i32]) -> i32 {
+    if plant { return if plants { surgebank_op_plant } else { 0 } }
+    if layer { return surgebank_op_ice }
+    if probes.len() < 12 { return 0 }
+    // X and Z pairs, followed by acceptance flags for counts 1 through 4.
+    probes[0] = 0
+    probes[1] = -1
+    probes[2] = 1
+    probes[3] = 0
+    probes[4] = 0
+    probes[5] = 1
+    probes[6] = -1
+    probes[7] = 0
+    for i in 0..4 {
+        probes[8+i] = if i.to_i32()+1 >= required { 1 } else { 0 }
+    }
+    surgebank_op_pool
+}
+
+// Winding down a source, an entire wall, or a guard ring requires
+// distinct lifetimes. A source adjacent to three natural cells is left
+// in place. Wall cleanup occurs after normal removal, whereas a ring's
+// reserve, thrown portions and water leases retire even if removal throws.
+priv const surgebank_op_revert: i32 = 1
+priv const surgebank_op_forget: i32 = 2
+priv const surgebank_op_discard: i32 = 3
+priv const surgebank_op_release: i32 = 4
+priv const surgebank_op_remove: i32 = 5
+priv const surgebank_op_wall: i32 = 6
+priv const surgebank_op_reserve: i32 = 7
+priv const surgebank_op_shots: i32 = 8
+priv const surgebank_op_layers: i32 = 9
+
+pub fn surgebank_close(source: bool, ring: bool, removed: bool, sustainable: bool) -> i32 {
+    if source {
+        if sustainable { return surgebank_op_forget }
+        return fatigue_then(surgebank_op_revert,surgebank_op_forget)
+    }
+    if removed { return 0 }
+    if ring {
+        let flying = fatigue_then(surgebank_op_shots,surgebank_op_layers)
+        return fatigue_then(surgebank_op_reserve,flying)
+    }
+    let teardown = fatigue_then(surgebank_op_remove,surgebank_op_wall)
+    fatigue_then(surgebank_op_discard,fatigue_then(surgebank_op_release,teardown))
+}

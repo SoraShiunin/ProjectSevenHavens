@@ -1,5 +1,6 @@
 package com.projectsevenhavens.object;
 
+import com.projectsevenhavens.util.BloodRules;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -10,7 +11,6 @@ import org.apache.commons.lang3.builder.ToStringStyle;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -66,16 +66,18 @@ public class HorizontalVelocityTracker {
 	}
 
 	public void update() {
-		if (System.currentTimeMillis() < this.fireTime + this.delay) {
+		if (!BloodRules.shared_tracking(this.fireTime, this.delay, System.currentTimeMillis())) {
 			return;
 		}
 
-		if (this.entity.isOnGround()) {
+		boolean grounded = this.entity.isOnGround();
+		int state = BloodRules.shared_track_state(this.fireTime, grounded ? 0 : System.currentTimeMillis(), grounded);
+		if (state == 1) {
 			this.remove();
 			return;
 		}
 
-		if (System.currentTimeMillis() > (this.fireTime + 30000)) {
+		if (state == 2) {
 			ProjectSevenHavens.log.info("removed HorizontalVelocityTracker lasting over 30 seconds: " + this.instigator.getName() + " using " + this.abil.getName() + " on " + this.entity);
 			this.remove();
 			return;
@@ -84,7 +86,10 @@ public class HorizontalVelocityTracker {
 		this.lastVelocity = this.thisVelocity.clone();
 		this.thisVelocity = this.entity.getVelocity().clone();
 
-		final Vector diff = this.thisVelocity.subtract(this.lastVelocity);
+		double[] v = {this.thisVelocity.getX(), this.thisVelocity.getY(), this.thisVelocity.getZ()};
+		boolean impact = BloodRules.shared_impact(this.lastVelocity.getX(), this.lastVelocity.getY(), this.lastVelocity.getZ(), v);
+		// Keep the sampled velocity for the next tick and the event's getTo().
+		final Vector diff = new Vector(v[0], v[1], v[2]);
 
 		final List<Block> blocks = GeneralMethods.getBlocksAroundPoint(this.entity.getLocation(), 1.5);
 
@@ -95,20 +100,23 @@ public class HorizontalVelocityTracker {
 			}
 		}
 
-		if (this.thisVelocity.length() < this.lastVelocity.length()) {
-			if ((diff.getX() > 1 || diff.getX() < -1) || (diff.getZ() > 1 || diff.getZ() < -1)) {
-				this.impactLocation = this.entity.getLocation();
-				for (final Block b : blocks) {
-					if (b.getType() == Material.BARRIER && !this.barrier) {
+		if (impact) {
+			this.impactLocation = this.entity.getLocation();
+			for (final Block b : blocks) {
+				boolean barrierBlock = b.getType() == Material.BARRIER;
+				boolean solid = (!barrierBlock || this.barrier) && GeneralMethods.isSolid(b);
+				if (!solid && !barrierBlock) continue;
+				Block origin = solid ? this.entity.getLocation().getBlock() : b;
+				int action = BloodRules.shared_wall_contact((long)b.getX() - origin.getX(),
+						(long)b.getY() - origin.getY(), (long)b.getZ() - origin.getZ(), barrierBlock,
+						this.barrier, solid && b.getWorld().equals(origin.getWorld()));
+				if (action < 0) return;
+				if (action > 0) {
+					if (!ElementalAbility.isTransparent(this.instigator, b)) {
+						this.hasBeenDamaged = true;
+						ProjectSevenHavens.plugin.getServer().getPluginManager().callEvent(new HorizontalVelocityChangeEvent(this.entity, this.instigator, this.lastVelocity, this.thisVelocity, diff, this.launchLocation, this.impactLocation, this.abil));
+						this.remove();
 						return;
-					}
-					if (GeneralMethods.isSolid(b) && (this.entity.getLocation().getBlock().getRelative(BlockFace.EAST, 1).equals(b) || this.entity.getLocation().getBlock().getRelative(BlockFace.NORTH, 1).equals(b) || this.entity.getLocation().getBlock().getRelative(BlockFace.WEST, 1).equals(b) || this.entity.getLocation().getBlock().getRelative(BlockFace.SOUTH, 1).equals(b))) {
-						if (!ElementalAbility.isTransparent(this.instigator, b)) {
-							this.hasBeenDamaged = true;
-							ProjectSevenHavens.plugin.getServer().getPluginManager().callEvent(new HorizontalVelocityChangeEvent(this.entity, this.instigator, this.lastVelocity, this.thisVelocity, diff, this.launchLocation, this.impactLocation, this.abil));
-							this.remove();
-							return;
-						}
 					}
 				}
 			}
@@ -126,7 +134,8 @@ public class HorizontalVelocityTracker {
 	}
 
 	public void remove() {
-		instances.remove(this.entity);
+		// A synchronous impact listener may already have registered a new launch.
+		instances.remove(this.entity, this);
 	}
 
 	public static void remove(final Entity e) {

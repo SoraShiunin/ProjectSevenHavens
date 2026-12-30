@@ -1,0 +1,186 @@
+// PlantWhip and Sprout share the attack clock. Split a tick into equal
+// samples so an obstruction ends the sweep at the last accepted point.
+pub fn plant_flight(whip: bool, reach: f64, speed: f64, distance: f64, remaining: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return 0 }
+    let limit = std.num.clamp(reach, 1.0, 64.0)
+    let minimum: f64 = if whip { 0.05 } else { 0.1 }
+    let rate = std.num.clamp(speed, minimum, 3.0) * 16.0 / 20.0
+    let step = std.num.min(limit - distance, rate)
+    if whip {
+        step = std.num.min(step, remaining)
+        if step < 0.001 { return 0 }
+    }
+    let samples = if step > 0.2 { std.f64.ceil(step / 0.2).to_i32() } else { 1 }
+    plan[0] = limit
+    plan[1] = step / samples.to_f64()
+    samples
+}
+
+// A second punch can arm one forward turn of at most sixty degrees.
+// Compute the normalized direction once for the route check and the trail.
+pub fn plant_turn(x: f64, y: f64, z: f64, reach: f64, distance: f64, mut aim: [f64]) -> f64 {
+    if aim.len() < 3 { return 0.0 }
+    let a = x*x + y*y + z*z
+    let b = aim[0]*aim[0] + aim[1]*aim[1] + aim[2]*aim[2]
+    if a < 0.000001 || b < 0.000001 { return 0.0 }
+    let first = std.f64.sqrt(a)
+    let second = std.f64.sqrt(b)
+    let length = std.num.min(std.num.min(2.0, second), std.num.clamp(reach, 1.0, 64.0) - distance)
+    if length <= 0.001 { return 0.0 }
+    for i in 0..3 {
+        aim[i] /= second
+    }
+    let dot = (x/first)*aim[0] + (y/first)*aim[1] + (z/first)*aim[2]
+    if dot < 0.5 - 0.000001 { 0.0 } else { length }
+}
+
+// Grow the equator first, then alternate upper and lower layers. Order is
+// visible because the paid dome plants a limited number of cells per tick.
+pub fn plant_shell(radius: i32, mut cells: [i32]) -> i32 {
+    if radius < 1 || radius > 3 { return -1 }
+    let width = (radius * 2 + 1).to_u64()
+    let outer = (radius + 1)*(radius + 1)
+    let n: u64 = 0
+    for layer in 0..width {
+        let y = if layer%2 == 0 { -(layer.to_i32()/2) } else { (layer.to_i32()+1)/2 }
+        for i in 0..width {
+            let x = i.to_i32() - radius
+            for j in 0..width {
+                let z = j.to_i32() - radius
+                let d = x*x + y*y + z*z
+                if d < radius*radius || d >= outer { continue }
+                if n + 3 > cells.len() { return -1 }
+                cells[n] = x
+                cells[n+1] = y
+                cells[n+2] = z
+                n += 3
+            }
+        }
+    }
+    n.to_i32()
+}
+
+// Produce the grown length and pull factor before publishing the contacts.
+// 0 growing, 1 caught, 2 grapple, 3 release at the root.
+pub fn plant_tendril(grapple: bool, distance: f64, previous: f64, speed: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return -1 }
+    let rate: f64 = if grapple { 17.0 } else { 16.0 }
+    let grown = std.num.min(distance, previous + 1.8*rate/20.0)
+    plan[0] = grown
+    if grown + 0.001 < distance { return 0 }
+    if !grapple { return 1 }
+    if grown <= 1.25 { return 3 }
+    plan[1] = -std.num.min(speed*rate/20.0, grown-1.0)
+    2
+}
+
+// Drain visuals count both halves of a tall plant, while the water budget
+// counts roots. Batch by write order so unclaimed cells never cost a tick.
+pub fn plant_drying(count: i32, mut delays: [i32]) -> i32 {
+    if count < 0 || count.to_u64() > delays.len() { return -1 }
+    for i in 0..count.to_u64() {
+        delays[i] = 1 + i.to_i32()/2
+    }
+    std.num.max(6, count/2 + count%2)
+}
+
+// Protect structural blocks even with decorative drying disabled. A flame
+// takes the plant entirely, and must always expire to air.
+pub fn plant_dry(water: bool, show: bool, wet: bool, turf: bool, log: bool, cauldron: bool, level: i32, sponge: bool, mud: bool, roots: bool) -> i32 {
+    if !water || !(show || wet || turf || log || cauldron) { return 0 }
+    if wet { return 1 }
+    if sponge { return 2 }
+    if mud { return 3 }
+    if roots { return 4 }
+    if cauldron && level >= 0 {
+        return if level <= 1 { 5 } else { 6 }
+    }
+    7
+}
+
+// A body can be captured only once in the current tick. Count still-flying
+// arrests towards the per-controller cap even before they reach a body.
+pub fn plant_capture(last: i64, tick: i64, held: i32, incoming: i32, limit: i32, global_count: i32) -> bool {
+    last != tick && held + incoming < std.num.clamp(limit, 1, 8) && global_count < 128
+}
+
+// Health and hunger are checked again by the host after synchronous vetoes.
+pub fn plant_pass_out(hunger: i32, floor_level: i32, current: i32, creative: bool, health: f64, cost: f64, mut fees: [i32]) -> bool {
+    if fees.len() < 2 { return false }
+    let food = std.num.clamp(hunger, 0, 20)
+    fees[0] = food
+    fees[1] = std.num.clamp(floor_level, 0, 20)
+    !(health <= cost || current < food || food > 0 && creative)
+}
+
+// BloodRip charges proportionately to remaining health. Apply the attack
+// cadence after rounding up the raw charge, with positive half-ticks rounded up.
+pub fn plant_charge(health: f64, maximum: f64, damage: f64, configured: i32) -> i64 {
+    let full = std.num.max(1.0, std.num.max(maximum, damage))
+    let base = std.num.clamp(configured, 1, 12000)
+    let ticks = std.num.max(1.0, std.f64.ceil(base.to_f64()*health/full))
+    std.f64.floor(ticks*20.0/16.0 + 0.5).to_i64()
+}
+
+pub fn plant_release(age: i64, required: i64, damage: f64, lethal: bool, health: f64) -> f64 {
+    let amount = damage * std.num.min(1.0, age.to_f64()/required.to_f64())
+    if lethal { amount } else { std.num.min(amount, health - 1.0) }
+}
+
+// Compute Siphon's return speed from the usable lifetime without
+// starting regeneration until the stream has arrived.
+pub fn plant_siphon(reach: f64, duration: i32, damage: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 4 { return false }
+    let range = std.num.clamp(reach, 1.0, 24.0)
+    let ticks = std.num.clamp(duration, 1, 200)
+    plan[0] = range
+    plan[1] = ticks.to_f64()
+    plan[2] = std.num.clamp(damage, 0.0, 1000000.0)
+    plan[3] = std.num.max(0.35, range / std.num.max(1, ticks-2).to_f64())
+    true
+}
+
+// Only ordinary glass or the plain water potion is spendable. Prefer
+// offhand, then held slot, then storage. Never write into armor slots.
+pub fn plant_bottle(selected: i32, free: i32, refill: bool, mut amounts: [i32]) -> i32 {
+    if amounts.len() < 41 { return -1 }
+    for i in 0..38 {
+        let slot = if i == 0 { 40 } else if i == 1 { selected } else { i.to_i32() - 2 }
+        if slot < 0 || slot > 40 || slot >= 36 && slot != 40 { continue }
+        let count = amounts[slot.to_u64()]
+        if count < 1 { continue }
+        if !refill || count == 1 {
+            amounts[0] = slot
+            return slot
+        }
+        if free >= 0 && free < 36 {
+            amounts[0] = free
+            return slot
+        }
+    }
+    -1
+}
+
+pub fn plant_grab(rising: bool, x: f64, y: f64, z: f64, speed: f64, sign: f64, mut movement: [f64]) -> bool {
+    if movement.len() < 3 { return false }
+    if rising {
+        let gap = if y < 0.0 { -y } else { y }
+        movement[1] = std.num.min(speed, gap) * sign
+        return gap < 1.0
+    }
+    let squared = x*x + y*y + z*z
+    if squared < 0.000001 { return true }
+    let d = std.f64.sqrt(squared)
+    let step = std.num.min(d, speed)
+    movement[0] = x/d*step
+    movement[1] = y/d*step
+    movement[2] = z/d*step
+    false
+}
+
+// A non-plant target takes precedence over a newly selected source.
+pub fn plant_tether(entity: bool, source: bool, same: bool) -> i32 {
+    if entity { return 1 }
+    if !source { return 0 }
+    if same { 2 } else { 3 }
+}

@@ -1,0 +1,347 @@
+// Chi contact rights, timed blocks, stances and weapon motion.
+// An ordinary punch has no bound ability. Keep the world and protection
+// queries lazy so later gates see the results of earlier callbacks.
+priv const fists_op_world: i32 = 1
+priv const fists_op_permit: i32 = 2
+priv const fists_op_toggle: i32 = 3
+priv const fists_op_global: i32 = 4
+priv const fists_op_control: i32 = 5
+priv const fists_op_weapon: i32 = 6
+priv const fists_op_stamina: i32 = 7
+priv const fists_op_source: i32 = 8
+priv const fists_op_victim: i32 = 9
+priv const fists_op_team: i32 = 10
+priv const fists_op_reach: i32 = 11
+priv const fists_op_region: i32 = 12
+priv const fists_op_avatar: i32 = 13
+
+pub fn fists_contact(self_hit: bool, empty: bool, has_chi: bool) -> i64 {
+    if self_hit || !empty || !has_chi { return 0 }
+    let gates = players_first(fists_op_region, fists_op_avatar.to_i64())
+    gates = players_first(fists_op_reach, gates)
+    gates = players_first(fists_op_team, gates)
+    gates = players_first(fists_op_victim, gates)
+    gates = players_first(fists_op_source, gates)
+    gates = players_first(fists_op_stamina, gates)
+    gates = players_first(fists_op_weapon, gates)
+    gates = players_first(fists_op_control, gates)
+    gates = players_first(fists_op_global, gates)
+    gates = players_first(fists_op_toggle, gates)
+    gates = players_first(fists_op_permit, gates)
+    players_first(fists_op_world, gates)
+}
+
+// One owner can only extend its expiry. Distinct restraints keep separate
+// deadlines and releasing a shorter hold cannot retire another owner's block.
+@overflow(wrap)
+pub fn fists_deadline(now: i64, duration: i64, previous: i64) -> i64 {
+    let ticks = std.num.clamp(combo_ticks(duration), 1, 1200)
+    std.num.max(previous, now + ticks)
+}
+
+// Write the indexes to retire at the front of the snapshot. No host
+// identity crosses the boundary. An orphaned session releases every owner.
+pub fn fists_expire(now: i64, online: bool, dead: bool, mut deadlines: [i64]) -> i32 {
+    let retired: u64 = 0
+    for i in 0..deadlines.len() {
+        if deadlines[i] <= now {
+            deadlines[retired] = i.to_i64()
+            retired += 1
+        }
+    }
+    if !online || dead || retired == deadlines.len() { return -1 }
+    retired.to_i32()
+}
+
+// The two legacy power settings use one-based potion levels. Resistance
+// intentionally retains its signed value outside the reference profile.
+@overflow(wrap)
+pub fn fists_levels(first: i32, second: i32, legacy: bool, mut levels: [i32]) -> bool {
+    if levels.len() < 2 { return false }
+    let offset: i32 = if legacy { 1 } else { 0 }
+    levels[0] = first - offset
+    levels[1] = second - offset
+    true
+}
+
+@overflow(wrap)
+pub fn fists_warrior(potions: bool, reference: bool, multipliers: bool, power: i32, armor: i32, strength: i32, resistance: i32, mut profile: [i32]) -> bool {
+    if profile.len() < 2 { return false }
+    let modern = !potions && reference
+    profile[0] = (if modern { strength } else { power }) - 1
+    profile[1] = if modern { resistance - 1 } else { armor }
+    !potions && multipliers
+}
+
+// Legacy resistance replaces stronger effects. Strength and agility use
+// the opposite comparison. Equal effects renew on their final tick only.
+pub fn fists_buff(negative: bool, present: bool, active: i32, desired: i32, remaining: i32) -> bool {
+    if negative { return !present || active > desired || (active == desired && remaining == 1) }
+    martial_agility(present, active, desired, remaining)
+}
+
+// Verify ownership before removing an effect. Allow one tick of drift in
+// either direction between the entity and ability schedulers.
+@overflow(wrap)
+pub fn fists_owned(amplifier: i32, start: i32, now: i32, duration: i32, infinite: bool, level: i32, ambient: bool, particles: bool, icon: bool, remaining: i32) -> bool {
+    if infinite || level != amplifier || !ambient || particles || icon { return false }
+    let drift = remaining - (duration - (now-start))
+    (if drift < 0 { -drift } else { drift }) <= 1
+}
+
+// The suspended potion's own clock keeps running through each renewal.
+@overflow(wrap)
+pub fn fists_restore(infinite: bool, remaining: i32, now: i32, prior: i32) -> i32 {
+    if infinite { return -1 }
+    std.num.max(0, remaining - (now-prior))
+}
+
+// A charge and an active cloak have different interruption behavior.
+// State 1 cancels without recovery, 2 requests the charge cue, 3 renews
+// invisibility, 4 ends naturally and starts the recovery timer.
+pub fn fists_stealth(now: i64, began: i64, sneaking: bool, cloaked: bool, expires: i64) -> i32 {
+    if began >= 0 {
+        if !sneaking { return 1 }
+        return 2
+    }
+    if !cloaked { return 0 }
+    if now >= expires { return 4 }
+    3
+}
+
+// With QuickHands the nearest visible candidate wins before stamina is
+// charged. Normalize the ray once, preserving the inclusive range boundary.
+pub fn fists_catch(x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, reach: f64, mut ray: [f64]) -> f64 {
+    let length = std.f64.sqrt(chi_length2(x,y,z))
+    if !(length > 0.0001 && length <= reach) || ray.len() < 3 { return 0.0 }
+    ray[0] = x / length
+    ray[1] = y / length
+    ray[2] = z / length
+    if fx*ray[0] + fy*ray[1] + fz*ray[2] <= 0.25 { return 0.0 }
+    length
+}
+
+// Stock encodes flint as positive quantities, the held stick as negative.
+// Capacity has the same layout as chi_insert. Ingredients exhausted by
+// this recipe free their cells before attempting the entire four-arrow grant.
+// Return -2 for rejection, -1 for offhand flint or a storage slot otherwise.
+pub fn fists_recipe(held: i32, offhand: bool, stock: [i32], maximum: i32, mut capacity: [i32]) -> i32 {
+    if stock.len() != capacity.len() || held < 0 || held.to_u64() >= stock.len() { return -2 }
+    let stick = held.to_u64()
+    if stock[stick] >= 0 { return -2 }
+    let flint: i32 = -1
+    for i in 0..stock.len() {
+        if stock[i] > 0 {
+            flint = i.to_i32()
+            if stock[i] == 1 { capacity[i] = -1 }
+            break
+        }
+    }
+    if flint < 0 && !offhand { return -2 }
+    if stock[stick] == -1 { capacity[stick] = -1 }
+    if !chi_insert(4, maximum, mut capacity) { return -2 }
+    flint
+}
+
+// The crafting hold cannot survive a release even on its completion tick.
+pub fn fists_crafting(ready: bool, held: bool, age: i64, required: i32) -> i32 {
+    if !ready || !held { return -1 }
+    if age < std.num.clamp(required,1,1200).to_i64() { return 0 }
+    1
+}
+
+// Emit the melee clearance probes in traversal order. The exact ray is
+// still required in addition to the samples for thin collision shapes.
+pub fn fists_probes(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut path: [f64]) -> i32 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let distance = std.f64.sqrt(chi_length2(dx,dy,dz))
+    let pieces = std.f64.ceil(distance / 0.2)
+    if pieces > 1000.0 || path.len() < 4 { return -1 }
+    let n: u64 = if pieces > 0.0 { pieces.to_u64() } else { 0 }
+    if path.len() < 4+n*9 { return -1 }
+    path[0] = distance
+    if !(distance < 1e-7) {
+        path[1] = dx / distance
+        path[2] = dy / distance
+        path[3] = dz / distance
+    }
+    for i in 0..n {
+        let scale = (i+1).to_f64() / pieces
+        let p = 4+9*i
+        path[p] = x + dx * scale
+        path[p+1] = y + dy * scale
+        path[p+2] = z + dz * scale
+        for axis in 0..3 {
+            let at = path[p+axis]
+            path[p+3+axis] = std.f64.floor(at - 0.05)
+            path[p+6+axis] = std.f64.floor(at + 0.05)
+        }
+    }
+    n.to_i32()
+}
+
+// A sweep is retired after an impossible displacement. A stationary foot
+// before takeoff still needs the live movement check but produces no hit.
+pub fn fists_kick_path(x: f64, y: f64, z: f64, airborne: bool, mut stride: [f64]) -> i32 {
+    let squared = chi_length2(x,y,z)
+    if squared > 25.0 || stride.len() < 3 { return -1 }
+    if !airborne && squared < 1e-8 { return 0 }
+    let steps = if std.f64.is_nan(squared) { 1.0 } else { std.f64.maximum(1.0, std.f64.ceil(std.f64.sqrt(squared) / 0.25)) }
+    let scale = 1.0 / steps
+    stride[0] = x * scale
+    stride[1] = y * scale
+    stride[2] = z * scale
+    steps.to_i32()
+}
+
+// Check movement after the velocity event too. Both the unmodified and
+// listener-adjusted paths must start at the actual launch point.
+pub fn fists_jump_target(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, gap: f64, mut end: [f64]) -> bool {
+    let squared = chi_length2(vx,vy,vz)
+    if !std.f64.is_finite(squared) || squared < 1e-8 || gap >= 0.000001 || end.len() < 3 { return false }
+    end[0] = x + vx
+    end[1] = y + vy
+    end[2] = z + vz
+    true
+}
+
+// Commit the session only after both direct motion and payment succeeded.
+// A ground maneuver during a chain never clears the already spent air jump.
+pub fn fists_jump_commit(tick: i64, plan: i32, airborne: bool, spent: bool, first: i64, mut state: [i64]) -> bool {
+    if state.len() < 4 { return false }
+    let air = plan % 4 == 3
+    state[0] = if air || airborne { 1 } else { 0 }
+    state[1] = if air || spent { 1 } else { 0 }
+    state[2] = if plan < 4 { tick } else { first }
+    state[3] = tick
+    plan < 4
+}
+
+// Each integration step advances the center and the spinning axis together.
+// The host supplies the exact trig pair for this accumulated angle, then
+// checks the fifteen swept intervals against live blocks and entities.
+pub fn fists_bola_step(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, across_x: f64, across_z: f64, cosine: f64, sine: f64, stride: [f64], mut frame: [f64], mut sweep: [f64]) -> bool {
+    if stride.len() < 3 || frame.len() < 6 { return false }
+    frame[0] = x + stride[0]
+    frame[1] = y + stride[1]
+    frame[2] = z + stride[2]
+    frame[3] = across_x * cosine
+    frame[4] = sine
+    frame[5] = across_z * cosine
+    chi_bola_sweep(x,y,z,frame[0],frame[1],frame[2],ax,ay,az,frame[3],frame[4],frame[5],mut sweep)
+}
+
+// Flight and ability collision use exactly the same six links and two
+// weights. The model frame changes only after every sweep has succeeded.
+pub fn fists_bola_model(x: f64, y: f64, z: f64, mut model: [f64]) -> bool {
+    if model.len() < 32 { return false }
+    for i in 0..8 {
+        let scale = if i < 6 { (i.to_f64() - 2.5) * 0.18 } else if i == 6 { -0.65 } else { 0.65 }
+        let p = 4*i
+        model[p] = x * scale
+        model[p+1] = y * scale
+        model[p+2] = z * scale
+        model[p+3] = if i < 6 { 0.05 } else { 0.11 }
+    }
+    true
+}
+
+// On contact the cord becomes a hexagonal belt. The seventh sample at
+// 2*pi is intentional, preserving the original final link's direction.
+pub fn fists_bola_wrap(x: f64, y: f64, z: f64, trig: [f64], mut belt: [f64]) -> bool {
+    if trig.len() < 14 || belt.len() < 42 { return false }
+    let waist = y + 0.45
+    for i in 0..6 {
+        let ax = 0.43 * trig[2*i]
+        let az = 0.43 * trig[2*i+1]
+        let bx = 0.43 * trig[2*i+2]
+        let bz = 0.43 * trig[2*i+3]
+        let length = std.f64.sqrt(chi_length2(bx-ax,0.0,bz-az))
+        let p = i*6
+        belt[p] = x + (ax+bx) / 2.0
+        belt[p+1] = waist
+        belt[p+2] = z + (az+bz) / 2.0
+        belt[p+3] = (bx-ax) / length
+        belt[p+4] = 0.0
+        belt[p+5] = (bz-az) / length
+    }
+    belt[36] = x - 0.45
+    belt[37] = waist - 0.1
+    belt[38] = z
+    belt[39] = x + 0.45
+    belt[40] = waist - 0.1
+    belt[41] = z
+    true
+}
+
+// Capture the timed debuff before the first movement or effect callback.
+// Only player contacts after the first one can also reserve a chi block.
+@overflow(wrap)
+pub fn fists_bola_hold(now: i64, stage: i32, player: bool, duration: i32, level: i32, mut plan: [i32]) -> i64 {
+    plan[0] = std.num.clamp(duration, 1, 600)
+    plan[1] = std.num.clamp(level, 0, 255)
+    plan[2] = if player && stage >= 2 { 1 } else { 0 }
+    now + plan[0].to_i64()
+}
+
+// Capture a jab only after the actual damage listener has accepted it.
+// Use the original rounded cooldown, always imposing a one-tick floor.
+@overflow(wrap)
+pub fn fists_jab(count: i32, maximum: i32, tick: i64, delay: i64, mut next: [i64]) -> bool {
+    let contacts = count + 1
+    next[0] = contacts.to_i64()
+    next[1] = tick + std.num.max(1, delay)
+    contacts >= maximum
+}
+
+// Rear strikes require full three-dimensional reach before the horizontal
+// angle comparison. A target directly above the attacker has no rear arc.
+pub fn fists_rear(x: f64, y: f64, z: f64, fx: f64, fz: f64, reach: f64, threshold: f64) -> bool {
+    if chi_length2(x,y,z) > reach*reach { return false }
+    chi_rear(x,z,fx,fz,threshold)
+}
+
+// Resolve accepted melee contacts in order. A quick strike captures the
+// linked target's position before dealing damage. A kick rechecks contact
+// before and after the hit and applies knockback before the chi roll.
+priv const fists_op_bend: i32 = 1
+priv const fists_op_eligible: i32 = 2
+priv const fists_op_distance: i32 = 3
+priv const fists_op_identity: i32 = 4
+priv const fists_op_capture: i32 = 5
+priv const fists_op_damage: i32 = 6
+priv const fists_op_sound: i32 = 7
+priv const fists_op_push: i32 = 8
+priv const fists_op_chi: i32 = 9
+priv const fists_op_sample: i32 = 10
+
+pub fn fists_quick(accepted: bool, damage: f64, online: bool, same_world: bool, reserved: bool, player_target: bool) -> i64 {
+    if !martial_strike(accepted, damage, online, same_world, reserved) { return 0 }
+    fists_melee(false,player_target)
+}
+
+pub fn fists_swift(damage: f64, player_target: bool) -> i64 {
+    if !std.f64.is_finite(damage) || damage <= 0.0 { return 0 }
+    fists_melee(true,player_target)
+}
+
+priv fn fists_melee(kick: bool, player_target: bool) -> i64 {
+    let plan: i64 = 0
+    if !kick { plan = players_first(fists_op_sample, plan) }
+    if player_target { plan = players_first(fists_op_chi, plan) }
+    if kick {
+        plan = players_first(fists_op_push, plan)
+        plan = players_first(fists_op_sound, plan)
+    }
+    plan = players_first(fists_op_identity, plan)
+    plan = players_first(fists_op_damage, plan)
+    if !kick {
+        plan = players_first(fists_op_capture, plan)
+        plan = players_first(fists_op_identity, plan)
+    }
+    plan = players_first(fists_op_distance, plan)
+    plan = players_first(if kick { fists_op_identity } else { fists_op_eligible }, plan)
+    players_first(fists_op_bend, plan)
+}

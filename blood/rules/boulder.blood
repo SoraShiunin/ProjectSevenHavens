@@ -1,0 +1,283 @@
+// EarthBlast. The server supplies live blocks and invokes protection, payment,
+// damage and display hooks at the points returned by the native cast plan.
+// The opening plan owns both the source choice and what to do when Spigot
+// has called the start listeners. Never apply the release to a cancelled cast.
+priv const boulder_op_mark: i32 = 1
+priv const boulder_op_follow: i32 = 2
+priv const boulder_op_start: i32 = 3
+priv const boulder_op_legacy_start: i32 = 4
+priv const boulder_op_extract: i32 = 5
+priv const boulder_op_fire: i32 = 6
+priv const boulder_op_focus: i32 = 7
+
+pub fn boulder_open(managed: bool, direct: bool, repeat_cast: bool, speed: f64, mut delay: [i64], mut policy: [i32]) -> i32 {
+    if policy.len() < 3 { return 0 }
+    let kind = blast_open(managed, direct, repeat_cast, speed, mut delay)
+    if kind == 0 { return 0 }
+    policy[0] = if kind == 2 || kind == 3 { 1 } else { 0 }
+    policy[1] = if repeat_cast { 0 } else { 1 }
+    policy[2] = 256
+    let prepare = if kind == 3 { boulder_op_follow } else { boulder_op_mark }
+    let start = if kind == 1 { boulder_op_legacy_start } else { boulder_op_start }
+    let action = if kind == 2 { boulder_op_extract } else if kind == 3 { boulder_op_fire } else { boulder_op_focus }
+    prepare | (start << 4) | (action << 8)
+}
+
+// Direct and pull-to-hand launches share the same range cap. Direct shots
+// start a live ray at the eye; a hovering rock uses the hand as its origin.
+pub fn boulder_target(direct: bool, range: f64, x: f64, y: f64, z: f64, mut offset: [f64]) -> f64 {
+    let reach = rock_clamp(range, 0.1, 128.0)
+    if !direct && offset.len() >= 3 {
+        offset[0] = x * reach
+        offset[1] = y * reach
+        offset[2] = z * reach
+    }
+    reach
+}
+
+// Deflection starts with a finite, bounded search. Reject unowned heads
+// and launching stones before making material-specific permission requests.
+pub fn boulder_search(selection: f64, radius: f64) -> f64 {
+    if !std.f64.is_finite(selection) || !std.f64.is_finite(radius) { return -1.0 }
+    let reach = rock_clamp(selection, 0.0, 24.0)
+    reach * reach
+}
+
+pub fn boulder_intercept(fired: bool, direct: bool, lifting: bool, owns: bool, removed: bool, same: bool, located: bool, material: bool) -> bool {
+    if !fired || removed || same || !located || !material { return false }
+    !direct || (!lifting && owns)
+}
+
+// Before release a punch can queue a hovering stone. A direct mark has
+// separate automatic and ordinary press policies (automatic marks validate
+// their own cooldown). Legacy launch checks live block ownership instead.
+pub fn boulder_press(direct: bool, managed: bool, ready: bool, fired: bool, locked: bool, started: bool, automatic: bool) -> i32 {
+    if direct {
+        if fired || locked || !started { return 0 }
+        if automatic { return 2 }
+        return 1
+    }
+    if !managed { return 5 }
+    if !ready { return 3 }
+    4
+}
+
+// Validate each payment checkpoint only after the previous host callback.
+// Direct casts retain a real stone, while a hand cast may request a display.
+pub fn boulder_lease(phase: i32, intact: bool, direct: bool, displays: bool) -> i32 {
+    if !intact {
+        if phase == 1 { return 1 }
+        if phase == 2 { return 2 }
+        return 0
+    }
+    if phase == 0 { return 3 }
+    if phase == 1 { return 4 }
+    if phase == 2 { return 5 }
+    if phase == 3 { return 6 }
+    if direct { return 7 }
+    if displays { return 8 }
+    9
+}
+
+// Match the Java Stage table. Resolve a bound mark before any flight work.
+// A moving head checks for arrivals between frames, even on an idle tick.
+pub fn boulder_stage(direct: bool, fired: bool, slot: i32, held: i32, bound: bool, head: bool) -> i32 {
+    if !fired && (slot != held || !bound) { return 0 }
+    if direct {
+        if !fired { return 2 }
+        if head { return 3 }
+        return 4
+    }
+    if fired { 6 } else { 5 }
+}
+
+pub fn boulder_mark(intact: bool, automatic: bool, valid: bool, due: bool, tick: i64) -> i32 {
+    if !intact || (automatic && !valid) { return 0 }
+    if automatic && due { return 8 }
+    if tick % 5 == 0 { 9 } else { 1 }
+}
+
+// The first real head may still be ascending. Once it reaches the exit,
+// even an intervening collision pushes along the outgoing trajectory.
+pub fn boulder_heading(lifting: bool, has_exit: bool, ex: f64, ey: f64, ez: f64, has_goal: bool, dx: f64, dy: f64, dz: f64, mut vector: [f64]) -> bool {
+    if vector.len() < 3 { return false }
+    let toward_exit = lifting && has_exit && ex * ex + ey * ey + ez * ez >= 0.0001
+    if !toward_exit && !has_goal { return false }
+    let x = if toward_exit { ex } else { dx }
+    let y = if toward_exit { ey } else { dy }
+    let z = if toward_exit { ez } else { dz }
+    let square = x * x + y * y + z * z
+    let divisor: f64 = if square > 0.0 { std.f64.sqrt(square) } else { 1.0 }
+    vector[0] = x / divisor
+    vector[1] = y / divisor
+    vector[2] = z / divisor
+    true
+}
+
+// Read the next goal only after the body-hit and cadence hooks have
+// returned. In particular a redirected head may already have a new aim.
+pub fn boulder_goal(direct: bool, setup: bool, fired: bool, head: bool, matched: bool, match_due: bool, now: i64, previous: i64, period: i64) -> i32 {
+    if direct && head {
+        if matched {
+            if !match_due { return 1 }
+        } else if !select_frame(now, previous, period) { return 1 }
+    }
+    if direct && setup { return 7 }
+    if fired { 6 } else { 5 }
+}
+
+// Build both the ordinary path and the optional vertical escape. The
+// host can now query the lip after the distance and queued-throw gates.
+// Entries 0..46 are the blast distances. The tail stores relative XYZ,
+// then vertical Y, so callbacks can still replace the current location.
+pub fn boulder_flight(direct: bool, fired: bool, lifting: bool, queued: bool, dx: f64, dy: f64, dz: f64, range: f64, travelled: f64, selection: f64, speed: f64, width: f64, radius: f64, tick: i64, display: bool, mut plan: [f64]) -> i32 {
+    let count = blast_flight(direct, fired, lifting, queued, dx, dy, dz, range, travelled, selection, speed, width, radius, mut plan)
+    if count == -1 || count == -2 {
+        plan[0] = if !display && tick % 4 == 0 { 1.0 } else { 0.0 }
+        return count
+    }
+    if count <= 0 { return count }
+    if plan.len() < 47 + 4 * (count.to_u64()+1) { return 0 }
+    let i: u64 = 0
+    while i <= count.to_u64() {
+        let p = 47 + 4 * i
+        let travel = if i == 0 { plan[0] } else { plan[6 + i] }
+        plan[p] = plan[2] * travel
+        plan[p+1] = plan[3] * travel
+        plan[p+2] = plan[4] * travel
+        plan[p+3] = plan[5] * travel
+        i += 1
+    }
+    count
+}
+
+// A lease advances only after the body sweep and wall checks. A large
+// collision radius can clip the sweep even with an unobstructed center.
+pub fn boulder_wall(direct: bool, fired: bool, ray_hit: bool, distance: f64, clearance: f64, step: f64, mut plan: [f64]) -> i32 {
+    let action = blast_obstruction(direct, fired, ray_hit, distance, clearance, step, mut plan)
+    if action == 0 && direct { return 8 }
+    action
+}
+
+// Publish display motion before the team callback, then re-read the
+// projectile to decide whether to burn and expire after that callback.
+pub fn boulder_commit(fired: bool, lifting: bool, travelled: f64, step: f64, display: bool, direct: bool, mut plan: [f64]) -> i32 {
+    if plan.len() == 0 { return 0 }
+    plan[0] = if fired && !lifting { travelled + step } else { travelled }
+    if display { return 1 }
+    if !direct { return 2 }
+    0
+}
+
+pub fn boulder_trail(fired: bool, lava: bool, travelled: f64, range: f64) -> i32 {
+    if !fired { return 0 }
+    let action: i32 = if lava { 1 } else { 0 }
+    if travelled >= range { action += 2 }
+    action
+}
+
+// A confirmed damage event is insufficient without lost health or
+// absorption. Burn duration is read only after the knockback callback.
+pub fn boulder_impact(confirmed: bool, before: f64, health: f64, absorption: f64, dx: f64, dy: f64, dz: f64, force: f64, mut impulse: [f64]) -> bool {
+    if !confirmed || !(health + absorption < before) || impulse.len() < 3 { return false }
+    impulse[0] = dx * force
+    impulse[1] = dy * force
+    impulse[2] = dz * force
+    true
+}
+
+pub fn boulder_burn(current: i32, configured: i32) -> i32 {
+    std.num.max(current, std.num.clamp(configured, 0, 200))
+}
+
+// The legacy clock restarts from the actual update, not the scheduled
+// timestamp. Stop at the destination before probing the material again.
+@overflow(wrap)
+pub fn boulder_clock(now: i64, previous: i64, period: i64, arrived: bool) -> i32 {
+    if now - previous < period { return 1 }
+    if arrived { return 0 }
+    6
+}
+
+// On obstruction an ascending block may retry once along the final ray.
+// Recalculate from live coordinates after protection checks. No extra
+// movement is charged for a step that stayed in its original voxel.
+pub fn boulder_route(obstructed: bool, setup: bool, removed: bool, second_attempt: bool) -> i32 {
+    if !obstructed { return 1 }
+    if second_attempt { return 0 }
+    if !setup || removed { return 2 }
+    3
+}
+
+// Arrival settles sand or gravel only when moving to another voxel.
+// A redirected projectile keeps its current lift only in direct mode.
+pub fn boulder_arrival(distance: f64, moved: bool, sand: bool, gravel: bool) -> i32 {
+    if !(distance < 1.0) { return 0 }
+    if moved && (sand || gravel) { return 2 }
+    1
+}
+
+pub fn boulder_redirect(fired: bool, eligible: bool, distance: f64, range: f64, direct: bool) -> i32 {
+    if !fired || !eligible || !(distance <= range * range) { return 0 }
+    if direct { 1 } else { 2 }
+}
+
+// The recipient starts a new cast while the sender keeps the source hole.
+// Only a paid transfer may move an existing head. A display needs no block
+// lease proof. A failed transfer still consumes the deflection gesture.
+pub fn boulder_handoff(valid: bool, paid: bool, started: bool, removed: bool, direct: bool, held: bool) -> i32 {
+    if !valid || !paid {
+        if started && !removed { return 1 }
+        return 0
+    }
+    if !direct { return 2 }
+    if !held || removed { return 1 }
+    3
+}
+
+// A source cannot be borrowed from an in-flight shot or moving pillar.
+// Only the legacy selection path imposes an additional feet-based range.
+pub fn boulder_source(in_use: bool, moving: bool, managed: bool, distance: f64, range: f64) -> bool {
+    if in_use || moving { return false }
+    managed || !(distance > range * range)
+}
+
+// Strike checks for players differ from mob checks. Self-contact uses
+// the ability's own policy, bypassing team and PvP checks as before.
+pub fn boulder_victim(owner: bool, self_hit: bool, player: bool, online: bool, pvp: bool, visible: bool, exempt: bool) -> i32 {
+    if owner { return if self_hit { 1 } else { 0 } }
+    if player && (!online || !pvp || !visible || exempt) { return 0 }
+    2
+}
+
+// An existing head never checks its own voxel for a second placement.
+// Revalidate ownership before retiring the old layer, even on a same-cell step.
+pub fn boulder_cell(present: bool, held: bool, same: bool) -> i32 {
+    if !present { return 2 }
+    if !held { return 0 }
+    if same { return 1 }
+    3
+}
+
+// Open-air follow-ups can look along the caster's own moving head.
+// Any other aimed cell consumes the old mark before a fresh selection.
+pub fn boulder_mark_source(armed: bool, hit: bool, own_head: bool) -> i32 {
+    if !armed { return 0 }
+    if !hit || own_head { return 1 }
+    2
+}
+
+// An explicit release rechecks the mark after computing the lift. The
+// visibility ray and extraction must never run for a failed or short lift.
+pub fn boulder_launch(phase: i32, intact: bool, value: f64) -> i32 {
+    if !intact { return 0 }
+    if phase == 0 {
+        if !std.f64.is_finite(value) || value <= 0.0 { return 0 }
+        return 1
+    }
+    if phase == 1 {
+        if value < 0.001 { return 0 }
+        return 2
+    }
+    3
+}

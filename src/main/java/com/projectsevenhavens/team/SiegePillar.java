@@ -1,5 +1,11 @@
 package com.projectsevenhavens.team;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -35,6 +41,8 @@ public final class SiegePillar extends CooperativeMove {
     private Column column;
     private Location front;
     private int radius;
+    private final double[] wave = new double[7];
+    private final double[] tips = new double[36 * 4];
 
     public SiegePillar(Player player) { super(player); }
 
@@ -57,70 +65,98 @@ public final class SiegePillar extends CooperativeMove {
             List<Piece> raised = new ArrayList<>();
             List<TempBlock> buried = new ArrayList<>();
             int height = earth.getLocation().getBlockY() - earth.getOrigin().getBlockY();
-            if (height < 1 || height > 32 || earth.getDistance() > 64) return null;
-            for (int i = current == null ? 1 : 1 - earth.getDistance(); i <= height; i++) {
-                Location cell = base.clone().add(0, i - .5, 0);
+            double[] offsets = new double[96];
+            int layers = BloodRules.breach_column(height, earth.getDistance(), current == null, offsets);
+            if (layers < 0) return null;
+            for (int i = 0; i < layers; i++) {
+                Location cell = base.clone().add(0, offsets[i], 0);
                 if (!allowed(cast, cell)) return null;
                 TempBlock layer = TempBlock.get(cell.getBlock());
-                if (current == null) {
-                    if (layer != null || opener.raisedColumn(cell.getBlock()) != earth) return null;
-                    raised.add(new Piece(cell.getBlock(), null));
-                    continue;
+                boolean owned = current == null
+                        ? layer == null && opener.raisedColumn(cell.getBlock()) == earth
+                        : layer != null && layer.isExposed() && layer.getAbility().orElse(null) == earth;
+                switch (BloodRules.breach_piece(current == null, offsets[i] > 0, owned)) {
+                    case -1 -> { return null; }
+                    case 1 -> buried.add(layer);
+                    case 2 -> raised.add(new Piece(cell.getBlock(), layer));
                 }
-                if (layer == null || !layer.isExposed() || layer.getAbility().orElse(null) != earth) {
-                    if (i > 0) return null;
-                    continue;
-                }
-                if (i > 0) raised.add(new Piece(cell.getBlock(), layer));
-                else buried.add(layer);
             }
             return raised.contains(new Piece(struck, current)) ? new Column(base, raised, buried, earth, current == null) : null;
         }
 
         static boolean allowed(CooperativeMove cast, Location at) {
-            return CastChecks.permitted(cast, at) && (cast.solo()
-                    || !RegionProtection.isRegionProtected(cast.partner(), at, cast))
-                    && !cast.isRemoved() && BlockSource.loaded(at);
+            var policy = BloodGate.SiegePillar_allowed;
+            while (policy.probe > 0) {
+                policy = policy.observe(switch (policy.probe) {
+                    case 1 -> CastChecks.permitted(cast, at);
+                    case 2 -> cast.solo();
+                    case 3 -> RegionProtection.isRegionProtected(cast.partner(), at, cast);
+                    case 4 -> cast.isRemoved();
+                    case 5 -> BlockSource.loaded(at);
+                    default -> throw new IllegalStateException("Unknown cast observation");
+                });
+            }
+            return policy.accept();
         }
 
         boolean lower(CooperativeMove cast) {
             Piece piece = raised.getLast();
-            if (permanent) {
-                // Propagate the impact down the actual column without undoing a permanent edit.
-                if (!allowed(cast, piece.block().getLocation()) || earth.raisedColumn(piece.block()) != earth) return false;
-                raised.removeLast();
-                return true;
-            }
-            TempBlock top = piece.layer();
-            if (!allowed(cast, top.getBlock().getLocation()) || !top.isExposed()) return false;
-            EarthLayers.retire(top);
-            if (!top.isReverted() || cast.isRemoved()) return false;
-            raised.removeLast();
-            if (raised.isEmpty()) {
-                for (TempBlock layer : buried) {
-                    if (!allowed(cast, layer.getBlock().getLocation()) || !layer.isExposed()) return false;
-                    EarthLayers.retire(layer);
-                    if (!layer.isReverted() || cast.isRemoved()) return false;
+            int[] actions = new int[3];
+            int count = BloodRules.siege_lower(raised.size(), permanent, actions);
+            for (int i = 0; i < count; i++) {
+                switch (actions[i]) {
+                    case 1 -> {
+                        var effectGate432 = BloodGate.SiegePillar_lower_effect1.observe(allowed(cast, piece.block().getLocation()));
+                        if (effectGate432.probe == 2) effectGate432 = effectGate432.observe(earth.raisedColumn(piece.block()) != earth);
+                        if (effectGate432.accept())
+                            return false;
+                    }
+                    case 2 -> { if (!retireLayer(cast, piece.layer())) return false; }
+                    case 3 -> raised.removeLast();
+                    case 4 -> {
+                        for (TempBlock layer : buried) if (!retireLayer(cast, layer)) return false;
+                    }
                 }
             }
             return true;
         }
 
+        private static boolean retireLayer(CooperativeMove cast, TempBlock layer) {
+            var gate2245 = BloodGate.SiegePillar_retireLayer_gate1.observe(allowed(cast, layer.getBlock().getLocation()));
+            if (gate2245.probe == 2) gate2245 = gate2245.observe(layer.isExposed());
+            if (gate2245.accept()) return false;
+            EarthLayers.retire(layer);
+            var decision1058 = BloodGate.SiegePillar_retireLayer_decision1.observe(layer.isReverted());
+            if (decision1058.probe == 2) decision1058 = decision1058.observe(cast.isRemoved());
+            return decision1058.accept();
+        }
+
         static void strike(CooperativeMove cast, Set<UUID> hit, Location from, Location to,
                            double width, double damage, Vector push) {
             for (var body : ProjectileContact.between(cast, from, to, width)) {
-                if (cast.isRemoved() || hit.size() >= 32) return;
-                if (!(body instanceof LivingEntity victim) || hit.contains(body.getUniqueId()) || !cast.enemy(victim)) continue;
+                var decision1059 = BloodGate.SiegePillar_strike_decision1.observe(cast.isRemoved());
+                if (decision1059.probe == 2) decision1059 = decision1059.observe(BloodTuning.Quota_SiegePillar_hit.admit(hit.size()));
+                if (decision1059.accept()) return;
+                if (!(body instanceof LivingEntity victim)) continue;
+                var liveBranch650 = BloodGate.SiegePillar_strike_branch1.observe(hit.contains(body.getUniqueId()));
+                if (liveBranch650.probe == 2) liveBranch650 = liveBranch650.observe(cast.enemy(victim));
+                if (liveBranch650.accept()) continue;
                 Location center = body.getBoundingBox().getCenter().toLocation(body.getWorld());
-                if (center.getWorld() != to.getWorld() || center.distanceSquared(to) > 25
-                        || !AirMovementRoute.clear(cast, cast.partner(), to, center.toVector().subtract(to.toVector()), .01)
-                        || AirShield.blocksAttack(cast, to, center) || cast.isRemoved()) continue;
+                if (center.getWorld() != to.getWorld()) continue;
+                double[] ray = new double[4];
+                var decision1060 = BloodGate.SiegePillar_strike_decision2.observe(BloodRules.siege_contact(center.getX(), center.getY(), center.getZ(), to.getX(), to.getY(), to.getZ(), ray));
+                if (decision1060.probe == 2) decision1060 = decision1060.observe(AirMovementRoute.clear(cast, cast.partner(), to, new Vector(ray[0], ray[1], ray[2]), ray[3]));
+                if (decision1060.probe == 3) decision1060 = decision1060.observe(AirShield.blocksAttack(cast, to, center));
+                if (decision1060.probe == 4) decision1060 = decision1060.observe(cast.isRemoved());
+                if (decision1060.accept()) continue;
                 Location before = victim.getLocation();
                 hit.add(victim.getUniqueId());
-                if (!DamageHandler.damageEntityConfirmed(victim, damage, cast) || cast.isRemoved()) continue;
+                var gate2246 = BloodGate.SiegePillar_strike_gate1.observe(DamageHandler.damageEntityConfirmed(victim, damage, cast));
+                if (gate2246.probe == 2) gate2246 = gate2246.observe(cast.isRemoved());
+                if (gate2246.accept()) continue;
                 GeneralMethods.trySetVelocity(cast, victim, push.clone(), (actual, velocity) ->
                         actual == victim && !cast.isRemoved() && cast.enemy(victim) && victim.getWorld() == before.getWorld()
-                                && victim.getLocation().distanceSquared(before) < .000001
+                                && BloodRules.siege_impulse(false, victim.getLocation().distanceSquared(before))
                                 && CastChecks.canMove(cast, victim, velocity)
                                 && AirMovementRoute.permitted(cast, cast.partner(), before, velocity));
             }
@@ -138,8 +174,10 @@ public final class SiegePillar extends CooperativeMove {
     }
 
     private Block floor(Location at) {
-        Location below = at.clone().subtract(0, .55, 0);
-        if (!Column.allowed(this, below) || !Column.allowed(this, at)) return null;
+        Location below = at.clone().subtract(0, wave[6], 0);
+        var gate2247 = BloodGate.SiegePillar_floor_gate1.observe(Column.allowed(this, below));
+        if (gate2247.probe == 2) gate2247 = gate2247.observe(Column.allowed(this, at));
+        if (gate2247.accept()) return null;
         Block block = below.getBlock();
         return (!TempBlock.isTempBlock(block) && !TempBlock.hasRecoveryRecord(block) || EarthLayers.settledSource(block))
                 && EarthAbility.isEarthbendable(player, getName(), block)
@@ -147,7 +185,8 @@ public final class SiegePillar extends CooperativeMove {
     }
 
     @Override protected void advance(int tick) {
-        if (!column.raised().isEmpty()) {
+        int action = BloodRules.breach_pillar(column.raised().size(), column.permanent(), radius, wave);
+        if (action != 0) {
             Piece top = column.raised().getLast();
             front = top.block().getLocation().add(.5, .5, .5);
             var debris = top.getBlockData();
@@ -155,31 +194,58 @@ public final class SiegePillar extends CooperativeMove {
             front.getWorld().spawnParticle(Particle.CLOUD, front, 12, .4, .14, .4, .045);
             front.getWorld().spawnParticle(Particle.BLOCK, front, 20, .35, .3, .35, .07, debris);
             front.getWorld().playSound(front, Sound.BLOCK_STONE_BREAK, 1, .7f);
-            if (!column.raised().isEmpty()) return;
-            if (!column.permanent() && floor(front) == null) { remove(); return; }
+            if (action == 1) return;
+            var gate2248 = BloodGate.SiegePillar_advance_gate1.observe(action == 2);
+            if (gate2248.probe == 2) gate2248 = gate2248.observe(floor(front) == null);
+            if (gate2248.accept()) { remove(); return; }
+            double[] rays = new double[36 * 4];
             for (int i = 0; i < 36; i++) {
-                double angle = i * Math.PI / 18;
-                Vector step = new Vector(Math.cos(angle) * .65, 0, Math.sin(angle) * .65);
+                double angle = Math.PI * i / 18;
+                rays[4 * i] = Math.cos(angle);
+                rays[4 * i + 2] = Math.sin(angle);
+            }
+            int count = BloodRules.breach_spokes(action == 3, front.getX(), front.getZ(), rays);
+            for (int i = 0; i < count; i++) {
+                Vector step = new Vector(rays[4 * i], 0, rays[4 * i + 2]);
                 Location start = front.clone();
-                if (column.permanent()) {
-                    start.add(step.clone().multiply(.84 / Math.max(Math.abs(step.getX()), Math.abs(step.getZ()))));
-                    if (floor(start) == null || !AirMovementRoute.clearFromSource(this, partner(), front,
-                            start.toVector().subtract(front.toVector()), .32) || AirShield.blocksAttack(this, front, start)) continue;
+                if (action == 3) {
+                    start.setX(rays[4 * i + 1]);
+                    start.setZ(rays[4 * i + 3]);
+                    var gate2249 = BloodGate.SiegePillar_advance_gate2.observe(floor(start) == null);
+                    if (gate2249.probe == 2) gate2249 = gate2249.observe(AirMovementRoute.clearFromSource(this, partner(), front, start.toVector().subtract(front.toVector()), wave[2]));
+                    if (gate2249.probe == 3) gate2249 = gate2249.observe(AirShield.blocksAttack(this, front, start));
+                    if (gate2249.accept()) continue;
                 }
                 spokes.add(new Spoke(start, step));
             }
         }
-        for (var it = spokes.iterator(); it.hasNext();) {
+        int cursor = 0;
+        for (Spoke spoke : spokes) {
+            tips[cursor++] = spoke.tip().getX();
+            tips[cursor++] = spoke.tip().getZ();
+            tips[cursor++] = spoke.step().getX();
+            tips[cursor++] = spoke.step().getZ();
+        }
+        int end = BloodRules.breach_ring(spokes.size(), tips);
+        var it = spokes.iterator();
+        for (int offset = 0; offset < end; offset += 4) {
             Spoke spoke = it.next();
-            Location from = spoke.tip().clone(), to = spoke.tip().add(spoke.step());
+            Location from = spoke.tip().clone(), to = spoke.tip();
+            to.setX(tips[offset]);
+            to.setZ(tips[offset+1]);
             Block ground = floor(to);
-            if (ground == null || !AirMovementRoute.clear(this, partner(), from, spoke.step(), .32)
-                    || AirShield.blocksAttack(this, from, to)) { it.remove(); continue; }
+            var gate2250 = BloodGate.SiegePillar_advance_gate3.observe(ground == null);
+            if (gate2250.probe == 2) gate2250 = gate2250.observe(AirMovementRoute.clear(this, partner(), from, spoke.step(), wave[2]));
+            if (gate2250.probe == 3) gate2250 = gate2250.observe(AirShield.blocksAttack(this, from, to));
+            if (gate2250.accept()) { it.remove(); continue; }
             to.getWorld().spawnParticle(Particle.BLOCK, to, 7, .2, .28, .2, .055, ground.getBlockData());
-            Column.strike(this, hit, from, to, .4, 5, spoke.step().clone().setY(.68));
+            Column.strike(this, hit, from, to, wave[3], wave[4], spoke.step().clone().setY(wave[5]));
             if (isRemoved()) return;
         }
-        if (spokes.isEmpty() || ++radius == 11) remove();
+        if (!spokes.isEmpty()) radius = (int) wave[0];
+        var effectGate433 = BloodGate.SiegePillar_advance_effect1.observe(spokes.isEmpty());
+        if (effectGate433.probe == 2) effectGate433 = effectGate433.observe(wave[1] != 0);
+        if (effectGate433.accept()) remove();
     }
 
     @Override public Location getLocation() { return front == null ? super.getLocation() : front.clone(); }

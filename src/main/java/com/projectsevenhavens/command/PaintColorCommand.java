@@ -1,5 +1,6 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.List;
@@ -30,10 +31,10 @@ final class PaintColorCommand extends BendingCommand {
         }
         if (!(sender instanceof Player player)) {
             sender.sendMessage(UiColors.WARNING + "Only players can choose a paint color.");
-        } else if (args.size() != 1 || !args.getFirst().matches("#?[0-9a-fA-F]{6}")) {
-            sender.sendMessage(UiColors.SETTING + getProperUse());
         } else {
-            Paint.selectColor(player, Integer.parseInt(args.getFirst().replace("#", ""), 16));
+            int rgb = args.size() == 1 ? BloodRules.chat_rgb(args.getFirst().chars().toArray(), false, false) : -1;
+            if (rgb < 0) sender.sendMessage(UiColors.SETTING + getProperUse());
+            else Paint.selectColor(player, rgb);
         }
     }
 

@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -27,72 +31,80 @@ import com.projectsevenhavens.wilds.WildsInput;
 
 public final class JetInputs implements WildsInput {
     @Override public boolean handle(Player player, String name, Action action, Entity target, Block block) {
-        switch (name) {
-            case "Jets" -> {
-                if (action == Action.SNEAK_DOWN) new Jets(player);
-                else if (action == Action.SNEAK_UP) {
-                    Jets jet = CoreAbility.getAbility(player, Jets.class);
-                    if (jet == null) return false;
-                    jet.remove();
-                } else return false;
-            }
-            case "JetsCombustion" -> {
-                if (action != Action.SNEAK_DOWN && action != Action.SNEAK_UP) return false;
-                JetsCombustion dash = CoreAbility.getAbility(player, JetsCombustion.class);
-                if (action == Action.SNEAK_DOWN) {
-                    if (dash == null) new JetsCombustion(player);
-                    else dash.arm();
-                } else {
-                    if (dash == null) return false;
-                    dash.boost();
-                }
-            }
-            case "ChargeBolt" -> {
-                if (action == Action.SNEAK_DOWN) new ChargeBolt(player);
-                else if (action == Action.PUNCH || action == Action.SNEAK_UP) {
-                    ChargeBolt bolts = CoreAbility.getAbility(player, ChargeBolt.class);
-                    if (bolts == null || bolts.remaining() == 0) return false;
-                    bolts.fire(action == Action.SNEAK_UP);
-                } else return false;
-            }
-            case "Electrify" -> {
-                if (action != Action.PUNCH) return false;
-                new Electrify(player);
-            }
+        int kind = switch (name) {
+            case "Jets" -> 1;
+            case "JetsCombustion" -> 2;
+            case "ChargeBolt" -> 3;
+            case "Electrify" -> 4;
+            default -> 0;
+        };
+        if (kind == 0) return false;
+        boolean down = action == Action.SNEAK_DOWN, up = action == Action.SNEAK_UP, punch = action == Action.PUNCH;
+        Jets jets = kind == 1 && up ? CoreAbility.getAbility(player, Jets.class) : null;
+        JetsCombustion dash = kind == 2 && (down || up) ? CoreAbility.getAbility(player, JetsCombustion.class) : null;
+        ChargeBolt volley = kind == 3 && (punch || up) ? CoreAbility.getAbility(player, ChargeBolt.class) : null;
+        switch (BloodRules.heat_jet_input(kind, down, up, punch, jets != null || dash != null || volley != null,
+                volley == null ? 0 : volley.remaining())) {
+            case 1 -> new Jets(player);
+            case 2 -> jets.remove();
+            case 3 -> new JetsCombustion(player);
+            case 4 -> dash.arm();
+            case 5 -> dash.boost();
+            case 6 -> new ChargeBolt(player);
+            case 7 -> volley.fire(false);
+            case 8 -> volley.fire(true);
+            case 9 -> new Electrify(player);
             default -> { return false; }
         }
         return true;
     }
 
     @Override public void leave(Player player) {
-        stopThrust(player);
-        TurboJet hop = CoreAbility.getAbility(player, TurboJet.class);
-        if (hop != null) hop.remove();
-        for (var field : List.copyOf(CoreAbility.getAbilities(player, Electrify.class))) field.remove();
-        ChargeBolt volley = CoreAbility.getAbility(player, ChargeBolt.class);
-        if (volley != null) volley.remove();
+        stop(player, false);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent event) {
-        // A teleport must not count towards a combustion landing or carry its fall guard.
         Location to = event.getTo();
-        if (to != null && (event.getFrom().getWorld() != to.getWorld() || event.getFrom().distanceSquared(to) > .000001))
-            stopThrust(event.getPlayer());
+        if (to == null) return;
+        Location from = event.getFrom();
+        boolean crossed = from.getWorld() != to.getWorld();
+        if (BloodRules.binds_displacement(true, crossed, crossed ? 0 : from.distanceSquared(to))) stop(event.getPlayer(), true);
     }
 
-    private void stopThrust(Player player) {
-        Jets jets = CoreAbility.getAbility(player, Jets.class);
-        if (jets != null) jets.remove();
-        JetsCombustion dash = CoreAbility.getAbility(player, JetsCombustion.class);
-        if (dash != null) dash.remove();
+    private void stop(Player player, boolean teleport) {
+        for (long plan = BloodRules.binds_cleanup(4, teleport); plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case 1 -> {
+                    var jets = CoreAbility.getAbility(player, Jets.class);
+                    if (jets != null) jets.remove();
+                }
+                case 2 -> {
+                    var dash = CoreAbility.getAbility(player, JetsCombustion.class);
+                    if (dash != null) dash.remove();
+                }
+                case 3 -> {
+                    var hop = CoreAbility.getAbility(player, TurboJet.class);
+                    if (hop != null) hop.remove();
+                }
+                case 4 -> {
+                    for (var field : List.copyOf(CoreAbility.getAbilities(player, Electrify.class))) field.remove();
+                }
+                case 5 -> {
+                    var volley = CoreAbility.getAbility(player, ChargeBolt.class);
+                    if (volley != null) volley.remove();
+                }
+            }
+        }
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onGlide(EntityToggleGlideEvent event) {
         if (event.isGliding() || !(event.getEntity() instanceof Player player)) return;
         Jets jets = CoreAbility.getAbility(player, Jets.class);
-        if (jets != null && jets.ownsGlide()) event.setCancelled(true);
+        var liveBranch466 = BloodGate.JetInputs_onGlide_branch1.observe(jets != null);
+        if (liveBranch466.probe == 2) liveBranch466 = liveBranch466.observe(jets.ownsGlide());
+        if (liveBranch466.accept()) event.setCancelled(true);
     }
 
     /** No persistent flight permission or post-release fall immunity. */
@@ -102,18 +114,21 @@ public final class JetInputs implements WildsInput {
                 || GeneralMethods.isFakeEvent(event)) return;
         Jets jets = CoreAbility.getAbility(player, Jets.class);
         JetsCombustion dash = CoreAbility.getAbility(player, JetsCombustion.class);
-        if (jets != null && jets.powered() || dash != null && dash.powered()) {
-            Shockwave.forgetLanding(player);
-            event.setCancelled(true);
+        for (long checks = BloodRules.binds_fall(jets != null, dash != null); checks != 0; checks >>>= 4) {
+            if ((checks & 15) == 1 ? jets.powered() : dash.powered()) {
+                Shockwave.forgetLanding(player);
+                event.setCancelled(true);
+                return;
+            }
         }
     }
 
     public static boolean available(FireAbility cast) {
         Player player = cast.getPlayer();
-        return !CoreAbility.hasAbility(player, FireJet.class) && !CoreAbility.hasAbility(player, FireSki.class)
-                && (cast instanceof Jets || !CoreAbility.hasAbility(player, Jets.class))
-                && (cast instanceof JetsCombustion || !CoreAbility.hasAbility(player, JetsCombustion.class))
-                && (cast instanceof TurboJet || !CoreAbility.hasAbility(player, TurboJet.class));
+        int kind = cast instanceof Jets ? 1 : cast instanceof JetsCombustion ? 2 : cast instanceof TurboJet ? 3 : 0;
+        return BloodRules.heat_can_thrust(kind, CoreAbility.hasAbility(player, FireJet.class),
+                CoreAbility.hasAbility(player, FireSki.class), CoreAbility.hasAbility(player, Jets.class),
+                CoreAbility.hasAbility(player, JetsCombustion.class), CoreAbility.hasAbility(player, TurboJet.class));
     }
 
     /** Only an accepted impulse can commit the cost, including a listener-modified route. */
@@ -124,12 +139,29 @@ public final class JetInputs implements WildsInput {
     public static boolean thrust(FireAbility cast, Vector motion, java.util.function.Predicate<Vector> commit) {
         Player player = cast.getPlayer();
         Location origin = player.getLocation();
-        return available(cast) && motion.lengthSquared() > .000001 && CastChecks.canMove(cast, player, motion)
-                && GeneralMethods.tryDirectMotion(cast, player, motion, (entity, actual) ->
-                    entity == player && actual.lengthSquared() > .000001 && CastChecks.active(cast)
-                    && player.getWorld() == origin.getWorld() && player.getLocation().distanceSquared(origin) < .000001
-                    && available(cast) && CastChecks.canMove(cast, player, actual) && CastChecks.active(cast)
-                    && commit.test(actual)
-                    && CastChecks.active(cast));
+        var decision722 = BloodGate.JetInputs_thrust_decision1.observe(available(cast));
+        if (decision722.probe == 2) decision722 = decision722.observe(BloodRules.binds_impulse(motion.lengthSquared(), false) == 0);
+        if (decision722.probe == 3) decision722 = decision722.observe(CastChecks.canMove(cast, player, motion));
+        if (decision722.accept()) return false;
+        return GeneralMethods.tryDirectMotion(cast, player, motion, (entity, actual) -> {
+            if (entity != player) return false;
+            long plan = BloodRules.binds_impulse(actual.lengthSquared(), true);
+            if (plan == 0) return false;
+            for (; plan != 0; plan >>>= 4) {
+                boolean valid = switch ((int) (plan & 15)) {
+                    case 1 -> CastChecks.active(cast);
+                    case 2 -> {
+                        boolean crossed = player.getWorld() != origin.getWorld();
+                        yield BloodRules.binds_displacement(false, crossed, crossed ? 0 : player.getLocation().distanceSquared(origin));
+                    }
+                    case 3 -> available(cast);
+                    case 4 -> CastChecks.canMove(cast, player, actual);
+                    case 5 -> commit.test(actual);
+                    default -> throw new IllegalStateException("Unknown jet commitment check");
+                };
+                if (!valid) return false;
+            }
+            return true;
+        });
     }
 }

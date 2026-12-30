@@ -1,5 +1,11 @@
 package com.projectsevenhavens.interaction;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.function.BooleanSupplier;
 
 import org.bukkit.FluidCollisionMode;
@@ -18,13 +24,14 @@ public final class ThermalPulse {
     private final Location head;
     private final Vector direction;
     private double remaining;
+    private final double[] steps = new double[20];
     private Block surface;
     private long updated = CoreAbility.getCurrentTick();
 
     public ThermalPulse(CoreAbility cast, double range) {
         head = GeneralMethods.getBendingEye(cast.getPlayer()).clone();
         direction = head.getDirection();
-        remaining = Double.isFinite(range) ? Math.clamp(range, 0, 128) : 0;
+        remaining = Double.isFinite(range) ? Math.clamp(range, BloodTuning.Rule_ThermalPulse_Bounds_range_Min, BloodTuning.Rule_ThermalPulse_Bounds_range_Max) : 0;
     }
 
     public Location head() { return head.clone(); }
@@ -34,20 +41,23 @@ public final class ThermalPulse {
         if (updated == CoreAbility.getCurrentTick()) return Result.MOVING;
         updated = CoreAbility.getCurrentTick();
         if (!CastChecks.permitted(cast, head)) return Result.BLOCKED;
-        for (int step = 0; step < 4 && remaining > 0; step++) {
-            double length = Math.min(.25, remaining);
-            Location next = head.clone().add(direction.clone().multiply(length));
+        int count = BloodRules.react_thermal(remaining, direction.getX(), direction.getY(), direction.getZ(), steps);
+        for (int step = 0; step < count * 5; step += 5) {
+            double length = steps[step + 3];
+            Location next = head.clone().add(steps[step], steps[step+1], steps[step+2]);
             if (!CastChecks.permitted(cast, next)) return Result.BLOCKED;
             var hit = head.getWorld().rayTraceBlocks(head, direction, length, FluidCollisionMode.ALWAYS, false);
-            if (hit != null && hit.getHitBlock() != null) {
+            var gate1610 = BloodGate.ThermalPulse_advance_gate1.observe(hit != null);
+            if (gate1610.probe == 2) gate1610 = gate1610.observe(hit.getHitBlock() != null);
+            if (gate1610.accept()) {
                 surface = hit.getHitBlock();
                 if (!CastChecks.permitted(cast, surface.getLocation())) return Result.BLOCKED;
                 head.add(hit.getHitPosition().subtract(head.toVector()));
             } else {
-                head.add(direction.clone().multiply(length));
+                head.add(steps[step], steps[step+1], steps[step+2]);
             }
-            remaining -= length;
-            if (ContactFields.transform(cast, head, part, commit)) return Result.CONTACT;
+            remaining = steps[step + 4];
+            if (ContactFields.transformSurface(cast, head, surface, part, commit)) return Result.CONTACT;
             if (cast.isRemoved()) return Result.BLOCKED;
             if (surface != null) break;
         }

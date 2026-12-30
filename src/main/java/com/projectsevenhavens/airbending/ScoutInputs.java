@@ -1,5 +1,9 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,24 +50,28 @@ public final class ScoutInputs implements WildsInput {
     private boolean recoverOnline = true;
 
     @Override public boolean handle(Player player, String name, Action action, Entity target, Block block) {
-        if (action == Action.SNEAK_UP) {
+        SpiritScout current = action == Action.SNEAK_DOWN && "SpiritScout".equals(name) ? active(player) : null;
+        int gesture = BloodRules.breeze_scout_gesture(action == Action.SNEAK_DOWN, action == Action.SNEAK_UP,
+                "SpiritScout".equals(name), "Taming".equals(name), "WhistleCall".equals(name), current != null);
+        if (gesture == -1) {
             var scout = active(player);
             if (scout != null) scout.sneak(false);
             var tame = CoreAbility.getAbility(player, Taming.class);
-            if (tame != null && tame.charging()) tame.remove();
+            var liveBranch52 = BloodGate.ScoutInputs_handle_branch1.observe(tame != null);
+            if (liveBranch52.probe == 2) liveBranch52 = liveBranch52.observe(tame.charging());
+            if (liveBranch52.accept()) tame.remove();
             var call = CoreAbility.getAbility(player, WhistleCall.class);
-            if (call != null && call.charging()) call.remove();
-            return scout != null || tame != null && tame.charging() || call != null && call.charging();
+            var liveBranch53 = BloodGate.ScoutInputs_handle_branch2.observe(call != null);
+            if (liveBranch53.probe == 2) liveBranch53 = liveBranch53.observe(call.charging());
+            if (liveBranch53.accept()) call.remove();
+            return BloodRules.animal_held(scout != null, false, tame != null && tame.charging(),
+                    call != null && call.charging());
         }
-        if (action != Action.SNEAK_DOWN || name == null) return false;
-        switch (name) {
-            case "SpiritScout" -> {
-                SpiritScout scout = active(player);
-                if (scout != null) scout.sneak(true);
-                else new SpiritScout(player);
-            }
-            case "Taming" -> new Taming(player);
-            case "WhistleCall" -> new WhistleCall(player);
+        switch (gesture) {
+            case 1 -> new SpiritScout(player);
+            case 2 -> current.sneak(true);
+            case 3 -> new Taming(player);
+            case 4 -> new WhistleCall(player);
             default -> { return false; }
         }
         return true;
@@ -78,18 +86,20 @@ public final class ScoutInputs implements WildsInput {
         var scout = active(player);
         var tame = CoreAbility.getAbility(player, Taming.class);
         var call = CoreAbility.getAbility(player, WhistleCall.class);
-        return scout != null && !scout.projecting() || tame != null && !tame.isRemoved() && tame.charging()
-                || call != null && !call.isRemoved() && call.charging();
+        return BloodRules.animal_held(scout != null, scout != null && scout.projecting(),
+                tame != null && !tame.isRemoved() && tame.charging(),
+                call != null && !call.isRemoved() && call.charging());
     }
 
     public static boolean restricted(Player player) {
         var scout = active(player);
-        return scout != null && scout.projecting() || ScoutReturn.pending(player);
+        boolean pending = ScoutReturn.pending(player);
+        return scout == null ? pending : (scout.state(pending) & BloodRules.ANIMAL_OP_RESTRICTED) != 0;
     }
 
     public static boolean maintaining(Player player, CoreAbility ability) {
-        return ability instanceof SpiritScout scout && active(player) == scout && scout.exploring()
-                && !ScoutReturn.pending(player);
+        return ability instanceof SpiritScout scout && active(player) == scout
+                && (scout.state(ScoutReturn.pending(player)) & BloodRules.ANIMAL_OP_MAINTAIN) != 0;
     }
 
     public static boolean internalMode(PlayerGameModeChangeEvent event) { return ScoutReturn.internal(event); }
@@ -115,20 +125,27 @@ public final class ScoutInputs implements WildsInput {
     @EventHandler(priority = EventPriority.MONITOR)
     public void input(PlayerInputEvent event) {
         var scout = active(event.getPlayer());
-        if (scout != null && scout.exploring()) scout.sneak(event.getInput().isSneak());
+        var liveBranch54 = BloodGate.ScoutInputs_input_branch1.observe(scout != null);
+        if (liveBranch54.probe == 2) liveBranch54 = liveBranch54.observe(scout.exploring());
+        if (liveBranch54.accept()) scout.sneak(event.getInput().isSneak());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void move(PlayerMoveEvent event) {
         if (event instanceof PlayerTeleportEvent) return;
         var scout = active(event.getPlayer());
-        if (ScoutReturn.pending(event.getPlayer()) || scout != null && scout.projecting()
-                && !scout.travel(event.getFrom(), event.getTo())) event.setCancelled(true);
+        int action = BloodRules.animal_movement(ScoutReturn.pending(event.getPlayer()), scout != null && scout.projecting());
+        var effectGate32 = BloodGate.ScoutInputs_move_effect1.observe(action == BloodRules.ANIMAL_OP_ABORT);
+        if (effectGate32.probe == 2) effectGate32 = effectGate32.observe(action == BloodRules.ANIMAL_OP_TRAVEL_SCOUT);
+        if (effectGate32.probe == 3) effectGate32 = effectGate32.observe(scout.travel(event.getFrom(), event.getTo()));
+        if (effectGate32.accept()) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void mode(PlayerGameModeChangeEvent event) {
-        if (restricted(event.getPlayer()) && !internalMode(event)) {
+        var gate275 = BloodGate.ScoutInputs_mode_gate1.observe(restricted(event.getPlayer()));
+        if (gate275.probe == 2) gate275 = gate275.observe(internalMode(event));
+        if (gate275.accept()) {
             event.setCancelled(true);
             var scout = active(event.getPlayer());
             if (scout != null) scout.interrupt();
@@ -137,7 +154,9 @@ public final class ScoutInputs implements WildsInput {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void teleport(PlayerTeleportEvent event) {
-        if (restricted(event.getPlayer()) && !ScoutReturn.returning(event)) event.setCancelled(true);
+        var effectGate33 = BloodGate.ScoutInputs_teleport_effect1.observe(restricted(event.getPlayer()));
+        if (effectGate33.probe == 2) effectGate33 = effectGate33.observe(ScoutReturn.returning(event));
+        if (effectGate33.accept()) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -147,7 +166,9 @@ public final class ScoutInputs implements WildsInput {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void interact(PlayerInteractEntityEvent event) {
-        if (restricted(event.getPlayer()) || SpiritScout.body(event.getRightClicked()) != null) event.setCancelled(true);
+        var effectGate34 = BloodGate.ScoutInputs_interact_effect1.observe(restricted(event.getPlayer()));
+        if (effectGate34.probe == 2) effectGate34 = effectGate34.observe(SpiritScout.body(event.getRightClicked()) != null);
+        if (effectGate34.accept()) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -160,13 +181,17 @@ public final class ScoutInputs implements WildsInput {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void creatureTeleport(EntityTeleportEvent event) {
-        if (WhistleCall.called(event.getEntity()) || SpiritScout.body(event.getEntity()) != null)
+        var effectGate35 = BloodGate.ScoutInputs_creatureTeleport_effect1.observe(WhistleCall.called(event.getEntity()));
+        if (effectGate35.probe == 2) effectGate35 = effectGate35.observe(SpiritScout.body(event.getEntity()) != null);
+        if (effectGate35.accept())
             event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void target(EntityTargetLivingEntityEvent event) {
-        if (event.getTarget() != null && Taming.calm(event.getEntity()) != null) event.setCancelled(true);
+        var effectGate36 = BloodGate.ScoutInputs_target_effect1.observe(event.getTarget() != null);
+        if (effectGate36.probe == 2) effectGate36 = effectGate36.observe(Taming.calm(event.getEntity()) != null);
+        if (effectGate36.accept()) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -179,15 +204,27 @@ public final class ScoutInputs implements WildsInput {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void damage(EntityDamageEvent event) {
         Taming calm = Taming.calm(event.getEntity());
-        if (calm != null && event.getFinalDamage() > 0 && !GeneralMethods.isFakeEvent(event)) calm.remove();
+        if (calm == null) return;
+        double damage = event.getFinalDamage();
+        if (BloodRules.animal_injury(damage, damage > 0 && GeneralMethods.isFakeEvent(event))) calm.remove();
     }
 
     private record Strike(Player player, DamageSource source, double damage) {
-        void apply() {
-            if (player.isOnline() && !player.isDead() && !player.isInvulnerable()
-                    && player.getGameMode() != GameMode.SPECTATOR && player.getGameMode() != GameMode.CREATIVE
-                    && !Commands.invincible.contains(player.getName())) player.damage(damage, source);
+        int disposition(boolean waitForReturn) {
+            boolean online = player.isOnline();
+            var decision171 = BloodGate.ScoutInputs_disposition_decision1.observe(waitForReturn);
+            if (decision171.probe == 2) decision171 = decision171.observe(online);
+            if (decision171.probe == 3) decision171 = decision171.observe(ScoutReturn.pending(player));
+            boolean pending = decision171.accept();
+            var decision172 = BloodGate.ScoutInputs_disposition_decision2.observe(online);
+            if (decision172.probe == 2) decision172 = decision172.observe(pending);
+            boolean ready = decision172.accept();
+            GameMode mode = ready ? player.getGameMode() : null;
+            return BloodRules.breeze_strike(online, pending, ready && player.isDead(), ready && player.isInvulnerable(),
+                    mode == GameMode.SPECTATOR, mode == GameMode.CREATIVE,
+                    ready && Commands.invincible.contains(player.getName()));
         }
+        void apply() { player.damage(damage, source); }
     }
 
     // Redirect before a melee input can fire twice. The real player still receives a normal cancellable damage event.
@@ -197,16 +234,20 @@ public final class ScoutInputs implements WildsInput {
         if (scout == null) return;
         event.setCancelled(true);
         Player owner = scout.getPlayer();
-        if (!scout.exploring() || event.getEntity().isInvulnerable() || !(event.getDamage() > 0)
-                || !Double.isFinite(event.getDamage()) || GeneralMethods.isFakeEvent(event)
-                || owner.hasMetadata("BendingImmunity") || Commands.invincible.contains(owner.getName())) return;
+        if (!BloodRules.breeze_body_hit(scout.exploring(), event.getEntity().isInvulnerable(), event.getDamage(),
+                GeneralMethods.isFakeEvent(event), owner.hasMetadata("BendingImmunity"),
+                Commands.invincible.contains(owner.getName()))) return;
         Entity source = event.getDamageSource().getCausingEntity();
         if (Taming.calm(source) != null) return;
         if (source instanceof Tameable pet && pet.getOwner() instanceof Player tamer) source = tamer;
-        if (source instanceof Player attacker && (attacker == owner || !attacker.isOnline() || restricted(attacker)
-                || attacker.getWorld() != owner.getWorld() || !owner.getWorld().getPVP()
-                || BendingBoardManager.isTeammate(attacker, owner)
-                || RegionProtection.isRegionProtected(attacker, event.getEntity().getLocation(), scout))) return;
+        if (source instanceof Player attacker) {
+            var liveBranch55 = BloodGate.ScoutInputs_bodyHit_branch1.observe(BloodRules.breeze_body_attack(attacker == owner,
+                attacker.isOnline(), attacker.isOnline() && restricted(attacker), attacker.getWorld() == owner.getWorld(),
+                owner.getWorld().getPVP()));
+            if (liveBranch55.probe == 2) liveBranch55 = liveBranch55.observe(BendingBoardManager.isTeammate(attacker, owner));
+            if (liveBranch55.probe == 3) liveBranch55 = liveBranch55.observe(RegionProtection.isRegionProtected(attacker, event.getEntity().getLocation(), scout));
+            if (liveBranch55.accept()) return;
+        }
         if (!scout.exploring()) return;
         scout.remove();
         strikes.add(new Strike(owner, event.getDamageSource(), event.getDamage()));
@@ -251,11 +292,12 @@ public final class ScoutInputs implements WildsInput {
             recoverOnline = false;
             for (Player player : Bukkit.getOnlinePlayers()) if (active(player) == null) ScoutReturn.restore(player, null);
         }
-        if (CoreAbility.getCurrentTick() % 5 == 0) ScoutReturn.retry(false);
+        if (BloodRules.animal_recovery_tick(CoreAbility.getCurrentTick())) ScoutReturn.retry(false);
         for (Strike strike : List.copyOf(strikes)) {
-            if (strike.player.isOnline() && ScoutReturn.pending(strike.player)) continue;
+            int disposition = strike.disposition(true);
+            if (disposition == 0) continue;
             strikes.remove(strike);
-            strike.apply();
+            if (disposition > 0) strike.apply();
         }
     }
 
@@ -263,7 +305,7 @@ public final class ScoutInputs implements WildsInput {
         for (var type : TECHNIQUES)
             for (var cast : List.copyOf(CoreAbility.getAbilities(type))) cast.remove();
         ScoutReturn.retry(!ProjectSevenHavens.plugin.isEnabled());
-        for (Strike strike : List.copyOf(strikes)) strike.apply();
+        for (Strike strike : List.copyOf(strikes)) if (strike.disposition(false) > 0) strike.apply();
         strikes.clear();
         recoverOnline = true;
     }

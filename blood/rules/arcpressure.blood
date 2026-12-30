@@ -1,0 +1,116 @@
+// Shockwave landing, crest motion and Catapult release. Packed plans
+// execute from the low nibble, so hooks see state in execution order.
+pub fn arcpressure_landing(now: i64, tick: i64) -> bool {
+    now.wrapping_sub(tick) > 1
+}
+
+pub fn arcpressure_shape(angle: f64, pi: f64, mut poses: [f64]) -> f64 {
+    for age in 0..8 {
+        poses[age] = age.to_f64()*pi/8.0
+    }
+    poses[8] = 0.325
+    poses[9] = 0.65
+    poses[10] = 0.28
+    poses[11] = 1.2
+    poses[12] = 0.15
+    poses[13] = 0.5
+    gust_min(90.0,gust_max(angle,0.0))
+}
+
+priv const arcpressure_op_cancel: i32 = 1
+priv const arcpressure_op_area: i32 = 2
+priv const arcpressure_op_cone: i32 = 3
+
+// A release may arrive before the first charged tick was rendered.
+pub fn arcpressure_release(cone: bool, eligible: bool, charged: bool) -> i32 {
+    if !eligible || !charged { return arcpressure_op_cancel }
+    if cone { arcpressure_op_cone } else { arcpressure_op_area }
+}
+
+pub fn arcpressure_step(stride: f64, dx: f64, dy: f64, dz: f64, mut shift: [f64]) -> bool {
+    if !(stride > 0.0) { return false }
+    shift[0] = dx*stride
+    shift[1] = dy*stride
+    shift[2] = dz*stride
+    true
+}
+
+priv const arcpressure_op_protect: i32 = 1
+priv const arcpressure_op_shield: i32 = 2
+priv const arcpressure_op_vulnerable: i32 = 3
+priv const arcpressure_op_pvp: i32 = 4
+priv const arcpressure_op_team: i32 = 5
+
+// A victim at the exact vertical limit is outside the wave. Check the
+// live shield after the region hook and immunity after the shield.
+pub fn arcpressure_target(y: f64, center: f64, player: bool) -> i32 {
+    if stone_abs(y-center) >= 1.2 { return 0 }
+    let checks = arcpressure_op_protect + arcpressure_op_shield*16 + arcpressure_op_vulnerable*256
+    if player { return checks + arcpressure_op_pvp*4096 + arcpressure_op_team*65536 }
+    checks + arcpressure_op_team*4096
+}
+
+// Recheck the post-damage displacement for each listener-adjusted vector.
+pub fn arcpressure_sweep(x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64, dx: f64, dy: f64, dz: f64, mut samples: [f64]) -> i32 {
+    let drift = general_square(x-sx,y-sy,z-sz)
+    quake_impulse(drift,general_square(dx,dy,dz),dx,dy,dz,mut samples)
+}
+
+priv const arcpressure_op_hold: i32 = 2
+priv const arcpressure_op_shift: i32 = 3
+priv const arcpressure_op_mark: i32 = 4
+priv const arcpressure_op_bound: i32 = 5
+priv const arcpressure_op_ground: i32 = 6
+priv const arcpressure_op_charge: i32 = 7
+priv const arcpressure_op_release: i32 = 8
+priv const arcpressure_op_stage: i32 = 9
+priv const arcpressure_op_burst: i32 = 10
+priv const arcpressure_op_sound: i32 = 11
+priv const arcpressure_op_launch: i32 = 12
+
+// A failed terrain transaction retries without another impulse or
+// payment. Once the face is marked only the partner window is active.
+pub fn arcpressure_cast(valid: bool, now: i64, fired: i64, marked: bool) -> i32 {
+    let phase = grip_cast(valid,now,fired,marked)
+    if phase < 0 { return arcpressure_op_cancel }
+    if phase == 1 { return arcpressure_op_hold }
+    if phase == 2 { return arcpressure_op_shift + arcpressure_op_mark*16 }
+    if phase == 3 { return arcpressure_op_mark }
+    arcpressure_op_bound + arcpressure_op_ground*16 + arcpressure_op_charge*256
+}
+
+pub fn arcpressure_charge(charging: bool, held: bool, now: i64, start: i64, stage: i32, multiplier: f64, mut launch: [f64]) -> i32 {
+    let phase = grip_charge(charging,held,now,start,stage,multiplier,mut launch)
+    if phase < 0 { return arcpressure_op_release }
+    if phase == 0 { return arcpressure_op_launch }
+    if phase == 1 { return 0 }
+    launch[4] = phase.to_f64()
+    let plan = arcpressure_op_stage
+    if launch[3] > 0.0 { return plan + arcpressure_op_burst*16 + arcpressure_op_sound*256 }
+    plan + arcpressure_op_sound*16
+}
+
+priv const arcpressure_op_capture: i32 = 1
+priv const arcpressure_op_cooldown: i32 = 2
+priv const arcpressure_op_scatter: i32 = 3
+
+pub fn arcpressure_commit(partner: bool, x: f64, y: f64, z: f64) -> i32 {
+    let plan = arcpressure_op_cooldown + arcpressure_op_scatter*16
+    if partner && general_square(x,y,z) > 0.0001 { return arcpressure_op_capture + plan*16 }
+    plan
+}
+
+pub fn arcpressure_takeoff(now: i64, fired: i64, airborne: bool, grounded: bool, flying: bool, gliding: bool, vehicle: bool, wet: bool, swimming: bool, climbing: bool) -> i32 {
+    lands_takeoff(now.wrapping_sub(fired),airborne,grounded,flying,gliding,vehicle,wet,swimming,climbing)
+}
+
+priv const arcpressure_op_route: i32 = 6
+
+// A projectile inherits player immunity and friendly-fire policy from
+// its shooter. The swept route still belongs to the projectile itself.
+pub fn arcpressure_scatter(x: f64, y: f64, z: f64, check_owner: bool) -> i32 {
+    if !std.f64.is_finite(general_square(x,y,z)) { return 0 }
+    let policy = arcpressure_op_team + arcpressure_op_route*16
+    if check_owner { return arcpressure_op_pvp + policy*16 }
+    policy
+}

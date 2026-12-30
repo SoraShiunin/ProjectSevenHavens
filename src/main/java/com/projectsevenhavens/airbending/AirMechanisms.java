@@ -1,5 +1,11 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.Collection;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -39,10 +45,14 @@ final class AirMechanisms {
         event.setDropItems(harvest);
         event.setExpToDrop(0);
         Bukkit.getPluginManager().callEvent(event);
-        return !event.isCancelled() && (!harvest || event.isDropItems()) && canEdit(ability, block)
-                && caster.getWorld() == ability.getPlayer().getWorld()
-                && caster.distanceSquared(ability.getPlayer().getLocation()) < .000001
-                && before.equals(block.getBlockData());
+        var decision112 = BloodGate.AirMechanisms_mayBreak_decision1.observe(event.isCancelled());
+        if (decision112.probe == 2) decision112 = decision112.observe(harvest);
+        if (decision112.probe == 3) decision112 = decision112.observe(event.isDropItems());
+        if (decision112.probe == 4) decision112 = decision112.observe(canEdit(ability, block));
+        if (decision112.probe == 5) decision112 = decision112.observe(caster.getWorld() == ability.getPlayer().getWorld());
+        if (decision112.probe == 6) decision112 = decision112.observe(caster.distanceSquared(ability.getPlayer().getLocation()) < .000001);
+        if (decision112.probe == 7) decision112 = decision112.observe(before.equals(block.getBlockData()));
+        return decision112.accept();
     }
 
     static void harden(CoreAbility ability, Block block) {
@@ -63,16 +73,20 @@ final class AirMechanisms {
     }
 
     static void activate(CoreAbility ability, Block block, Collection<Block> touched, boolean doors, boolean levers, boolean buttons) {
-        if (touched.size() >= 192 || touched.contains(block) || !canEdit(ability, block)) return;
+        var decision113 = BloodGate.AirMechanisms_activate_decision1.observe(BloodTuning.Quota_AirMechanisms_touched.admit(touched.size()));
+        if (decision113.probe == 2) decision113 = decision113.observe(touched.contains(block));
+        if (decision113.probe == 3) decision113 = decision113.observe(canEdit(ability, block));
+        if (decision113.accept()) return;
         var data = block.getBlockData();
         if (doors && data instanceof Door door && Tag.WOODEN_DOORS.isTagged(block.getType())) {
             int offset = door.getHalf() == Bisected.Half.TOP ? -1 : 1;
             Block other = block.getRelative(0, offset, 0);
             if (!canEdit(ability, other) || other.getType() != block.getType()
-                    || !(other.getBlockData() instanceof Door half) || half.getHalf() == door.getHalf()
-                    || half.getFacing() != door.getFacing() || half.getHinge() != door.getHinge()
-                    || half.isOpen() != door.isOpen()) return;
-            boolean open = !door.isOpen();
+                    || !(other.getBlockData() instanceof Door half)) return;
+            int desired = BloodRules.breeze_door(half.getHalf() != door.getHalf(), half.getFacing() == door.getFacing(),
+                    half.getHinge() == door.getHinge(), door.isOpen(), half.isOpen());
+            if (desired < 0) return;
+            boolean open = desired != 0;
             door.setOpen(open);
             half.setOpen(open);
             block.setBlockData(door, false);
@@ -91,19 +105,27 @@ final class AirMechanisms {
         }
         if (!(data instanceof Switch control)) return;
         boolean button = Tag.BUTTONS.isTagged(block.getType());
-        if (button ? !buttons || control.isPowered() : !levers || block.getType() != Material.LEVER) return;
-        boolean powered = !control.isPowered();
-        if (!redstone(block, control, powered) || !canEdit(ability, block)) return;
+        int state = BloodRules.breeze_switch(button, block.getType() == Material.LEVER, buttons, levers, control.isPowered());
+        if (state < 0) return;
+        boolean powered = state != 0;
+        var gate166 = BloodGate.AirMechanisms_activate_gate1.observe(redstone(block, control, powered));
+        if (gate166.probe == 2) gate166 = gate166.observe(canEdit(ability, block));
+        if (gate166.accept()) return;
         control.setPowered(powered);
         block.setBlockData(control);
         touched.add(block);
-        boolean stone = block.getType() == Material.STONE_BUTTON || block.getType() == Material.POLISHED_BLACKSTONE_BUTTON;
+        var decision114 = BloodGate.AirMechanisms_activate_decision2.observe(block.getType() == Material.STONE_BUTTON);
+        if (decision114.probe == 2) decision114 = decision114.observe(block.getType() == Material.POLISHED_BLACKSTONE_BUTTON);
+        boolean stone = decision114.accept();
         Sound start = button ? stone ? Sound.BLOCK_STONE_BUTTON_CLICK_ON : Sound.BLOCK_WOODEN_BUTTON_CLICK_ON : Sound.BLOCK_LEVER_CLICK;
         block.getWorld().playSound(block.getLocation(), start, .5f, 1);
         if (!button) return;
         Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
-            if (!block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
-                    || TempBlock.isTempBlock(block) || !block.getBlockData().equals(control) || !redstone(block, control, false)) return;
+            var gate167 = BloodGate.AirMechanisms_activate_gate2.observe(!block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4));
+            if (gate167.probe == 2) gate167 = gate167.observe(TempBlock.isTempBlock(block));
+            if (gate167.probe == 3) gate167 = gate167.observe(block.getBlockData().equals(control));
+            if (gate167.probe == 4) gate167 = gate167.observe(redstone(block, control, false));
+            if (gate167.accept()) return;
             control.setPowered(false);
             block.setBlockData(control);
             block.getWorld().playSound(block.getLocation(), stone ? Sound.BLOCK_STONE_BUTTON_CLICK_OFF : Sound.BLOCK_WOODEN_BUTTON_CLICK_OFF, .5f, 1);
@@ -113,12 +135,24 @@ final class AirMechanisms {
     private static boolean redstone(Block block, Switch data, boolean powered) {
         var event = new BlockRedstoneEvent(block, data.isPowered() ? 15 : 0, powered ? 15 : 0);
         Bukkit.getPluginManager().callEvent(event);
-        return (event.getNewCurrent() > 0) == powered && block.getBlockData().equals(data);
+        var decision115 = BloodGate.AirMechanisms_redstone_decision1.observe((event.getNewCurrent() > 0) == powered);
+        if (decision115.probe == 2) decision115 = decision115.observe(block.getBlockData().equals(data));
+        return decision115.accept();
     }
 
     private static boolean canEdit(CoreAbility ability, Block block) {
-        return !ability.isRemoved() && ability.getPlayer().isOnline() && ability.getPlayer().getWorld() == block.getWorld()
-                && AirMovementRoute.loaded(block.getLocation()) && !TempBlock.isTempBlock(block)
-                && !GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation());
+        var policy = BloodGate.AirMechanisms_canEdit;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> ability.isRemoved();
+                case 2 -> ability.getPlayer().isOnline();
+                case 3 -> ability.getPlayer().getWorld() == block.getWorld();
+                case 4 -> AirMovementRoute.loaded(block.getLocation());
+                case 5 -> TempBlock.isTempBlock(block);
+                case 6 -> GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 }

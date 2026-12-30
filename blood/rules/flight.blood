@@ -1,0 +1,228 @@
+// Flight movement, passenger consent and contact. Check permissions and
+// plugins on the server thread before committing any motion or attachment.
+pub fn flight_active(valid: bool, mounted: bool, spectator: bool, same_world: bool, overlay: bool, age: i64, duration: i64) -> bool {
+    valid && !mounted && !spectator && same_world && overlay
+        && (duration <= 0 || age.wrapping_mul(50) < duration)
+}
+
+// Keep the rider's lower sweep flush with the ground. The carrier uses
+// different head and foot radii, independent of the passenger's dimensions.
+pub fn flight_envelope(passenger: bool, width: f64, height: f64, eye: f64, mut sweep: [f64]) -> f64 {
+    if passenger {
+        let span = gust_min(0.5, width / 2.0 + 0.05)
+        sweep[0] = span
+        sweep[1] = gust_max(span, gust_min(3.0, height) - span)
+        sweep[2] = span
+        return span
+    }
+    sweep[0] = 0.2
+    sweep[1] = eye
+    sweep[2] = 0.35
+    0.3
+}
+
+// A turn veto must be resolved before trying route protection again.
+pub fn flight_steering(same_mode: bool, online: bool, dead: bool, riding: bool, displacement: f64, force: f64) -> bool {
+    same_mode && online && !dead && !riding && displacement < 0.000001
+        && std.f64.is_finite(force) && force <= 25.0
+}
+
+pub fn flight_contact(soar: bool, speed_squared: f64, now: i64, next: i64, damage: f64) -> bool {
+    soar && speed_squared > 0.75 * 0.75 && now >= next && !(damage <= 0.0)
+}
+
+// Only a loss of combined health and absorption spends the contact window.
+pub fn flight_impact(before: f64, health: f64, absorption: f64, now: i64, mut motion: [f64]) -> i64 {
+    if health + absorption >= before { return now }
+    wind_limit(mut motion, 2.0)
+    now.wrapping_add(10)
+}
+
+// Request outcomes map to the existing localized responses.
+pub fn flight_offer(occupied: bool, flying: bool, has_rider: bool, offered: bool, count: i32) -> i32 {
+    if occupied { return 1 }
+    if flying { return 2 }
+    if has_rider || offered { return 3 }
+    if count >= 128 { return -1 }
+    0
+}
+
+// A mounted rider ignores the old invitation deadline. Pending clicks
+// cannot attach a passenger until the monitor listeners have run.
+pub fn flight_ride(mounted: bool, valid: bool, attached: bool, now: i64, expires: i64, accept: i64, veto: bool) -> i32 {
+    if !valid { return -1 }
+    if mounted {
+        if attached { return 0 }
+        return -1
+    }
+    if now >= expires { return -1 }
+    if accept < 0 || now < accept { return 0 }
+    if veto { return -1 }
+    1
+}
+
+// FlightMode ordinals. Return -1 on lost permission, or encode the
+// resolved mode and the speed restoration or initial levitation brake.
+pub fn flight_mode(old: i32, requested: i32, allowed: bool, can_keep: bool) -> i32 {
+    if !allowed && !can_keep { return -1 }
+    let mode = if allowed { requested } else { old }
+    if mode == old { return mode }
+    if old == 2 { return mode + 4 }
+    if mode == 2 { return mode + 8 }
+    mode
+}
+
+// Suffocate. Each target has its own travel delay, then three independent
+// pulse clocks which the server rechecks after each cancellable callback.
+pub fn flight_channel(dead: bool, same_world: bool, slot: i32, origin: i32, sneaking: bool, age: i64) -> bool {
+    !dead && same_world && slot == origin && sneaking && age <= 12000
+}
+
+pub fn flight_target(distance: f64, range: f64, immune: bool, online: bool, creative: bool, spectator: bool, invincible: bool, undead: bool, allow_undead: bool) -> bool {
+    distance <= range * range && !immune && online && !creative && !spectator
+        && !invincible && (allow_undead || !undead)
+}
+
+// One aim gate across all current bodies. Touching a face is insufficient,
+// matching Bukkit's strict box overlap for the original constant aim cone.
+pub fn flight_aim(x: f64, y: f64, z: f64, radius: f64, boxes: [f64], mut keep: [i32]) -> i32 {
+    let r = gust_limit(radius, 0.05, 16.0)
+    let count: i32 = 0
+    for i in 0..keep.len() {
+        let n = 6*i
+        if boxes[n] < x+r && boxes[n+3] > x-r && boxes[n+1] < y+r
+            && boxes[n+4] > y-r && boxes[n+2] < z+r && boxes[n+5] > z-r {
+            keep[i] = 1
+            count += 1
+        } else {
+            keep[i] = 0
+        }
+    }
+    count
+}
+
+// Positive is the charge duration to display. Zero requests the initial
+// stamina commitment, negative means continue the paid channel.
+pub fn flight_charge(age: i64, duration: i64, started: bool) -> i64 {
+    let ticks = duration.wrapping_add(49) / 50
+    if age < ticks { return ticks }
+    if started { -1 } else { 0 }
+}
+
+pub fn flight_arrival(tick: i32, range: f64, mut delta: [f64]) -> i32 {
+    let limit = range + 2.0
+    let distance = if std.f64.is_finite(limit) { contact_reach(tick.to_i64(), 1.25, limit) } else { 0.0 }
+    let square = wind_size(delta[0], delta[1], delta[2])
+    let reached = contact_tip(distance, mut delta)
+    let state: i32 = if reached { 1 } else { 0 }
+    if tick == 0 || square > distance * distance { return state }
+    state + 2
+}
+
+// SpiralType ordinal. Host trigonometry uses Math.toRadians and Math.sin/cos
+// on the exact step angle. Horizontal, vertical and diagonal pairs are distinct.
+pub fn flight_spiral(kind: i32, step: i32, steps: i32, radius: f64, dx: f64, dy: f64, dz: f64, sine: f64, cosine: f64, mut point: [f64]) -> bool {
+    let i = step.to_f64()
+    if kind == 0 || kind == 1 {
+        point[0] += radius * (if kind == 0 { cosine } else { -cosine })
+        point[1] += dy*i
+        point[2] += radius * (if kind == 0 { sine } else { -sine })
+    } else if kind == 2 {
+        point[0] += radius*sine
+        point[1] += radius*cosine
+        point[2] += dz*i
+    } else if kind == 3 {
+        point[0] += dx*i
+        point[1] += radius*sine
+        point[2] += radius*cosine
+    } else if kind == 4 || kind == 5 {
+        point[0] += radius*cosine
+        point[1] += radius*sine
+        point[2] += radius * (if kind == 4 { -cosine } else { cosine })
+    }
+    step == steps.wrapping_add(1)
+}
+
+// AirSwipe fan. The host supplies the exact JVM trigonometric table for
+// integral offsets -90..90, avoiding drift between direction map keys.
+pub fn flight_fan(x: f64, y: f64, z: f64, arc: i32, increment: i32, table: [f64], mut rays: [f64]) -> i32 {
+    let length = std.f64.sqrt(wind_size(x,y,z))
+    let fx = x / length
+    let fy = y / length
+    let fz = z / length
+    let rx = -fz
+    if wind_size(rx, 0.0, fx) < 0.00001 { rx = 1.0 }
+    let right = std.f64.sqrt(wind_size(rx, 0.0, fx))
+    let half = std.num.clamp(arc, 0, 90).to_i64()
+    let offset = -half
+    let count: u64 = 0
+    while offset <= half && offset >= -90 && count < 64 {
+        let j = (offset + 90).to_u64()*2
+        let c = table[j]
+        let s = table[j+1]
+        let dx = fx*c + rx/right*s
+        let dy = fy*c + 0.0/right*s
+        let dz = fz*c + fx/right*s
+        let ray = std.f64.sqrt(wind_size(dx,dy,dz))
+        rays[3*count] = dx / ray
+        rays[3*count+1] = dy / ray
+        rays[3*count+2] = dz / ray
+        count += 1
+        offset += increment.to_i64()
+    }
+    count.to_i32()
+}
+
+// 0 remove, 1 advance released streams, 2 charging, 3 fully charged.
+pub fn flight_swipe(charging: bool, age: i64, duration: i64, retained: bool, online: bool, dead: bool, sneaking: bool, same_world: bool, empty: bool) -> i32 {
+    if dead || !online { return 0 }
+    if !charging {
+        if empty { return 0 }
+        return 1
+    }
+    if age > 1200 || !retained || !sneaking || !same_world { return 0 }
+    if age >= duration { 3 } else { 2 }
+}
+
+// Each target already has its best ray. Resolve the whole fan before
+// spending pushes. Vetoes leave the budget for later bodies.
+priv fn flight_priority(keys: [i64], a: i32, b: i32) -> bool {
+    let left = a.to_u64()*3
+    let right = b.to_u64()*3
+    for i in 0..3 {
+        if keys[left+i] != keys[right+i] { return keys[left+i] < keys[right+i] }
+    }
+    true
+}
+
+pub fn flight_order(keys: [i64], mut order: [i32]) -> i32 {
+    let count = keys.len()/3
+    for i in 0..count {
+        order[i] = i.to_i32()
+    }
+    let stride: u64 = 1
+    let src: u64 = 0
+    while stride < count {
+        let dst = count - src
+        let start: u64 = 0
+        while start < count {
+            let mid = std.num.min(start + stride, count)
+            let end = std.num.min(mid + stride, count)
+            let left = start
+            let right = mid
+            for i in start..end {
+                if right == end || (left < mid && flight_priority(keys, order[src+left], order[src+right])) {
+                    order[dst+i] = order[src+left]
+                    left += 1
+                } else {
+                    order[dst+i] = order[src+right]
+                    right += 1
+                }
+            }
+            start = end
+        }
+        src = dst
+        stride *= 2
+    }
+    src.to_i32()
+}

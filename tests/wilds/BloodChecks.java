@@ -37,6 +37,8 @@ final class BloodChecks {
     private Cow cow, other;
     private Mob original;
     private Map<Integer, String> saved;
+    private LivingEntity pending;
+    private double beforeAdd;
 
     private BloodChecks(WildsCheck q) { this.q = q; }
 
@@ -61,7 +63,7 @@ final class BloodChecks {
         q.aim(q.one, body.getBoundingBox().getCenter().toLocation(q.world));
     }
 
-    private void spent(double before, int expected, String action) {
+    private void spent(double before, double expected, String action) {
         double actual = before - Stamina.remaining(q.one);
         q.require(Math.abs(actual - expected) < 1e-6, action + " cost " + actual + ", expected " + expected);
     }
@@ -90,10 +92,29 @@ final class BloodChecks {
                 && q.one.getInventory().getHeldItemSlot() == 0 && q.bp(q.one).getAbilities().size() == 9,
                 "expected Add selected on the nine-slot overlay");
         spent(before, 0, "opening BloodControl");
+        launchAdd(target);
+    }
+
+    private void launchAdd(LivingEntity target) {
+        pending = target;
+        beforeAdd = Stamina.remaining(q.one);
         q.punch(q.one);
-        q.require(BloodInputs.held(target), "Add did not capture " + target.getType());
-        spent(before, 10, "Add");
-        q.sneak(q.one, false);
+        q.require(!BloodInputs.held(target), "Add captured before the pulse travelled");
+        spent(beforeAdd, 0, "Add launch");
+    }
+
+    private void awaitAdd(boolean releaseSneak) {
+        q.until("Add captures and pays on pulse arrival", 8, () -> {
+            q.active(CONTROL);
+            if (!BloodInputs.held(pending)) {
+                spent(beforeAdd, 0, "Add in flight");
+                return false;
+            }
+            // progress() captures before charging the first tick of active upkeep.
+            spent(beforeAdd, 10 + 50.0 / 20, "Add plus first hold tick");
+            if (releaseSneak) q.sneak(q.one, false);
+            return true;
+        });
     }
 
     private void exit(LivingEntity target) {
@@ -121,6 +142,7 @@ final class BloodChecks {
             cow = cow(7.5, 8.5);
             add(cow);
         });
+        awaitAdd(true);
         q.once("Hurt denied independently of Add", () -> {
             q.slot(q.one, 3);
             q.permission(q.one, "bending.ability.BloodControl.Hurt", false);
@@ -169,6 +191,7 @@ final class BloodChecks {
             other = cow(8.9, 8.5);
             add(cow);
         });
+        awaitAdd(true);
         q.once("Fight", () -> {
             q.slot(q.one, 2);
             q.punch(q.one);
@@ -202,6 +225,7 @@ final class BloodChecks {
             q.edit(WATER + CONTROL + ".PlayerDamage", 1);
         });
         q.once("capture player", () -> add(q.two));
+        awaitAdd(true);
         q.once("start the struggle", () -> {
             q.slot(q.one, 8);
             aim(q.two);
@@ -224,9 +248,9 @@ final class BloodChecks {
                     + q.one.getFoodLevel() + "/" + q.two.getFoodLevel());
             q.slot(q.one, 1);
             aim(q.two);
-            q.punch(q.one);
-            q.require(BloodInputs.held(q.two), "could not reselect released player");
+            launchAdd(q.two);
         });
+        awaitAdd(false);
         q.once("PassOut pays the caster and respects the food floor", () -> {
             q.slot(q.one, 7);
             double before = Stamina.remaining(q.one);
@@ -254,8 +278,17 @@ final class BloodChecks {
             spent(before, 0, "early BloodRip");
             q.require(!q.live("BloodRip") && !q.bp(q.one).isOnCooldown("BloodRip"), "early release committed");
         });
-        q.once("focus on one body", () -> q.sneak(q.one, true));
-        q.until("visible charge", 5, () -> q.live("BloodRip") && q.displays() == 1);
+        q.once("focus on one body", () -> {
+            aim(cow);
+            q.sneak(q.one, true);
+            q.active("BloodRip");
+        });
+        q.until("visible charge", 5, () -> {
+            q.require(q.live("BloodRip"), "charge ended before display, sneaking=" + q.one.isSneaking());
+            int visible = q.displays();
+            q.require(q.elapsed < 4 || visible == 1, "expected one charge display, got " + visible);
+            return visible == 1;
+        });
         q.once("break focus", () -> q.aim(q.one, q.at(3, 2, 4)));
         q.until("lost focus clears the charge", 4, () -> !q.live("BloodRip") && q.displays() == 0);
         q.once("focus again", () -> {
@@ -270,10 +303,19 @@ final class BloodChecks {
             double before = Stamina.remaining(q.one);
             q.sneak(q.one, false);
             spent(before, 40, "BloodRip");
-            q.require(cow.getHealth() == 1 && q.displays() == 0 && q.bp(q.one).isOnCooldown("BloodRip"),
-                    "nonlethal release health " + cow.getHealth());
+            q.require(q.live("BloodRip") && cow.getHealth() == 10 && q.hits("BloodRip", cow) == 0
+                    && q.displays() == 0 && q.bp(q.one).isOnCooldown("BloodRip"),
+                    "release did not launch a paid travelling shot");
         });
-        q.until("release tail ends", 9, () -> !q.live("BloodRip") && cow.getHealth() == 1 && q.hits("BloodRip", cow) == 1);
+        q.until("nonlethal impact ends the shot", 9, () -> {
+            if (q.live("BloodRip")) {
+                q.require(cow.getHealth() == 10 && q.hits("BloodRip", cow) == 0, "hit before arrival");
+                return false;
+            }
+            q.require(cow.getHealth() == 1 && q.hits("BloodRip", cow) == 1 && q.displays() == 0,
+                    "nonlethal impact health " + cow.getHealth());
+            return true;
+        });
     }
 
     private void firstPunch() {
@@ -288,6 +330,15 @@ final class BloodChecks {
     private void secondPunch() {
         q.slot(q.one, 2);
         q.punch(q.one);
+    }
+
+    private void launchSiphon() {
+        double before = Stamina.remaining(q.one);
+        secondPunch();
+        spent(before, 15, "Siphon");
+        q.require(q.live("Siphon") && q.bp(q.one).isOnCooldown("Siphon") && cow.getHealth() == 10
+                && q.hits("Siphon", cow) == 0 && !q.one.hasPotionEffect(PotionEffectType.REGENERATION),
+                "expected a paid outbound pulse before damage or healing");
     }
 
     private void siphon() {
@@ -305,38 +356,62 @@ final class BloodChecks {
         });
         q.group("Siphon-veto");
         q.once("HealingWaters before damage veto", this::firstPunch);
-        q.once("vetoed damage grants no regeneration", () -> {
-            var veto = new Listener() {
-                boolean seen;
-                @EventHandler(priority = EventPriority.HIGHEST)
-                public void damage(AbilityDamageEntityEvent event) {
-                    if (event.getEntity() == cow && event.getAbility().getName().equals("Siphon")) {
-                        seen = true;
-                        event.setCancelled(true);
-                    }
+        var veto = new Listener() {
+            boolean seen;
+            Cow target;
+            @EventHandler(priority = EventPriority.HIGHEST)
+            public void damage(AbilityDamageEntityEvent event) {
+                if (event.getEntity() == target && event.getAbility().getName().equals("Siphon")) {
+                    seen = true;
+                    event.setCancelled(true);
                 }
-            };
+            }
+        };
+        q.once("send the pulse toward the vetoed cow", () -> {
+            veto.target = cow;
             Bukkit.getPluginManager().registerEvents(veto, q);
-            try { secondPunch(); } finally { HandlerList.unregisterAll(veto); }
-            q.require(veto.seen && cow.getHealth() == 10 && !q.one.hasPotionEffect(PotionEffectType.REGENERATION),
-                    "unconfirmed drain granted regeneration or missed the damage hook");
+            // Even a failed launch or timeout must retire the listener.
+            Bukkit.getScheduler().runTaskLater(q, () -> HandlerList.unregisterAll(veto), 10L);
+            launchSiphon();
         });
-        q.until("vetoed stream stops", 3, () -> !q.live("Siphon"));
+        q.until("vetoed damage grants no regeneration", 8, () -> {
+            q.require(cow.getHealth() == 10 && q.hits("Siphon", cow) == 0
+                    && !q.one.hasPotionEffect(PotionEffectType.REGENERATION), "vetoed drain had an effect");
+            q.require(veto.seen || q.live("Siphon"), "stream ended before the damage hook");
+            return veto.seen;
+        });
+        q.until("vetoed stream stops", 3, () -> {
+            q.require(cow.getHealth() == 10 && !q.one.hasPotionEffect(PotionEffectType.REGENERATION),
+                    "unconfirmed drain granted regeneration");
+            return !q.live("Siphon");
+        });
         q.group("Siphon");
         q.once("HealingWaters punch", () -> {
             q.edit(WATER + "Siphon.Duration", 4);
             firstPunch();
         });
-        q.once("Bloodbending punch drains once and grants regeneration", () -> {
-            double before = Stamina.remaining(q.one);
-            secondPunch();
-            spent(before, 15, "Siphon");
-            var regen = q.one.getPotionEffect(PotionEffectType.REGENERATION);
-            q.require(q.live("Siphon") && cow.getHealth() == 7 && regen != null && regen.getAmplifier() == 2
-                    && regen.getDuration() == 70 && q.bp(q.one).isOnCooldown("Siphon"), "missing hit, recovery or regeneration");
+        q.once("Bloodbending punch launches Siphon", this::launchSiphon);
+        q.until("outbound hit starts a return without healing yet", 8, () -> {
+            q.require(q.live("Siphon") && !q.one.hasPotionEffect(PotionEffectType.REGENERATION),
+                    "missing stream or premature regeneration");
+            if (q.hits("Siphon", cow) == 0) {
+                q.require(cow.getHealth() == 10, "damage before Siphon contact");
+                return false;
+            }
+            q.require(cow.getHealth() == 7 && q.hits("Siphon", cow) == 1, "wrong drain on contact");
+            return true;
         });
-        q.until("return stream ends without another drain", 8, () -> !q.live("Siphon")
-                && cow.getHealth() == 7 && q.hits("Siphon", cow) == 1);
+        q.until("return stream grants regeneration and ends without another drain", 8, () -> {
+            q.require(cow.getHealth() == 7 && q.hits("Siphon", cow) == 1, "unexpected second drain");
+            var regen = q.one.getPotionEffect(PotionEffectType.REGENERATION);
+            if (q.live("Siphon")) {
+                q.require(regen == null, "regeneration before return");
+                return false;
+            }
+            q.require(regen != null && regen.getAmplifier() == 2
+                    && regen.getDuration() == 70 && q.bp(q.one).isOnCooldown("Siphon"), "missing hit, recovery or regeneration");
+            return true;
+        });
     }
 
     private void land(boolean purity) {

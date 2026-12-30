@@ -1,5 +1,9 @@
 package com.projectsevenhavens.configuration;
 
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.interaction.Reaction;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume;
 import net.md_5.bungee.api.ChatColor;
@@ -14,30 +18,26 @@ import org.bukkit.entity.EntityType;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 public class ConfigManager {
 
 	/** Public self-loads are restricted to these names. Each list follows hotbar slots 1 through 9. */
-	public static final Map<String, List<String>> STARTER_PRESETS = Map.of(
-			"default_air", List.of("AirBlast", "AirSwipe", "AirSuction", "AirShield", "AirBurst",
-					"Crosswind", "AirStep", "AirScooter", "AirSpout"),
-			"default_water", List.of("WaterManipulation", "Torrent", "Surge", "WaterRing", "OctopusForm",
-					"WaterArms", "WaterSpout", "WaterBubble", "Purify"),
-			"default_earth", List.of("EarthBlast", "RaiseEarth", "Push", "Pull", "EarthArmor",
-					"EarthGrab", "EarthSurf", "Catapult", "Collapse"),
-			"default_fire", List.of("FireBlast", "FireShots", "FireBreath", "FireShield", "FireBurst",
-					"Backdraft", "FireJet", "HeatControl", "WallOfFire"),
-			"default_chi", List.of("RapidPunch", "QuickStrike", "SwiftKick", "Paralyze", "Smokescreen",
-					"RopeArrow", "HighJump", "AcrobatStance", "WarriorStance"),
-			"default_spirit", List.of("SpiritStruck", "EnergyScreech", "SpiritTether", "Vortex", "Swap",
-					"Vanish", "Agility2", "Float2", "SelfScale"),
-			"default_light", List.of("Lumen", "LightAgility", "LightBeam", "LightBarrier", "Alleviate",
-					"LightTether", "Shelter", "LightForm", "LightShot"),
-			"default_dark", List.of("Strike", "DarkAgility", "DarkBeam", "Shackle", "Sap",
-					"DarkTether", "Onslaught", "Shadow", "Intoxicate"));
+	public static final Map<String, List<String>> STARTER_PRESETS = starterPresets();
+
+	private static Map<String, List<String>> starterPresets() {
+		var table = new java.util.HashMap<String, List<String>>();
+		var chars = new int[512];
+		for (int index = 0; ; index++) {
+			int count = BloodRules.foundation_starter(index, chars);
+			if (count == 0) return Map.copyOf(table);
+			if (count < 0) throw new IllegalStateException("Cannot load starter preset");
+			String[] slots = new String(chars, 0, count).split(" ");
+			if (slots.length != 10 || table.put(slots[0], List.copyOf(Arrays.asList(slots).subList(1, slots.length))) != null)
+				throw new IllegalStateException("Invalid starter hotbar");
+		}
+	}
 
 	public static Config presetConfig;
 	public static Config defaultConfig;
@@ -48,19 +48,32 @@ public class ConfigManager {
 
 	/** Check all existing files before generating defaults or tearing down runtime state. */
 	public static boolean preflight() {
-		var plugin = com.projectsevenhavens.ProjectSevenHavens.plugin;
-		for (String name : List.of("config.yml", "language.yml", "presets.yml")) {
-			File file = new File(plugin.getDataFolder(), name);
-			try {
-				if (java.nio.file.Files.notExists(file.toPath())) continue;
-				Config.read(file, new org.bukkit.configuration.file.YamlConfiguration());
-			} catch (Exception error) {
-				plugin.getLogger().severe("Cannot load " + name + " (" + error.getClass().getSimpleName()
-						+ "). Check file access and YAML syntax. No settings were applied.");
-				return false;
-			}
+		return Bootstrap.preflight();
+	}
+
+	// Validate the existing files before loading either the native library
+	// or the native preset table in the enclosing class.
+	public static final class Bootstrap {
+		private Bootstrap() {}
+		public static boolean preflight() {
+			return preflight(com.projectsevenhavens.ProjectSevenHavens.plugin);
 		}
-		return true;
+		// Dependent constructors can read static API values before onEnable
+		// publishes the plugin singleton. Do not initialize ConfigManager here.
+		public static boolean preflight(org.bukkit.plugin.java.JavaPlugin plugin) {
+			for (String name : List.of("config.yml", "language.yml", "presets.yml")) {
+				File file = new File(plugin.getDataFolder(), name);
+				try {
+					if (java.nio.file.Files.notExists(file.toPath())) continue;
+					Config.read(file, new org.bukkit.configuration.file.YamlConfiguration());
+				} catch (Exception error) {
+					plugin.getLogger().severe("Cannot load " + name + " (" + error.getClass().getSimpleName()
+							+ "). Check file access and YAML syntax. No settings were applied.");
+					return false;
+				}
+			}
+			return true;
+		}
 	}
 
 	public static FileConfiguration ownerSettings() {
@@ -72,18 +85,29 @@ public class ConfigManager {
 		try {
 			var template = BundledDefaults.load("server-owner");
 			Reaction.defaults(template);
+			if (defaultConfig.get().contains("ServerOverrides", true)
+					&& !defaultConfig.get().isConfigurationSection("ServerOverrides")) {
+				throw new IllegalArgumentException("Expected a mapping for ServerOverrides");
+			}
 			var settings = new Config(defaultConfig, "ServerOverrides").get();
-			for (String key : settings.getKeys(true)) {
-				if (settings.isConfigurationSection(key) && template.isConfigurationSection(key)) continue;
-				Object value = settings.get(key);
-				Object expected = template.get(key);
-				boolean valid = expected instanceof Boolean && value instanceof Boolean
-						|| expected instanceof Number && (value instanceof Integer || value instanceof Long)
-							&& settings.getLong(key) >= 0 && settings.getLong(key) <= Integer.MAX_VALUE
-						|| expected instanceof List<?> && value instanceof List<?> list && list.stream().allMatch(String.class::isInstance);
-				if (!valid || key.equals("Properties.Combo.WindowTicks") && (settings.getLong(key) < 1 || settings.getLong(key) > 1200)) {
-					throw new IllegalArgumentException("Invalid setting " + key + " in config.yml → ServerOverrides");
-				}
+			var keys = new ArrayList<>(settings.getKeys(true));
+			var tags = new int[keys.size() * 3];
+			var numbers = new long[keys.size()];
+			for (int i = 0; i < keys.size(); i++) {
+				String key = keys.get(i);
+				Object expected = template.get(key), value = settings.get(key);
+				tags[i * 3] = template.isConfigurationSection(key) ? 4 : expected instanceof Boolean ? 1
+						: expected instanceof Number ? 2 : expected instanceof List<?> ? 3 : 0;
+				tags[i * 3 + 1] = settings.isConfigurationSection(key) ? 4 : value instanceof Boolean ? 1
+						: value instanceof Integer || value instanceof Long ? 2
+						: value instanceof List<?> list && list.stream().allMatch(String.class::isInstance) ? 3 : 0;
+				tags[i * 3 + 2] = key.equals("Properties.Combo.WindowTicks") ? 1 : 0;
+				numbers[i] = settings.getLong(key);
+			}
+			int invalid = BloodRules.settings_owner(tags, numbers);
+			if (invalid == -2) throw new IllegalStateException("Invalid owner settings layout");
+			if (invalid >= 0) {
+				throw new IllegalArgumentException("Invalid setting " + keys.get(invalid) + " in config.yml → ServerOverrides");
 			}
 			settings.setDefaults(defaultConfig.get());
 			ownerSettings = settings;
@@ -113,20 +137,28 @@ public class ConfigManager {
 		String version = "ConfigVersion.StaminaDefaults";
 		if (defaultConfig.get().getInt(version, 0) < 1) {
 			var previous = BundledDefaults.load("historical-stamina-defaults");
-			for (String key : previous.getKeys(true)) {
+			var keys = new ArrayList<String>();
+			var history = previous.getKeys(true);
+			long[] pairs = new long[history.size() * 2];
+			for (String key : history) {
 				if (previous.isConfigurationSection(key) || !settings.contains(key, true)) continue;
-				if (settings.get(key) instanceof Number saved && current.isSet(key)
-						&& Double.compare(saved.doubleValue(), previous.getDouble(key)) == 0) {
-					settings.set(key, current.get(key));
-				}
+				if (!(settings.get(key) instanceof Number saved) || !current.isSet(key)) continue;
+				pairs[keys.size() * 2] = Double.doubleToLongBits(saved.doubleValue());
+				pairs[keys.size() * 2 + 1] = Double.doubleToLongBits(previous.getDouble(key));
+				keys.add(key);
+			}
+			pairs = Arrays.copyOf(pairs, keys.size() * 2);
+			int count = BloodRules.settings_stamina(pairs);
+			if (count < 0) throw new IllegalStateException("Invalid stamina defaults layout");
+			for (int i = 0; i < count; i++) {
+				String key = keys.get((int) pairs[i]);
+				settings.set(key, current.get(key));
 			}
 			defaultConfig.get().set(version, 1);
 		}
-		if (defaultConfig.get().getInt("ConfigVersion.BloodCosts", 0) < 1) {
-			upgradeStock(settings, "Abilities.Bloodbending.AddTarget", 24.0, 120.0);
-			upgradeStock(settings, "Abilities.Bloodbending.PerSecond", 16.0, 80.0);
-			defaultConfig.get().set("ConfigVersion.BloodCosts", 1);
-		}
+		upgradeGroup(settings, defaultConfig.get(), "ConfigVersion.BloodCosts", BloodRules.SETTINGS_OP_COSTS,
+				"Abilities.Bloodbending.AddTarget",
+				"Abilities.Bloodbending.PerSecond");
 		settings.setDefaults(current);
 		staminaConfig.save();
 	}
@@ -584,8 +616,11 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air.AirBreath.Instructions", "Hold sneak to exhale a swirling vortex of air that blows away nearby entities. Aim at the ground or a wall to launch yourself into the air. The breath scatters water on contact and rapidly cools lava.");
 			config.addDefault("Abilities.Air.AirSpout.Description", "This ability gives the airbender limited sustained levitation. It allows an airbender to gain a height advantage to escape from mobs, players or just to dodge from attacks. This ability is also useful for building as it allows you to reach great heights.");
 			config.addDefault("Abilities.Air.AirSpout.Instructions", "Left click to activate a spout beneath you and hold spacebar to go higher. If you wish to go lower, simply hold sneak. To disable this ability, left click once again.");
-			config.addDefault("Abilities.Air.AirSuction.Description", "AirSuction is a basic ability that allows you to manipulation an entity's movement. It can be used to bring someone back to you when they're running away, or even to get yourself to great heights.");
-			config.addDefault("Abilities.Air.AirSuction.Instructions", "\n" + "(Pull) Left click while aiming at a target to pull them towards you." + "\n" + "(Manipulation) Sneak to select a point and then left click at a target or yourself to send you or your target to the point that you selected.");
+			refreshStockHelp(config, "Abilities.Air.AirSuction.Description", "AirSuction is a basic ability that allows you to manipulation an entity's movement. It can be used to bring someone back to you when they're running away, or even to get yourself to great heights.",
+					"Pull a target toward you or draw yourself or a target toward a point you choose.");
+			refreshStockHelp(config, "Abilities.Air.AirSuction.Instructions",
+					"\n(Pull) Left click while aiming at a target to pull them towards you.\n(Manipulation) Sneak to select a point and then left click at a target or yourself to send you or your target to the point that you selected.",
+					"Punch at a target to pull it to you. Sneak to mark a different destination, then punch at the target or yourself. If the mark flashes red, aim again. Keep the pull longer than one block and within range.");
 			config.addDefault("Abilities.Air.AirSuction.HorizontalVelocityDeath", "{victim} experienced a fatal collision by {attacker}'s {ability}");
 			config.addDefault("Abilities.Air.AirSwipe.Description", "AirSwipe is the most commonly used damage ability in an airbender's arsenal. An arc of air will flow from you towards the direction you're facing, cutting and pushing back anything in its path. This ability will extinguish fires, cool lava, and cut things like grass, mushrooms, and flowers.");
 			config.addDefault("Abilities.Air.AirSwipe.Instructions", "\n" + "(Uncharged) Simply left click to send an air swipe out that will damage targets that it comes into contact with." + "\n" + "(Charged) Hold sneak until particles appear, then punch to release a stronger arc. Release sneak to cancel the charge.");
@@ -747,6 +782,9 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Water.Combo.IceWave.Instructions", "Create a WaterSpout Wave > PhaseChange (Left Click)", "Release sneak with a charged WaterSpout wave to begin riding, then switch to PhaseChange and left-click while the wave is active.");
 			refreshStockHelp(config, "Abilities.Water.Combo.IceWave.Instructions", "Release sneak with a charged WaterSpout wave to begin riding, then switch to PhaseChange and left-click while the wave is active.",
 					"Release sneak after charging a WaterSpout wave. Switch to PhaseChange and left-click as the wave shrinks or during the ride. Existing ice can remain after dismount.");
+			refreshStockHelp(config, "Abilities.Water.Combo.IceWave.Description",
+					"PhaseChange your WaterWave into an IceWave that freezes and damages enemies.",
+					"Turn a WaterSpout wave into an icy wake. A hit marks the ground with frost. Step out of the mark before the ice closes in to escape.");
 			refreshStockHelp(config, "Abilities.Water.Passive.FastSwim.Description", "FastSwim is a passive ability for waterbenders allowing them to travel quickly through the water. Simple hold shift while underwater to propel yourself forward.",
 					"Hold sneak underwater to swim forward. If you press again during recovery and keep holding, swimming resumes when ready. Release sneak after a duration limit.");
 			refreshStockHelp(config, "Abilities.Water.Passive.HydroSink.Description", "Hydrosink is a passive ability for waterbenders enabling them to softly land on any waterbendable surface, cancelling all damage.", "Protects a waterbender from fall damage on water and eligible ice or snow. It does not apply to ordinary waterbendable plants.");
@@ -822,6 +860,9 @@ public class ConfigManager {
 			refreshStockHelp(config, "Abilities.Water.WaterRing.Instructions",
 					"Tap sneak at water or a dense plant patch to raise four water blocks. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.",
 					"Tap sneak at water or a dense plant patch. Wait for water to reach you and form four guards. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.");
+			refreshStockHelp(config, "Abilities.Water.WaterRing.Instructions",
+					"Tap sneak at water or a dense plant patch. Wait for water to reach you and form four guards. Punch to launch one. Change slots to keep guarding. Tap sneak with WaterRing again to dismiss.",
+					"Tap Sneak at a source to form four guards. Punch to fire from a visible guard with room to launch. Move into the open if blocked. Change slots to keep guarding. Tap Sneak on WaterRing again to dismiss.");
 			config.addDefault("Abilities.Water.WaterRing.DeathMessage", "{victim} was struck by {attacker}'s {ability}");
 			refreshStockHelp(config, "Abilities.Water.IceBridge.Description",
 					"Form a two-block-wide trail that melts behind you. You need icebending and nearby reusable water or ice.",
@@ -972,6 +1013,12 @@ public class ConfigManager {
 			config.addDefault("Commands.Help.Elements.Avatar", "Avatars are the human embodiment of light and peace created through a connection with the Avatar Spirit. It is considered an Avatar's duty to master the four elements and use that power to keep balance among the four nations as well as act as the bridge between the physical and spiritual worlds.\nEnter /b display Avatar for a list of the available avatar abilities.");
 
 			config.addDefaults(BundledDefaults.loadBundle("language-wilds.yml"));
+			upgradeBundledStock(config, "ConfigVersion.AirGlideMovement", "Abilities.Air.AirGlide.Instructions",
+					"Tap Sneak in midair. Look ahead to steer. Land or tap Sneak again to stop.");
+			upgradeBundledStock(config, "ConfigVersion.LavaThrowSalvo", "Abilities.Earth.LavaThrow.Instructions",
+					"Punch toward the pool to throw the first stream. Aim and punch again for another.");
+			upgradeBundledStock(config, "ConfigVersion.JetsBurst", "Abilities.Fire.Jets.Instructions",
+					"Hold Sneak and look where you want to go. Release Sneak to stop.");
 			updateTechniqueHelp(config);
 			updateTechniqueControls(config);
 			upgradeBundledStock(config, "ConfigVersion.IceWallWarning", "Abilities.Water.IceWall.Instructions",
@@ -1162,12 +1209,12 @@ public class ConfigManager {
 			// Only upgrade the exact prior stock list. A later owner edit back to that list must stick.
 			String plantKey = "Properties.Water.PlantBlocks";
 			String plantVersion = "ConfigVersion.PlantSources";
-			boolean upgradePlants = config.getInt(plantVersion, 0) < 1;
-			boolean previousPlants = upgradePlants && config.getStringList(plantKey).equals(plantBlocks);
+			int plantPlan = BloodRules.settings_list(config.getInt(plantVersion, 0),
+					config.getStringList(plantKey).equals(plantBlocks), true);
 			plantBlocks.add(Material.GRASS_BLOCK.name());
 			plantBlocks.add("#logs");
-			if (previousPlants) config.set(plantKey, plantBlocks);
-			if (upgradePlants) config.set(plantVersion, 1);
+			if (plantPlan == 2) config.set(plantKey, plantBlocks);
+			if (plantPlan != 0) config.set(plantVersion, 1);
 
 			final List<String> snowBlocks = new ArrayList<>();
 			snowBlocks.add("#snow");
@@ -1182,135 +1229,135 @@ public class ConfigManager {
 
 			config.set("Properties.UpdateChecker", null);
 			config.set("ServerOverrides.Properties.UpdateChecker", null);
-			config.addDefault("Properties.Statistics", true);
-			config.addDefault("Properties.DatabaseCooldowns", true);
-			config.addDefault("Properties.BendingBoard", true);
-            config.addDefault("Properties.BendingBoardShowRegion", true);
+			config.addDefault("Properties.Statistics", BloodTuning.Base_Properties_Statistics);
+			config.addDefault("Properties.DatabaseCooldowns", BloodTuning.Base_Properties_DatabaseCooldowns);
+			config.addDefault("Properties.BendingBoard", BloodTuning.Base_Properties_BendingBoard);
+            config.addDefault("Properties.BendingBoardShowRegion", BloodTuning.Base_Properties_BendingBoardShowRegion);
 			config.addDefault("Properties.Fire.ParticleColors.FireBlast", "");
-			config.addDefault("Properties.BendingPreview", true);
-			config.addDefault("Properties.BendingAffectFallingSand.Normal", true);
-			config.addDefault("Properties.BendingAffectFallingSand.NormalStrengthMultiplier", 1.0);
-			config.addDefault("Properties.BendingAffectFallingSand.TNT", true);
-			config.addDefault("Properties.BendingAffectFallingSand.TNTStrengthMultiplier", 1.0);
-			config.addDefault("Properties.GlobalCooldown", 500);
+			config.addDefault("Properties.BendingPreview", BloodTuning.Base_Properties_BendingPreview);
+			config.addDefault("Properties.BendingAffectFallingSand.Normal", BloodTuning.Base_Properties_BendingAffectFallingSand_Normal);
+			config.addDefault("Properties.BendingAffectFallingSand.NormalStrengthMultiplier", BloodTuning.Base_Properties_BendingAffectFallingSand_NormalStrengthMultiplier);
+			config.addDefault("Properties.BendingAffectFallingSand.TNT", BloodTuning.Base_Properties_BendingAffectFallingSand_TNT);
+			config.addDefault("Properties.BendingAffectFallingSand.TNTStrengthMultiplier", BloodTuning.Base_Properties_BendingAffectFallingSand_TNTStrengthMultiplier);
+			config.addDefault("Properties.GlobalCooldown", BloodTuning.Base_Properties_GlobalCooldown);
 			config.addDefault("Properties.PlayerDataUnloadTime", 1000 * 60 * 5);
-			config.addDefault("Properties.TogglePassivesWithAllBending", true);
-			config.addDefault("Properties.SeaLevel", 62);
-			config.addDefault("Properties.ChooseCooldown", 0L);
-			config.addDefault("Properties.Elements.ReminderDelaySeconds", 30);
-			config.addDefault("Properties.Elements.ReminderIntervalSeconds", 300);
-			config.addDefault("Properties.Elements.RemindersPerSession", 3);
-			config.addDefault("Properties.MaxPresets", 10);
-			config.addDefault("Properties.IgnoreArmorPercentage.Default", 0.5);
+			config.addDefault("Properties.TogglePassivesWithAllBending", BloodTuning.Base_Properties_TogglePassivesWithAllBending);
+			config.addDefault("Properties.SeaLevel", BloodTuning.Base_Properties_SeaLevel);
+			config.addDefault("Properties.ChooseCooldown", BloodTuning.Base_Properties_ChooseCooldown);
+			config.addDefault("Properties.Elements.ReminderDelaySeconds", BloodTuning.Base_Properties_Elements_ReminderDelaySeconds);
+			config.addDefault("Properties.Elements.ReminderIntervalSeconds", BloodTuning.Base_Properties_Elements_ReminderIntervalSeconds);
+			config.addDefault("Properties.Elements.RemindersPerSession", BloodTuning.Base_Properties_Elements_RemindersPerSession);
+			config.addDefault("Properties.MaxPresets", BloodTuning.Base_Properties_MaxPresets);
+			config.addDefault("Properties.IgnoreArmorPercentage.Default", BloodTuning.Base_Properties_IgnoreArmorPercentage_Default);
 
-			config.addDefault("Properties.HorizontalCollisionPhysics.Enabled", true);
+			config.addDefault("Properties.HorizontalCollisionPhysics.Enabled", BloodTuning.Base_Properties_HorizontalCollisionPhysics_Enabled);
 			Reaction.defaults(config);
-			config.addDefault("Properties.HorizontalCollisionPhysics.DamageOnBarrierBlock", false);
-			config.addDefault("Properties.HorizontalCollisionPhysics.WallDamageMinimumDistance", 5.0);
-			config.addDefault("Properties.HorizontalCollisionPhysics.WallDamageCap", 5.0);
+			config.addDefault("Properties.HorizontalCollisionPhysics.DamageOnBarrierBlock", BloodTuning.Base_Properties_HorizontalCollisionPhysics_DamageOnBarrierBlock);
+			config.addDefault("Properties.HorizontalCollisionPhysics.WallDamageMinimumDistance", BloodTuning.Base_Properties_HorizontalCollisionPhysics_WallDamageMinimumDistance);
+			config.addDefault("Properties.HorizontalCollisionPhysics.WallDamageCap", BloodTuning.Base_Properties_HorizontalCollisionPhysics_WallDamageCap);
 
-			config.addDefault("Properties.RegionProtection.AllowHarmlessAbilities", true);
-			config.addDefault("Properties.RegionProtection.RespectWorldGuard", true);
-			config.addDefault("Properties.RegionProtection.RespectGriefDefender", true);
-			config.addDefault("Properties.RegionProtection.RespectGriefPrevention", true);
-			config.addDefault("Properties.RegionProtection.RespectFactions", true);
-			config.addDefault("Properties.RegionProtection.RespectTowny", true);
-			config.addDefault("Properties.RegionProtection.RespectHuskTowns", true);
-			config.addDefault("Properties.RegionProtection.RespectLWC", true);
-			config.addDefault("Properties.RegionProtection.RespectLands", true);
+			config.addDefault("Properties.RegionProtection.AllowHarmlessAbilities", BloodTuning.Base_Properties_RegionProtection_AllowHarmlessAbilities);
+			config.addDefault("Properties.RegionProtection.RespectWorldGuard", BloodTuning.Base_Properties_RegionProtection_RespectWorldGuard);
+			config.addDefault("Properties.RegionProtection.RespectGriefDefender", BloodTuning.Base_Properties_RegionProtection_RespectGriefDefender);
+			config.addDefault("Properties.RegionProtection.RespectGriefPrevention", BloodTuning.Base_Properties_RegionProtection_RespectGriefPrevention);
+			config.addDefault("Properties.RegionProtection.RespectFactions", BloodTuning.Base_Properties_RegionProtection_RespectFactions);
+			config.addDefault("Properties.RegionProtection.RespectTowny", BloodTuning.Base_Properties_RegionProtection_RespectTowny);
+			config.addDefault("Properties.RegionProtection.RespectHuskTowns", BloodTuning.Base_Properties_RegionProtection_RespectHuskTowns);
+			config.addDefault("Properties.RegionProtection.RespectLWC", BloodTuning.Base_Properties_RegionProtection_RespectLWC);
+			config.addDefault("Properties.RegionProtection.RespectLands", BloodTuning.Base_Properties_RegionProtection_RespectLands);
 			config.addDefault("Properties.RegionProtection.Residence.Flag", "bending");
-			config.addDefault("Properties.RegionProtection.Residence.Respect", true);
-			config.addDefault("Properties.RegionProtection.Kingdoms.Respect", true);
-			config.addDefault("Properties.RegionProtection.Kingdoms.ProtectDuringInvasions", false);
-			config.addDefault("Properties.RegionProtection.RespectPlotSquared", true);
-			config.addDefault("Properties.RegionProtection.RespectRedProtect", true);
-			config.addDefault("Properties.RegionProtection.CacheBlockTime", 5000);
+			config.addDefault("Properties.RegionProtection.Residence.Respect", BloodTuning.Base_Properties_RegionProtection_Residence_Respect);
+			config.addDefault("Properties.RegionProtection.Kingdoms.Respect", BloodTuning.Base_Properties_RegionProtection_Kingdoms_Respect);
+			config.addDefault("Properties.RegionProtection.Kingdoms.ProtectDuringInvasions", BloodTuning.Base_Properties_RegionProtection_Kingdoms_ProtectDuringInvasions);
+			config.addDefault("Properties.RegionProtection.RespectPlotSquared", BloodTuning.Base_Properties_RegionProtection_RespectPlotSquared);
+			config.addDefault("Properties.RegionProtection.RespectRedProtect", BloodTuning.Base_Properties_RegionProtection_RespectRedProtect);
+			config.addDefault("Properties.RegionProtection.CacheBlockTime", BloodTuning.Base_Properties_RegionProtection_CacheBlockTime);
 
-			config.addDefault("Properties.Air.CanBendWithWeapons", false);
+			config.addDefault("Properties.Air.CanBendWithWeapons", BloodTuning.Base_Properties_Air_CanBendWithWeapons);
 			config.addDefault("Properties.Air.Particles", Particle.EFFECT.name());
-			config.addDefault("Properties.Air.PlaySound", true);
+			config.addDefault("Properties.Air.PlaySound", BloodTuning.Base_Properties_Air_PlaySound);
 			config.addDefault("Properties.Air.Sound.Sound", ((org.bukkit.Keyed) Sound.ENTITY_CREEPER_HURT).getKey().getKey());
-			config.addDefault("Properties.Air.Sound.Volume", 1);
-			config.addDefault("Properties.Air.Sound.Pitch", 2);
+			config.addDefault("Properties.Air.Sound.Volume", BloodTuning.Base_Properties_Air_Sound_Volume);
+			config.addDefault("Properties.Air.Sound.Pitch", BloodTuning.Base_Properties_Air_Sound_Pitch);
 
-			config.addDefault("Properties.Water.DynamicSourcing", true);
-			config.addDefault("Properties.Water.FreezePlayerHead", true);
-			config.addDefault("Properties.Water.FreezePlayerFeet", true);
-			config.addDefault("Properties.Water.CanBendWithWeapons", true);
+			config.addDefault("Properties.Water.DynamicSourcing", BloodTuning.Base_Properties_Water_DynamicSourcing);
+			config.addDefault("Properties.Water.FreezePlayerHead", BloodTuning.Base_Properties_Water_FreezePlayerHead);
+			config.addDefault("Properties.Water.FreezePlayerFeet", BloodTuning.Base_Properties_Water_FreezePlayerFeet);
+			config.addDefault("Properties.Water.CanBendWithWeapons", BloodTuning.Base_Properties_Water_CanBendWithWeapons);
 			config.addDefault("Properties.Water.IceBlocks", iceBlocks);
 			config.addDefault(plantKey, plantBlocks);
 			config.addDefault("Properties.Water.SnowBlocks", snowBlocks);
 			// config.addDefault("Properties.Water.TransformableBlocks", waterTransformableBlocks);
-			config.addDefault("Properties.Water.NightFactor", 1.25);
-			config.addDefault("Properties.Water.PlaySound", true);
+			config.addDefault("Properties.Water.NightFactor", BloodTuning.Base_Properties_Water_NightFactor);
+			config.addDefault("Properties.Water.PlaySound", BloodTuning.Base_Properties_Water_PlaySound);
 			config.addDefault("Properties.Water.WaterSound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_WATER_AMBIENT).getKey().getKey());
-			config.addDefault("Properties.Water.WaterSound.Volume", 1);
-			config.addDefault("Properties.Water.WaterSound.Pitch", 1);
+			config.addDefault("Properties.Water.WaterSound.Volume", BloodTuning.Base_Properties_Water_WaterSound_Volume);
+			config.addDefault("Properties.Water.WaterSound.Pitch", BloodTuning.Base_Properties_Water_WaterSound_Pitch);
 			config.addDefault("Properties.Water.IceSound.Sound", ((org.bukkit.Keyed) Sound.ITEM_FLINTANDSTEEL_USE).getKey().getKey());
-			config.addDefault("Properties.Water.IceSound.Volume", 1);
-			config.addDefault("Properties.Water.IceSound.Pitch", 1);
+			config.addDefault("Properties.Water.IceSound.Volume", BloodTuning.Base_Properties_Water_IceSound_Volume);
+			config.addDefault("Properties.Water.IceSound.Pitch", BloodTuning.Base_Properties_Water_IceSound_Pitch);
 			config.addDefault("Properties.Water.PlantSound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_GRASS_STEP).getKey().getKey());
-			config.addDefault("Properties.Water.IceSound.Volume", 1);
-			config.addDefault("Properties.Water.IceSound.Pitch", 1);
+			config.addDefault("Properties.Water.PlantSound.Volume", BloodTuning.Base_Properties_Water_PlantSound_Volume);
+			config.addDefault("Properties.Water.PlantSound.Pitch", BloodTuning.Base_Properties_Water_PlantSound_Pitch);
 			config.addDefault("Properties.Water.MudSound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_MUD_STEP).getKey().getKey());
-			config.addDefault("Properties.Water.MudSound.Volume", 1);
-			config.addDefault("Properties.Water.MudSound.Pitch", 1);
+			config.addDefault("Properties.Water.MudSound.Volume", BloodTuning.Base_Properties_Water_MudSound_Volume);
+			config.addDefault("Properties.Water.MudSound.Pitch", BloodTuning.Base_Properties_Water_MudSound_Pitch);
 
-			config.addDefault("Properties.Earth.DynamicSourcing", true);
-			config.addDefault("Properties.Terrain.RecoveryTime", 120000);
-			config.addDefault("Properties.Earth.RevertEarthbending", true);
-			config.addDefault("Properties.Earth.SafeRevert", true);
-			config.addDefault("Properties.Earth.RevertCheckTime", 120000);
-			config.addDefault("Properties.Earth.CanBendWithWeapons", true);
+			config.addDefault("Properties.Earth.DynamicSourcing", BloodTuning.Base_Properties_Earth_DynamicSourcing);
+			config.addDefault("Properties.Terrain.RecoveryTime", BloodTuning.Base_Properties_Terrain_RecoveryTime);
+			config.addDefault("Properties.Earth.RevertEarthbending", BloodTuning.Base_Properties_Earth_RevertEarthbending);
+			config.addDefault("Properties.Earth.SafeRevert", BloodTuning.Base_Properties_Earth_SafeRevert);
+			config.addDefault("Properties.Earth.RevertCheckTime", BloodTuning.Base_Properties_Earth_RevertCheckTime);
+			config.addDefault("Properties.Earth.CanBendWithWeapons", BloodTuning.Base_Properties_Earth_CanBendWithWeapons);
 			config.addDefault("Properties.Earth.EarthBlocks", earthBlocks);
 			config.addDefault("Properties.Earth.MetalBlocks", metalBlocks);
 			config.addDefault("Properties.Earth.SandBlocks", sandBlocks);
-			config.addDefault("Properties.Earth.MetalPowerFactor", 1.5);
-			config.addDefault("Properties.Earth.PlaySound", true);
+			config.addDefault("Properties.Earth.MetalPowerFactor", BloodTuning.Base_Properties_Earth_MetalPowerFactor);
+			config.addDefault("Properties.Earth.PlaySound", BloodTuning.Base_Properties_Earth_PlaySound);
 			config.addDefault("Properties.Earth.EarthSound.Sound", ((org.bukkit.Keyed) Sound.ENTITY_GHAST_SHOOT).getKey().getKey());
-			config.addDefault("Properties.Earth.EarthSound.Volume", 1);
-			config.addDefault("Properties.Earth.EarthSound.Pitch", 1);
+			config.addDefault("Properties.Earth.EarthSound.Volume", BloodTuning.Base_Properties_Earth_EarthSound_Volume);
+			config.addDefault("Properties.Earth.EarthSound.Pitch", BloodTuning.Base_Properties_Earth_EarthSound_Pitch);
 			config.addDefault("Properties.Earth.MetalSound.Sound", ((org.bukkit.Keyed) Sound.ENTITY_IRON_GOLEM_HURT).getKey().getKey());
-			config.addDefault("Properties.Earth.MetalSound.Volume", 1);
-			config.addDefault("Properties.Earth.MetalSound.Pitch", 1.25);
+			config.addDefault("Properties.Earth.MetalSound.Volume", BloodTuning.Base_Properties_Earth_MetalSound_Volume);
+			config.addDefault("Properties.Earth.MetalSound.Pitch", BloodTuning.Base_Properties_Earth_MetalSound_Pitch);
 			config.addDefault("Properties.Earth.SandSound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_SAND_BREAK).getKey().getKey());
-			config.addDefault("Properties.Earth.SandSound.Volume", 1);
-			config.addDefault("Properties.Earth.SandSound.Pitch", 1);
+			config.addDefault("Properties.Earth.SandSound.Volume", BloodTuning.Base_Properties_Earth_SandSound_Volume);
+			config.addDefault("Properties.Earth.SandSound.Pitch", BloodTuning.Base_Properties_Earth_SandSound_Pitch);
 			config.addDefault("Properties.Earth.LavaSound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_LAVA_AMBIENT).getKey().getKey());
-			config.addDefault("Properties.Earth.LavaSound.Volume", 1);
-			config.addDefault("Properties.Earth.LavaSound.Pitch", 1);
+			config.addDefault("Properties.Earth.LavaSound.Volume", BloodTuning.Base_Properties_Earth_LavaSound_Volume);
+			config.addDefault("Properties.Earth.LavaSound.Pitch", BloodTuning.Base_Properties_Earth_LavaSound_Pitch);
 			config.addDefault("Properties.Earth.MudSound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_MUD_PLACE).getKey().getKey());
-			config.addDefault("Properties.Earth.MudSound.Volume", 1);
-			config.addDefault("Properties.Earth.MudSound.Pitch", 1);
+			config.addDefault("Properties.Earth.MudSound.Volume", BloodTuning.Base_Properties_Earth_MudSound_Volume);
+			config.addDefault("Properties.Earth.MudSound.Pitch", BloodTuning.Base_Properties_Earth_MudSound_Pitch);
 
-			config.addDefault("Properties.Fire.CanBendWithWeapons", true);
-			config.addDefault("Properties.Fire.DayFactor", 1.25);
-			config.addDefault("Properties.Fire.PlaySound", true);
-			config.addDefault("Properties.Fire.FireGriefing", false);
-			config.addDefault("Properties.Fire.RevertTicks", 12000L);
+			config.addDefault("Properties.Fire.CanBendWithWeapons", BloodTuning.Base_Properties_Fire_CanBendWithWeapons);
+			config.addDefault("Properties.Fire.DayFactor", BloodTuning.Base_Properties_Fire_DayFactor);
+			config.addDefault("Properties.Fire.PlaySound", BloodTuning.Base_Properties_Fire_PlaySound);
+			config.addDefault("Properties.Fire.FireGriefing", BloodTuning.Base_Properties_Fire_FireGriefing);
+			config.addDefault("Properties.Fire.RevertTicks", BloodTuning.Base_Properties_Fire_RevertTicks);
 			config.addDefault("Properties.Fire.FireSound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_FIRE_AMBIENT).getKey().getKey());
-			config.addDefault("Properties.Fire.FireSound.Volume", 1);
-			config.addDefault("Properties.Fire.FireSound.Pitch", 1);
+			config.addDefault("Properties.Fire.FireSound.Volume", BloodTuning.Base_Properties_Fire_FireSound_Volume);
+			config.addDefault("Properties.Fire.FireSound.Pitch", BloodTuning.Base_Properties_Fire_FireSound_Pitch);
 			config.addDefault("Properties.Fire.CombustionSound.Sound", ((org.bukkit.Keyed) Sound.ENTITY_FIREWORK_ROCKET_BLAST).getKey().getKey());
-			config.addDefault("Properties.Fire.CombustionSound.Volume", 1);
-			config.addDefault("Properties.Fire.CombustionSound.Pitch", 0);
+			config.addDefault("Properties.Fire.CombustionSound.Volume", BloodTuning.Base_Properties_Fire_CombustionSound_Volume);
+			config.addDefault("Properties.Fire.CombustionSound.Pitch", BloodTuning.Base_Properties_Fire_CombustionSound_Pitch);
 			config.addDefault("Properties.Fire.LightningSound.Sound", ((org.bukkit.Keyed) Sound.ENTITY_CREEPER_HURT).getKey().getKey());
-			config.addDefault("Properties.Fire.LightningSound.Volume", 1);
-			config.addDefault("Properties.Fire.LightningSound.Pitch", 0);
+			config.addDefault("Properties.Fire.LightningSound.Volume", BloodTuning.Base_Properties_Fire_LightningSound_Volume);
+			config.addDefault("Properties.Fire.LightningSound.Pitch", BloodTuning.Base_Properties_Fire_LightningSound_Pitch);
 			config.addDefault("Properties.Fire.LightningCharge.Sound", ((org.bukkit.Keyed) Sound.BLOCK_BEEHIVE_WORK).getKey().getKey());
-			config.addDefault("Properties.Fire.LightningCharge.Volume", 2);
-			config.addDefault("Properties.Fire.LightningCharge.Pitch", .5);
+			config.addDefault("Properties.Fire.LightningCharge.Volume", BloodTuning.Base_Properties_Fire_LightningCharge_Volume);
+			config.addDefault("Properties.Fire.LightningCharge.Pitch", BloodTuning.Base_Properties_Fire_LightningCharge_Pitch);
 			config.addDefault("Properties.Fire.LightningHit.Sound", ((org.bukkit.Keyed) Sound.ENTITY_LIGHTNING_BOLT_THUNDER).getKey().getKey());
-			config.addDefault("Properties.Fire.LightningHit.Volume", 1);
-			config.addDefault("Properties.Fire.LightningHit.Pitch", 2);
-			config.addDefault("Properties.Fire.BlueFire.DamageFactor", 1.1);
-			config.addDefault("Properties.Fire.BlueFire.CooldownFactor", .9);
-			config.addDefault("Properties.Fire.BlueFire.RangeFactor", 1.2);
-			config.addDefault("Properties.Fire.DynamicLight.Enabled", true);
-			config.addDefault("Properties.Fire.DynamicLight.Brightness", 13);
-			config.addDefault("Properties.Fire.DynamicLight.KeepAlive", 600);
+			config.addDefault("Properties.Fire.LightningHit.Volume", BloodTuning.Base_Properties_Fire_LightningHit_Volume);
+			config.addDefault("Properties.Fire.LightningHit.Pitch", BloodTuning.Base_Properties_Fire_LightningHit_Pitch);
+			config.addDefault("Properties.Fire.BlueFire.DamageFactor", BloodTuning.Base_Properties_Fire_BlueFire_DamageFactor);
+			config.addDefault("Properties.Fire.BlueFire.CooldownFactor", BloodTuning.Base_Properties_Fire_BlueFire_CooldownFactor);
+			config.addDefault("Properties.Fire.BlueFire.RangeFactor", BloodTuning.Base_Properties_Fire_BlueFire_RangeFactor);
+			config.addDefault("Properties.Fire.DynamicLight.Enabled", BloodTuning.Base_Properties_Fire_DynamicLight_Enabled);
+			config.addDefault("Properties.Fire.DynamicLight.Brightness", BloodTuning.Base_Properties_Fire_DynamicLight_Brightness);
+			config.addDefault("Properties.Fire.DynamicLight.KeepAlive", BloodTuning.Base_Properties_Fire_DynamicLight_KeepAlive);
 
-			config.addDefault("Properties.Chi.CanBendWithWeapons", true);
+			config.addDefault("Properties.Chi.CanBendWithWeapons", BloodTuning.Base_Properties_Chi_CanBendWithWeapons);
 
 			final ArrayList<String> disabledWorlds = new ArrayList<String>();
 			disabledWorlds.add("TestWorld");
@@ -1321,228 +1368,228 @@ public class ConfigManager {
 				migrateAvatarState();
 			}
 
-			config.addDefault("Abilities.Air.Passive.Factor", 0.3);
-			config.addDefault("Abilities.Air.Passive.AirAgility.Enabled", true);
-			config.addDefault("Abilities.Air.Passive.AirAgility.JumpPower", 3);
-			config.addDefault("Abilities.Air.Passive.AirAgility.SpeedPower", 2);
-			config.addDefault("Abilities.Air.Passive.AirSaturation.Enabled", true);
-			config.addDefault("Abilities.Air.Passive.GracefulDescent.Enabled", true);
+			config.addDefault("Abilities.Air.Passive.Factor", BloodTuning.Base_Air_Passive_Factor);
+			config.addDefault("Abilities.Air.Passive.AirAgility.Enabled", BloodTuning.Base_Air_Passive_AirAgility_Enabled);
+			config.addDefault("Abilities.Air.Passive.AirAgility.JumpPower", BloodTuning.Base_Air_Passive_AirAgility_JumpPower);
+			config.addDefault("Abilities.Air.Passive.AirAgility.SpeedPower", BloodTuning.Base_Air_Passive_AirAgility_SpeedPower);
+			config.addDefault("Abilities.Air.Passive.AirSaturation.Enabled", BloodTuning.Base_Air_Passive_AirSaturation_Enabled);
+			config.addDefault("Abilities.Air.Passive.GracefulDescent.Enabled", BloodTuning.Base_Air_Passive_GracefulDescent_Enabled);
 
-			config.addDefault("Abilities.Air.AirBlast.WallDamageMinimumDistance", 5);
-            config.addDefault("Abilities.Air.AirBlast.WallDamage", true);
-            config.addDefault("Abilities.Air.AirBlast.WallDamagePerBlock", 1);
-            config.addDefault("Abilities.Air.AirBlast.WallDamageCap", 90);
-            config.addDefault("Abilities.Air.AirBlast.WallImpactTicks", 40);
-            config.addDefault("Abilities.Air.AirBlast.WallDamageBarriers", true);
-            config.addDefault("Abilities.Air.AirBlast.Damage", 0);
-            config.addDefault("Abilities.Air.AirBlast.Enabled", true);
-			config.addDefault("Abilities.Air.AirBlast.Speed", 14);
-			config.addDefault("Abilities.Air.AirBlast.Range", 10);
-			config.addDefault("Abilities.Air.AirBlast.Radius", 2);
-			config.addDefault("Abilities.Air.AirBlast.SelectRange", 12);
-			config.addDefault("Abilities.Air.AirBlast.SelectParticles", 1);
-			config.addDefault("Abilities.Air.AirBlast.Particles", 2);
-			config.addDefault("Abilities.Air.AirBlast.Cooldown", 500);
-			config.addDefault("Abilities.Air.AirBlast.Push.Self", 1.6);
-			config.addDefault("Abilities.Air.AirBlast.Push.Entities", 1.4);
-			config.addDefault("Abilities.Air.AirBlast.CanFlickLevers", true);
-			config.addDefault("Abilities.Air.AirBlast.CanOpenDoors", true);
-			config.addDefault("Abilities.Air.AirBlast.CanPressButtons", true);
-			config.addDefault("Abilities.Air.AirBlast.CanCoolLava", true);
-			config.addDefault("Abilities.Air.AirBlast.CoolingTicks", 2400);
+			config.addDefault("Abilities.Air.AirBlast.WallDamageMinimumDistance", BloodTuning.Base_Air_AirBlast_WallDamageMinimumDistance);
+            config.addDefault("Abilities.Air.AirBlast.WallDamage", BloodTuning.Base_Air_AirBlast_WallDamage);
+            config.addDefault("Abilities.Air.AirBlast.WallDamagePerBlock", BloodTuning.Base_Air_AirBlast_WallDamagePerBlock);
+            config.addDefault("Abilities.Air.AirBlast.WallDamageCap", BloodTuning.Base_Air_AirBlast_WallDamageCap);
+            config.addDefault("Abilities.Air.AirBlast.WallImpactTicks", BloodTuning.Base_Air_AirBlast_WallImpactTicks);
+            config.addDefault("Abilities.Air.AirBlast.WallDamageBarriers", BloodTuning.Base_Air_AirBlast_WallDamageBarriers);
+            config.addDefault("Abilities.Air.AirBlast.Damage", BloodTuning.Base_Air_AirBlast_Damage);
+            config.addDefault("Abilities.Air.AirBlast.Enabled", BloodTuning.Base_Air_AirBlast_Enabled);
+			config.addDefault("Abilities.Air.AirBlast.Speed", BloodTuning.Base_Air_AirBlast_Speed);
+			config.addDefault("Abilities.Air.AirBlast.Range", BloodTuning.Base_Air_AirBlast_Range);
+			config.addDefault("Abilities.Air.AirBlast.Radius", BloodTuning.Base_Air_AirBlast_Radius);
+			config.addDefault("Abilities.Air.AirBlast.SelectRange", BloodTuning.Base_Air_AirBlast_SelectRange);
+			config.addDefault("Abilities.Air.AirBlast.SelectParticles", BloodTuning.Base_Air_AirBlast_SelectParticles);
+			config.addDefault("Abilities.Air.AirBlast.Particles", BloodTuning.Base_Air_AirBlast_Particles);
+			config.addDefault("Abilities.Air.AirBlast.Cooldown", BloodTuning.Base_Air_AirBlast_Cooldown);
+			config.addDefault("Abilities.Air.AirBlast.Push.Self", BloodTuning.Base_Air_AirBlast_Push_Self);
+			config.addDefault("Abilities.Air.AirBlast.Push.Entities", BloodTuning.Base_Air_AirBlast_Push_Entities);
+			config.addDefault("Abilities.Air.AirBlast.CanFlickLevers", BloodTuning.Base_Air_AirBlast_CanFlickLevers);
+			config.addDefault("Abilities.Air.AirBlast.CanOpenDoors", BloodTuning.Base_Air_AirBlast_CanOpenDoors);
+			config.addDefault("Abilities.Air.AirBlast.CanPressButtons", BloodTuning.Base_Air_AirBlast_CanPressButtons);
+			config.addDefault("Abilities.Air.AirBlast.CanCoolLava", BloodTuning.Base_Air_AirBlast_CanCoolLava);
+			config.addDefault("Abilities.Air.AirBlast.CoolingTicks", BloodTuning.Base_Air_AirBlast_CoolingTicks);
 
-			config.addDefault("Abilities.Air.AirBurst.Enabled", true);
-			config.addDefault("Abilities.Air.AirBurst.ExpandingWave", true);
-			config.addDefault("Abilities.Air.AirBurst.WaveRadius", 8.0);
-			config.addDefault("Abilities.Air.AirBurst.ExpansionSpeed", .8);
-			config.addDefault("Abilities.Air.AirBurst.FallThreshold", 10);
-			config.addDefault("Abilities.Air.AirBurst.PushFactor", 2.8);
-			config.addDefault("Abilities.Air.AirBurst.ChargeTime", 1750);
-			config.addDefault("Abilities.Air.AirBurst.Damage", 0);
-			config.addDefault("Abilities.Air.AirBurst.Cooldown", 0);
-			config.addDefault("Abilities.Air.AirBurst.SneakParticles", 10);
-			config.addDefault("Abilities.Air.AirBurst.ParticlePercentage", 50);
-			config.addDefault("Abilities.Air.AirBurst.AnglePhi", 10);
-			config.addDefault("Abilities.Air.AirBurst.AngleTheta", 10);
+			config.addDefault("Abilities.Air.AirBurst.Enabled", BloodTuning.Base_Air_AirBurst_Enabled);
+			config.addDefault("Abilities.Air.AirBurst.ExpandingWave", BloodTuning.Base_Air_AirBurst_ExpandingWave);
+			config.addDefault("Abilities.Air.AirBurst.WaveRadius", BloodTuning.Base_Air_AirBurst_WaveRadius);
+			config.addDefault("Abilities.Air.AirBurst.ExpansionSpeed", BloodTuning.Base_Air_AirBurst_ExpansionSpeed);
+			config.addDefault("Abilities.Air.AirBurst.FallThreshold", BloodTuning.Base_Air_AirBurst_FallThreshold);
+			config.addDefault("Abilities.Air.AirBurst.PushFactor", BloodTuning.Base_Air_AirBurst_PushFactor);
+			config.addDefault("Abilities.Air.AirBurst.ChargeTime", BloodTuning.Base_Air_AirBurst_ChargeTime);
+			config.addDefault("Abilities.Air.AirBurst.Damage", BloodTuning.Base_Air_AirBurst_Damage);
+			config.addDefault("Abilities.Air.AirBurst.Cooldown", BloodTuning.Base_Air_AirBurst_Cooldown);
+			config.addDefault("Abilities.Air.AirBurst.SneakParticles", BloodTuning.Base_Air_AirBurst_SneakParticles);
+			config.addDefault("Abilities.Air.AirBurst.ParticlePercentage", BloodTuning.Base_Air_AirBurst_ParticlePercentage);
+			config.addDefault("Abilities.Air.AirBurst.AnglePhi", BloodTuning.Base_Air_AirBurst_AnglePhi);
+			config.addDefault("Abilities.Air.AirBurst.AngleTheta", BloodTuning.Base_Air_AirBurst_AngleTheta);
 
-			config.addDefault("Abilities.Air.AirScooter.Enabled", true);
-			config.addDefault("Abilities.Air.AirScooter.ShowSitting", false);
-			config.addDefault("Abilities.Air.AirScooter.Speed", 0.9);
-			config.addDefault("Abilities.Air.AirScooter.StepLift", 0.25);
-			config.addDefault("Abilities.Air.AirScooter.Interval", 100);
-			config.addDefault("Abilities.Air.AirScooter.Radius", 1);
-			config.addDefault("Abilities.Air.AirScooter.Cooldown", 1000);
-			config.addDefault("Abilities.Air.AirScooter.Duration", 0);
-			config.addDefault("Abilities.Air.AirScooter.MaxHeightFromGround", 10);
+			config.addDefault("Abilities.Air.AirScooter.Enabled", BloodTuning.Base_Air_AirScooter_Enabled);
+			config.addDefault("Abilities.Air.AirScooter.ShowSitting", BloodTuning.Base_Air_AirScooter_ShowSitting);
+			config.addDefault("Abilities.Air.AirScooter.Speed", BloodTuning.Base_Air_AirScooter_Speed);
+			config.addDefault("Abilities.Air.AirScooter.StepLift", BloodTuning.Base_Air_AirScooter_StepLift);
+			config.addDefault("Abilities.Air.AirScooter.Interval", BloodTuning.Base_Air_AirScooter_Interval);
+			config.addDefault("Abilities.Air.AirScooter.Radius", BloodTuning.Base_Air_AirScooter_Radius);
+			config.addDefault("Abilities.Air.AirScooter.Cooldown", BloodTuning.Base_Air_AirScooter_Cooldown);
+			config.addDefault("Abilities.Air.AirScooter.Duration", BloodTuning.Base_Air_AirScooter_Duration);
+			config.addDefault("Abilities.Air.AirScooter.MaxHeightFromGround", BloodTuning.Base_Air_AirScooter_MaxHeightFromGround);
 
-			config.addDefault("Abilities.Air.AirBreath.LaunchPower", 1.4);
-            config.addDefault("Abilities.Air.AirBreath.Enabled", true);
-			config.addDefault("Abilities.Air.AirBreath.PlayerDamage", 1.0);
-			config.addDefault("Abilities.Air.AirBreath.MobDamage", 2.0);
-			config.addDefault("Abilities.Air.AirBreath.BeamParticles", 3);
-			config.addDefault("Abilities.Air.AirBreath.Cooldown", 1000);
-			config.addDefault("Abilities.Air.AirBreath.Duration", 1000);
-			config.addDefault("Abilities.Air.AirBreath.Range", 6);
-			config.addDefault("Abilities.Air.AirBreath.Radius", 3.0);
-			config.addDefault("Abilities.Air.AirBreath.Knockback", 1.5);
-			config.addDefault("Abilities.Air.AirBreath.SelfPushFactor", 3.0);
-			config.addDefault("Abilities.Air.AirBreath.SelfPushStrength", 0.2);
-			config.addDefault("Abilities.Air.AirBreath.GrowTime", 0);
-			config.addDefault("Abilities.Air.AirBreath.CanExcavateSuspiciousBlocks", false);
-            config.addDefault("Abilities.Air.AirBreath.TempBlockRevertTime", 120000);
-            config.addDefault("Abilities.Air.AirBreath.KnockBackFallOffRangeFactor", 0.8);
-            config.addDefault("Abilities.Air.AirBreath.KnockBackVerticalLift", 0.04);
-            config.addDefault("Abilities.Air.AirBreath.ExitBurstFactor", 0.4);
+			config.addDefault("Abilities.Air.AirBreath.LaunchPower", BloodTuning.Base_Air_AirBreath_LaunchPower);
+            config.addDefault("Abilities.Air.AirBreath.Enabled", BloodTuning.Base_Air_AirBreath_Enabled);
+			config.addDefault("Abilities.Air.AirBreath.PlayerDamage", BloodTuning.Base_Air_AirBreath_PlayerDamage);
+			config.addDefault("Abilities.Air.AirBreath.MobDamage", BloodTuning.Base_Air_AirBreath_MobDamage);
+			config.addDefault("Abilities.Air.AirBreath.BeamParticles", BloodTuning.Base_Air_AirBreath_BeamParticles);
+			config.addDefault("Abilities.Air.AirBreath.Cooldown", BloodTuning.Base_Air_AirBreath_Cooldown);
+			config.addDefault("Abilities.Air.AirBreath.Duration", BloodTuning.Base_Air_AirBreath_Duration);
+			config.addDefault("Abilities.Air.AirBreath.Range", BloodTuning.Base_Air_AirBreath_Range);
+			config.addDefault("Abilities.Air.AirBreath.Radius", BloodTuning.Base_Air_AirBreath_Radius);
+			config.addDefault("Abilities.Air.AirBreath.Knockback", BloodTuning.Base_Air_AirBreath_Knockback);
+			config.addDefault("Abilities.Air.AirBreath.SelfPushFactor", BloodTuning.Base_Air_AirBreath_SelfPushFactor);
+			config.addDefault("Abilities.Air.AirBreath.SelfPushStrength", BloodTuning.Base_Air_AirBreath_SelfPushStrength);
+			config.addDefault("Abilities.Air.AirBreath.GrowTime", BloodTuning.Base_Air_AirBreath_GrowTime);
+			config.addDefault("Abilities.Air.AirBreath.CanExcavateSuspiciousBlocks", BloodTuning.Base_Air_AirBreath_CanExcavateSuspiciousBlocks);
+            config.addDefault("Abilities.Air.AirBreath.TempBlockRevertTime", BloodTuning.Base_Air_AirBreath_TempBlockRevertTime);
+            config.addDefault("Abilities.Air.AirBreath.KnockBackFallOffRangeFactor", BloodTuning.Base_Air_AirBreath_KnockBackFallOffRangeFactor);
+            config.addDefault("Abilities.Air.AirBreath.KnockBackVerticalLift", BloodTuning.Base_Air_AirBreath_KnockBackVerticalLift);
+            config.addDefault("Abilities.Air.AirBreath.ExitBurstFactor", BloodTuning.Base_Air_AirBreath_ExitBurstFactor);
 
-            config.addDefault("Abilities.Air.AirShield.Enabled", true);
-			config.addDefault("Abilities.Air.AirShield.Cooldown", 0);
-			config.addDefault("Abilities.Air.AirShield.Duration", 0);
-			config.addDefault("Abilities.Air.AirShield.MaxRadius", 7);
-			config.addDefault("Abilities.Air.AirShield.InitialRadius", 1);
-			config.addDefault("Abilities.Air.AirShield.Streams", 3);
-			config.addDefault("Abilities.Air.AirShield.Speed", 8);
-			config.addDefault("Abilities.Air.AirShield.ExpansionSpeed", .3);
-			config.addDefault("Abilities.Air.AirShield.Push", 0.5);
-			config.addDefault("Abilities.Air.AirShield.Particles", 15);
-			config.addDefault("Abilities.Air.AirShield.DynamicCooldown", false);
+            config.addDefault("Abilities.Air.AirShield.Enabled", BloodTuning.Base_Air_AirShield_Enabled);
+			config.addDefault("Abilities.Air.AirShield.Cooldown", BloodTuning.Base_Air_AirShield_Cooldown);
+			config.addDefault("Abilities.Air.AirShield.Duration", BloodTuning.Base_Air_AirShield_Duration);
+			config.addDefault("Abilities.Air.AirShield.MaxRadius", BloodTuning.Base_Air_AirShield_MaxRadius);
+			config.addDefault("Abilities.Air.AirShield.InitialRadius", BloodTuning.Base_Air_AirShield_InitialRadius);
+			config.addDefault("Abilities.Air.AirShield.Streams", BloodTuning.Base_Air_AirShield_Streams);
+			config.addDefault("Abilities.Air.AirShield.Speed", BloodTuning.Base_Air_AirShield_Speed);
+			config.addDefault("Abilities.Air.AirShield.ExpansionSpeed", BloodTuning.Base_Air_AirShield_ExpansionSpeed);
+			config.addDefault("Abilities.Air.AirShield.Push", BloodTuning.Base_Air_AirShield_Push);
+			config.addDefault("Abilities.Air.AirShield.Particles", BloodTuning.Base_Air_AirShield_Particles);
+			config.addDefault("Abilities.Air.AirShield.DynamicCooldown", BloodTuning.Base_Air_AirShield_DynamicCooldown);
 
-			config.addDefault("Abilities.Air.AirSpout.Enabled", true);
-			config.addDefault("Abilities.Air.AirSpout.ControlledHover", true);
-			config.addDefault("Abilities.Air.AirSpout.Cooldown", 0);
-			config.addDefault("Abilities.Air.AirSpout.Duration", 0);
-			config.addDefault("Abilities.Air.AirSpout.Height", 8);
-			config.addDefault("Abilities.Air.AirSpout.Interval", 100);
+			config.addDefault("Abilities.Air.AirSpout.Enabled", BloodTuning.Base_Air_AirSpout_Enabled);
+			config.addDefault("Abilities.Air.AirSpout.ControlledHover", BloodTuning.Base_Air_AirSpout_ControlledHover);
+			config.addDefault("Abilities.Air.AirSpout.Cooldown", BloodTuning.Base_Air_AirSpout_Cooldown);
+			config.addDefault("Abilities.Air.AirSpout.Duration", BloodTuning.Base_Air_AirSpout_Duration);
+			config.addDefault("Abilities.Air.AirSpout.Height", BloodTuning.Base_Air_AirSpout_Height);
+			config.addDefault("Abilities.Air.AirSpout.Interval", BloodTuning.Base_Air_AirSpout_Interval);
 
-			config.addDefault("Abilities.Air.AirSuction.WallDamageMinimumDistance", 5);
-            config.addDefault("Abilities.Air.AirSuction.WallDamage", true);
-            config.addDefault("Abilities.Air.AirSuction.WallDamageCap", 90);
-            config.addDefault("Abilities.Air.AirSuction.WallDamagePerBlock", 1);
-            config.addDefault("Abilities.Air.AirSuction.WallImpactTicks", 40);
-            config.addDefault("Abilities.Air.AirSuction.WallDamageBarriers", true);
-            config.addDefault("Abilities.Air.AirSuction.Damage", 0);
-            config.addDefault("Abilities.Air.AirSuction.Enabled", true);
-			config.addDefault("Abilities.Air.AirSuction.SelectParticles", 6);
-			config.addDefault("Abilities.Air.AirSuction.CanOpenDoors", true);
-			config.addDefault("Abilities.Air.AirSuction.Speed", 16);
-			config.addDefault("Abilities.Air.AirSuction.Range", 12);
-			config.addDefault("Abilities.Air.AirSuction.SelectRange", 10);
-			config.addDefault("Abilities.Air.AirSuction.Radius", 2);
-			config.addDefault("Abilities.Air.AirSuction.Push.Self", 1.4);
-			config.addDefault("Abilities.Air.AirSuction.Push.Others", 1.2);
-			config.addDefault("Abilities.Air.AirSuction.Cooldown", 500);
-			config.addDefault("Abilities.Air.AirSuction.Particles", 6);
-			config.addDefault("Abilities.Air.AirSuction.SelectParticles", 6);
+			config.addDefault("Abilities.Air.AirSuction.WallDamageMinimumDistance", BloodTuning.Base_Air_AirSuction_WallDamageMinimumDistance);
+            config.addDefault("Abilities.Air.AirSuction.WallDamage", BloodTuning.Base_Air_AirSuction_WallDamage);
+            config.addDefault("Abilities.Air.AirSuction.WallDamageCap", BloodTuning.Base_Air_AirSuction_WallDamageCap);
+            config.addDefault("Abilities.Air.AirSuction.WallDamagePerBlock", BloodTuning.Base_Air_AirSuction_WallDamagePerBlock);
+            config.addDefault("Abilities.Air.AirSuction.WallImpactTicks", BloodTuning.Base_Air_AirSuction_WallImpactTicks);
+            config.addDefault("Abilities.Air.AirSuction.WallDamageBarriers", BloodTuning.Base_Air_AirSuction_WallDamageBarriers);
+            config.addDefault("Abilities.Air.AirSuction.Damage", BloodTuning.Base_Air_AirSuction_Damage);
+            config.addDefault("Abilities.Air.AirSuction.Enabled", BloodTuning.Base_Air_AirSuction_Enabled);
+			config.addDefault("Abilities.Air.AirSuction.SelectParticles", BloodTuning.Base_Air_AirSuction_SelectParticles);
+			config.addDefault("Abilities.Air.AirSuction.CanOpenDoors", BloodTuning.Base_Air_AirSuction_CanOpenDoors);
+			config.addDefault("Abilities.Air.AirSuction.Speed", BloodTuning.Base_Air_AirSuction_Speed);
+			config.addDefault("Abilities.Air.AirSuction.Range", BloodTuning.Base_Air_AirSuction_Range);
+			config.addDefault("Abilities.Air.AirSuction.SelectRange", BloodTuning.Base_Air_AirSuction_SelectRange);
+			config.addDefault("Abilities.Air.AirSuction.Radius", BloodTuning.Base_Air_AirSuction_Radius);
+			config.addDefault("Abilities.Air.AirSuction.Push.Self", BloodTuning.Base_Air_AirSuction_Push_Self);
+			config.addDefault("Abilities.Air.AirSuction.Push.Others", BloodTuning.Base_Air_AirSuction_Push_Others);
+			config.addDefault("Abilities.Air.AirSuction.Cooldown", BloodTuning.Base_Air_AirSuction_Cooldown);
+			config.addDefault("Abilities.Air.AirSuction.Particles", BloodTuning.Base_Air_AirSuction_Particles);
+			config.addDefault("Abilities.Air.AirSuction.SelectParticles", BloodTuning.Base_Air_AirSuction_SelectParticles);
 
-			config.addDefault("Abilities.Air.AirSwipe.Enabled", true);
-			config.addDefault("Abilities.Air.AirSwipe.Damage", 1);
-			config.addDefault("Abilities.Air.AirSwipe.Range", 10);
-			config.addDefault("Abilities.Air.AirSwipe.Radius", 2);
-			config.addDefault("Abilities.Air.AirSwipe.Push", 0.5);
-			config.addDefault("Abilities.Air.AirSwipe.Arc", 16);
-			config.addDefault("Abilities.Air.AirSwipe.Speed", 25);
-			config.addDefault("Abilities.Air.AirSwipe.Cooldown", 1500);
-			config.addDefault("Abilities.Air.AirSwipe.ChargeFactor", 7);
-			config.addDefault("Abilities.Air.AirSwipe.MaxChargeTime", 3500);
-			config.addDefault("Abilities.Air.AirSwipe.Particles", 3);
-			config.addDefault("Abilities.Air.AirSwipe.StepSize", 4);
+			config.addDefault("Abilities.Air.AirSwipe.Enabled", BloodTuning.Base_Air_AirSwipe_Enabled);
+			config.addDefault("Abilities.Air.AirSwipe.Damage", BloodTuning.Base_Air_AirSwipe_Damage);
+			config.addDefault("Abilities.Air.AirSwipe.Range", BloodTuning.Base_Air_AirSwipe_Range);
+			config.addDefault("Abilities.Air.AirSwipe.Radius", BloodTuning.Base_Air_AirSwipe_Radius);
+			config.addDefault("Abilities.Air.AirSwipe.Push", BloodTuning.Base_Air_AirSwipe_Push);
+			config.addDefault("Abilities.Air.AirSwipe.Arc", BloodTuning.Base_Air_AirSwipe_Arc);
+			config.addDefault("Abilities.Air.AirSwipe.Speed", BloodTuning.Base_Air_AirSwipe_Speed);
+			config.addDefault("Abilities.Air.AirSwipe.Cooldown", BloodTuning.Base_Air_AirSwipe_Cooldown);
+			config.addDefault("Abilities.Air.AirSwipe.ChargeFactor", BloodTuning.Base_Air_AirSwipe_ChargeFactor);
+			config.addDefault("Abilities.Air.AirSwipe.MaxChargeTime", BloodTuning.Base_Air_AirSwipe_MaxChargeTime);
+			config.addDefault("Abilities.Air.AirSwipe.Particles", BloodTuning.Base_Air_AirSwipe_Particles);
+			config.addDefault("Abilities.Air.AirSwipe.StepSize", BloodTuning.Base_Air_AirSwipe_StepSize);
 
-			config.addDefault("Abilities.Air.Flight.Enabled", true);
-			config.addDefault("Abilities.Air.Flight.Cooldown", 200);
-			config.addDefault("Abilities.Air.Flight.BaseSpeed", 1.1);
-			config.addDefault("Abilities.Air.Flight.SpeedLevels", 3);
-			config.addDefault("Abilities.Air.Flight.SpeedStep", .35);
-			config.addDefault("Abilities.Air.Flight.GlideSpeed", .55);
-			config.addDefault("Abilities.Air.Flight.LevitateSpeed", .45);
-			config.addDefault("Abilities.Air.Flight.ContactDamage", 2);
-			config.addDefault("Abilities.Air.Flight.Duration", 30000);
+			config.addDefault("Abilities.Air.Flight.Enabled", BloodTuning.Base_Air_Flight_Enabled);
+			config.addDefault("Abilities.Air.Flight.Cooldown", BloodTuning.Base_Air_Flight_Cooldown);
+			config.addDefault("Abilities.Air.Flight.BaseSpeed", BloodTuning.Base_Air_Flight_BaseSpeed);
+			config.addDefault("Abilities.Air.Flight.SpeedLevels", BloodTuning.Base_Air_Flight_SpeedLevels);
+			config.addDefault("Abilities.Air.Flight.SpeedStep", BloodTuning.Base_Air_Flight_SpeedStep);
+			config.addDefault("Abilities.Air.Flight.GlideSpeed", BloodTuning.Base_Air_Flight_GlideSpeed);
+			config.addDefault("Abilities.Air.Flight.LevitateSpeed", BloodTuning.Base_Air_Flight_LevitateSpeed);
+			config.addDefault("Abilities.Air.Flight.ContactDamage", BloodTuning.Base_Air_Flight_ContactDamage);
+			config.addDefault("Abilities.Air.Flight.Duration", BloodTuning.Base_Air_Flight_Duration);
 
-			config.addDefault("Abilities.Air.Suffocate.Enabled", true);
-			config.addDefault("Abilities.Air.Suffocate.InterruptedCooldown", 12000);
-			config.addDefault("Abilities.Air.Suffocate.ChargeTime", 500);
-			config.addDefault("Abilities.Air.Suffocate.Cooldown", 6500);
-			config.addDefault("Abilities.Air.Suffocate.Range", 20);
-			config.addDefault("Abilities.Air.Suffocate.Damage", 2);
-			config.addDefault("Abilities.Air.Suffocate.DamageInitialDelay", 2);
-			config.addDefault("Abilities.Air.Suffocate.DamageInterval", 1);
-			config.addDefault("Abilities.Air.Suffocate.SlowPotency", 1);
-			config.addDefault("Abilities.Air.Suffocate.SlowDelay", 0.5);
-			config.addDefault("Abilities.Air.Suffocate.SlowInterval", 1.25);
-			config.addDefault("Abilities.Air.Suffocate.BlindPotentcy", 30);
-			config.addDefault("Abilities.Air.Suffocate.BlindDelay", 2);
-			config.addDefault("Abilities.Air.Suffocate.BlindInterval", 1.5);
-			config.addDefault("Abilities.Air.Suffocate.CanBeUsedOnUndeadMobs", true);
-			config.addDefault("Abilities.Air.Suffocate.RequireConstantAim", true);
-			config.addDefault("Abilities.Air.Suffocate.RequireConstantAimRadius", 5);
-			config.addDefault("Abilities.Air.Suffocate.AnimationRadius", 2.0);
-			config.addDefault("Abilities.Air.Suffocate.AnimationParticleAmount", 1);
-			config.addDefault("Abilities.Air.Suffocate.AnimationSpeed", 1.0);
+			config.addDefault("Abilities.Air.Suffocate.Enabled", BloodTuning.Base_Air_Suffocate_Enabled);
+			config.addDefault("Abilities.Air.Suffocate.InterruptedCooldown", BloodTuning.Base_Air_Suffocate_InterruptedCooldown);
+			config.addDefault("Abilities.Air.Suffocate.ChargeTime", BloodTuning.Base_Air_Suffocate_ChargeTime);
+			config.addDefault("Abilities.Air.Suffocate.Cooldown", BloodTuning.Base_Air_Suffocate_Cooldown);
+			config.addDefault("Abilities.Air.Suffocate.Range", BloodTuning.Base_Air_Suffocate_Range);
+			config.addDefault("Abilities.Air.Suffocate.Damage", BloodTuning.Base_Air_Suffocate_Damage);
+			config.addDefault("Abilities.Air.Suffocate.DamageInitialDelay", BloodTuning.Base_Air_Suffocate_DamageInitialDelay);
+			config.addDefault("Abilities.Air.Suffocate.DamageInterval", BloodTuning.Base_Air_Suffocate_DamageInterval);
+			config.addDefault("Abilities.Air.Suffocate.SlowPotency", BloodTuning.Base_Air_Suffocate_SlowPotency);
+			config.addDefault("Abilities.Air.Suffocate.SlowDelay", BloodTuning.Base_Air_Suffocate_SlowDelay);
+			config.addDefault("Abilities.Air.Suffocate.SlowInterval", BloodTuning.Base_Air_Suffocate_SlowInterval);
+			config.addDefault("Abilities.Air.Suffocate.BlindPotentcy", BloodTuning.Base_Air_Suffocate_BlindPotentcy);
+			config.addDefault("Abilities.Air.Suffocate.BlindDelay", BloodTuning.Base_Air_Suffocate_BlindDelay);
+			config.addDefault("Abilities.Air.Suffocate.BlindInterval", BloodTuning.Base_Air_Suffocate_BlindInterval);
+			config.addDefault("Abilities.Air.Suffocate.CanBeUsedOnUndeadMobs", BloodTuning.Base_Air_Suffocate_CanBeUsedOnUndeadMobs);
+			config.addDefault("Abilities.Air.Suffocate.RequireConstantAim", BloodTuning.Base_Air_Suffocate_RequireConstantAim);
+			config.addDefault("Abilities.Air.Suffocate.RequireConstantAimRadius", BloodTuning.Base_Air_Suffocate_RequireConstantAimRadius);
+			config.addDefault("Abilities.Air.Suffocate.AnimationRadius", BloodTuning.Base_Air_Suffocate_AnimationRadius);
+			config.addDefault("Abilities.Air.Suffocate.AnimationParticleAmount", BloodTuning.Base_Air_Suffocate_AnimationParticleAmount);
+			config.addDefault("Abilities.Air.Suffocate.AnimationSpeed", BloodTuning.Base_Air_Suffocate_AnimationSpeed);
 
-			config.addDefault("Abilities.Air.Tornado.Enabled", true);
-			config.addDefault("Abilities.Air.Tornado.Cooldown", 0);
-			config.addDefault("Abilities.Air.Tornado.Duration", 0);
-			config.addDefault("Abilities.Air.Tornado.Radius", 4);
-			config.addDefault("Abilities.Air.Tornado.Height", 8);
-			config.addDefault("Abilities.Air.Tornado.Range", 13);
-			config.addDefault("Abilities.Air.Tornado.Speed", 1);
-			config.addDefault("Abilities.Air.Tornado.NpcPushFactor", 1);
-			config.addDefault("Abilities.Air.Tornado.PlayerPushFactor", 1.5);
+			config.addDefault("Abilities.Air.Tornado.Enabled", BloodTuning.Base_Air_Tornado_Enabled);
+			config.addDefault("Abilities.Air.Tornado.Cooldown", BloodTuning.Base_Air_Tornado_Cooldown);
+			config.addDefault("Abilities.Air.Tornado.Duration", BloodTuning.Base_Air_Tornado_Duration);
+			config.addDefault("Abilities.Air.Tornado.Radius", BloodTuning.Base_Air_Tornado_Radius);
+			config.addDefault("Abilities.Air.Tornado.Height", BloodTuning.Base_Air_Tornado_Height);
+			config.addDefault("Abilities.Air.Tornado.Range", BloodTuning.Base_Air_Tornado_Range);
+			config.addDefault("Abilities.Air.Tornado.Speed", BloodTuning.Base_Air_Tornado_Speed);
+			config.addDefault("Abilities.Air.Tornado.NpcPushFactor", BloodTuning.Base_Air_Tornado_NpcPushFactor);
+			config.addDefault("Abilities.Air.Tornado.PlayerPushFactor", BloodTuning.Base_Air_Tornado_PlayerPushFactor);
 
-			config.addDefault("Abilities.Air.Twister.Enabled", true);
-			config.addDefault("Abilities.Air.Twister.Speed", 1);
-			config.addDefault("Abilities.Air.Twister.Range", 26);
-			config.addDefault("Abilities.Air.Twister.Height", 3);
-			config.addDefault("Abilities.Air.Twister.Radius", 4.5);
-			config.addDefault("Abilities.Air.Twister.RemoveDelay", 1200);
-			config.addDefault("Abilities.Air.Twister.Cooldown", 4000);
-			config.addDefault("Abilities.Air.Twister.DegreesPerParticle", 7);
-			config.addDefault("Abilities.Air.Twister.HeightPerParticle", 1.25);
+			config.addDefault("Abilities.Air.Twister.Enabled", BloodTuning.Base_Air_Twister_Enabled);
+			config.addDefault("Abilities.Air.Twister.Speed", BloodTuning.Base_Air_Twister_Speed);
+			config.addDefault("Abilities.Air.Twister.Range", BloodTuning.Base_Air_Twister_Range);
+			config.addDefault("Abilities.Air.Twister.Height", BloodTuning.Base_Air_Twister_Height);
+			config.addDefault("Abilities.Air.Twister.Radius", BloodTuning.Base_Air_Twister_Radius);
+			config.addDefault("Abilities.Air.Twister.RemoveDelay", BloodTuning.Base_Air_Twister_RemoveDelay);
+			config.addDefault("Abilities.Air.Twister.Cooldown", BloodTuning.Base_Air_Twister_Cooldown);
+			config.addDefault("Abilities.Air.Twister.DegreesPerParticle", BloodTuning.Base_Air_Twister_DegreesPerParticle);
+			config.addDefault("Abilities.Air.Twister.HeightPerParticle", BloodTuning.Base_Air_Twister_HeightPerParticle);
 			List<String> twister = List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "Tornado:LEFT_CLICK");
 			List<String> twisterLegacy = List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "AirBlast:LEFT_CLICK");
 			config.addDefault("Abilities.Air.Twister.AlternateCombination", twisterLegacy);
 			config.addDefault("Abilities.Air.Twister.Combination", twister);
 
-			config.addDefault("Abilities.Air.AirStream.Enabled", true);
-			config.addDefault("Abilities.Air.AirStream.Speed", 0.9);
-			config.addDefault("Abilities.Air.AirStream.Range", 40);
-			config.addDefault("Abilities.Air.AirStream.CaptureRadius", 2.8);
-			config.addDefault("Abilities.Air.AirStream.EntityCarry.Duration", 6000);
-			config.addDefault("Abilities.Air.AirStream.EntityCarry.Height", 14);
-			config.addDefault("Abilities.Air.AirStream.Cooldown", 2500);
+			config.addDefault("Abilities.Air.AirStream.Enabled", BloodTuning.Base_Air_AirStream_Enabled);
+			config.addDefault("Abilities.Air.AirStream.Speed", BloodTuning.Base_Air_AirStream_Speed);
+			config.addDefault("Abilities.Air.AirStream.Range", BloodTuning.Base_Air_AirStream_Range);
+			config.addDefault("Abilities.Air.AirStream.CaptureRadius", BloodTuning.Base_Air_AirStream_CaptureRadius);
+			config.addDefault("Abilities.Air.AirStream.EntityCarry.Duration", BloodTuning.Base_Air_AirStream_EntityCarry_Duration);
+			config.addDefault("Abilities.Air.AirStream.EntityCarry.Height", BloodTuning.Base_Air_AirStream_EntityCarry_Height);
+			config.addDefault("Abilities.Air.AirStream.Cooldown", BloodTuning.Base_Air_AirStream_Cooldown);
 			config.addDefault("Abilities.Air.AirStream.Combination", Arrays.asList("AirShield:SNEAK_DOWN", "AirSuction:LEFT_CLICK", "AirBlast:LEFT_CLICK"));
 
-			config.addDefault("Abilities.Air.AirSweep.WallDamageCap", 5);
-            config.addDefault("Abilities.Air.AirSweep.WallDamageMinimumDistance", 5);
-            config.addDefault("Abilities.Air.AirSweep.WallDamageBarriers", false);
-            config.addDefault("Abilities.Air.AirSweep.WallDamagePerBlock", 1);
-            config.addDefault("Abilities.Air.AirSweep.WallImpactTicks", 600);
-            config.addDefault("Abilities.Air.AirSweep.Enabled", true);
-			config.addDefault("Abilities.Air.AirSweep.WallDamage", true);
-			config.addDefault("Abilities.Air.AirSweep.Speed", 6.0);
-			config.addDefault("Abilities.Air.AirSweep.Range", 10);
-			config.addDefault("Abilities.Air.AirSweep.Damage", 6);
-			config.addDefault("Abilities.Air.AirSweep.Knockback", 1.5);
-			config.addDefault("Abilities.Air.AirSweep.Cooldown", 1500);
-			config.addDefault("Abilities.Air.AirSweep.Radius", 2);
+			config.addDefault("Abilities.Air.AirSweep.WallDamageCap", BloodTuning.Base_Air_AirSweep_WallDamageCap);
+            config.addDefault("Abilities.Air.AirSweep.WallDamageMinimumDistance", BloodTuning.Base_Air_AirSweep_WallDamageMinimumDistance);
+            config.addDefault("Abilities.Air.AirSweep.WallDamageBarriers", BloodTuning.Base_Air_AirSweep_WallDamageBarriers);
+            config.addDefault("Abilities.Air.AirSweep.WallDamagePerBlock", BloodTuning.Base_Air_AirSweep_WallDamagePerBlock);
+            config.addDefault("Abilities.Air.AirSweep.WallImpactTicks", BloodTuning.Base_Air_AirSweep_WallImpactTicks);
+            config.addDefault("Abilities.Air.AirSweep.Enabled", BloodTuning.Base_Air_AirSweep_Enabled);
+			config.addDefault("Abilities.Air.AirSweep.WallDamage", BloodTuning.Base_Air_AirSweep_WallDamage);
+			config.addDefault("Abilities.Air.AirSweep.Speed", BloodTuning.Base_Air_AirSweep_Speed);
+			config.addDefault("Abilities.Air.AirSweep.Range", BloodTuning.Base_Air_AirSweep_Range);
+			config.addDefault("Abilities.Air.AirSweep.Damage", BloodTuning.Base_Air_AirSweep_Damage);
+			config.addDefault("Abilities.Air.AirSweep.Knockback", BloodTuning.Base_Air_AirSweep_Knockback);
+			config.addDefault("Abilities.Air.AirSweep.Cooldown", BloodTuning.Base_Air_AirSweep_Cooldown);
+			config.addDefault("Abilities.Air.AirSweep.Radius", BloodTuning.Base_Air_AirSweep_Radius);
 			config.addDefault("Abilities.Air.AirSweep.Combination", Arrays.asList("AirSwipe:LEFT_CLICK", "AirSwipe:LEFT_CLICK", "AirBurst:SNEAK_DOWN", "AirBurst:LEFT_CLICK"));
 
-			config.addDefault("Abilities.Water.Passive.FastSwim.Enabled", true);
-			config.addDefault("Abilities.Water.Passive.FastSwim.Cooldown", 0);
-			config.addDefault("Abilities.Water.Passive.FastSwim.Duration", 0);
-			config.addDefault("Abilities.Water.Passive.FastSwim.SpeedFactor", 0.95);
-			config.addDefault("Abilities.Water.Passive.FastSwim.AllowWaterArms", true);
-			config.addDefault("Abilities.Water.Passive.Hydrosink.Enabled", true);
+			config.addDefault("Abilities.Water.Passive.FastSwim.Enabled", BloodTuning.Base_Water_Passive_FastSwim_Enabled);
+			config.addDefault("Abilities.Water.Passive.FastSwim.Cooldown", BloodTuning.Base_Water_Passive_FastSwim_Cooldown);
+			config.addDefault("Abilities.Water.Passive.FastSwim.Duration", BloodTuning.Base_Water_Passive_FastSwim_Duration);
+			config.addDefault("Abilities.Water.Passive.FastSwim.SpeedFactor", BloodTuning.Base_Water_Passive_FastSwim_SpeedFactor);
+			config.addDefault("Abilities.Water.Passive.FastSwim.AllowWaterArms", BloodTuning.Base_Water_Passive_FastSwim_AllowWaterArms);
+			config.addDefault("Abilities.Water.Passive.HydroSink.Enabled", BloodTuning.Base_Water_Passive_HydroSink_Enabled);
 
-			config.addDefault("Abilities.Water.Bloodbending.MaxTargets", 8);
-			config.addDefault("Abilities.Water.Bloodbending.Enabled", true);
-			config.addDefault("Abilities.Water.Bloodbending.LaunchHeldTargets", true);
-			config.addDefault("Abilities.Water.Bloodbending.CanOnlyBeUsedAtNight", true);
-			config.addDefault("Abilities.Water.Bloodbending.CanBeUsedOnUndeadMobs", true);
-			config.addDefault("Abilities.Water.Bloodbending.Knockback", 2);
-			config.addDefault("Abilities.Water.Bloodbending.Range", 10);
-			config.addDefault("Abilities.Water.Bloodbending.Duration", 0);
-			config.addDefault("Abilities.Water.Bloodbending.Cooldown", 3000);
-			config.addDefault("Abilities.Water.Bloodbending.CanOnlyBeUsedDuringFullMoon", true);
-			config.addDefault("Abilities.Water.Bloodbending.CanBloodbendOtherBloodbenders", false);
+			config.addDefault("Abilities.Water.Bloodbending.MaxTargets", BloodTuning.Base_Water_Bloodbending_MaxTargets);
+			config.addDefault("Abilities.Water.Bloodbending.Enabled", BloodTuning.Base_Water_Bloodbending_Enabled);
+			config.addDefault("Abilities.Water.Bloodbending.LaunchHeldTargets", BloodTuning.Base_Water_Bloodbending_LaunchHeldTargets);
+			config.addDefault("Abilities.Water.Bloodbending.CanOnlyBeUsedAtNight", BloodTuning.Base_Water_Bloodbending_CanOnlyBeUsedAtNight);
+			config.addDefault("Abilities.Water.Bloodbending.CanBeUsedOnUndeadMobs", BloodTuning.Base_Water_Bloodbending_CanBeUsedOnUndeadMobs);
+			config.addDefault("Abilities.Water.Bloodbending.Knockback", BloodTuning.Base_Water_Bloodbending_Knockback);
+			config.addDefault("Abilities.Water.Bloodbending.Range", BloodTuning.Base_Water_Bloodbending_Range);
+			config.addDefault("Abilities.Water.Bloodbending.Duration", BloodTuning.Base_Water_Bloodbending_Duration);
+			config.addDefault("Abilities.Water.Bloodbending.Cooldown", BloodTuning.Base_Water_Bloodbending_Cooldown);
+			config.addDefault("Abilities.Water.Bloodbending.CanOnlyBeUsedDuringFullMoon", BloodTuning.Base_Water_Bloodbending_CanOnlyBeUsedDuringFullMoon);
+			config.addDefault("Abilities.Water.Bloodbending.CanBloodbendOtherBloodbenders", BloodTuning.Base_Water_Bloodbending_CanBloodbendOtherBloodbenders);
 
 			List<String> bloodless = new ArrayList<>();
 			bloodless.add(EntityType.SKELETON.name());
@@ -1556,368 +1603,368 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Water.Bloodbending.Bloodless", bloodless);
 
-			config.addDefault("Abilities.Water.HealingWaters.Enabled", true);
-			config.addDefault("Abilities.Water.HealingWaters.Cooldown", 1000);
-			config.addDefault("Abilities.Water.HealingWaters.Range", 6);
-			config.addDefault("Abilities.Water.HealingWaters.Interval", 500);
-			config.addDefault("Abilities.Water.HealingWaters.ChargeTime", 300);
-			config.addDefault("Abilities.Water.HealingWaters.PotionPotency", 0);
-			config.addDefault("Abilities.Water.HealingWaters.Duration", 5000);
-			config.addDefault("Abilities.Water.HealingWaters.EnableParticles", true);
-			config.addDefault("Abilities.Water.HealingWaters.DynamicLight.Enabled", true);
-			config.addDefault("Abilities.Water.HealingWaters.DynamicLight.Brightness", 10);
-			config.addDefault("Abilities.Water.HealingWaters.DynamicLight.KeepAlive", 350);
+			config.addDefault("Abilities.Water.HealingWaters.Enabled", BloodTuning.Base_Water_HealingWaters_Enabled);
+			config.addDefault("Abilities.Water.HealingWaters.Cooldown", BloodTuning.Base_Water_HealingWaters_Cooldown);
+			config.addDefault("Abilities.Water.HealingWaters.Range", BloodTuning.Base_Water_HealingWaters_Range);
+			config.addDefault("Abilities.Water.HealingWaters.Interval", BloodTuning.Base_Water_HealingWaters_Interval);
+			config.addDefault("Abilities.Water.HealingWaters.ChargeTime", BloodTuning.Base_Water_HealingWaters_ChargeTime);
+			config.addDefault("Abilities.Water.HealingWaters.PotionPotency", BloodTuning.Base_Water_HealingWaters_PotionPotency);
+			config.addDefault("Abilities.Water.HealingWaters.Duration", BloodTuning.Base_Water_HealingWaters_Duration);
+			config.addDefault("Abilities.Water.HealingWaters.EnableParticles", BloodTuning.Base_Water_HealingWaters_EnableParticles);
+			config.addDefault("Abilities.Water.HealingWaters.DynamicLight.Enabled", BloodTuning.Base_Water_HealingWaters_DynamicLight_Enabled);
+			config.addDefault("Abilities.Water.HealingWaters.DynamicLight.Brightness", BloodTuning.Base_Water_HealingWaters_DynamicLight_Brightness);
+			config.addDefault("Abilities.Water.HealingWaters.DynamicLight.KeepAlive", BloodTuning.Base_Water_HealingWaters_DynamicLight_KeepAlive);
 
-			config.addDefault("Abilities.Water.FrostBreath.Enabled",true);
-			config.addDefault("Abilities.Water.FrostBreath.ChargeTime", 1500);
-			config.addDefault("Abilities.Water.FrostBreath.BreathDuration", 600);
-			config.addDefault("Abilities.Water.FrostBreath.Cooldown",2000);
-			config.addDefault("Abilities.Water.FrostBreath.Range",3);
-			config.addDefault("Abilities.Water.FrostBreath.Particle.ParticleCount",3);
-			config.addDefault("Abilities.Water.FrostBreath.Particle.ParticleExpansion",0.5);
-			config.addDefault("Abilities.Water.FrostBreath.FrostEffect.Enabled",true);
-			config.addDefault("Abilities.Water.FrostBreath.FrostEffect.Damage",0);
-			config.addDefault("Abilities.Water.FrostBreath.Snow.Enabled",true);
-			config.addDefault("Abilities.Water.FrostBreath.Snow.IntervalTicks",32);
-			config.addDefault("Abilities.Water.FrostBreath.Snow.Lasting", false);
-			config.addDefault("Abilities.Water.FrostBreath.SlowTicks", 10);
-			config.addDefault("Abilities.Water.FrostBreath.Snow.Bendable",true);
-			config.addDefault("Abilities.Water.FrostBreath.Snow.Duration", 120000);
-			config.addDefault("Abilities.Water.FrostBreath.Ice.Enabled",true);
-			config.addDefault("Abilities.Water.FrostBreath.Ice.HoldTicks", 20);
-			config.addDefault("Abilities.Water.FrostBreath.Ice.BreathTimeRequiredToFreeze",0);
+			config.addDefault("Abilities.Water.FrostBreath.Enabled", BloodTuning.Base_Water_FrostBreath_Enabled);
+			config.addDefault("Abilities.Water.FrostBreath.ChargeTime", BloodTuning.Base_Water_FrostBreath_ChargeTime);
+			config.addDefault("Abilities.Water.FrostBreath.BreathDuration", BloodTuning.Base_Water_FrostBreath_BreathDuration);
+			config.addDefault("Abilities.Water.FrostBreath.Cooldown", BloodTuning.Base_Water_FrostBreath_Cooldown);
+			config.addDefault("Abilities.Water.FrostBreath.Range", BloodTuning.Base_Water_FrostBreath_Range);
+			config.addDefault("Abilities.Water.FrostBreath.Particle.ParticleCount", BloodTuning.Base_Water_FrostBreath_Particle_ParticleCount);
+			config.addDefault("Abilities.Water.FrostBreath.Particle.ParticleExpansion", BloodTuning.Base_Water_FrostBreath_Particle_ParticleExpansion);
+			config.addDefault("Abilities.Water.FrostBreath.FrostEffect.Enabled", BloodTuning.Base_Water_FrostBreath_FrostEffect_Enabled);
+			config.addDefault("Abilities.Water.FrostBreath.FrostEffect.Damage", BloodTuning.Base_Water_FrostBreath_FrostEffect_Damage);
+			config.addDefault("Abilities.Water.FrostBreath.Snow.Enabled", BloodTuning.Base_Water_FrostBreath_Snow_Enabled);
+			config.addDefault("Abilities.Water.FrostBreath.Snow.IntervalTicks", BloodTuning.Base_Water_FrostBreath_Snow_IntervalTicks);
+			config.addDefault("Abilities.Water.FrostBreath.Snow.Lasting", BloodTuning.Base_Water_FrostBreath_Snow_Lasting);
+			config.addDefault("Abilities.Water.FrostBreath.SlowTicks", BloodTuning.Base_Water_FrostBreath_SlowTicks);
+			config.addDefault("Abilities.Water.FrostBreath.Snow.Bendable", BloodTuning.Base_Water_FrostBreath_Snow_Bendable);
+			config.addDefault("Abilities.Water.FrostBreath.Snow.Duration", BloodTuning.Base_Water_FrostBreath_Snow_Duration);
+			config.addDefault("Abilities.Water.FrostBreath.Ice.Enabled", BloodTuning.Base_Water_FrostBreath_Ice_Enabled);
+			config.addDefault("Abilities.Water.FrostBreath.Ice.HoldTicks", BloodTuning.Base_Water_FrostBreath_Ice_HoldTicks);
+			config.addDefault("Abilities.Water.FrostBreath.Ice.BreathTimeRequiredToFreeze", BloodTuning.Base_Water_FrostBreath_Ice_BreathTimeRequiredToFreeze);
 			config.addDefault("Abilities.Water.FrostBreath.DisallowedBiomes",dryBiomes);
 
-			config.addDefault("Abilities.Water.IceBlast.Enabled", true);
-			config.addDefault("Abilities.Water.IceBlast.Damage", 9);
-			config.addDefault("Abilities.Water.IceBlast.Range", 40);
-			config.addDefault("Abilities.Water.IceBlast.SelectRange", 16);
-			config.addDefault("Abilities.Water.IceBlast.Speed", 1.0);
-			config.addDefault("Abilities.Water.IceBlast.Push", 0.1);
-			config.addDefault("Abilities.Water.IceBlast.BlockDisplays", true);
-			config.addDefault("Abilities.Water.IceBlast.DeflectRange", 3);
-			config.addDefault("Abilities.Water.IceBlast.CollisionRadius", 1.5);
-			config.addDefault("Abilities.Water.IceBlast.Interval", 50);
-			config.addDefault("Abilities.Water.IceBlast.Cooldown", 800);
-			config.addDefault("Abilities.Water.IceBlast.SlowCooldown", 5000);
-			config.addDefault("Abilities.Water.IceBlast.AllowSnow", true);
+			config.addDefault("Abilities.Water.IceBlast.Enabled", BloodTuning.Base_Water_IceBlast_Enabled);
+			config.addDefault("Abilities.Water.IceBlast.Damage", BloodTuning.Base_Water_IceBlast_Damage);
+			config.addDefault("Abilities.Water.IceBlast.Range", BloodTuning.Base_Water_IceBlast_Range);
+			config.addDefault("Abilities.Water.IceBlast.SelectRange", BloodTuning.Base_Water_IceBlast_SelectRange);
+			config.addDefault("Abilities.Water.IceBlast.Speed", BloodTuning.Base_Water_IceBlast_Speed);
+			config.addDefault("Abilities.Water.IceBlast.Push", BloodTuning.Base_Water_IceBlast_Push);
+			config.addDefault("Abilities.Water.IceBlast.BlockDisplays", BloodTuning.Base_Water_IceBlast_BlockDisplays);
+			config.addDefault("Abilities.Water.IceBlast.DeflectRange", BloodTuning.Base_Water_IceBlast_DeflectRange);
+			config.addDefault("Abilities.Water.IceBlast.CollisionRadius", BloodTuning.Base_Water_IceBlast_CollisionRadius);
+			config.addDefault("Abilities.Water.IceBlast.Interval", BloodTuning.Base_Water_IceBlast_Interval);
+			config.addDefault("Abilities.Water.IceBlast.Cooldown", BloodTuning.Base_Water_IceBlast_Cooldown);
+			config.addDefault("Abilities.Water.IceBlast.SlowCooldown", BloodTuning.Base_Water_IceBlast_SlowCooldown);
+			config.addDefault("Abilities.Water.IceBlast.AllowSnow", BloodTuning.Base_Water_IceBlast_AllowSnow);
 
-			config.addDefault("Abilities.Water.IceSpike.Enabled", true);
-			config.addDefault("Abilities.Water.IceSpike.Cooldown", 2000);
-			config.addDefault("Abilities.Water.IceSpike.Damage", 2);
-			config.addDefault("Abilities.Water.IceSpike.Range", 20);
-			config.addDefault("Abilities.Water.IceSpike.Push", 0.7);
-			config.addDefault("Abilities.Water.IceSpike.Height", 6);
-			config.addDefault("Abilities.Water.IceSpike.Speed", 25);
-			config.addDefault("Abilities.Water.IceSpike.SlowCooldown", 5000);
-			config.addDefault("Abilities.Water.IceSpike.SlowPotency", 2);
-			config.addDefault("Abilities.Water.IceSpike.SlowDuration", 70);
-			config.addDefault("Abilities.Water.IceSpike.Field.Damage", 2);
-			config.addDefault("Abilities.Water.IceSpike.Field.Radius", 6);
-			config.addDefault("Abilities.Water.IceSpike.Field.Knockup", 1);
-			config.addDefault("Abilities.Water.IceSpike.Field.Cooldown", 2000);
-			config.addDefault("Abilities.Water.IceSpike.Blast.Range", 20);
-			config.addDefault("Abilities.Water.IceSpike.Blast.Damage", 1);
-			config.addDefault("Abilities.Water.IceSpike.Blast.CollisionRadius", 1.0);
-			config.addDefault("Abilities.Water.IceSpike.Blast.DeflectRange", 3);
-			config.addDefault("Abilities.Water.IceSpike.Blast.Cooldown", 500);
-			config.addDefault("Abilities.Water.IceSpike.Blast.SlowCooldown", 5000);
-			config.addDefault("Abilities.Water.IceSpike.Blast.SlowPotency", 2);
-			config.addDefault("Abilities.Water.IceSpike.Blast.SlowDuration", 70);
-			config.addDefault("Abilities.Water.IceSpike.Blast.Interval", 20);
+			config.addDefault("Abilities.Water.IceSpike.Enabled", BloodTuning.Base_Water_IceSpike_Enabled);
+			config.addDefault("Abilities.Water.IceSpike.Cooldown", BloodTuning.Base_Water_IceSpike_Cooldown);
+			config.addDefault("Abilities.Water.IceSpike.Damage", BloodTuning.Base_Water_IceSpike_Damage);
+			config.addDefault("Abilities.Water.IceSpike.Range", BloodTuning.Base_Water_IceSpike_Range);
+			config.addDefault("Abilities.Water.IceSpike.Push", BloodTuning.Base_Water_IceSpike_Push);
+			config.addDefault("Abilities.Water.IceSpike.Height", BloodTuning.Base_Water_IceSpike_Height);
+			config.addDefault("Abilities.Water.IceSpike.Speed", BloodTuning.Base_Water_IceSpike_Speed);
+			config.addDefault("Abilities.Water.IceSpike.SlowCooldown", BloodTuning.Base_Water_IceSpike_SlowCooldown);
+			config.addDefault("Abilities.Water.IceSpike.SlowPotency", BloodTuning.Base_Water_IceSpike_SlowPotency);
+			config.addDefault("Abilities.Water.IceSpike.SlowDuration", BloodTuning.Base_Water_IceSpike_SlowDuration);
+			config.addDefault("Abilities.Water.IceSpike.Field.Damage", BloodTuning.Base_Water_IceSpike_Field_Damage);
+			config.addDefault("Abilities.Water.IceSpike.Field.Radius", BloodTuning.Base_Water_IceSpike_Field_Radius);
+			config.addDefault("Abilities.Water.IceSpike.Field.Knockup", BloodTuning.Base_Water_IceSpike_Field_Knockup);
+			config.addDefault("Abilities.Water.IceSpike.Field.Cooldown", BloodTuning.Base_Water_IceSpike_Field_Cooldown);
+			config.addDefault("Abilities.Water.IceSpike.Blast.Range", BloodTuning.Base_Water_IceSpike_Blast_Range);
+			config.addDefault("Abilities.Water.IceSpike.Blast.Damage", BloodTuning.Base_Water_IceSpike_Blast_Damage);
+			config.addDefault("Abilities.Water.IceSpike.Blast.CollisionRadius", BloodTuning.Base_Water_IceSpike_Blast_CollisionRadius);
+			config.addDefault("Abilities.Water.IceSpike.Blast.DeflectRange", BloodTuning.Base_Water_IceSpike_Blast_DeflectRange);
+			config.addDefault("Abilities.Water.IceSpike.Blast.Cooldown", BloodTuning.Base_Water_IceSpike_Blast_Cooldown);
+			config.addDefault("Abilities.Water.IceSpike.Blast.SlowCooldown", BloodTuning.Base_Water_IceSpike_Blast_SlowCooldown);
+			config.addDefault("Abilities.Water.IceSpike.Blast.SlowPotency", BloodTuning.Base_Water_IceSpike_Blast_SlowPotency);
+			config.addDefault("Abilities.Water.IceSpike.Blast.SlowDuration", BloodTuning.Base_Water_IceSpike_Blast_SlowDuration);
+			config.addDefault("Abilities.Water.IceSpike.Blast.Interval", BloodTuning.Base_Water_IceSpike_Blast_Interval);
 
-			config.addDefault("Abilities.Water.OctopusForm.Enabled", true);
-			config.addDefault("Abilities.Water.OctopusForm.Range", 10);
-			config.addDefault("Abilities.Water.OctopusForm.AttackRange", 2.5);
-			config.addDefault("Abilities.Water.OctopusForm.Radius", 3);
-			config.addDefault("Abilities.Water.OctopusForm.Damage", 2);
-			config.addDefault("Abilities.Water.OctopusForm.Knockback", 1.75);
-			config.addDefault("Abilities.Water.OctopusForm.FormDelay", 40);
-			config.addDefault("Abilities.Water.OctopusForm.Cooldown", 0);
-			config.addDefault("Abilities.Water.OctopusForm.Duration", 0);
-			config.addDefault("Abilities.Water.OctopusForm.UsageCooldown", 0);
-			config.addDefault("Abilities.Water.OctopusForm.AngleIncrement", 45);
+			config.addDefault("Abilities.Water.OctopusForm.Enabled", BloodTuning.Base_Water_OctopusForm_Enabled);
+			config.addDefault("Abilities.Water.OctopusForm.Range", BloodTuning.Base_Water_OctopusForm_Range);
+			config.addDefault("Abilities.Water.OctopusForm.AttackRange", BloodTuning.Base_Water_OctopusForm_AttackRange);
+			config.addDefault("Abilities.Water.OctopusForm.Radius", BloodTuning.Base_Water_OctopusForm_Radius);
+			config.addDefault("Abilities.Water.OctopusForm.Damage", BloodTuning.Base_Water_OctopusForm_Damage);
+			config.addDefault("Abilities.Water.OctopusForm.Knockback", BloodTuning.Base_Water_OctopusForm_Knockback);
+			config.addDefault("Abilities.Water.OctopusForm.FormDelay", BloodTuning.Base_Water_OctopusForm_FormDelay);
+			config.addDefault("Abilities.Water.OctopusForm.Cooldown", BloodTuning.Base_Water_OctopusForm_Cooldown);
+			config.addDefault("Abilities.Water.OctopusForm.Duration", BloodTuning.Base_Water_OctopusForm_Duration);
+			config.addDefault("Abilities.Water.OctopusForm.UsageCooldown", BloodTuning.Base_Water_OctopusForm_UsageCooldown);
+			config.addDefault("Abilities.Water.OctopusForm.AngleIncrement", BloodTuning.Base_Water_OctopusForm_AngleIncrement);
 
-			config.addDefault("Abilities.Water.PhaseChange.Enabled", true);
-			config.addDefault("Abilities.Water.PhaseChange.SourceRange", 12);
-			config.addDefault("Abilities.Water.PhaseChange.Freeze.Cooldown", 100);
-			config.addDefault("Abilities.Water.PhaseChange.Range", 7);
-			config.addDefault("Abilities.Water.PhaseChange.Freeze.Radius", 2);
-			config.addDefault("Abilities.Water.PhaseChange.Freeze.Depth", 2);
-			config.addDefault("Abilities.Water.PhaseChange.Freeze.ControlRadius", 25);
-			config.addDefault("Abilities.Water.PhaseChange.Melt.Cooldown", 100);
-			config.addDefault("Abilities.Water.PhaseChange.Melt.Speed", 16.0);
-			config.addDefault("Abilities.Water.PhaseChange.Melt.Radius", 7);
-			config.addDefault("Abilities.Water.PhaseChange.Melt.AllowFlow", true);
+			config.addDefault("Abilities.Water.PhaseChange.Enabled", BloodTuning.Base_Water_PhaseChange_Enabled);
+			config.addDefault("Abilities.Water.PhaseChange.SourceRange", BloodTuning.Base_Water_PhaseChange_SourceRange);
+			config.addDefault("Abilities.Water.PhaseChange.Freeze.Cooldown", BloodTuning.Base_Water_PhaseChange_Freeze_Cooldown);
+			config.addDefault("Abilities.Water.PhaseChange.Range", BloodTuning.Base_Water_PhaseChange_Range);
+			config.addDefault("Abilities.Water.PhaseChange.Freeze.Radius", BloodTuning.Base_Water_PhaseChange_Freeze_Radius);
+			config.addDefault("Abilities.Water.PhaseChange.Freeze.Depth", BloodTuning.Base_Water_PhaseChange_Freeze_Depth);
+			config.addDefault("Abilities.Water.PhaseChange.Freeze.ControlRadius", BloodTuning.Base_Water_PhaseChange_Freeze_ControlRadius);
+			config.addDefault("Abilities.Water.PhaseChange.Melt.Cooldown", BloodTuning.Base_Water_PhaseChange_Melt_Cooldown);
+			config.addDefault("Abilities.Water.PhaseChange.Melt.Speed", BloodTuning.Base_Water_PhaseChange_Melt_Speed);
+			config.addDefault("Abilities.Water.PhaseChange.Melt.Radius", BloodTuning.Base_Water_PhaseChange_Melt_Radius);
+			config.addDefault("Abilities.Water.PhaseChange.Melt.AllowFlow", BloodTuning.Base_Water_PhaseChange_Melt_AllowFlow);
 
-			config.addDefault("Abilities.Water.Surge.Enabled", true);
-			config.addDefault("Abilities.Water.Surge.Wave.Radius", 3);
-			config.addDefault("Abilities.Water.Surge.Wave.Range", 20);
-			config.addDefault("Abilities.Water.Surge.Wave.SelectRange", 12);
-			config.addDefault("Abilities.Water.Surge.Wave.Knockback", 1);
-			config.addDefault("Abilities.Water.Surge.Wave.Knockup", 0.2);
-			config.addDefault("Abilities.Water.Surge.Wave.MaxFreezeRadius", 7);
-			config.addDefault("Abilities.Water.Surge.Wave.Cooldown", 500);
-			config.addDefault("Abilities.Water.Surge.Wave.Interval", 30);
-			config.addDefault("Abilities.Water.Surge.Wave.SolidifyLava.Enabled", true);
-			config.addDefault("Abilities.Water.Surge.Wave.SolidifyLava.Duration", 120000);
-			config.addDefault("Abilities.Water.Surge.Wall.Range", 5);
-			config.addDefault("Abilities.Water.Surge.Wall.SelectRange", 5);
-			config.addDefault("Abilities.Water.Surge.Wall.Radius", 2);
-			config.addDefault("Abilities.Water.Surge.Wall.Cooldown", 0);
-			config.addDefault("Abilities.Water.Surge.Wall.Duration", 0);
-			config.addDefault("Abilities.Water.Surge.Wall.Interval", 30);
-			config.addDefault("Abilities.Water.Surge.Wall.SolidifyLava.Enabled", true);
-			config.addDefault("Abilities.Water.Surge.Wall.SolidifyLava.Duration", 120000);
-			config.addDefault("Abilities.Water.Surge.Wave.IceRevertTime", 120000);
+			config.addDefault("Abilities.Water.Surge.Enabled", BloodTuning.Base_Water_Surge_Enabled);
+			config.addDefault("Abilities.Water.Surge.Wave.Radius", BloodTuning.Base_Water_Surge_Wave_Radius);
+			config.addDefault("Abilities.Water.Surge.Wave.Range", BloodTuning.Base_Water_Surge_Wave_Range);
+			config.addDefault("Abilities.Water.Surge.Wave.SelectRange", BloodTuning.Base_Water_Surge_Wave_SelectRange);
+			config.addDefault("Abilities.Water.Surge.Wave.Knockback", BloodTuning.Base_Water_Surge_Wave_Knockback);
+			config.addDefault("Abilities.Water.Surge.Wave.Knockup", BloodTuning.Base_Water_Surge_Wave_Knockup);
+			config.addDefault("Abilities.Water.Surge.Wave.MaxFreezeRadius", BloodTuning.Base_Water_Surge_Wave_MaxFreezeRadius);
+			config.addDefault("Abilities.Water.Surge.Wave.Cooldown", BloodTuning.Base_Water_Surge_Wave_Cooldown);
+			config.addDefault("Abilities.Water.Surge.Wave.Interval", BloodTuning.Base_Water_Surge_Wave_Interval);
+			config.addDefault("Abilities.Water.Surge.Wave.SolidifyLava.Enabled", BloodTuning.Base_Water_Surge_Wave_SolidifyLava_Enabled);
+			config.addDefault("Abilities.Water.Surge.Wave.SolidifyLava.Duration", BloodTuning.Base_Water_Surge_Wave_SolidifyLava_Duration);
+			config.addDefault("Abilities.Water.Surge.Wall.Range", BloodTuning.Base_Water_Surge_Wall_Range);
+			config.addDefault("Abilities.Water.Surge.Wall.SelectRange", BloodTuning.Base_Water_Surge_Wall_SelectRange);
+			config.addDefault("Abilities.Water.Surge.Wall.Radius", BloodTuning.Base_Water_Surge_Wall_Radius);
+			config.addDefault("Abilities.Water.Surge.Wall.Cooldown", BloodTuning.Base_Water_Surge_Wall_Cooldown);
+			config.addDefault("Abilities.Water.Surge.Wall.Duration", BloodTuning.Base_Water_Surge_Wall_Duration);
+			config.addDefault("Abilities.Water.Surge.Wall.Interval", BloodTuning.Base_Water_Surge_Wall_Interval);
+			config.addDefault("Abilities.Water.Surge.Wall.SolidifyLava.Enabled", BloodTuning.Base_Water_Surge_Wall_SolidifyLava_Enabled);
+			config.addDefault("Abilities.Water.Surge.Wall.SolidifyLava.Duration", BloodTuning.Base_Water_Surge_Wall_SolidifyLava_Duration);
+			config.addDefault("Abilities.Water.Surge.Wave.IceRevertTime", BloodTuning.Base_Water_Surge_Wave_IceRevertTime);
 
-			config.addDefault("Abilities.Water.Torrent.HitInterval", 1000);
-            config.addDefault("Abilities.Water.Torrent.Enabled", true);
-			config.addDefault("Abilities.Water.Torrent.Range", 25);
-			config.addDefault("Abilities.Water.Torrent.SelectRange", 16);
-			config.addDefault("Abilities.Water.Torrent.InitialDamage", 3);
-			config.addDefault("Abilities.Water.Torrent.DeflectDamage", 1);
-			config.addDefault("Abilities.Water.Torrent.SuccessiveDamage", 1);
-			config.addDefault("Abilities.Water.Torrent.MaxLayer", 3);
-			config.addDefault("Abilities.Water.Torrent.MaxHits", 2);
-			config.addDefault("Abilities.Water.Torrent.Knockback", 1);
-			config.addDefault("Abilities.Water.Torrent.Angle", 20);
-			config.addDefault("Abilities.Water.Torrent.Radius", 3);
-			config.addDefault("Abilities.Water.Torrent.Knockup", 0.2);
-			config.addDefault("Abilities.Water.Torrent.Interval", 30);
-			config.addDefault("Abilities.Water.Torrent.Cooldown", 0);
-			config.addDefault("Abilities.Water.Torrent.ChargeTimeout", 0);
-			config.addDefault("Abilities.Water.Torrent.Revert", true);
-			config.addDefault("Abilities.Water.Torrent.RevertTime", 120000);
-			config.addDefault("Abilities.Water.Torrent.Wave.Radius", 12);
-			config.addDefault("Abilities.Water.Torrent.Wave.Knockback", 1.5);
-			config.addDefault("Abilities.Water.Torrent.Wave.Height", 1);
-			config.addDefault("Abilities.Water.Torrent.Wave.GrowSpeed", 0.5);
-			config.addDefault("Abilities.Water.Torrent.Wave.Interval", 30);
-			config.addDefault("Abilities.Water.Torrent.Wave.Cooldown", 0);
+			config.addDefault("Abilities.Water.Torrent.HitInterval", BloodTuning.Base_Water_Torrent_HitInterval);
+            config.addDefault("Abilities.Water.Torrent.Enabled", BloodTuning.Base_Water_Torrent_Enabled);
+			config.addDefault("Abilities.Water.Torrent.Range", BloodTuning.Base_Water_Torrent_Range);
+			config.addDefault("Abilities.Water.Torrent.SelectRange", BloodTuning.Base_Water_Torrent_SelectRange);
+			config.addDefault("Abilities.Water.Torrent.InitialDamage", BloodTuning.Base_Water_Torrent_InitialDamage);
+			config.addDefault("Abilities.Water.Torrent.DeflectDamage", BloodTuning.Base_Water_Torrent_DeflectDamage);
+			config.addDefault("Abilities.Water.Torrent.SuccessiveDamage", BloodTuning.Base_Water_Torrent_SuccessiveDamage);
+			config.addDefault("Abilities.Water.Torrent.MaxLayer", BloodTuning.Base_Water_Torrent_MaxLayer);
+			config.addDefault("Abilities.Water.Torrent.MaxHits", BloodTuning.Base_Water_Torrent_MaxHits);
+			config.addDefault("Abilities.Water.Torrent.Knockback", BloodTuning.Base_Water_Torrent_Knockback);
+			config.addDefault("Abilities.Water.Torrent.Angle", BloodTuning.Base_Water_Torrent_Angle);
+			config.addDefault("Abilities.Water.Torrent.Radius", BloodTuning.Base_Water_Torrent_Radius);
+			config.addDefault("Abilities.Water.Torrent.Knockup", BloodTuning.Base_Water_Torrent_Knockup);
+			config.addDefault("Abilities.Water.Torrent.Interval", BloodTuning.Base_Water_Torrent_Interval);
+			config.addDefault("Abilities.Water.Torrent.Cooldown", BloodTuning.Base_Water_Torrent_Cooldown);
+			config.addDefault("Abilities.Water.Torrent.ChargeTimeout", BloodTuning.Base_Water_Torrent_ChargeTimeout);
+			config.addDefault("Abilities.Water.Torrent.Revert", BloodTuning.Base_Water_Torrent_Revert);
+			config.addDefault("Abilities.Water.Torrent.RevertTime", BloodTuning.Base_Water_Torrent_RevertTime);
+			config.addDefault("Abilities.Water.Torrent.Wave.Radius", BloodTuning.Base_Water_Torrent_Wave_Radius);
+			config.addDefault("Abilities.Water.Torrent.Wave.Knockback", BloodTuning.Base_Water_Torrent_Wave_Knockback);
+			config.addDefault("Abilities.Water.Torrent.Wave.Height", BloodTuning.Base_Water_Torrent_Wave_Height);
+			config.addDefault("Abilities.Water.Torrent.Wave.GrowSpeed", BloodTuning.Base_Water_Torrent_Wave_GrowSpeed);
+			config.addDefault("Abilities.Water.Torrent.Wave.Interval", BloodTuning.Base_Water_Torrent_Wave_Interval);
+			config.addDefault("Abilities.Water.Torrent.Wave.Cooldown", BloodTuning.Base_Water_Torrent_Wave_Cooldown);
 
-			config.addDefault("Abilities.Water.Plantbending.RegrowTime", 120000);
-			config.addDefault("Abilities.Water.DriedBlocks.Enabled", true);
-			config.addDefault("Abilities.Water.DriedBlocks.Particles", true);
+			config.addDefault("Abilities.Water.Plantbending.RegrowTime", BloodTuning.Base_Water_Plantbending_RegrowTime);
+			config.addDefault("Abilities.Water.DriedBlocks.Enabled", BloodTuning.Base_Water_DriedBlocks_Enabled);
+			config.addDefault("Abilities.Water.DriedBlocks.Particles", BloodTuning.Base_Water_DriedBlocks_Particles);
 
-			config.addDefault("Abilities.Water.WaterArms.Whip.Cling.Speed", 0.2);
-            config.addDefault("Abilities.Water.WaterArms.Enabled", true);
-			config.addDefault("Abilities.Water.WaterArms.DisplayBoundMsg", false);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Cling.Speed", BloodTuning.Base_Water_WaterArms_Whip_Cling_Speed);
+            config.addDefault("Abilities.Water.WaterArms.Enabled", BloodTuning.Base_Water_WaterArms_Enabled);
+			config.addDefault("Abilities.Water.WaterArms.DisplayBoundMsg", BloodTuning.Base_Water_WaterArms_DisplayBoundMsg);
 
-			config.addDefault("Abilities.Water.WaterArms.Arms.InitialLength", 4);
-			config.addDefault("Abilities.Water.WaterArms.Arms.SourceGrabRange", 12);
-			config.addDefault("Abilities.Water.WaterArms.Arms.MaxAttacks", 10);
-			config.addDefault("Abilities.Water.WaterArms.Arms.MaxAlternateUsage", 50);
-			config.addDefault("Abilities.Water.WaterArms.Arms.MaxIceShots", 8);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldown", 20000);
-			config.addDefault("Abilities.Water.WaterArms.Arms.AllowPlantSource", true);
+			config.addDefault("Abilities.Water.WaterArms.Arms.InitialLength", BloodTuning.Base_Water_WaterArms_Arms_InitialLength);
+			config.addDefault("Abilities.Water.WaterArms.Arms.SourceGrabRange", BloodTuning.Base_Water_WaterArms_Arms_SourceGrabRange);
+			config.addDefault("Abilities.Water.WaterArms.Arms.MaxAttacks", BloodTuning.Base_Water_WaterArms_Arms_MaxAttacks);
+			config.addDefault("Abilities.Water.WaterArms.Arms.MaxAlternateUsage", BloodTuning.Base_Water_WaterArms_Arms_MaxAlternateUsage);
+			config.addDefault("Abilities.Water.WaterArms.Arms.MaxIceShots", BloodTuning.Base_Water_WaterArms_Arms_MaxIceShots);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldown", BloodTuning.Base_Water_WaterArms_Arms_Cooldown);
+			config.addDefault("Abilities.Water.WaterArms.Arms.AllowPlantSource", BloodTuning.Base_Water_WaterArms_Arms_AllowPlantSource);
 
-			config.addDefault("Abilities.Water.WaterArms.Arms.Lightning.Enabled", true);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Lightning.Damage", 10.0d);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Lightning.KillUser", false);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Lightning.Enabled", BloodTuning.Base_Water_WaterArms_Arms_Lightning_Enabled);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Lightning.Damage", BloodTuning.Base_Water_WaterArms_Arms_Lightning_Damage);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Lightning.KillUser", BloodTuning.Base_Water_WaterArms_Arms_Lightning_KillUser);
 
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Enabled", false);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Pull", 200);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Punch", 200);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grapple", 200);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grab", 200);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Freeze", 200);
-			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Spear", 200);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Enabled", BloodTuning.Base_Water_WaterArms_Arms_Cooldowns_UsageCooldown_Enabled);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Pull", BloodTuning.Base_Water_WaterArms_Arms_Cooldowns_UsageCooldown_Pull);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Punch", BloodTuning.Base_Water_WaterArms_Arms_Cooldowns_UsageCooldown_Punch);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grapple", BloodTuning.Base_Water_WaterArms_Arms_Cooldowns_UsageCooldown_Grapple);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Grab", BloodTuning.Base_Water_WaterArms_Arms_Cooldowns_UsageCooldown_Grab);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Freeze", BloodTuning.Base_Water_WaterArms_Arms_Cooldowns_UsageCooldown_Freeze);
+			config.addDefault("Abilities.Water.WaterArms.Arms.Cooldowns.UsageCooldown.Spear", BloodTuning.Base_Water_WaterArms_Arms_Cooldowns_UsageCooldown_Spear);
 
-			config.addDefault("Abilities.Water.WaterArms.Whip.MaxLength", 12);
-			config.addDefault("Abilities.Water.WaterArms.Whip.MaxLengthWeak", 8);
+			config.addDefault("Abilities.Water.WaterArms.Whip.MaxLength", BloodTuning.Base_Water_WaterArms_Whip_MaxLength);
+			config.addDefault("Abilities.Water.WaterArms.Whip.MaxLengthWeak", BloodTuning.Base_Water_WaterArms_Whip_MaxLengthWeak);
 
-			config.addDefault("Abilities.Water.WaterArms.Whip.NightAugments.MaxLength.Normal", 16);
-			config.addDefault("Abilities.Water.WaterArms.Whip.NightAugments.MaxLength.FullMoon", 20);
+			config.addDefault("Abilities.Water.WaterArms.Whip.NightAugments.MaxLength.Normal", BloodTuning.Base_Water_WaterArms_Whip_NightAugments_MaxLength_Normal);
+			config.addDefault("Abilities.Water.WaterArms.Whip.NightAugments.MaxLength.FullMoon", BloodTuning.Base_Water_WaterArms_Whip_NightAugments_MaxLength_FullMoon);
 
-			config.addDefault("Abilities.Water.WaterArms.Whip.Pull.Multiplier", 0.15);
-			config.addDefault("Abilities.Water.WaterArms.Whip.Speed", 1);
-			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.Push", 0.15);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Pull.Multiplier", BloodTuning.Base_Water_WaterArms_Whip_Pull_Multiplier);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Speed", BloodTuning.Base_Water_WaterArms_Whip_Speed);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.Push", BloodTuning.Base_Water_WaterArms_Whip_Punch_Push);
 
-			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.Damage", 0.5);
-			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.MaxLength", 8);
-			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.Normal", 11);
-			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.FullMoon", 13);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.Damage", BloodTuning.Base_Water_WaterArms_Whip_Punch_Damage);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.MaxLength", BloodTuning.Base_Water_WaterArms_Whip_Punch_MaxLength);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.Normal", BloodTuning.Base_Water_WaterArms_Whip_Punch_NightAugments_MaxLength_Normal);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Punch.NightAugments.MaxLength.FullMoon", BloodTuning.Base_Water_WaterArms_Whip_Punch_NightAugments_MaxLength_FullMoon);
 
-			config.addDefault("Abilities.Water.WaterArms.Whip.Grapple.RespectRegions", false);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Grapple.RespectRegions", BloodTuning.Base_Water_WaterArms_Whip_Grapple_RespectRegions);
 
-			config.addDefault("Abilities.Water.WaterArms.Whip.Grab.Duration", 3500);
+			config.addDefault("Abilities.Water.WaterArms.Whip.Grab.Duration", BloodTuning.Base_Water_WaterArms_Whip_Grab_Duration);
 
-			config.addDefault("Abilities.Water.WaterArms.Freeze.Range", 20);
-			config.addDefault("Abilities.Water.WaterArms.Freeze.Damage", 2);
-			config.addDefault("Abilities.Water.WaterArms.Freeze.Speed", 2.0);
-			config.addDefault("Abilities.Water.WaterArms.Freeze.HitRadius", 2.5);
-			config.addDefault("Abilities.Water.WaterArms.Freeze.SlowDurationTicks", 40);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.Range", BloodTuning.Base_Water_WaterArms_Freeze_Range);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.Damage", BloodTuning.Base_Water_WaterArms_Freeze_Damage);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.Speed", BloodTuning.Base_Water_WaterArms_Freeze_Speed);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.HitRadius", BloodTuning.Base_Water_WaterArms_Freeze_HitRadius);
+			config.addDefault("Abilities.Water.WaterArms.Freeze.SlowDurationTicks", BloodTuning.Base_Water_WaterArms_Freeze_SlowDurationTicks);
 
-			config.addDefault("Abilities.Water.WaterArms.Spear.Range", 30);
-			config.addDefault("Abilities.Water.WaterArms.Spear.Speed", 2.0);
-			config.addDefault("Abilities.Water.WaterArms.Spear.HitRadius", 2.0);
-			config.addDefault("Abilities.Water.WaterArms.Spear.Damage", 3);
-			config.addDefault("Abilities.Water.WaterArms.Spear.DamageEnabled", true);
-			config.addDefault("Abilities.Water.WaterArms.Spear.SphereRadius", 2);
-			config.addDefault("Abilities.Water.WaterArms.Spear.Duration", 4500);
-			config.addDefault("Abilities.Water.WaterArms.Spear.Length", 18);
+			config.addDefault("Abilities.Water.WaterArms.Spear.Range", BloodTuning.Base_Water_WaterArms_Spear_Range);
+			config.addDefault("Abilities.Water.WaterArms.Spear.Speed", BloodTuning.Base_Water_WaterArms_Spear_Speed);
+			config.addDefault("Abilities.Water.WaterArms.Spear.HitRadius", BloodTuning.Base_Water_WaterArms_Spear_HitRadius);
+			config.addDefault("Abilities.Water.WaterArms.Spear.Damage", BloodTuning.Base_Water_WaterArms_Spear_Damage);
+			config.addDefault("Abilities.Water.WaterArms.Spear.DamageEnabled", BloodTuning.Base_Water_WaterArms_Spear_DamageEnabled);
+			config.addDefault("Abilities.Water.WaterArms.Spear.SphereRadius", BloodTuning.Base_Water_WaterArms_Spear_SphereRadius);
+			config.addDefault("Abilities.Water.WaterArms.Spear.Duration", BloodTuning.Base_Water_WaterArms_Spear_Duration);
+			config.addDefault("Abilities.Water.WaterArms.Spear.Length", BloodTuning.Base_Water_WaterArms_Spear_Length);
 
-			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Range.Normal", 45);
-			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Range.FullMoon", 60);
-			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Sphere.Normal", 3);
-			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Sphere.FullMoon", 6);
-			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Duration.Normal", 7000);
-			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Duration.FullMoon", 12000);
+			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Range.Normal", BloodTuning.Base_Water_WaterArms_Spear_NightAugments_Range_Normal);
+			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Range.FullMoon", BloodTuning.Base_Water_WaterArms_Spear_NightAugments_Range_FullMoon);
+			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Sphere.Normal", BloodTuning.Base_Water_WaterArms_Spear_NightAugments_Sphere_Normal);
+			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Sphere.FullMoon", BloodTuning.Base_Water_WaterArms_Spear_NightAugments_Sphere_FullMoon);
+			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Duration.Normal", BloodTuning.Base_Water_WaterArms_Spear_NightAugments_Duration_Normal);
+			config.addDefault("Abilities.Water.WaterArms.Spear.NightAugments.Duration.FullMoon", BloodTuning.Base_Water_WaterArms_Spear_NightAugments_Duration_FullMoon);
 
-			config.addDefault("Abilities.Water.WaterBubble.Enabled", true);
-			config.addDefault("Abilities.Water.WaterBubble.Cooldown.Shift", 0);
-			config.addDefault("Abilities.Water.WaterBubble.Cooldown.Click", 0);
-			config.addDefault("Abilities.Water.WaterBubble.Radius", 4.0);
-			config.addDefault("Abilities.Water.WaterBubble.Speed", 0.5);
-			config.addDefault("Abilities.Water.WaterBubble.ClickDuration", 2000L);
-			config.addDefault("Abilities.Water.WaterBubble.MustStartAboveWater", false);
+			config.addDefault("Abilities.Water.WaterBubble.Enabled", BloodTuning.Base_Water_WaterBubble_Enabled);
+			config.addDefault("Abilities.Water.WaterBubble.Cooldown.Shift", BloodTuning.Base_Water_WaterBubble_Cooldown_Shift);
+			config.addDefault("Abilities.Water.WaterBubble.Cooldown.Click", BloodTuning.Base_Water_WaterBubble_Cooldown_Click);
+			config.addDefault("Abilities.Water.WaterBubble.Radius", BloodTuning.Base_Water_WaterBubble_Radius);
+			config.addDefault("Abilities.Water.WaterBubble.Speed", BloodTuning.Base_Water_WaterBubble_Speed);
+			config.addDefault("Abilities.Water.WaterBubble.ClickDuration", BloodTuning.Base_Water_WaterBubble_ClickDuration);
+			config.addDefault("Abilities.Water.WaterBubble.MustStartAboveWater", BloodTuning.Base_Water_WaterBubble_MustStartAboveWater);
 
-			config.addDefault("Abilities.Water.WaterManipulation.Enabled", true);
-			config.addDefault("Abilities.Water.WaterManipulation.Damage", 3.0);
-			config.addDefault("Abilities.Water.WaterManipulation.Range", 25);
-			config.addDefault("Abilities.Water.WaterManipulation.SelectRange", 16);
-			config.addDefault("Abilities.Water.WaterManipulation.CollisionRadius", 1.0);
-			config.addDefault("Abilities.Water.WaterManipulation.DeflectRange", 3);
-			config.addDefault("Abilities.Water.WaterManipulation.Speed", 35);
-			config.addDefault("Abilities.Water.WaterManipulation.Knockback", 0.3);
-			config.addDefault("Abilities.Water.WaterManipulation.Cooldown", 1000);
+			config.addDefault("Abilities.Water.WaterManipulation.Enabled", BloodTuning.Base_Water_WaterManipulation_Enabled);
+			config.addDefault("Abilities.Water.WaterManipulation.Damage", BloodTuning.Base_Water_WaterManipulation_Damage);
+			config.addDefault("Abilities.Water.WaterManipulation.Range", BloodTuning.Base_Water_WaterManipulation_Range);
+			config.addDefault("Abilities.Water.WaterManipulation.SelectRange", BloodTuning.Base_Water_WaterManipulation_SelectRange);
+			config.addDefault("Abilities.Water.WaterManipulation.CollisionRadius", BloodTuning.Base_Water_WaterManipulation_CollisionRadius);
+			config.addDefault("Abilities.Water.WaterManipulation.DeflectRange", BloodTuning.Base_Water_WaterManipulation_DeflectRange);
+			config.addDefault("Abilities.Water.WaterManipulation.Speed", BloodTuning.Base_Water_WaterManipulation_Speed);
+			config.addDefault("Abilities.Water.WaterManipulation.Knockback", BloodTuning.Base_Water_WaterManipulation_Knockback);
+			config.addDefault("Abilities.Water.WaterManipulation.Cooldown", BloodTuning.Base_Water_WaterManipulation_Cooldown);
 
-			config.addDefault("Abilities.Water.WaterSpout.Enabled", true);
-			config.addDefault("Abilities.Water.WaterSpout.Cooldown", 0);
-			config.addDefault("Abilities.Water.WaterSpout.Duration", 0);
-			config.addDefault("Abilities.Water.WaterSpout.Height", 7);
-			config.addDefault("Abilities.Water.WaterSpout.Interval", 50);
-			config.addDefault("Abilities.Water.WaterSpout.BlockSpiral", true);
-			config.addDefault("Abilities.Water.WaterSpout.Particles", false);
-			config.addDefault("Abilities.Water.WaterSpout.SpoutHop.Enabled", true);
-			config.addDefault("Abilities.Water.WaterSpout.SpoutHop.Power", 0.85);
-			config.addDefault("Abilities.Water.WaterSpout.SpoutHop.Cooldown", 0);
+			config.addDefault("Abilities.Water.WaterSpout.Enabled", BloodTuning.Base_Water_WaterSpout_Enabled);
+			config.addDefault("Abilities.Water.WaterSpout.Cooldown", BloodTuning.Base_Water_WaterSpout_Cooldown);
+			config.addDefault("Abilities.Water.WaterSpout.Duration", BloodTuning.Base_Water_WaterSpout_Duration);
+			config.addDefault("Abilities.Water.WaterSpout.Height", BloodTuning.Base_Water_WaterSpout_Height);
+			config.addDefault("Abilities.Water.WaterSpout.Interval", BloodTuning.Base_Water_WaterSpout_Interval);
+			config.addDefault("Abilities.Water.WaterSpout.BlockSpiral", BloodTuning.Base_Water_WaterSpout_BlockSpiral);
+			config.addDefault("Abilities.Water.WaterSpout.Particles", BloodTuning.Base_Water_WaterSpout_Particles);
+			config.addDefault("Abilities.Water.WaterSpout.SpoutHop.Enabled", BloodTuning.Base_Water_WaterSpout_SpoutHop_Enabled);
+			config.addDefault("Abilities.Water.WaterSpout.SpoutHop.Power", BloodTuning.Base_Water_WaterSpout_SpoutHop_Power);
+			config.addDefault("Abilities.Water.WaterSpout.SpoutHop.Cooldown", BloodTuning.Base_Water_WaterSpout_SpoutHop_Cooldown);
 
-			config.addDefault("Abilities.Water.WaterSpout.Wave.Particles", false);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.Enabled", true);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.AllowPlantSource", true);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.Radius", 2.0);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.WaveRadius", 1.0);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.SelectRange", 8);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.AnimationSpeed", 1.2);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.ChargeTime", 0);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.FlightDuration", 1200);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.Speed", 2.0);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.Cooldown", 0);
-			config.addDefault("Abilities.Water.WaterSpout.Wave.TrailRevertTime", 1000);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.Particles", BloodTuning.Base_Water_WaterSpout_Wave_Particles);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.Enabled", BloodTuning.Base_Water_WaterSpout_Wave_Enabled);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.AllowPlantSource", BloodTuning.Base_Water_WaterSpout_Wave_AllowPlantSource);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.Radius", BloodTuning.Base_Water_WaterSpout_Wave_Radius);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.WaveRadius", BloodTuning.Base_Water_WaterSpout_Wave_WaveRadius);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.SelectRange", BloodTuning.Base_Water_WaterSpout_Wave_SelectRange);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.AnimationSpeed", BloodTuning.Base_Water_WaterSpout_Wave_AnimationSpeed);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.ChargeTime", BloodTuning.Base_Water_WaterSpout_Wave_ChargeTime);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.FlightDuration", BloodTuning.Base_Water_WaterSpout_Wave_FlightDuration);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.Speed", BloodTuning.Base_Water_WaterSpout_Wave_Speed);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.Cooldown", BloodTuning.Base_Water_WaterSpout_Wave_Cooldown);
+			config.addDefault("Abilities.Water.WaterSpout.Wave.TrailRevertTime", BloodTuning.Base_Water_WaterSpout_Wave_TrailRevertTime);
 
-			config.addDefault("Abilities.Water.IceWave.Enabled", true);
-			config.addDefault("Abilities.Water.IceWave.Damage", 3);
-			config.addDefault("Abilities.Water.IceWave.Cooldown", 6000);
-			config.addDefault("Abilities.Water.IceWave.ThawRadius", 10);
-			config.addDefault("Abilities.Water.IceWave.RevertSphere", true);
-			config.addDefault("Abilities.Water.IceWave.IceSphereRadius", 2.5);
-			config.addDefault("Abilities.Water.IceWave.RevertSphereTime", 30000L);
+			config.addDefault("Abilities.Water.IceWave.Enabled", BloodTuning.Base_Water_IceWave_Enabled);
+			config.addDefault("Abilities.Water.IceWave.Damage", BloodTuning.Base_Water_IceWave_Damage);
+			config.addDefault("Abilities.Water.IceWave.Cooldown", BloodTuning.Base_Water_IceWave_Cooldown);
+			config.addDefault("Abilities.Water.IceWave.ThawRadius", BloodTuning.Base_Water_IceWave_ThawRadius);
+			config.addDefault("Abilities.Water.IceWave.RevertSphere", BloodTuning.Base_Water_IceWave_RevertSphere);
+			config.addDefault("Abilities.Water.IceWave.IceSphereRadius", BloodTuning.Base_Water_IceWave_IceSphereRadius);
+			config.addDefault("Abilities.Water.IceWave.RevertSphereTime", BloodTuning.Base_Water_IceWave_RevertSphereTime);
 			config.addDefault("Abilities.Water.IceWave.Combination", Arrays.asList("WaterSpout:SHIFT_UP", "PhaseChange:LEFT_CLICK"));
 
-			config.addDefault("Abilities.Water.IceBullet.Enabled", true);
-			config.addDefault("Abilities.Water.IceBullet.SelectRange", 16.0);
-			config.addDefault("Abilities.Water.IceBullet.BlockDisplays", true);
-			config.addDefault("Abilities.Water.IceBullet.Damage", 2);
-			config.addDefault("Abilities.Water.IceBullet.Radius", 2.5);
-			config.addDefault("Abilities.Water.IceBullet.Range", 12);
-			config.addDefault("Abilities.Water.IceBullet.MaxShots", 30);
-			config.addDefault("Abilities.Water.IceBullet.AnimationSpeed", 1);
-			config.addDefault("Abilities.Water.IceBullet.ShootTime", 10000);
-			config.addDefault("Abilities.Water.IceBullet.Cooldown", 10000);
-			config.addDefault("Abilities.Water.IceBullet.ShotCooldown", 500);
+			config.addDefault("Abilities.Water.IceBullet.Enabled", BloodTuning.Base_Water_IceBullet_Enabled);
+			config.addDefault("Abilities.Water.IceBullet.SelectRange", BloodTuning.Base_Water_IceBullet_SelectRange);
+			config.addDefault("Abilities.Water.IceBullet.BlockDisplays", BloodTuning.Base_Water_IceBullet_BlockDisplays);
+			config.addDefault("Abilities.Water.IceBullet.Damage", BloodTuning.Base_Water_IceBullet_Damage);
+			config.addDefault("Abilities.Water.IceBullet.Radius", BloodTuning.Base_Water_IceBullet_Radius);
+			config.addDefault("Abilities.Water.IceBullet.Range", BloodTuning.Base_Water_IceBullet_Range);
+			config.addDefault("Abilities.Water.IceBullet.MaxShots", BloodTuning.Base_Water_IceBullet_MaxShots);
+			config.addDefault("Abilities.Water.IceBullet.AnimationSpeed", BloodTuning.Base_Water_IceBullet_AnimationSpeed);
+			config.addDefault("Abilities.Water.IceBullet.ShootTime", BloodTuning.Base_Water_IceBullet_ShootTime);
+			config.addDefault("Abilities.Water.IceBullet.Cooldown", BloodTuning.Base_Water_IceBullet_Cooldown);
+			config.addDefault("Abilities.Water.IceBullet.ShotCooldown", BloodTuning.Base_Water_IceBullet_ShotCooldown);
 			config.addDefault("Abilities.Water.IceBullet.Combination", Arrays.asList("WaterBubble:SNEAK_DOWN", "WaterBubble:SNEAK_UP", "IceBlast:SNEAK_DOWN"));
 
-//			config.addDefault("Abilities.Water.PlantTether.Enabled", true);
-//			config.addDefault("Abilities.Water.PlantTether.Cooldown", 15000);
-//			config.addDefault("Abilities.Water.PlantTether.Damage", 2);
-//			config.addDefault("Abilities.Water.PlantTether.SelectRange", 10);
+//			config.addDefault("Abilities.Water.PlantTether.Enabled", BloodTuning.Base_Water_PlantTether_Enabled);
+//			config.addDefault("Abilities.Water.PlantTether.Cooldown", BloodTuning.Base_Water_PlantTether_Cooldown);
+//			config.addDefault("Abilities.Water.PlantTether.Damage", BloodTuning.Base_Water_PlantTether_Damage);
+//			config.addDefault("Abilities.Water.PlantTether.SelectRange", BloodTuning.Base_Water_PlantTether_SelectRange);
 
-			config.addDefault("Abilities.Earth.Passive.Duration", 120000);
-			config.addDefault("Abilities.Earth.Metal.Passive.FerroControl.Range", 5);
-			config.addDefault("Abilities.Earth.Metal.Passive.FerroControl.Cooldown", 200);
-			config.addDefault("Abilities.Earth.Passive.DensityShift.Enabled", true);
-			config.addDefault("Abilities.Earth.Passive.FerroControl.Enabled", true);
+			config.addDefault("Abilities.Earth.Passive.Duration", BloodTuning.Base_Earth_Passive_Duration);
+			config.addDefault("Abilities.Earth.Metal.Passive.FerroControl.Range", BloodTuning.Base_Earth_Metal_Passive_FerroControl_Range);
+			config.addDefault("Abilities.Earth.Metal.Passive.FerroControl.Cooldown", BloodTuning.Base_Earth_Metal_Passive_FerroControl_Cooldown);
+			config.addDefault("Abilities.Earth.Passive.DensityShift.Enabled", BloodTuning.Base_Earth_Passive_DensityShift_Enabled);
+			config.addDefault("Abilities.Earth.Passive.FerroControl.Enabled", BloodTuning.Base_Earth_Passive_FerroControl_Enabled);
 
-			config.addDefault("Abilities.Earth.Catapult.Enabled", true);
-			config.addDefault("Abilities.Earth.Catapult.Cooldown", 800);
-			config.addDefault("Abilities.Earth.Catapult.StageTimeMult", 5.0);
-			config.addDefault("Abilities.Earth.Catapult.Angle", 140);
-			config.addDefault("Abilities.Earth.Catapult.Speed", 1.0);
-			config.addDefault("Abilities.Earth.Catapult.TerrainRevert", 120000);
-			config.addDefault("Abilities.Earth.Catapult.CancelWithAngle", false);
+			config.addDefault("Abilities.Earth.Catapult.Enabled", BloodTuning.Base_Earth_Catapult_Enabled);
+			config.addDefault("Abilities.Earth.Catapult.Cooldown", BloodTuning.Base_Earth_Catapult_Cooldown);
+			config.addDefault("Abilities.Earth.Catapult.StageTimeMult", BloodTuning.Base_Earth_Catapult_StageTimeMult);
+			config.addDefault("Abilities.Earth.Catapult.Angle", BloodTuning.Base_Earth_Catapult_Angle);
+			config.addDefault("Abilities.Earth.Catapult.Speed", BloodTuning.Base_Earth_Catapult_Speed);
+			config.addDefault("Abilities.Earth.Catapult.TerrainRevert", BloodTuning.Base_Earth_Catapult_TerrainRevert);
+			config.addDefault("Abilities.Earth.Catapult.CancelWithAngle", BloodTuning.Base_Earth_Catapult_CancelWithAngle);
 
-			config.addDefault("Abilities.Earth.Collapse.Enabled", true);
-			config.addDefault("Abilities.Earth.Collapse.SelectRange", 20);
-			config.addDefault("Abilities.Earth.Collapse.Radius", 7);
-			config.addDefault("Abilities.Earth.Collapse.Speed", 8);
-			config.addDefault("Abilities.Earth.Collapse.Duration", 120000);
-			config.addDefault("Abilities.Earth.Collapse.Column.Height", 6);
-			config.addDefault("Abilities.Earth.Collapse.Column.Cooldown", 500);
-			config.addDefault("Abilities.Earth.Collapse.Wall.Height", 2);
-			config.addDefault("Abilities.Earth.Collapse.Wall.Cooldown", 500);
+			config.addDefault("Abilities.Earth.Collapse.Enabled", BloodTuning.Base_Earth_Collapse_Enabled);
+			config.addDefault("Abilities.Earth.Collapse.SelectRange", BloodTuning.Base_Earth_Collapse_SelectRange);
+			config.addDefault("Abilities.Earth.Collapse.Radius", BloodTuning.Base_Earth_Collapse_Radius);
+			config.addDefault("Abilities.Earth.Collapse.Speed", BloodTuning.Base_Earth_Collapse_Speed);
+			config.addDefault("Abilities.Earth.Collapse.Duration", BloodTuning.Base_Earth_Collapse_Duration);
+			config.addDefault("Abilities.Earth.Collapse.Column.Height", BloodTuning.Base_Earth_Collapse_Column_Height);
+			config.addDefault("Abilities.Earth.Collapse.Column.Cooldown", BloodTuning.Base_Earth_Collapse_Column_Cooldown);
+			config.addDefault("Abilities.Earth.Collapse.Wall.Height", BloodTuning.Base_Earth_Collapse_Wall_Height);
+			config.addDefault("Abilities.Earth.Collapse.Wall.Cooldown", BloodTuning.Base_Earth_Collapse_Wall_Cooldown);
 
-			config.addDefault("Abilities.Earth.EarthArmor.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthArmor.SelectRange", 5);
-			config.addDefault("Abilities.Earth.EarthArmor.GoldHearts", 4);
-			config.addDefault("Abilities.Earth.EarthArmor.MetalReduction", .4);
-			config.addDefault("Abilities.Earth.EarthArmor.EarthReduction", .2);
-			config.addDefault("Abilities.Earth.EarthArmor.WallDuration", 120000);
-			config.addDefault("Abilities.Earth.EarthArmor.FormationSpeed", .5);
-			config.addDefault("Abilities.Earth.EarthArmor.WallCooldown", 1500);
-			config.addDefault("Abilities.Earth.EarthArmor.Cooldown", 7000);
-			config.addDefault("Abilities.Earth.EarthArmor.MaxDuration", 20500);
+			config.addDefault("Abilities.Earth.EarthArmor.Enabled", BloodTuning.Base_Earth_EarthArmor_Enabled);
+			config.addDefault("Abilities.Earth.EarthArmor.SelectRange", BloodTuning.Base_Earth_EarthArmor_SelectRange);
+			config.addDefault("Abilities.Earth.EarthArmor.GoldHearts", BloodTuning.Base_Earth_EarthArmor_GoldHearts);
+			config.addDefault("Abilities.Earth.EarthArmor.MetalReduction", BloodTuning.Base_Earth_EarthArmor_MetalReduction);
+			config.addDefault("Abilities.Earth.EarthArmor.EarthReduction", BloodTuning.Base_Earth_EarthArmor_EarthReduction);
+			config.addDefault("Abilities.Earth.EarthArmor.WallDuration", BloodTuning.Base_Earth_EarthArmor_WallDuration);
+			config.addDefault("Abilities.Earth.EarthArmor.FormationSpeed", BloodTuning.Base_Earth_EarthArmor_FormationSpeed);
+			config.addDefault("Abilities.Earth.EarthArmor.WallCooldown", BloodTuning.Base_Earth_EarthArmor_WallCooldown);
+			config.addDefault("Abilities.Earth.EarthArmor.Cooldown", BloodTuning.Base_Earth_EarthArmor_Cooldown);
+			config.addDefault("Abilities.Earth.EarthArmor.MaxDuration", BloodTuning.Base_Earth_EarthArmor_MaxDuration);
 
-			config.addDefault("Abilities.Earth.EarthBlast.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthBlast.HoveringSource", true);
-			config.addDefault("Abilities.Earth.EarthBlast.DirectLaunch", true);
-			config.addDefault("Abilities.Earth.EarthBlast.MatchWaterSpeed", false);
-			config.addDefault("Abilities.Earth.EarthBlast.BlockDisplays", true);
-			config.addDefault("Abilities.Earth.EarthBlast.MetalDamageMultiplier", 1.25);
-			config.addDefault("Abilities.Earth.EarthBlast.LavaDamageMultiplier", 1.0);
-			config.addDefault("Abilities.Earth.EarthBlast.LavaBurnTicks", 40);
-			config.addDefault("Abilities.Earth.EarthBlast.CanHitSelf", false);
-			config.addDefault("Abilities.Earth.EarthBlast.SelectRange", 10);
-			config.addDefault("Abilities.Earth.EarthBlast.Range", 30);
-			config.addDefault("Abilities.Earth.EarthBlast.Speed", 5);
-			config.addDefault("Abilities.Earth.EarthBlast.Revert", true);
-			config.addDefault("Abilities.Earth.EarthBlast.Damage", 3.5);
-			config.addDefault("Abilities.Earth.EarthBlast.Push", 0.2);
-			config.addDefault("Abilities.Earth.EarthBlast.Cooldown", 500);
-			config.addDefault("Abilities.Earth.EarthBlast.DeflectRange", 3);
-			config.addDefault("Abilities.Earth.EarthBlast.CollisionRadius", 1);
+			config.addDefault("Abilities.Earth.EarthBlast.Enabled", BloodTuning.Base_Earth_EarthBlast_Enabled);
+			config.addDefault("Abilities.Earth.EarthBlast.HoveringSource", BloodTuning.Base_Earth_EarthBlast_HoveringSource);
+			config.addDefault("Abilities.Earth.EarthBlast.DirectLaunch", BloodTuning.Base_Earth_EarthBlast_DirectLaunch);
+			config.addDefault("Abilities.Earth.EarthBlast.MatchWaterSpeed", BloodTuning.Base_Earth_EarthBlast_MatchWaterSpeed);
+			config.addDefault("Abilities.Earth.EarthBlast.BlockDisplays", BloodTuning.Base_Earth_EarthBlast_BlockDisplays);
+			config.addDefault("Abilities.Earth.EarthBlast.MetalDamageMultiplier", BloodTuning.Base_Earth_EarthBlast_MetalDamageMultiplier);
+			config.addDefault("Abilities.Earth.EarthBlast.LavaDamageMultiplier", BloodTuning.Base_Earth_EarthBlast_LavaDamageMultiplier);
+			config.addDefault("Abilities.Earth.EarthBlast.LavaBurnTicks", BloodTuning.Base_Earth_EarthBlast_LavaBurnTicks);
+			config.addDefault("Abilities.Earth.EarthBlast.CanHitSelf", BloodTuning.Base_Earth_EarthBlast_CanHitSelf);
+			config.addDefault("Abilities.Earth.EarthBlast.SelectRange", BloodTuning.Base_Earth_EarthBlast_SelectRange);
+			config.addDefault("Abilities.Earth.EarthBlast.Range", BloodTuning.Base_Earth_EarthBlast_Range);
+			config.addDefault("Abilities.Earth.EarthBlast.Speed", BloodTuning.Base_Earth_EarthBlast_Speed);
+			config.addDefault("Abilities.Earth.EarthBlast.Revert", BloodTuning.Base_Earth_EarthBlast_Revert);
+			config.addDefault("Abilities.Earth.EarthBlast.Damage", BloodTuning.Base_Earth_EarthBlast_Damage);
+			config.addDefault("Abilities.Earth.EarthBlast.Push", BloodTuning.Base_Earth_EarthBlast_Push);
+			config.addDefault("Abilities.Earth.EarthBlast.Cooldown", BloodTuning.Base_Earth_EarthBlast_Cooldown);
+			config.addDefault("Abilities.Earth.EarthBlast.DeflectRange", BloodTuning.Base_Earth_EarthBlast_DeflectRange);
+			config.addDefault("Abilities.Earth.EarthBlast.CollisionRadius", BloodTuning.Base_Earth_EarthBlast_CollisionRadius);
 
-			config.addDefault("Abilities.Earth.EarthDome.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthDome.Cooldown", 1500);
-			config.addDefault("Abilities.Earth.EarthDome.Radius", 2);
-			config.addDefault("Abilities.Earth.EarthDome.Range", 14);
-			config.addDefault("Abilities.Earth.EarthDome.Height", 5);
-			config.addDefault("Abilities.Earth.EarthDome.Speed", 10);
-			config.addDefault("Abilities.Earth.EarthDome.Duration", 120000);
+			config.addDefault("Abilities.Earth.EarthDome.Enabled", BloodTuning.Base_Earth_EarthDome_Enabled);
+			config.addDefault("Abilities.Earth.EarthDome.Cooldown", BloodTuning.Base_Earth_EarthDome_Cooldown);
+			config.addDefault("Abilities.Earth.EarthDome.Radius", BloodTuning.Base_Earth_EarthDome_Radius);
+			config.addDefault("Abilities.Earth.EarthDome.Range", BloodTuning.Base_Earth_EarthDome_Range);
+			config.addDefault("Abilities.Earth.EarthDome.Height", BloodTuning.Base_Earth_EarthDome_Height);
+			config.addDefault("Abilities.Earth.EarthDome.Speed", BloodTuning.Base_Earth_EarthDome_Speed);
+			config.addDefault("Abilities.Earth.EarthDome.Duration", BloodTuning.Base_Earth_EarthDome_Duration);
 			config.addDefault("Abilities.Earth.EarthDome.Combination.Self", Arrays.asList("RaiseEarth:RIGHT_CLICK_BLOCK", "Shockwave:RIGHT_CLICK_BLOCK"));
 			config.addDefault("Abilities.Earth.EarthDome.Combination.Others", Arrays.asList("RaiseEarth:RIGHT_CLICK_BLOCK", "Shockwave:LEFT_CLICK"));
 
-			config.addDefault("Abilities.Earth.EarthGrab.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthGrab.UseMovementTrap", false);
-			config.addDefault("Abilities.Earth.EarthGrab.TrapDurationTicks", 24);
-			config.addDefault("Abilities.Earth.EarthGrab.SlowTicks", 60);
-			config.addDefault("Abilities.Earth.EarthGrab.SelectRange", 7);
-			config.addDefault("Abilities.Earth.EarthGrab.DragSpeed", 0.8);
-			config.addDefault("Abilities.Earth.EarthGrab.Cooldown", 5000);
-			config.addDefault("Abilities.Earth.EarthGrab.Range", 14);
-			config.addDefault("Abilities.Earth.EarthGrab.TrapHitInterval", 400);
-			config.addDefault("Abilities.Earth.EarthGrab.TrapHP", 3);
-			config.addDefault("Abilities.Earth.EarthGrab.DamageThreshold", 4);
+			config.addDefault("Abilities.Earth.EarthGrab.Enabled", BloodTuning.Base_Earth_EarthGrab_Enabled);
+			config.addDefault("Abilities.Earth.EarthGrab.UseMovementTrap", BloodTuning.Base_Earth_EarthGrab_UseMovementTrap);
+			config.addDefault("Abilities.Earth.EarthGrab.TrapDurationTicks", BloodTuning.Base_Earth_EarthGrab_TrapDurationTicks);
+			config.addDefault("Abilities.Earth.EarthGrab.SlowTicks", BloodTuning.Base_Earth_EarthGrab_SlowTicks);
+			config.addDefault("Abilities.Earth.EarthGrab.SelectRange", BloodTuning.Base_Earth_EarthGrab_SelectRange);
+			config.addDefault("Abilities.Earth.EarthGrab.DragSpeed", BloodTuning.Base_Earth_EarthGrab_DragSpeed);
+			config.addDefault("Abilities.Earth.EarthGrab.Cooldown", BloodTuning.Base_Earth_EarthGrab_Cooldown);
+			config.addDefault("Abilities.Earth.EarthGrab.Range", BloodTuning.Base_Earth_EarthGrab_Range);
+			config.addDefault("Abilities.Earth.EarthGrab.TrapHitInterval", BloodTuning.Base_Earth_EarthGrab_TrapHitInterval);
+			config.addDefault("Abilities.Earth.EarthGrab.TrapHP", BloodTuning.Base_Earth_EarthGrab_TrapHP);
+			config.addDefault("Abilities.Earth.EarthGrab.DamageThreshold", BloodTuning.Base_Earth_EarthGrab_DamageThreshold);
 
-			config.addDefault("Abilities.Earth.EarthTunnel.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthTunnel.RevertCheckTime", 120000);
-			config.addDefault("Abilities.Earth.EarthTunnel.Cooldown", 0);
-			config.addDefault("Abilities.Earth.EarthTunnel.MaxRadius", 1);
-			config.addDefault("Abilities.Earth.EarthTunnel.Range", 10);
-			config.addDefault("Abilities.Earth.EarthTunnel.Radius", 0.25);
-			config.addDefault("Abilities.Earth.EarthTunnel.Revert", true);
-			config.addDefault("Abilities.Earth.EarthTunnel.DropLootIfNotRevert", false);
+			config.addDefault("Abilities.Earth.EarthTunnel.Enabled", BloodTuning.Base_Earth_EarthTunnel_Enabled);
+			config.addDefault("Abilities.Earth.EarthTunnel.RevertCheckTime", BloodTuning.Base_Earth_EarthTunnel_RevertCheckTime);
+			config.addDefault("Abilities.Earth.EarthTunnel.Cooldown", BloodTuning.Base_Earth_EarthTunnel_Cooldown);
+			config.addDefault("Abilities.Earth.EarthTunnel.MaxRadius", BloodTuning.Base_Earth_EarthTunnel_MaxRadius);
+			config.addDefault("Abilities.Earth.EarthTunnel.Range", BloodTuning.Base_Earth_EarthTunnel_Range);
+			config.addDefault("Abilities.Earth.EarthTunnel.Radius", BloodTuning.Base_Earth_EarthTunnel_Radius);
+			config.addDefault("Abilities.Earth.EarthTunnel.Revert", BloodTuning.Base_Earth_EarthTunnel_Revert);
+			config.addDefault("Abilities.Earth.EarthTunnel.DropLootIfNotRevert", BloodTuning.Base_Earth_EarthTunnel_DropLootIfNotRevert);
 
 			final List<String> earthTunnelIgnored = new ArrayList<>();
 			earthTunnelIgnored.add("#coal_ores");
@@ -1934,406 +1981,406 @@ public class ConfigManager {
 
 			config.addDefault("Abilities.Earth.EarthTunnel.IgnoredBlocks", earthTunnelIgnored);
 
-			config.addDefault("Abilities.Earth.EarthTunnel.Interval", 30);
-			config.addDefault("Abilities.Earth.EarthTunnel.BlocksPerInterval", 1);
-			config.addDefault("Abilities.Earth.EarthTunnel.AimGraceTicks", 6);
+			config.addDefault("Abilities.Earth.EarthTunnel.Interval", BloodTuning.Base_Earth_EarthTunnel_Interval);
+			config.addDefault("Abilities.Earth.EarthTunnel.BlocksPerInterval", BloodTuning.Base_Earth_EarthTunnel_BlocksPerInterval);
+			config.addDefault("Abilities.Earth.EarthTunnel.AimGraceTicks", BloodTuning.Base_Earth_EarthTunnel_AimGraceTicks);
 
-			config.addDefault("Abilities.Earth.Extraction.Enabled", true);
-			config.addDefault("Abilities.Earth.Extraction.SelectRange", 6);
-			config.addDefault("Abilities.Earth.Extraction.Cooldown", 250);
-			config.addDefault("Abilities.Earth.Extraction.TripleLootChance", 80);
-			config.addDefault("Abilities.Earth.Extraction.DoubleLootChance", 100);
-			config.addDefault("Abilities.Earth.Extraction.IronGolem.Drops", 1);
-			config.addDefault("Abilities.Earth.Extraction.IronGolem.Damage", 4);
+			config.addDefault("Abilities.Earth.Extraction.Enabled", BloodTuning.Base_Earth_Extraction_Enabled);
+			config.addDefault("Abilities.Earth.Extraction.SelectRange", BloodTuning.Base_Earth_Extraction_SelectRange);
+			config.addDefault("Abilities.Earth.Extraction.Cooldown", BloodTuning.Base_Earth_Extraction_Cooldown);
+			config.addDefault("Abilities.Earth.Extraction.TripleLootChance", BloodTuning.Base_Earth_Extraction_TripleLootChance);
+			config.addDefault("Abilities.Earth.Extraction.DoubleLootChance", BloodTuning.Base_Earth_Extraction_DoubleLootChance);
+			config.addDefault("Abilities.Earth.Extraction.IronGolem.Drops", BloodTuning.Base_Earth_Extraction_IronGolem_Drops);
+			config.addDefault("Abilities.Earth.Extraction.IronGolem.Damage", BloodTuning.Base_Earth_Extraction_IronGolem_Damage);
 
-			config.addDefault("Abilities.Earth.LavaFlow.LavaDamage", 4);
-            config.addDefault("Abilities.Earth.LavaFlow.Enabled", true);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftCooldown", 10000);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCooldown", 2000);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCooldown", 2000);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftCleanupDelay", 120000);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCleanupDelay", 120000);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCleanupDelay", 120000);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickRange", 10.0);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftRadius", 15.0);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftPlatformRadius", 1.0);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickRadius", 3.0);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCreateSpeed", 0.3);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCreateSpeed", 0.8);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftFlowSpeed", 0.008);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftRemoveSpeed", 0.7);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaStartDelay", 1500);
-			config.addDefault("Abilities.Earth.LavaFlow.UpwardFlow", 2);
-			config.addDefault("Abilities.Earth.LavaFlow.DownwardFlow", 4);
-			config.addDefault("Abilities.Earth.LavaFlow.AllowNaturalFlow", false);
-			config.addDefault("Abilities.Earth.LavaFlow.ParticleDensity", 0.01);
+			config.addDefault("Abilities.Earth.LavaFlow.LavaDamage", BloodTuning.Base_Earth_LavaFlow_LavaDamage);
+            config.addDefault("Abilities.Earth.LavaFlow.Enabled", BloodTuning.Base_Earth_LavaFlow_Enabled);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftCooldown", BloodTuning.Base_Earth_LavaFlow_ShiftCooldown);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCooldown", BloodTuning.Base_Earth_LavaFlow_ClickLavaCooldown);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCooldown", BloodTuning.Base_Earth_LavaFlow_ClickLandCooldown);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftCleanupDelay", BloodTuning.Base_Earth_LavaFlow_ShiftCleanupDelay);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCleanupDelay", BloodTuning.Base_Earth_LavaFlow_ClickLavaCleanupDelay);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCleanupDelay", BloodTuning.Base_Earth_LavaFlow_ClickLandCleanupDelay);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickRange", BloodTuning.Base_Earth_LavaFlow_ClickRange);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftRadius", BloodTuning.Base_Earth_LavaFlow_ShiftRadius);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftPlatformRadius", BloodTuning.Base_Earth_LavaFlow_ShiftPlatformRadius);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickRadius", BloodTuning.Base_Earth_LavaFlow_ClickRadius);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCreateSpeed", BloodTuning.Base_Earth_LavaFlow_ClickLavaCreateSpeed);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLandCreateSpeed", BloodTuning.Base_Earth_LavaFlow_ClickLandCreateSpeed);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftFlowSpeed", BloodTuning.Base_Earth_LavaFlow_ShiftFlowSpeed);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftRemoveSpeed", BloodTuning.Base_Earth_LavaFlow_ShiftRemoveSpeed);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaStartDelay", BloodTuning.Base_Earth_LavaFlow_ClickLavaStartDelay);
+			config.addDefault("Abilities.Earth.LavaFlow.UpwardFlow", BloodTuning.Base_Earth_LavaFlow_UpwardFlow);
+			config.addDefault("Abilities.Earth.LavaFlow.DownwardFlow", BloodTuning.Base_Earth_LavaFlow_DownwardFlow);
+			config.addDefault("Abilities.Earth.LavaFlow.AllowNaturalFlow", BloodTuning.Base_Earth_LavaFlow_AllowNaturalFlow);
+			config.addDefault("Abilities.Earth.LavaFlow.ParticleDensity", BloodTuning.Base_Earth_LavaFlow_ParticleDensity);
 			config.addDefault("Abilities.Earth.LavaFlow.RevertMaterial", "COAL_ORE");
-			config.addDefault("Abilities.Earth.LavaFlow.ContactDamage", 4);
+			config.addDefault("Abilities.Earth.LavaFlow.ContactDamage", BloodTuning.Base_Earth_LavaFlow_ContactDamage);
 
-			config.addDefault("Abilities.Earth.EarthSmash.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthSmash.Duration", 300000);
-			config.addDefault("Abilities.Earth.EarthSmash.SelectRange", 12);
-			config.addDefault("Abilities.Earth.EarthSmash.ChargeTime", 500);
-			config.addDefault("Abilities.Earth.EarthSmash.Cooldown", 1000);
-			config.addDefault("Abilities.Earth.EarthSmash.MinimumDamage", 2);
-			config.addDefault("Abilities.Earth.EarthSmash.MaximumDamage", 5);
-			config.addDefault("Abilities.Earth.EarthSmash.Knockback", 1.8);
-			config.addDefault("Abilities.Earth.EarthSmash.Knockup", 0.15);
-			config.addDefault("Abilities.Earth.EarthSmash.Lift.Knockup", 1.1);
-			config.addDefault("Abilities.Earth.EarthSmash.Lift.Range", 3.5);
-			config.addDefault("Abilities.Earth.EarthSmash.Flight.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthSmash.Flight.Speed", 1.0);
-			config.addDefault("Abilities.Earth.EarthSmash.Flight.Duration", 300000);
-			config.addDefault("Abilities.Earth.EarthSmash.Flight.AnimationInterval", 0);
-			config.addDefault("Abilities.Earth.EarthSmash.Flight.DetectionRadius", 3.5);
-			config.addDefault("Abilities.Earth.EarthSmash.Grab.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthSmash.Grab.Range", 20);
-			config.addDefault("Abilities.Earth.EarthSmash.Grab.DetectionRadius", 1.5);
-			config.addDefault("Abilities.Earth.EarthSmash.Shoot.Range", 32);
-			config.addDefault("Abilities.Earth.EarthSmash.Shoot.AnimationInterval", 67);
-			config.addDefault("Abilities.Earth.EarthSmash.Shoot.CollisionRadius", 2);
-			config.addDefault("Abilities.Earth.EarthSmash.RequiredBendableBlocks", 8);
-			config.addDefault("Abilities.Earth.EarthSmash.MaxBlocksToPassThrough", 2);
-			config.addDefault("Abilities.Earth.EarthSmash.LiftAnimationInterval", 50);
+			config.addDefault("Abilities.Earth.EarthSmash.Enabled", BloodTuning.Base_Earth_EarthSmash_Enabled);
+			config.addDefault("Abilities.Earth.EarthSmash.Duration", BloodTuning.Base_Earth_EarthSmash_Duration);
+			config.addDefault("Abilities.Earth.EarthSmash.SelectRange", BloodTuning.Base_Earth_EarthSmash_SelectRange);
+			config.addDefault("Abilities.Earth.EarthSmash.ChargeTime", BloodTuning.Base_Earth_EarthSmash_ChargeTime);
+			config.addDefault("Abilities.Earth.EarthSmash.Cooldown", BloodTuning.Base_Earth_EarthSmash_Cooldown);
+			config.addDefault("Abilities.Earth.EarthSmash.MinimumDamage", BloodTuning.Base_Earth_EarthSmash_MinimumDamage);
+			config.addDefault("Abilities.Earth.EarthSmash.MaximumDamage", BloodTuning.Base_Earth_EarthSmash_MaximumDamage);
+			config.addDefault("Abilities.Earth.EarthSmash.Knockback", BloodTuning.Base_Earth_EarthSmash_Knockback);
+			config.addDefault("Abilities.Earth.EarthSmash.Knockup", BloodTuning.Base_Earth_EarthSmash_Knockup);
+			config.addDefault("Abilities.Earth.EarthSmash.Lift.Knockup", BloodTuning.Base_Earth_EarthSmash_Lift_Knockup);
+			config.addDefault("Abilities.Earth.EarthSmash.Lift.Range", BloodTuning.Base_Earth_EarthSmash_Lift_Range);
+			config.addDefault("Abilities.Earth.EarthSmash.Flight.Enabled", BloodTuning.Base_Earth_EarthSmash_Flight_Enabled);
+			config.addDefault("Abilities.Earth.EarthSmash.Flight.Speed", BloodTuning.Base_Earth_EarthSmash_Flight_Speed);
+			config.addDefault("Abilities.Earth.EarthSmash.Flight.Duration", BloodTuning.Base_Earth_EarthSmash_Flight_Duration);
+			config.addDefault("Abilities.Earth.EarthSmash.Flight.AnimationInterval", BloodTuning.Base_Earth_EarthSmash_Flight_AnimationInterval);
+			config.addDefault("Abilities.Earth.EarthSmash.Flight.DetectionRadius", BloodTuning.Base_Earth_EarthSmash_Flight_DetectionRadius);
+			config.addDefault("Abilities.Earth.EarthSmash.Grab.Enabled", BloodTuning.Base_Earth_EarthSmash_Grab_Enabled);
+			config.addDefault("Abilities.Earth.EarthSmash.Grab.Range", BloodTuning.Base_Earth_EarthSmash_Grab_Range);
+			config.addDefault("Abilities.Earth.EarthSmash.Grab.DetectionRadius", BloodTuning.Base_Earth_EarthSmash_Grab_DetectionRadius);
+			config.addDefault("Abilities.Earth.EarthSmash.Shoot.Range", BloodTuning.Base_Earth_EarthSmash_Shoot_Range);
+			config.addDefault("Abilities.Earth.EarthSmash.Shoot.AnimationInterval", BloodTuning.Base_Earth_EarthSmash_Shoot_AnimationInterval);
+			config.addDefault("Abilities.Earth.EarthSmash.Shoot.CollisionRadius", BloodTuning.Base_Earth_EarthSmash_Shoot_CollisionRadius);
+			config.addDefault("Abilities.Earth.EarthSmash.RequiredBendableBlocks", BloodTuning.Base_Earth_EarthSmash_RequiredBendableBlocks);
+			config.addDefault("Abilities.Earth.EarthSmash.MaxBlocksToPassThrough", BloodTuning.Base_Earth_EarthSmash_MaxBlocksToPassThrough);
+			config.addDefault("Abilities.Earth.EarthSmash.LiftAnimationInterval", BloodTuning.Base_Earth_EarthSmash_LiftAnimationInterval);
 
-			config.addDefault("Abilities.Earth.MetalClips.Enabled", true);
-			config.addDefault("Abilities.Earth.MetalClips.ControlWindupTicks", 6);
-			config.addDefault("Abilities.Earth.MetalClips.Damage", 2);
-			config.addDefault("Abilities.Earth.MetalClips.Range", 10);
-			config.addDefault("Abilities.Earth.MetalClips.Cooldown", 3500);
-			config.addDefault("Abilities.Earth.MetalClips.Duration", 3000);
-			config.addDefault("Abilities.Earth.MetalClips.Shoot.Cooldown", 600);
-			config.addDefault("Abilities.Earth.MetalClips.Shoot.Speed", 0.9);
-			config.addDefault("Abilities.Earth.MetalClips.Magnet.Range", 20);
-			config.addDefault("Abilities.Earth.MetalClips.Magnet.Speed", 0.6);
-			config.addDefault("Abilities.Earth.MetalClips.Magnet.Cooldown", 1000);
-			config.addDefault("Abilities.Earth.MetalClips.Crush.Damage", 1);
-			config.addDefault("Abilities.Earth.MetalClips.Crush.Cooldown", 2000);
-			config.addDefault("Abilities.Earth.MetalClips.ThrowEnabled", true);
-			config.addDefault("Abilities.Earth.MetalClips.ClipsRequired", 4);
-			config.addDefault("Abilities.Earth.MetalClips.ControlRange", 20);
-			config.addDefault("Abilities.Earth.MetalClips.ControlSpeed", .6);
-			config.addDefault("Abilities.Earth.MetalClips.ThrowStrength", 1);
+			config.addDefault("Abilities.Earth.MetalClips.Enabled", BloodTuning.Base_Earth_MetalClips_Enabled);
+			config.addDefault("Abilities.Earth.MetalClips.ControlWindupTicks", BloodTuning.Base_Earth_MetalClips_ControlWindupTicks);
+			config.addDefault("Abilities.Earth.MetalClips.Damage", BloodTuning.Base_Earth_MetalClips_Damage);
+			config.addDefault("Abilities.Earth.MetalClips.Range", BloodTuning.Base_Earth_MetalClips_Range);
+			config.addDefault("Abilities.Earth.MetalClips.Cooldown", BloodTuning.Base_Earth_MetalClips_Cooldown);
+			config.addDefault("Abilities.Earth.MetalClips.Duration", BloodTuning.Base_Earth_MetalClips_Duration);
+			config.addDefault("Abilities.Earth.MetalClips.Shoot.Cooldown", BloodTuning.Base_Earth_MetalClips_Shoot_Cooldown);
+			config.addDefault("Abilities.Earth.MetalClips.Shoot.Speed", BloodTuning.Base_Earth_MetalClips_Shoot_Speed);
+			config.addDefault("Abilities.Earth.MetalClips.Magnet.Range", BloodTuning.Base_Earth_MetalClips_Magnet_Range);
+			config.addDefault("Abilities.Earth.MetalClips.Magnet.Speed", BloodTuning.Base_Earth_MetalClips_Magnet_Speed);
+			config.addDefault("Abilities.Earth.MetalClips.Magnet.Cooldown", BloodTuning.Base_Earth_MetalClips_Magnet_Cooldown);
+			config.addDefault("Abilities.Earth.MetalClips.Crush.Damage", BloodTuning.Base_Earth_MetalClips_Crush_Damage);
+			config.addDefault("Abilities.Earth.MetalClips.Crush.Cooldown", BloodTuning.Base_Earth_MetalClips_Crush_Cooldown);
+			config.addDefault("Abilities.Earth.MetalClips.ThrowEnabled", BloodTuning.Base_Earth_MetalClips_ThrowEnabled);
+			config.addDefault("Abilities.Earth.MetalClips.ClipsRequired", BloodTuning.Base_Earth_MetalClips_ClipsRequired);
+			config.addDefault("Abilities.Earth.MetalClips.ControlRange", BloodTuning.Base_Earth_MetalClips_ControlRange);
+			config.addDefault("Abilities.Earth.MetalClips.ControlSpeed", BloodTuning.Base_Earth_MetalClips_ControlSpeed);
+			config.addDefault("Abilities.Earth.MetalClips.ThrowStrength", BloodTuning.Base_Earth_MetalClips_ThrowStrength);
 
-			config.addDefault("Abilities.Earth.Push.Enabled", true);
+			config.addDefault("Abilities.Earth.Push.Enabled", BloodTuning.Base_Earth_Push_Enabled);
 
-			config.addDefault("Abilities.Earth.RaiseEarth.Enabled", true);
-			config.addDefault("Abilities.Earth.RaiseEarth.Speed", 10);
-			config.addDefault("Abilities.Earth.RaiseEarth.Duration", 120000);
-			config.addDefault("Abilities.Earth.RaiseEarth.Column.SelectRange", 20);
-			config.addDefault("Abilities.Earth.RaiseEarth.Column.Height", 8);
-			config.addDefault("Abilities.Earth.RaiseEarth.Column.Cooldown", 1000);
-			config.addDefault("Abilities.Earth.RaiseEarth.Wall.SelectRange", 20);
-			config.addDefault("Abilities.Earth.RaiseEarth.Wall.Height", 4);
-			config.addDefault("Abilities.Earth.RaiseEarth.Wall.Width", 4);
-			config.addDefault("Abilities.Earth.RaiseEarth.Wall.Cooldown", 1000);
+			config.addDefault("Abilities.Earth.RaiseEarth.Enabled", BloodTuning.Base_Earth_RaiseEarth_Enabled);
+			config.addDefault("Abilities.Earth.RaiseEarth.Speed", BloodTuning.Base_Earth_RaiseEarth_Speed);
+			config.addDefault("Abilities.Earth.RaiseEarth.Duration", BloodTuning.Base_Earth_RaiseEarth_Duration);
+			config.addDefault("Abilities.Earth.RaiseEarth.Column.SelectRange", BloodTuning.Base_Earth_RaiseEarth_Column_SelectRange);
+			config.addDefault("Abilities.Earth.RaiseEarth.Column.Height", BloodTuning.Base_Earth_RaiseEarth_Column_Height);
+			config.addDefault("Abilities.Earth.RaiseEarth.Column.Cooldown", BloodTuning.Base_Earth_RaiseEarth_Column_Cooldown);
+			config.addDefault("Abilities.Earth.RaiseEarth.Wall.SelectRange", BloodTuning.Base_Earth_RaiseEarth_Wall_SelectRange);
+			config.addDefault("Abilities.Earth.RaiseEarth.Wall.Height", BloodTuning.Base_Earth_RaiseEarth_Wall_Height);
+			config.addDefault("Abilities.Earth.RaiseEarth.Wall.Width", BloodTuning.Base_Earth_RaiseEarth_Wall_Width);
+			config.addDefault("Abilities.Earth.RaiseEarth.Wall.Cooldown", BloodTuning.Base_Earth_RaiseEarth_Wall_Cooldown);
 
-			config.addDefault("Abilities.Earth.Shockwave.Enabled", true);
-			config.addDefault("Abilities.Earth.Shockwave.BlockDisplays", true);
-			config.addDefault("Abilities.Earth.Shockwave.MoveTerrain", false);
-			config.addDefault("Abilities.Earth.Shockwave.FallThreshold", 6);
-			config.addDefault("Abilities.Earth.Shockwave.ChargeTime", 800);
-			config.addDefault("Abilities.Earth.Shockwave.Cooldown", 800);
-			config.addDefault("Abilities.Earth.Shockwave.Damage", 4);
-			config.addDefault("Abilities.Earth.Shockwave.Knockback", 0.1);
-			config.addDefault("Abilities.Earth.Shockwave.Range", 8);
-			config.addDefault("Abilities.Earth.Shockwave.Angle", 15);
+			config.addDefault("Abilities.Earth.Shockwave.Enabled", BloodTuning.Base_Earth_Shockwave_Enabled);
+			config.addDefault("Abilities.Earth.Shockwave.BlockDisplays", BloodTuning.Base_Earth_Shockwave_BlockDisplays);
+			config.addDefault("Abilities.Earth.Shockwave.MoveTerrain", BloodTuning.Base_Earth_Shockwave_MoveTerrain);
+			config.addDefault("Abilities.Earth.Shockwave.FallThreshold", BloodTuning.Base_Earth_Shockwave_FallThreshold);
+			config.addDefault("Abilities.Earth.Shockwave.ChargeTime", BloodTuning.Base_Earth_Shockwave_ChargeTime);
+			config.addDefault("Abilities.Earth.Shockwave.Cooldown", BloodTuning.Base_Earth_Shockwave_Cooldown);
+			config.addDefault("Abilities.Earth.Shockwave.Damage", BloodTuning.Base_Earth_Shockwave_Damage);
+			config.addDefault("Abilities.Earth.Shockwave.Knockback", BloodTuning.Base_Earth_Shockwave_Knockback);
+			config.addDefault("Abilities.Earth.Shockwave.Range", BloodTuning.Base_Earth_Shockwave_Range);
+			config.addDefault("Abilities.Earth.Shockwave.Angle", BloodTuning.Base_Earth_Shockwave_Angle);
 
-			config.addDefault("Abilities.Earth.Tremorsense.Enabled", true);
-			config.addDefault("Abilities.Earth.Tremorsense.Listening.Enabled", true);
-			config.addDefault("Abilities.Earth.Tremorsense.Listening.Cooldown", 6000);
-			config.addDefault("Abilities.Earth.Tremorsense.Listening.Duration", 20);
-			config.addDefault("Abilities.Earth.Tremorsense.Listening.Range", 7);
-			config.addDefault("Abilities.Earth.Tremorsense.SenseRange", 23);
-			config.addDefault("Abilities.Earth.Tremorsense.SenseDurationTicks", 15);
-			config.addDefault("Abilities.Earth.Tremorsense.SenseDelayTicks", 0);
-			config.addDefault("Abilities.Earth.Tremorsense.BlindMultiplier", 5.0);
-			config.addDefault("Abilities.Earth.Tremorsense.SandMultiplier", 0.4);
-			config.addDefault("Abilities.Earth.Tremorsense.EarthOnly", false);
-			config.addDefault("Abilities.Earth.Tremorsense.SenseWaves", true);
-			config.addDefault("Abilities.Earth.Tremorsense.ImprovedWaves", true);
-			config.addDefault("Abilities.Earth.Tremorsense.ShockwaveRange", 8.0);
-			config.addDefault("Abilities.Earth.Tremorsense.MaxDepth", 10);
-			config.addDefault("Abilities.Earth.Tremorsense.Radius", 5);
-			config.addDefault("Abilities.Earth.Tremorsense.LightThreshold", 7);
-			config.addDefault("Abilities.Earth.Tremorsense.Cooldown", 1000);
-			config.addDefault("Abilities.Earth.Tremorsense.StickyRange", 3);
+			config.addDefault("Abilities.Earth.Tremorsense.Enabled", BloodTuning.Base_Earth_Tremorsense_Enabled);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Enabled", BloodTuning.Base_Earth_Tremorsense_Listening_Enabled);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Cooldown", BloodTuning.Base_Earth_Tremorsense_Listening_Cooldown);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Duration", BloodTuning.Base_Earth_Tremorsense_Listening_Duration);
+			config.addDefault("Abilities.Earth.Tremorsense.Listening.Range", BloodTuning.Base_Earth_Tremorsense_Listening_Range);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseRange", BloodTuning.Base_Earth_Tremorsense_SenseRange);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseDurationTicks", BloodTuning.Base_Earth_Tremorsense_SenseDurationTicks);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseDelayTicks", BloodTuning.Base_Earth_Tremorsense_SenseDelayTicks);
+			config.addDefault("Abilities.Earth.Tremorsense.BlindMultiplier", BloodTuning.Base_Earth_Tremorsense_BlindMultiplier);
+			config.addDefault("Abilities.Earth.Tremorsense.SandMultiplier", BloodTuning.Base_Earth_Tremorsense_SandMultiplier);
+			config.addDefault("Abilities.Earth.Tremorsense.EarthOnly", BloodTuning.Base_Earth_Tremorsense_EarthOnly);
+			config.addDefault("Abilities.Earth.Tremorsense.SenseWaves", BloodTuning.Base_Earth_Tremorsense_SenseWaves);
+			config.addDefault("Abilities.Earth.Tremorsense.ImprovedWaves", BloodTuning.Base_Earth_Tremorsense_ImprovedWaves);
+			config.addDefault("Abilities.Earth.Tremorsense.ShockwaveRange", BloodTuning.Base_Earth_Tremorsense_ShockwaveRange);
+			config.addDefault("Abilities.Earth.Tremorsense.MaxDepth", BloodTuning.Base_Earth_Tremorsense_MaxDepth);
+			config.addDefault("Abilities.Earth.Tremorsense.Radius", BloodTuning.Base_Earth_Tremorsense_Radius);
+			config.addDefault("Abilities.Earth.Tremorsense.LightThreshold", BloodTuning.Base_Earth_Tremorsense_LightThreshold);
+			config.addDefault("Abilities.Earth.Tremorsense.Cooldown", BloodTuning.Base_Earth_Tremorsense_Cooldown);
+			config.addDefault("Abilities.Earth.Tremorsense.StickyRange", BloodTuning.Base_Earth_Tremorsense_StickyRange);
 
-			config.addDefault("Abilities.Earth.EarthPillars.Duration", 120000);
-            config.addDefault("Abilities.Earth.EarthPillars.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthPillars.BlockDisplays", true);
-			config.addDefault("Abilities.Earth.EarthPillars.MoveTerrain", false);
-			config.addDefault("Abilities.Earth.EarthPillars.Cooldown", 1500);
-			config.addDefault("Abilities.Earth.EarthPillars.Radius", 9);
-			config.addDefault("Abilities.Earth.EarthPillars.Knockup", 1);
-			config.addDefault("Abilities.Earth.EarthPillars.Damage.Enabled", true);
-			config.addDefault("Abilities.Earth.EarthPillars.Damage.Value", 4);
-			config.addDefault("Abilities.Earth.EarthPillars.FallThreshold", 6);
+			config.addDefault("Abilities.Earth.EarthPillars.Duration", BloodTuning.Base_Earth_EarthPillars_Duration);
+            config.addDefault("Abilities.Earth.EarthPillars.Enabled", BloodTuning.Base_Earth_EarthPillars_Enabled);
+			config.addDefault("Abilities.Earth.EarthPillars.BlockDisplays", BloodTuning.Base_Earth_EarthPillars_BlockDisplays);
+			config.addDefault("Abilities.Earth.EarthPillars.MoveTerrain", BloodTuning.Base_Earth_EarthPillars_MoveTerrain);
+			config.addDefault("Abilities.Earth.EarthPillars.Cooldown", BloodTuning.Base_Earth_EarthPillars_Cooldown);
+			config.addDefault("Abilities.Earth.EarthPillars.Radius", BloodTuning.Base_Earth_EarthPillars_Radius);
+			config.addDefault("Abilities.Earth.EarthPillars.Knockup", BloodTuning.Base_Earth_EarthPillars_Knockup);
+			config.addDefault("Abilities.Earth.EarthPillars.Damage.Enabled", BloodTuning.Base_Earth_EarthPillars_Damage_Enabled);
+			config.addDefault("Abilities.Earth.EarthPillars.Damage.Value", BloodTuning.Base_Earth_EarthPillars_Damage_Value);
+			config.addDefault("Abilities.Earth.EarthPillars.FallThreshold", BloodTuning.Base_Earth_EarthPillars_FallThreshold);
 			config.addDefault("Abilities.Earth.EarthPillars.Combination", Arrays.asList("Shockwave:SNEAK_DOWN", "Shockwave:SNEAK_UP", "Shockwave:SNEAK_DOWN", "Catapult:SNEAK_UP"));
 
-			config.addDefault("Abilities.Fire.Blaze.Enabled", true);
-			config.addDefault("Abilities.Fire.Blaze.Arc", 16);
-			config.addDefault("Abilities.Fire.Blaze.ArcStep", 2.0);
-			config.addDefault("Abilities.Fire.Blaze.FireDuration", 400);
-			config.addDefault("Abilities.Fire.Blaze.Range", 11);
-			config.addDefault("Abilities.Fire.Blaze.Speed", 50);
-			config.addDefault("Abilities.Fire.Blaze.Cooldown", 500);
-			config.addDefault("Abilities.Fire.Blaze.Ring.Range", 7);
-			config.addDefault("Abilities.Fire.Blaze.Ring.Angle", 10);
-			config.addDefault("Abilities.Fire.Blaze.Ring.Cooldown", 500);
+			config.addDefault("Abilities.Fire.Blaze.Enabled", BloodTuning.Base_Fire_Blaze_Enabled);
+			config.addDefault("Abilities.Fire.Blaze.Arc", BloodTuning.Base_Fire_Blaze_Arc);
+			config.addDefault("Abilities.Fire.Blaze.ArcStep", BloodTuning.Base_Fire_Blaze_ArcStep);
+			config.addDefault("Abilities.Fire.Blaze.FireDuration", BloodTuning.Base_Fire_Blaze_FireDuration);
+			config.addDefault("Abilities.Fire.Blaze.Range", BloodTuning.Base_Fire_Blaze_Range);
+			config.addDefault("Abilities.Fire.Blaze.Speed", BloodTuning.Base_Fire_Blaze_Speed);
+			config.addDefault("Abilities.Fire.Blaze.Cooldown", BloodTuning.Base_Fire_Blaze_Cooldown);
+			config.addDefault("Abilities.Fire.Blaze.Ring.Range", BloodTuning.Base_Fire_Blaze_Ring_Range);
+			config.addDefault("Abilities.Fire.Blaze.Ring.Angle", BloodTuning.Base_Fire_Blaze_Ring_Angle);
+			config.addDefault("Abilities.Fire.Blaze.Ring.Cooldown", BloodTuning.Base_Fire_Blaze_Ring_Cooldown);
 
-			config.addDefault("Abilities.Fire.Combustion.Enabled", true);
-			config.addDefault("Abilities.Fire.Combustion.Cooldown", 2000);
-			config.addDefault("Abilities.Fire.Combustion.MinimumCharge", 10);
-			config.addDefault("Abilities.Fire.Combustion.ClassicTargeting", true);
-			config.addDefault("Abilities.Fire.Combustion.MinimumAimRange", 30);
-			config.addDefault("Abilities.Fire.Combustion.MaximumCharge", 50);
-			config.addDefault("Abilities.Fire.Combustion.MaximumTurn", 0.05);
-			config.addDefault("Abilities.Fire.Combustion.SteeringDuration", 18);
-			config.addDefault("Abilities.Fire.Combustion.CurveDelay", 1);
-			config.addDefault("Abilities.Fire.Combustion.ForfeitCooldown", 15000);
-			config.addDefault("Abilities.Fire.Combustion.ExplodeOnClick", false);
-			config.addDefault("Abilities.Fire.Combustion.RingSize", 1.45);
-			config.addDefault("Abilities.Fire.Combustion.WaterExtraRadius", 3.5);
-			config.addDefault("Abilities.Fire.Combustion.WaterDamage", 3);
-			config.addDefault("Abilities.Fire.Combustion.WaterParticles", true);
-			config.addDefault("Abilities.Fire.Combustion.FireDuration", 80);
-			config.addDefault("Abilities.Fire.Combustion.Push", 0);
-			config.addDefault("Abilities.Fire.Combustion.MisfireDamage", 8.5);
-			config.addDefault("Abilities.Fire.Combustion.Debris", true);
-			config.addDefault("Abilities.Fire.Combustion.RevertTicks", 2400);
-			config.addDefault("Abilities.Fire.Combustion.BreakBlocks", true);
-			config.addDefault("Abilities.Fire.Combustion.ExplosivePower", 2.0);
-			config.addDefault("Abilities.Fire.Combustion.Damage", 8.5);
-			config.addDefault("Abilities.Fire.Combustion.Radius", 4);
-			config.addDefault("Abilities.Fire.Combustion.Range", 50);
-			config.addDefault("Abilities.Fire.Combustion.Speed", 31.36);
+			config.addDefault("Abilities.Fire.Combustion.Enabled", BloodTuning.Base_Fire_Combustion_Enabled);
+			config.addDefault("Abilities.Fire.Combustion.Cooldown", BloodTuning.Base_Fire_Combustion_Cooldown);
+			config.addDefault("Abilities.Fire.Combustion.MinimumCharge", BloodTuning.Base_Fire_Combustion_MinimumCharge);
+			config.addDefault("Abilities.Fire.Combustion.ClassicTargeting", BloodTuning.Base_Fire_Combustion_ClassicTargeting);
+			config.addDefault("Abilities.Fire.Combustion.MinimumAimRange", BloodTuning.Base_Fire_Combustion_MinimumAimRange);
+			config.addDefault("Abilities.Fire.Combustion.MaximumCharge", BloodTuning.Base_Fire_Combustion_MaximumCharge);
+			config.addDefault("Abilities.Fire.Combustion.MaximumTurn", BloodTuning.Base_Fire_Combustion_MaximumTurn);
+			config.addDefault("Abilities.Fire.Combustion.SteeringDuration", BloodTuning.Base_Fire_Combustion_SteeringDuration);
+			config.addDefault("Abilities.Fire.Combustion.CurveDelay", BloodTuning.Base_Fire_Combustion_CurveDelay);
+			config.addDefault("Abilities.Fire.Combustion.ForfeitCooldown", BloodTuning.Base_Fire_Combustion_ForfeitCooldown);
+			config.addDefault("Abilities.Fire.Combustion.ExplodeOnClick", BloodTuning.Base_Fire_Combustion_ExplodeOnClick);
+			config.addDefault("Abilities.Fire.Combustion.RingSize", BloodTuning.Base_Fire_Combustion_RingSize);
+			config.addDefault("Abilities.Fire.Combustion.WaterExtraRadius", BloodTuning.Base_Fire_Combustion_WaterExtraRadius);
+			config.addDefault("Abilities.Fire.Combustion.WaterDamage", BloodTuning.Base_Fire_Combustion_WaterDamage);
+			config.addDefault("Abilities.Fire.Combustion.WaterParticles", BloodTuning.Base_Fire_Combustion_WaterParticles);
+			config.addDefault("Abilities.Fire.Combustion.FireDuration", BloodTuning.Base_Fire_Combustion_FireDuration);
+			config.addDefault("Abilities.Fire.Combustion.Push", BloodTuning.Base_Fire_Combustion_Push);
+			config.addDefault("Abilities.Fire.Combustion.MisfireDamage", BloodTuning.Base_Fire_Combustion_MisfireDamage);
+			config.addDefault("Abilities.Fire.Combustion.Debris", BloodTuning.Base_Fire_Combustion_Debris);
+			config.addDefault("Abilities.Fire.Combustion.RevertTicks", BloodTuning.Base_Fire_Combustion_RevertTicks);
+			config.addDefault("Abilities.Fire.Combustion.BreakBlocks", BloodTuning.Base_Fire_Combustion_BreakBlocks);
+			config.addDefault("Abilities.Fire.Combustion.ExplosivePower", BloodTuning.Base_Fire_Combustion_ExplosivePower);
+			config.addDefault("Abilities.Fire.Combustion.Damage", BloodTuning.Base_Fire_Combustion_Damage);
+			config.addDefault("Abilities.Fire.Combustion.Radius", BloodTuning.Base_Fire_Combustion_Radius);
+			config.addDefault("Abilities.Fire.Combustion.Range", BloodTuning.Base_Fire_Combustion_Range);
+			config.addDefault("Abilities.Fire.Combustion.Speed", BloodTuning.Base_Fire_Combustion_Speed);
 
-			config.addDefault("Abilities.Fire.FireBlast.Enabled", true);
-			config.addDefault("Abilities.Fire.FireBlast.Speed", 20);
-			config.addDefault("Abilities.Fire.FireBlast.Range", 20);
-			config.addDefault("Abilities.Fire.FireBlast.CollisionRadius", 1.0);
-			config.addDefault("Abilities.Fire.FireBlast.Knockback", 0.3);
-			config.addDefault("Abilities.Fire.FireBlast.Damage", 3);
-			config.addDefault("Abilities.Fire.FireBlast.Cooldown", 1500);
-			config.addDefault("Abilities.Fire.FireBlast.Dissipate", false);
-			config.addDefault("Abilities.Fire.FireBlast.FurnaceHeatTicks", 800);
-			config.addDefault("Abilities.Fire.FireBurst.FurnaceHeatTicks", 800);
-			config.addDefault("Abilities.Fire.FireBlast.FireTicks", 0);
-			config.addDefault("Abilities.Fire.FireBlast.SmokeParticleRadius", 0.3);
-			config.addDefault("Abilities.Fire.FireBlast.FlameParticleRadius", 0.275);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.Speed", 2);
-            config.addDefault("Abilities.Fire.FireBlast.Charged.ChargeTime", 3000);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.Cooldown", 2000);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.CollisionRadius", 2);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.MinimumDamage", 2);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.MaximumDamage", 4);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.DamageRadius", 4);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.DamageBlocks", true);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.ExplosionRadius", 1);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.Range", 20);
-			config.addDefault("Abilities.Fire.FireBlast.Charged.FireTicks", 0);
+			config.addDefault("Abilities.Fire.FireBlast.Enabled", BloodTuning.Base_Fire_FireBlast_Enabled);
+			config.addDefault("Abilities.Fire.FireBlast.Speed", BloodTuning.Base_Fire_FireBlast_Speed);
+			config.addDefault("Abilities.Fire.FireBlast.Range", BloodTuning.Base_Fire_FireBlast_Range);
+			config.addDefault("Abilities.Fire.FireBlast.CollisionRadius", BloodTuning.Base_Fire_FireBlast_CollisionRadius);
+			config.addDefault("Abilities.Fire.FireBlast.Knockback", BloodTuning.Base_Fire_FireBlast_Knockback);
+			config.addDefault("Abilities.Fire.FireBlast.Damage", BloodTuning.Base_Fire_FireBlast_Damage);
+			config.addDefault("Abilities.Fire.FireBlast.Cooldown", BloodTuning.Base_Fire_FireBlast_Cooldown);
+			config.addDefault("Abilities.Fire.FireBlast.Dissipate", BloodTuning.Base_Fire_FireBlast_Dissipate);
+			config.addDefault("Abilities.Fire.FireBlast.FurnaceHeatTicks", BloodTuning.Base_Fire_FireBlast_FurnaceHeatTicks);
+			config.addDefault("Abilities.Fire.FireBurst.FurnaceHeatTicks", BloodTuning.Base_Fire_FireBurst_FurnaceHeatTicks);
+			config.addDefault("Abilities.Fire.FireBlast.FireTicks", BloodTuning.Base_Fire_FireBlast_FireTicks);
+			config.addDefault("Abilities.Fire.FireBlast.SmokeParticleRadius", BloodTuning.Base_Fire_FireBlast_SmokeParticleRadius);
+			config.addDefault("Abilities.Fire.FireBlast.FlameParticleRadius", BloodTuning.Base_Fire_FireBlast_FlameParticleRadius);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.Speed", BloodTuning.Base_Fire_FireBlast_Charged_Speed);
+            config.addDefault("Abilities.Fire.FireBlast.Charged.ChargeTime", BloodTuning.Base_Fire_FireBlast_Charged_ChargeTime);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.Cooldown", BloodTuning.Base_Fire_FireBlast_Charged_Cooldown);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.CollisionRadius", BloodTuning.Base_Fire_FireBlast_Charged_CollisionRadius);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.MinimumDamage", BloodTuning.Base_Fire_FireBlast_Charged_MinimumDamage);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.MaximumDamage", BloodTuning.Base_Fire_FireBlast_Charged_MaximumDamage);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.DamageRadius", BloodTuning.Base_Fire_FireBlast_Charged_DamageRadius);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.DamageBlocks", BloodTuning.Base_Fire_FireBlast_Charged_DamageBlocks);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.ExplosionRadius", BloodTuning.Base_Fire_FireBlast_Charged_ExplosionRadius);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.Range", BloodTuning.Base_Fire_FireBlast_Charged_Range);
+			config.addDefault("Abilities.Fire.FireBlast.Charged.FireTicks", BloodTuning.Base_Fire_FireBlast_Charged_FireTicks);
 
-			config.addDefault("Abilities.Fire.FireBurst.Enabled", true);
-			config.addDefault("Abilities.Fire.FireBurst.Damage", 2);
-			config.addDefault("Abilities.Fire.FireBurst.Ignite", true);
-			config.addDefault("Abilities.Fire.FireBurst.ChargeTime", 3500);
-			config.addDefault("Abilities.Fire.FireBurst.Cooldown", 0);
-			config.addDefault("Abilities.Fire.FireBurst.Range", 14);
-			config.addDefault("Abilities.Fire.FireBurst.AnglePhi", 10);
-			config.addDefault("Abilities.Fire.FireBurst.AngleTheta", 10);
-			config.addDefault("Abilities.Fire.FireBurst.ParticlesPercentage", 5);
+			config.addDefault("Abilities.Fire.FireBurst.Enabled", BloodTuning.Base_Fire_FireBurst_Enabled);
+			config.addDefault("Abilities.Fire.FireBurst.Damage", BloodTuning.Base_Fire_FireBurst_Damage);
+			config.addDefault("Abilities.Fire.FireBurst.Ignite", BloodTuning.Base_Fire_FireBurst_Ignite);
+			config.addDefault("Abilities.Fire.FireBurst.ChargeTime", BloodTuning.Base_Fire_FireBurst_ChargeTime);
+			config.addDefault("Abilities.Fire.FireBurst.Cooldown", BloodTuning.Base_Fire_FireBurst_Cooldown);
+			config.addDefault("Abilities.Fire.FireBurst.Range", BloodTuning.Base_Fire_FireBurst_Range);
+			config.addDefault("Abilities.Fire.FireBurst.AnglePhi", BloodTuning.Base_Fire_FireBurst_AnglePhi);
+			config.addDefault("Abilities.Fire.FireBurst.AngleTheta", BloodTuning.Base_Fire_FireBurst_AngleTheta);
+			config.addDefault("Abilities.Fire.FireBurst.ParticlesPercentage", BloodTuning.Base_Fire_FireBurst_ParticlesPercentage);
 
-        config.addDefault("Abilities.Global.Passive.WallRun.Enabled", true);
-        config.addDefault("Abilities.Global.Passive.WallRun.DurationTicks", 2);
-        config.addDefault("Abilities.Global.Passive.WallRun.RecoveryTicks", 16);
-        config.addDefault("Abilities.Global.Passive.WallRun.Speed", 1.15);
-        config.addDefault("Abilities.Global.Passive.WallRun.Particles", true);
+        config.addDefault("Abilities.Global.Passive.WallRun.Enabled", BloodTuning.Base_Global_Passive_WallRun_Enabled);
+        config.addDefault("Abilities.Global.Passive.WallRun.DurationTicks", BloodTuning.Base_Global_Passive_WallRun_DurationTicks);
+        config.addDefault("Abilities.Global.Passive.WallRun.RecoveryTicks", BloodTuning.Base_Global_Passive_WallRun_RecoveryTicks);
+        config.addDefault("Abilities.Global.Passive.WallRun.Speed", BloodTuning.Base_Global_Passive_WallRun_Speed);
+        config.addDefault("Abilities.Global.Passive.WallRun.Particles", BloodTuning.Base_Global_Passive_WallRun_Particles);
         config.addDefault("Abilities.Global.Passive.WallRun.InvalidBlocks", java.util.List.of("BARRIER"));
-        config.addDefault("Abilities.Fire.FireShots.Enabled", true);
-        config.addDefault("Abilities.Fire.FireShots.Shots", 5);
-        config.addDefault("Abilities.Fire.FireShots.Range", 35.0);
-        config.addDefault("Abilities.Fire.FireShots.Damage", 1.5);
-        config.addDefault("Abilities.Fire.FireShots.Radius", 0.5);
-        config.addDefault("Abilities.Fire.FireShots.FireDurationTicks", 80);
-        config.addDefault("Abilities.Fire.FireShots.PreparationTicks", 2400);
-        config.addDefault("Abilities.Fire.FireShots.Cooldown", 1400);
-        config.addDefault("Abilities.Fire.FireBreath.Enabled", true);
-        config.addDefault("Abilities.Fire.FireBreath.Range", 9.0);
-        config.addDefault("Abilities.Fire.FireBreath.Damage", 1.0);
-        config.addDefault("Abilities.Fire.FireBreath.MobDamage", 2.0);
-        config.addDefault("Abilities.Fire.FireBreath.DurationTicks", 40);
-        config.addDefault("Abilities.Fire.FireBreath.MeltIntervalTicks", 3);
-        config.addDefault("Abilities.Fire.FireBreath.Cooldown", 3000);
-        config.addDefault("Abilities.Water.Mend.Enabled", true);
-        config.addDefault("Abilities.Water.Mend.ChargeTicks", 120);
-        config.addDefault("Abilities.Water.Mend.DurationTicks", 100);
-        config.addDefault("Abilities.Water.Mend.Cooldown", 2000);
-        config.addDefault("Abilities.Water.Mend.HealingAmplifier", 0);
-        config.addDefault("Abilities.Water.Mend.HungerAmplifier", 1);
-			config.addDefault("Abilities.Fire.FireSki.Enabled", true);
-        config.addDefault("Abilities.Fire.FireSki.Cooldown", 50);
-        config.addDefault("Abilities.Fire.FireSki.Duration", 1000);
-        config.addDefault("Abilities.Fire.FireSki.Speed", 1.0);
-        config.addDefault("Abilities.Fire.FireSki.IgniteEntities", true);
-        config.addDefault("Abilities.Fire.FireSki.FireTicks", 60);
-        config.addDefault("Abilities.Fire.FireSki.RequiredHeight", 0.6);
-        config.addDefault("Abilities.Fire.FireJet.Enabled", true);
-			config.addDefault("Abilities.Fire.FireJet.Speed", 0.5);
-			config.addDefault("Abilities.Fire.FireJet.Duration", 1200);
-			config.addDefault("Abilities.Fire.FireJet.Cooldown", 0);
-			config.addDefault("Abilities.Fire.FireJet.ShowGliding", false);
+        config.addDefault("Abilities.Fire.FireShots.Enabled", BloodTuning.Base_Fire_FireShots_Enabled);
+        config.addDefault("Abilities.Fire.FireShots.Shots", BloodTuning.Base_Fire_FireShots_Shots);
+        config.addDefault("Abilities.Fire.FireShots.Range", BloodTuning.Base_Fire_FireShots_Range);
+        config.addDefault("Abilities.Fire.FireShots.Damage", BloodTuning.Base_Fire_FireShots_Damage);
+        config.addDefault("Abilities.Fire.FireShots.Radius", BloodTuning.Base_Fire_FireShots_Radius);
+        config.addDefault("Abilities.Fire.FireShots.FireDurationTicks", BloodTuning.Base_Fire_FireShots_FireDurationTicks);
+        config.addDefault("Abilities.Fire.FireShots.PreparationTicks", BloodTuning.Base_Fire_FireShots_PreparationTicks);
+        config.addDefault("Abilities.Fire.FireShots.Cooldown", BloodTuning.Base_Fire_FireShots_Cooldown);
+        config.addDefault("Abilities.Fire.FireBreath.Enabled", BloodTuning.Base_Fire_FireBreath_Enabled);
+        config.addDefault("Abilities.Fire.FireBreath.Range", BloodTuning.Base_Fire_FireBreath_Range);
+        config.addDefault("Abilities.Fire.FireBreath.Damage", BloodTuning.Base_Fire_FireBreath_Damage);
+        config.addDefault("Abilities.Fire.FireBreath.MobDamage", BloodTuning.Base_Fire_FireBreath_MobDamage);
+        config.addDefault("Abilities.Fire.FireBreath.DurationTicks", BloodTuning.Base_Fire_FireBreath_DurationTicks);
+        config.addDefault("Abilities.Fire.FireBreath.MeltIntervalTicks", BloodTuning.Base_Fire_FireBreath_MeltIntervalTicks);
+        config.addDefault("Abilities.Fire.FireBreath.Cooldown", BloodTuning.Base_Fire_FireBreath_Cooldown);
+        config.addDefault("Abilities.Water.Mend.Enabled", BloodTuning.Base_Water_Mend_Enabled);
+        config.addDefault("Abilities.Water.Mend.ChargeTicks", BloodTuning.Base_Water_Mend_ChargeTicks);
+        config.addDefault("Abilities.Water.Mend.DurationTicks", BloodTuning.Base_Water_Mend_DurationTicks);
+        config.addDefault("Abilities.Water.Mend.Cooldown", BloodTuning.Base_Water_Mend_Cooldown);
+        config.addDefault("Abilities.Water.Mend.HealingAmplifier", BloodTuning.Base_Water_Mend_HealingAmplifier);
+        config.addDefault("Abilities.Water.Mend.HungerAmplifier", BloodTuning.Base_Water_Mend_HungerAmplifier);
+			config.addDefault("Abilities.Fire.FireSki.Enabled", BloodTuning.Base_Fire_FireSki_Enabled);
+        config.addDefault("Abilities.Fire.FireSki.Cooldown", BloodTuning.Base_Fire_FireSki_Cooldown);
+        config.addDefault("Abilities.Fire.FireSki.Duration", BloodTuning.Base_Fire_FireSki_Duration);
+        config.addDefault("Abilities.Fire.FireSki.Speed", BloodTuning.Base_Fire_FireSki_Speed);
+        config.addDefault("Abilities.Fire.FireSki.IgniteEntities", BloodTuning.Base_Fire_FireSki_IgniteEntities);
+        config.addDefault("Abilities.Fire.FireSki.FireTicks", BloodTuning.Base_Fire_FireSki_FireTicks);
+        config.addDefault("Abilities.Fire.FireSki.RequiredHeight", BloodTuning.Base_Fire_FireSki_RequiredHeight);
+        config.addDefault("Abilities.Fire.FireJet.Enabled", BloodTuning.Base_Fire_FireJet_Enabled);
+			config.addDefault("Abilities.Fire.FireJet.Speed", BloodTuning.Base_Fire_FireJet_Speed);
+			config.addDefault("Abilities.Fire.FireJet.Duration", BloodTuning.Base_Fire_FireJet_Duration);
+			config.addDefault("Abilities.Fire.FireJet.Cooldown", BloodTuning.Base_Fire_FireJet_Cooldown);
+			config.addDefault("Abilities.Fire.FireJet.ShowGliding", BloodTuning.Base_Fire_FireJet_ShowGliding);
 
-			config.addDefault("Abilities.Fire.FireManipulation.Enabled", false);
+			config.addDefault("Abilities.Fire.FireManipulation.Enabled", BloodTuning.Base_Fire_FireManipulation_Enabled);
 
-			config.addDefault("Abilities.Fire.FireManipulation.Stream.Cooldown", 12000);
-			config.addDefault("Abilities.Fire.FireManipulation.Stream.Range", 50);
-			config.addDefault("Abilities.Fire.FireManipulation.Stream.Damage", 2);
-			config.addDefault("Abilities.Fire.FireManipulation.Stream.Speed", 0.75);
-			config.addDefault("Abilities.Fire.FireManipulation.Stream.Particles", 50);
+			config.addDefault("Abilities.Fire.FireManipulation.Stream.Cooldown", BloodTuning.Base_Fire_FireManipulation_Stream_Cooldown);
+			config.addDefault("Abilities.Fire.FireManipulation.Stream.Range", BloodTuning.Base_Fire_FireManipulation_Stream_Range);
+			config.addDefault("Abilities.Fire.FireManipulation.Stream.Damage", BloodTuning.Base_Fire_FireManipulation_Stream_Damage);
+			config.addDefault("Abilities.Fire.FireManipulation.Stream.Speed", BloodTuning.Base_Fire_FireManipulation_Stream_Speed);
+			config.addDefault("Abilities.Fire.FireManipulation.Stream.Particles", BloodTuning.Base_Fire_FireManipulation_Stream_Particles);
 
-			config.addDefault("Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks", 20);
-            config.addDefault("Abilities.Fire.FireManipulation.Shield.FormTicks", 30);
-            config.addDefault("Abilities.Fire.FireManipulation.Shield.Cooldown", 6000);
-			config.addDefault("Abilities.Fire.FireManipulation.Shield.Range", 4);
-			config.addDefault("Abilities.Fire.FireManipulation.Shield.Damage", 1);
-			config.addDefault("Abilities.Fire.FireManipulation.Shield.MaxDuration", 5000L);
-			config.addDefault("Abilities.Fire.FireManipulation.Shield.Particles", 12);
+			config.addDefault("Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks", BloodTuning.Base_Fire_FireManipulation_Shield_MinimumDamageTicks);
+            config.addDefault("Abilities.Fire.FireManipulation.Shield.FormTicks", BloodTuning.Base_Fire_FireManipulation_Shield_FormTicks);
+            config.addDefault("Abilities.Fire.FireManipulation.Shield.Cooldown", BloodTuning.Base_Fire_FireManipulation_Shield_Cooldown);
+			config.addDefault("Abilities.Fire.FireManipulation.Shield.Range", BloodTuning.Base_Fire_FireManipulation_Shield_Range);
+			config.addDefault("Abilities.Fire.FireManipulation.Shield.Damage", BloodTuning.Base_Fire_FireManipulation_Shield_Damage);
+			config.addDefault("Abilities.Fire.FireManipulation.Shield.MaxDuration", BloodTuning.Base_Fire_FireManipulation_Shield_MaxDuration);
+			config.addDefault("Abilities.Fire.FireManipulation.Shield.Particles", BloodTuning.Base_Fire_FireManipulation_Shield_Particles);
 
-			config.addDefault("Abilities.Fire.FireShield.Enabled", true);
-			config.addDefault("Abilities.Fire.FireShield.Shield.Radius", 3);
-			config.addDefault("Abilities.Fire.FireShield.Shield.Duration", 1000);
-			config.addDefault("Abilities.Fire.FireShield.Shield.Cooldown", 500);
-			config.addDefault("Abilities.Fire.FireShield.Disc.Radius", 2);
-			config.addDefault("Abilities.Fire.FireShield.Disc.Duration", 1000);
-			config.addDefault("Abilities.Fire.FireShield.Disc.Cooldown", 500);
-			config.addDefault("Abilities.Fire.FireShield.Shield.FireTicks", 2);
-			config.addDefault("Abilities.Fire.FireShield.Disc.FireTicks", 2);
+			config.addDefault("Abilities.Fire.FireShield.Enabled", BloodTuning.Base_Fire_FireShield_Enabled);
+			config.addDefault("Abilities.Fire.FireShield.Shield.Radius", BloodTuning.Base_Fire_FireShield_Shield_Radius);
+			config.addDefault("Abilities.Fire.FireShield.Shield.Duration", BloodTuning.Base_Fire_FireShield_Shield_Duration);
+			config.addDefault("Abilities.Fire.FireShield.Shield.Cooldown", BloodTuning.Base_Fire_FireShield_Shield_Cooldown);
+			config.addDefault("Abilities.Fire.FireShield.Disc.Radius", BloodTuning.Base_Fire_FireShield_Disc_Radius);
+			config.addDefault("Abilities.Fire.FireShield.Disc.Duration", BloodTuning.Base_Fire_FireShield_Disc_Duration);
+			config.addDefault("Abilities.Fire.FireShield.Disc.Cooldown", BloodTuning.Base_Fire_FireShield_Disc_Cooldown);
+			config.addDefault("Abilities.Fire.FireShield.Shield.FireTicks", BloodTuning.Base_Fire_FireShield_Shield_FireTicks);
+			config.addDefault("Abilities.Fire.FireShield.Disc.FireTicks", BloodTuning.Base_Fire_FireShield_Disc_FireTicks);
 
-			config.addDefault("Abilities.Fire.HeatControl.Enabled", true);
-			config.addDefault("Abilities.Fire.HeatControl.Cook.Interval", 1000);
-			config.addDefault("Abilities.Fire.HeatControl.Extinguish.Cooldown", 5000);
-			config.addDefault("Abilities.Fire.HeatControl.Extinguish.Radius", 6);
-			config.addDefault("Abilities.Fire.HeatControl.Melt.Range", 15);
-			config.addDefault("Abilities.Fire.HeatControl.Melt.Radius", 5);
-			config.addDefault("Abilities.Fire.HeatControl.Solidify.MaxRadius", 10);
-			config.addDefault("Abilities.Fire.HeatControl.Solidify.Range", 7);
-			config.addDefault("Abilities.Fire.HeatControl.Solidify.Revert", true);
-			config.addDefault("Abilities.Fire.HeatControl.Solidify.RevertTime", 120000);
+			config.addDefault("Abilities.Fire.HeatControl.Enabled", BloodTuning.Base_Fire_HeatControl_Enabled);
+			config.addDefault("Abilities.Fire.HeatControl.Cook.Interval", BloodTuning.Base_Fire_HeatControl_Cook_Interval);
+			config.addDefault("Abilities.Fire.HeatControl.Extinguish.Cooldown", BloodTuning.Base_Fire_HeatControl_Extinguish_Cooldown);
+			config.addDefault("Abilities.Fire.HeatControl.Extinguish.Radius", BloodTuning.Base_Fire_HeatControl_Extinguish_Radius);
+			config.addDefault("Abilities.Fire.HeatControl.Melt.Range", BloodTuning.Base_Fire_HeatControl_Melt_Range);
+			config.addDefault("Abilities.Fire.HeatControl.Melt.Radius", BloodTuning.Base_Fire_HeatControl_Melt_Radius);
+			config.addDefault("Abilities.Fire.HeatControl.Solidify.MaxRadius", BloodTuning.Base_Fire_HeatControl_Solidify_MaxRadius);
+			config.addDefault("Abilities.Fire.HeatControl.Solidify.Range", BloodTuning.Base_Fire_HeatControl_Solidify_Range);
+			config.addDefault("Abilities.Fire.HeatControl.Solidify.Revert", BloodTuning.Base_Fire_HeatControl_Solidify_Revert);
+			config.addDefault("Abilities.Fire.HeatControl.Solidify.RevertTime", BloodTuning.Base_Fire_HeatControl_Solidify_RevertTime);
 
-			config.addDefault("Abilities.Fire.Illumination.Enabled", true);
-			config.addDefault("Abilities.Fire.Illumination.Passive", false);
-			config.addDefault("Abilities.Fire.Illumination.Range", 5);
-			config.addDefault("Abilities.Fire.Illumination.Cooldown", 500);
-			config.addDefault("Abilities.Fire.Illumination.LightThreshold", 12);
-			config.addDefault("Abilities.Fire.Illumination.LightLevel", 15);
-			config.addDefault("Abilities.Fire.Illumination.Duration", 120000);
+			config.addDefault("Abilities.Fire.Illumination.Enabled", BloodTuning.Base_Fire_Illumination_Enabled);
+			config.addDefault("Abilities.Fire.Illumination.Passive", BloodTuning.Base_Fire_Illumination_Passive);
+			config.addDefault("Abilities.Fire.Illumination.Range", BloodTuning.Base_Fire_Illumination_Range);
+			config.addDefault("Abilities.Fire.Illumination.Cooldown", BloodTuning.Base_Fire_Illumination_Cooldown);
+			config.addDefault("Abilities.Fire.Illumination.LightThreshold", BloodTuning.Base_Fire_Illumination_LightThreshold);
+			config.addDefault("Abilities.Fire.Illumination.LightLevel", BloodTuning.Base_Fire_Illumination_LightLevel);
+			config.addDefault("Abilities.Fire.Illumination.Duration", BloodTuning.Base_Fire_Illumination_Duration);
 
-			config.addDefault("Abilities.Fire.Lightning.Enabled", true);
-			config.addDefault("Abilities.Fire.Lightning.Damage", 10.0);
-			config.addDefault("Abilities.Fire.Lightning.Range", 25.0);
-			config.addDefault("Abilities.Fire.Lightning.ChargeTime", 2200);
-			config.addDefault("Abilities.Fire.Lightning.Cooldown", 7000);
-			config.addDefault("Abilities.Fire.Lightning.StunChance", 1.0);
-			config.addDefault("Abilities.Fire.Lightning.StunDuration", 20.0);
-			config.addDefault("Abilities.Fire.Lightning.MaxArcAngle", 2.0);
-			config.addDefault("Abilities.Fire.Lightning.SubArcChance", 0.02);
-			config.addDefault("Abilities.Fire.Lightning.ChainArcRange", 4.0);
-			config.addDefault("Abilities.Fire.Lightning.ChainArcChance", 1.0);
-			config.addDefault("Abilities.Fire.Lightning.MaxChainArcs", 5);
-			config.addDefault("Abilities.Fire.Lightning.WaterArcs", 7);
-			config.addDefault("Abilities.Fire.Lightning.WaterArcRange", 7.0);
-			config.addDefault("Abilities.Fire.Lightning.ConductivityRange", 12.0);
-			config.addDefault("Abilities.Fire.Lightning.MaxCopperArcs", 4);
-			config.addDefault("Abilities.Fire.Lightning.SelfHitWater", true);
-			config.addDefault("Abilities.Fire.Lightning.SelfHitClose", true);
-			config.addDefault("Abilities.Fire.Lightning.ArcOnIce", true);
-			config.addDefault("Abilities.Fire.Lightning.ArcOnCopper", true);
-			config.addDefault("Abilities.Fire.Lightning.AllowOnFireJet", true);
-			config.addDefault("Abilities.Fire.Lightning.TransformMobs", true);
-			config.addDefault("Abilities.Fire.Lightning.ChargeCreeper", true);
-			config.addDefault("Abilities.Fire.Lightning.ChainLightningRods", true);
+			config.addDefault("Abilities.Fire.Lightning.Enabled", BloodTuning.Base_Fire_Lightning_Enabled);
+			config.addDefault("Abilities.Fire.Lightning.Damage", BloodTuning.Base_Fire_Lightning_Damage);
+			config.addDefault("Abilities.Fire.Lightning.Range", BloodTuning.Base_Fire_Lightning_Range);
+			config.addDefault("Abilities.Fire.Lightning.ChargeTime", BloodTuning.Base_Fire_Lightning_ChargeTime);
+			config.addDefault("Abilities.Fire.Lightning.Cooldown", BloodTuning.Base_Fire_Lightning_Cooldown);
+			config.addDefault("Abilities.Fire.Lightning.StunChance", BloodTuning.Base_Fire_Lightning_StunChance);
+			config.addDefault("Abilities.Fire.Lightning.StunDuration", BloodTuning.Base_Fire_Lightning_StunDuration);
+			config.addDefault("Abilities.Fire.Lightning.MaxArcAngle", BloodTuning.Base_Fire_Lightning_MaxArcAngle);
+			config.addDefault("Abilities.Fire.Lightning.SubArcChance", BloodTuning.Base_Fire_Lightning_SubArcChance);
+			config.addDefault("Abilities.Fire.Lightning.ChainArcRange", BloodTuning.Base_Fire_Lightning_ChainArcRange);
+			config.addDefault("Abilities.Fire.Lightning.ChainArcChance", BloodTuning.Base_Fire_Lightning_ChainArcChance);
+			config.addDefault("Abilities.Fire.Lightning.MaxChainArcs", BloodTuning.Base_Fire_Lightning_MaxChainArcs);
+			config.addDefault("Abilities.Fire.Lightning.WaterArcs", BloodTuning.Base_Fire_Lightning_WaterArcs);
+			config.addDefault("Abilities.Fire.Lightning.WaterArcRange", BloodTuning.Base_Fire_Lightning_WaterArcRange);
+			config.addDefault("Abilities.Fire.Lightning.ConductivityRange", BloodTuning.Base_Fire_Lightning_ConductivityRange);
+			config.addDefault("Abilities.Fire.Lightning.MaxCopperArcs", BloodTuning.Base_Fire_Lightning_MaxCopperArcs);
+			config.addDefault("Abilities.Fire.Lightning.SelfHitWater", BloodTuning.Base_Fire_Lightning_SelfHitWater);
+			config.addDefault("Abilities.Fire.Lightning.SelfHitClose", BloodTuning.Base_Fire_Lightning_SelfHitClose);
+			config.addDefault("Abilities.Fire.Lightning.ArcOnIce", BloodTuning.Base_Fire_Lightning_ArcOnIce);
+			config.addDefault("Abilities.Fire.Lightning.ArcOnCopper", BloodTuning.Base_Fire_Lightning_ArcOnCopper);
+			config.addDefault("Abilities.Fire.Lightning.AllowOnFireJet", BloodTuning.Base_Fire_Lightning_AllowOnFireJet);
+			config.addDefault("Abilities.Fire.Lightning.TransformMobs", BloodTuning.Base_Fire_Lightning_TransformMobs);
+			config.addDefault("Abilities.Fire.Lightning.ChargeCreeper", BloodTuning.Base_Fire_Lightning_ChargeCreeper);
+			config.addDefault("Abilities.Fire.Lightning.ChainLightningRods", BloodTuning.Base_Fire_Lightning_ChainLightningRods);
 
-			config.addDefault("Abilities.Fire.WallOfFire.Enabled", true);
-			config.addDefault("Abilities.Fire.WallOfFire.Range", 2);
-			config.addDefault("Abilities.Fire.WallOfFire.Height", 1);
-			config.addDefault("Abilities.Fire.WallOfFire.Width", 3);
-			config.addDefault("Abilities.Fire.WallOfFire.Duration", 900);
-			config.addDefault("Abilities.Fire.WallOfFire.Damage", 1);
-			config.addDefault("Abilities.Fire.WallOfFire.Cooldown", 2000);
-			config.addDefault("Abilities.Fire.WallOfFire.Interval", 100);
-			config.addDefault("Abilities.Fire.WallOfFire.DamageInterval", 0);
-			config.addDefault("Abilities.Fire.WallOfFire.FireTicks", 1);
-			config.addDefault("Abilities.Fire.WallOfFire.MaxAngle", 50);
+			config.addDefault("Abilities.Fire.WallOfFire.Enabled", BloodTuning.Base_Fire_WallOfFire_Enabled);
+			config.addDefault("Abilities.Fire.WallOfFire.Range", BloodTuning.Base_Fire_WallOfFire_Range);
+			config.addDefault("Abilities.Fire.WallOfFire.Height", BloodTuning.Base_Fire_WallOfFire_Height);
+			config.addDefault("Abilities.Fire.WallOfFire.Width", BloodTuning.Base_Fire_WallOfFire_Width);
+			config.addDefault("Abilities.Fire.WallOfFire.Duration", BloodTuning.Base_Fire_WallOfFire_Duration);
+			config.addDefault("Abilities.Fire.WallOfFire.Damage", BloodTuning.Base_Fire_WallOfFire_Damage);
+			config.addDefault("Abilities.Fire.WallOfFire.Cooldown", BloodTuning.Base_Fire_WallOfFire_Cooldown);
+			config.addDefault("Abilities.Fire.WallOfFire.Interval", BloodTuning.Base_Fire_WallOfFire_Interval);
+			config.addDefault("Abilities.Fire.WallOfFire.DamageInterval", BloodTuning.Base_Fire_WallOfFire_DamageInterval);
+			config.addDefault("Abilities.Fire.WallOfFire.FireTicks", BloodTuning.Base_Fire_WallOfFire_FireTicks);
+			config.addDefault("Abilities.Fire.WallOfFire.MaxAngle", BloodTuning.Base_Fire_WallOfFire_MaxAngle);
 
-			config.addDefault("Abilities.Fire.FireKick.Enabled", true);
-			config.addDefault("Abilities.Fire.FireKick.Range", 6.0);
-			config.addDefault("Abilities.Fire.FireKick.Damage", 4.0);
-			config.addDefault("Abilities.Fire.FireKick.Cooldown", 1000);
-			config.addDefault("Abilities.Fire.FireKick.Speed", 2);
+			config.addDefault("Abilities.Fire.FireKick.Enabled", BloodTuning.Base_Fire_FireKick_Enabled);
+			config.addDefault("Abilities.Fire.FireKick.Range", BloodTuning.Base_Fire_FireKick_Range);
+			config.addDefault("Abilities.Fire.FireKick.Damage", BloodTuning.Base_Fire_FireKick_Damage);
+			config.addDefault("Abilities.Fire.FireKick.Cooldown", BloodTuning.Base_Fire_FireKick_Cooldown);
+			config.addDefault("Abilities.Fire.FireKick.Speed", BloodTuning.Base_Fire_FireKick_Speed);
 			config.addDefault("Abilities.Fire.FireKick.Combination", Arrays.asList("FireBlast:LEFT_CLICK", "FireBlast:LEFT_CLICK", "FireBlast:SNEAK_DOWN", "FireBlast:LEFT_CLICK"));
 
-			config.addDefault("Abilities.Fire.FireSpin.Enabled", true);
-			config.addDefault("Abilities.Fire.FireSpin.Range", 6);
-			config.addDefault("Abilities.Fire.FireSpin.Damage", 4.0);
-			config.addDefault("Abilities.Fire.FireSpin.Knockback", 1.5);
-			config.addDefault("Abilities.Fire.FireSpin.Cooldown", 1800);
-			config.addDefault("Abilities.Fire.FireSpin.Speed", 0.6);
+			config.addDefault("Abilities.Fire.FireSpin.Enabled", BloodTuning.Base_Fire_FireSpin_Enabled);
+			config.addDefault("Abilities.Fire.FireSpin.Range", BloodTuning.Base_Fire_FireSpin_Range);
+			config.addDefault("Abilities.Fire.FireSpin.Damage", BloodTuning.Base_Fire_FireSpin_Damage);
+			config.addDefault("Abilities.Fire.FireSpin.Knockback", BloodTuning.Base_Fire_FireSpin_Knockback);
+			config.addDefault("Abilities.Fire.FireSpin.Cooldown", BloodTuning.Base_Fire_FireSpin_Cooldown);
+			config.addDefault("Abilities.Fire.FireSpin.Speed", BloodTuning.Base_Fire_FireSpin_Speed);
 			config.addDefault("Abilities.Fire.FireSpin.Combination", Arrays.asList("FireBlast:LEFT_CLICK", "FireBlast:LEFT_CLICK", "FireShield:LEFT_CLICK", "FireShield:SNEAK_DOWN", "FireShield:SNEAK_UP"));
 
-			config.addDefault("Abilities.Fire.FireWheel.Enabled", true);
-			config.addDefault("Abilities.Fire.FireWheel.Range", 30.0);
-			config.addDefault("Abilities.Fire.FireWheel.Damage", 6.0);
-			config.addDefault("Abilities.Fire.FireWheel.Speed", 0.6);
-			config.addDefault("Abilities.Fire.FireWheel.Cooldown", 1000);
-			config.addDefault("Abilities.Fire.FireWheel.FireTicks", 6);
-			config.addDefault("Abilities.Fire.FireWheel.Height", 2);
+			config.addDefault("Abilities.Fire.FireWheel.Enabled", BloodTuning.Base_Fire_FireWheel_Enabled);
+			config.addDefault("Abilities.Fire.FireWheel.Range", BloodTuning.Base_Fire_FireWheel_Range);
+			config.addDefault("Abilities.Fire.FireWheel.Damage", BloodTuning.Base_Fire_FireWheel_Damage);
+			config.addDefault("Abilities.Fire.FireWheel.Speed", BloodTuning.Base_Fire_FireWheel_Speed);
+			config.addDefault("Abilities.Fire.FireWheel.Cooldown", BloodTuning.Base_Fire_FireWheel_Cooldown);
+			config.addDefault("Abilities.Fire.FireWheel.FireTicks", BloodTuning.Base_Fire_FireWheel_FireTicks);
+			config.addDefault("Abilities.Fire.FireWheel.Height", BloodTuning.Base_Fire_FireWheel_Height);
 			config.addDefault("Abilities.Fire.FireWheel.Combination", Arrays.asList("FireShield:SNEAK_DOWN", "FireShield:RIGHT_CLICK", "FireShield:RIGHT_CLICK", "Blaze:SNEAK_UP"));
 
-			config.addDefault("Abilities.Fire.JetBlast.Enabled", true);
-			config.addDefault("Abilities.Fire.JetBlast.Speed", 1.2);
-			config.addDefault("Abilities.Fire.JetBlast.Cooldown", 0);
-			config.addDefault("Abilities.Fire.JetBlast.Duration", 5000);
+			config.addDefault("Abilities.Fire.JetBlast.Enabled", BloodTuning.Base_Fire_JetBlast_Enabled);
+			config.addDefault("Abilities.Fire.JetBlast.Speed", BloodTuning.Base_Fire_JetBlast_Speed);
+			config.addDefault("Abilities.Fire.JetBlast.Cooldown", BloodTuning.Base_Fire_JetBlast_Cooldown);
+			config.addDefault("Abilities.Fire.JetBlast.Duration", BloodTuning.Base_Fire_JetBlast_Duration);
 			config.addDefault("Abilities.Fire.JetBlast.Combination", Arrays.asList("FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireShield:SNEAK_DOWN", "FireShield:SNEAK_UP", "FireJet:LEFT_CLICK"));
 
-			config.addDefault("Abilities.Fire.JetBlaze.Enabled", true);
-			config.addDefault("Abilities.Fire.JetBlaze.Speed", 1.1);
-			config.addDefault("Abilities.Fire.JetBlaze.Damage", 3);
-			config.addDefault("Abilities.Fire.JetBlaze.Cooldown", 0);
-			config.addDefault("Abilities.Fire.JetBlaze.FireTicks", 2.5);
-			config.addDefault("Abilities.Fire.JetBlaze.Duration", 5000);
+			config.addDefault("Abilities.Fire.JetBlaze.Enabled", BloodTuning.Base_Fire_JetBlaze_Enabled);
+			config.addDefault("Abilities.Fire.JetBlaze.Speed", BloodTuning.Base_Fire_JetBlaze_Speed);
+			config.addDefault("Abilities.Fire.JetBlaze.Damage", BloodTuning.Base_Fire_JetBlaze_Damage);
+			config.addDefault("Abilities.Fire.JetBlaze.Cooldown", BloodTuning.Base_Fire_JetBlaze_Cooldown);
+			config.addDefault("Abilities.Fire.JetBlaze.FireTicks", BloodTuning.Base_Fire_JetBlaze_FireTicks);
+			config.addDefault("Abilities.Fire.JetBlaze.Duration", BloodTuning.Base_Fire_JetBlaze_Duration);
 			config.addDefault("Abilities.Fire.JetBlaze.Combination", Arrays.asList("FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "FireJet:SNEAK_DOWN", "FireJet:SNEAK_UP", "Blaze:SNEAK_DOWN", "Blaze:SNEAK_UP", "FireJet:LEFT_CLICK"));
 
-			config.addDefault("Abilities.Chi.Passive.Acrobatics.Enabled", true);
-			config.addDefault("Abilities.Chi.Passive.Acrobatics.FallReductionFactor", 0.55);
-			config.addDefault("Abilities.Chi.Passive.FallReductionFactor", 0.5);
-			config.addDefault("Abilities.Chi.Passive.ChiAgility.Enabled", true);
-			config.addDefault("Abilities.Chi.Passive.ChiAgility.JumpPower", 1);
-			config.addDefault("Abilities.Chi.Passive.ChiAgility.SpeedPower", 1);
-			config.addDefault("Abilities.Chi.Passive.ChiSaturation.Enabled", true);
-			config.addDefault("Abilities.Chi.Passive.ChiSaturation.ExhaustionFactor", 0.3);
-			config.addDefault("Abilities.Chi.Passive.BlockChi.Chance", 25);
-			config.addDefault("Abilities.Chi.Passive.BlockChi.Duration", 1000);
+			config.addDefault("Abilities.Chi.Passive.Acrobatics.Enabled", BloodTuning.Base_Chi_Passive_Acrobatics_Enabled);
+			config.addDefault("Abilities.Chi.Passive.Acrobatics.FallReductionFactor", BloodTuning.Base_Chi_Passive_Acrobatics_FallReductionFactor);
+			config.addDefault("Abilities.Chi.Passive.FallReductionFactor", BloodTuning.Base_Chi_Passive_FallReductionFactor);
+			config.addDefault("Abilities.Chi.Passive.ChiAgility.Enabled", BloodTuning.Base_Chi_Passive_ChiAgility_Enabled);
+			config.addDefault("Abilities.Chi.Passive.ChiAgility.JumpPower", BloodTuning.Base_Chi_Passive_ChiAgility_JumpPower);
+			config.addDefault("Abilities.Chi.Passive.ChiAgility.SpeedPower", BloodTuning.Base_Chi_Passive_ChiAgility_SpeedPower);
+			config.addDefault("Abilities.Chi.Passive.ChiSaturation.Enabled", BloodTuning.Base_Chi_Passive_ChiSaturation_Enabled);
+			config.addDefault("Abilities.Chi.Passive.ChiSaturation.ExhaustionFactor", BloodTuning.Base_Chi_Passive_ChiSaturation_ExhaustionFactor);
+			config.addDefault("Abilities.Chi.Passive.BlockChi.Chance", BloodTuning.Base_Chi_Passive_BlockChi_Chance);
+			config.addDefault("Abilities.Chi.Passive.BlockChi.Duration", BloodTuning.Base_Chi_Passive_BlockChi_Duration);
 
-			config.addDefault("Abilities.Chi.Immobilize.Enabled", true);
-			config.addDefault("Abilities.Chi.Immobilize.ParalyzeDuration", 1500);
-			config.addDefault("Abilities.Chi.Immobilize.Cooldown", 10000);
-			config.addDefault("Abilities.Chi.Immobilize.Range", 5);
+			config.addDefault("Abilities.Chi.Immobilize.Enabled", BloodTuning.Base_Chi_Immobilize_Enabled);
+			config.addDefault("Abilities.Chi.Immobilize.ParalyzeDuration", BloodTuning.Base_Chi_Immobilize_ParalyzeDuration);
+			config.addDefault("Abilities.Chi.Immobilize.Cooldown", BloodTuning.Base_Chi_Immobilize_Cooldown);
+			config.addDefault("Abilities.Chi.Immobilize.Range", BloodTuning.Base_Chi_Immobilize_Range);
 			config.addDefault("Abilities.Chi.Immobilize.Combination", Arrays.asList("QuickStrike:LEFT_CLICK", "SwiftKick:LEFT_CLICK", "QuickStrike:LEFT_CLICK", "QuickStrike:LEFT_CLICK_ENTITY"));
 
-			config.addDefault("Abilities.Chi.AcrobatStance.Enabled", true);
-			config.addDefault("Abilities.Chi.AcrobatStance.Cooldown", 0);
-			config.addDefault("Abilities.Chi.AcrobatStance.Duration", 0);
-			config.addDefault("Abilities.Chi.AcrobatStance.ChiBlockBoost", 1);
-			config.addDefault("Abilities.Chi.AcrobatStance.Speed", 2);
-			config.addDefault("Abilities.Chi.AcrobatStance.Jump", 3);
-			config.addDefault("Abilities.Chi.AcrobatStance.LegacyPotionLevels", false);
+			config.addDefault("Abilities.Chi.AcrobatStance.Enabled", BloodTuning.Base_Chi_AcrobatStance_Enabled);
+			config.addDefault("Abilities.Chi.AcrobatStance.Cooldown", BloodTuning.Base_Chi_AcrobatStance_Cooldown);
+			config.addDefault("Abilities.Chi.AcrobatStance.Duration", BloodTuning.Base_Chi_AcrobatStance_Duration);
+			config.addDefault("Abilities.Chi.AcrobatStance.ChiBlockBoost", BloodTuning.Base_Chi_AcrobatStance_ChiBlockBoost);
+			config.addDefault("Abilities.Chi.AcrobatStance.Speed", BloodTuning.Base_Chi_AcrobatStance_Speed);
+			config.addDefault("Abilities.Chi.AcrobatStance.Jump", BloodTuning.Base_Chi_AcrobatStance_Jump);
+			config.addDefault("Abilities.Chi.AcrobatStance.LegacyPotionLevels", BloodTuning.Base_Chi_AcrobatStance_LegacyPotionLevels);
 
-			config.addDefault("Abilities.Chi.HighJump.Enabled", true);
-			config.addDefault("Abilities.Chi.HighJump.Height", 1.0);
-			config.addDefault("Abilities.Chi.HighJump.Cooldown", 2800);
-			config.addDefault("Abilities.Chi.HighJump.Particles", true);
-			config.addDefault("Abilities.Chi.HighJump.SharedCooldown", true);
+			config.addDefault("Abilities.Chi.HighJump.Enabled", BloodTuning.Base_Chi_HighJump_Enabled);
+			config.addDefault("Abilities.Chi.HighJump.Height", BloodTuning.Base_Chi_HighJump_Height);
+			config.addDefault("Abilities.Chi.HighJump.Cooldown", BloodTuning.Base_Chi_HighJump_Cooldown);
+			config.addDefault("Abilities.Chi.HighJump.Particles", BloodTuning.Base_Chi_HighJump_Particles);
+			config.addDefault("Abilities.Chi.HighJump.SharedCooldown", BloodTuning.Base_Chi_HighJump_SharedCooldown);
 			for (String mode : List.of("Jump", "Lunge", "Evade", "AirJump")) {
 				String path = "Abilities.Chi.HighJump." + mode;
 				config.addDefault(path + ".Enabled", true);
@@ -2342,55 +2389,55 @@ public class ConfigManager {
 					config.addDefault(path + ".Cooldown", 1900);
 				}
 			}
-			config.addDefault("Abilities.Chi.HighJump.Lunge.Distance", 1.0);
-			config.addDefault("Abilities.Chi.HighJump.Evade.Distance", 1.0);
+			config.addDefault("Abilities.Chi.HighJump.Lunge.Distance", BloodTuning.Base_Chi_HighJump_Lunge_Distance);
+			config.addDefault("Abilities.Chi.HighJump.Evade.Distance", BloodTuning.Base_Chi_HighJump_Evade_Distance);
 
-			config.addDefault("Abilities.Chi.Paralyze.Enabled", true);
-			config.addDefault("Abilities.Chi.Paralyze.Cooldown", 5000);
-			config.addDefault("Abilities.Chi.Paralyze.Duration", 1500);
+			config.addDefault("Abilities.Chi.Paralyze.Enabled", BloodTuning.Base_Chi_Paralyze_Enabled);
+			config.addDefault("Abilities.Chi.Paralyze.Cooldown", BloodTuning.Base_Chi_Paralyze_Cooldown);
+			config.addDefault("Abilities.Chi.Paralyze.Duration", BloodTuning.Base_Chi_Paralyze_Duration);
 
-			config.addDefault("Abilities.Chi.RapidPunch.Enabled", true);
-			config.addDefault("Abilities.Chi.RapidPunch.Damage", 2);
-			config.addDefault("Abilities.Chi.RapidPunch.Cooldown", 2500);
-			config.addDefault("Abilities.Chi.RapidPunch.Punches", 4);
-			config.addDefault("Abilities.Chi.RapidPunch.Interval", 50);
-			config.addDefault("Abilities.Chi.RapidPunch.Range", 3);
-			config.addDefault("Abilities.Chi.RapidPunch.ChiChance", 100);
-			config.addDefault("Abilities.Chi.RapidPunch.ChiDuration", 800);
-			config.addDefault("Abilities.Chi.Paralyze.Range", 3);
+			config.addDefault("Abilities.Chi.RapidPunch.Enabled", BloodTuning.Base_Chi_RapidPunch_Enabled);
+			config.addDefault("Abilities.Chi.RapidPunch.Damage", BloodTuning.Base_Chi_RapidPunch_Damage);
+			config.addDefault("Abilities.Chi.RapidPunch.Cooldown", BloodTuning.Base_Chi_RapidPunch_Cooldown);
+			config.addDefault("Abilities.Chi.RapidPunch.Punches", BloodTuning.Base_Chi_RapidPunch_Punches);
+			config.addDefault("Abilities.Chi.RapidPunch.Interval", BloodTuning.Base_Chi_RapidPunch_Interval);
+			config.addDefault("Abilities.Chi.RapidPunch.Range", BloodTuning.Base_Chi_RapidPunch_Range);
+			config.addDefault("Abilities.Chi.RapidPunch.ChiChance", BloodTuning.Base_Chi_RapidPunch_ChiChance);
+			config.addDefault("Abilities.Chi.RapidPunch.ChiDuration", BloodTuning.Base_Chi_RapidPunch_ChiDuration);
+			config.addDefault("Abilities.Chi.Paralyze.Range", BloodTuning.Base_Chi_Paralyze_Range);
 
-			config.addDefault("Abilities.Chi.Smokescreen.Enabled", true);
-			config.addDefault("Abilities.Chi.Smokescreen.Cooldown", 25000);
-			config.addDefault("Abilities.Chi.Smokescreen.Radius", 4);
-			config.addDefault("Abilities.Chi.Smokescreen.Duration", 12);
+			config.addDefault("Abilities.Chi.Smokescreen.Enabled", BloodTuning.Base_Chi_Smokescreen_Enabled);
+			config.addDefault("Abilities.Chi.Smokescreen.Cooldown", BloodTuning.Base_Chi_Smokescreen_Cooldown);
+			config.addDefault("Abilities.Chi.Smokescreen.Radius", BloodTuning.Base_Chi_Smokescreen_Radius);
+			config.addDefault("Abilities.Chi.Smokescreen.Duration", BloodTuning.Base_Chi_Smokescreen_Duration);
 
-			config.addDefault("Abilities.Chi.WarriorStance.Enabled", true);
-			config.addDefault("Abilities.Chi.WarriorStance.Cooldown", 0);
-			config.addDefault("Abilities.Chi.WarriorStance.Duration", 0);
-			config.addDefault("Abilities.Chi.WarriorStance.UsePotionEffects", false);
-			config.addDefault("Abilities.Chi.WarriorStance.ReferenceBuffsEnabled", false);
-			config.addDefault("Abilities.Chi.WarriorStance.DamageMultipliersEnabled", true);
-			config.addDefault("Abilities.Chi.WarriorStance.StrengthLevel", 1);
-			config.addDefault("Abilities.Chi.WarriorStance.ResistanceLevel", 1);
-			config.addDefault("Abilities.Chi.WarriorStance.OutgoingDamageMultiplier", 1.5);
-			config.addDefault("Abilities.Chi.WarriorStance.IncomingDamageMultiplier", 1.2);
-			config.addDefault("Abilities.Chi.WarriorStance.Strength", 1);
-			config.addDefault("Abilities.Chi.WarriorStance.Resistance", -3);
+			config.addDefault("Abilities.Chi.WarriorStance.Enabled", BloodTuning.Base_Chi_WarriorStance_Enabled);
+			config.addDefault("Abilities.Chi.WarriorStance.Cooldown", BloodTuning.Base_Chi_WarriorStance_Cooldown);
+			config.addDefault("Abilities.Chi.WarriorStance.Duration", BloodTuning.Base_Chi_WarriorStance_Duration);
+			config.addDefault("Abilities.Chi.WarriorStance.UsePotionEffects", BloodTuning.Base_Chi_WarriorStance_UsePotionEffects);
+			config.addDefault("Abilities.Chi.WarriorStance.ReferenceBuffsEnabled", BloodTuning.Base_Chi_WarriorStance_ReferenceBuffsEnabled);
+			config.addDefault("Abilities.Chi.WarriorStance.DamageMultipliersEnabled", BloodTuning.Base_Chi_WarriorStance_DamageMultipliersEnabled);
+			config.addDefault("Abilities.Chi.WarriorStance.StrengthLevel", BloodTuning.Base_Chi_WarriorStance_StrengthLevel);
+			config.addDefault("Abilities.Chi.WarriorStance.ResistanceLevel", BloodTuning.Base_Chi_WarriorStance_ResistanceLevel);
+			config.addDefault("Abilities.Chi.WarriorStance.OutgoingDamageMultiplier", BloodTuning.Base_Chi_WarriorStance_OutgoingDamageMultiplier);
+			config.addDefault("Abilities.Chi.WarriorStance.IncomingDamageMultiplier", BloodTuning.Base_Chi_WarriorStance_IncomingDamageMultiplier);
+			config.addDefault("Abilities.Chi.WarriorStance.Strength", BloodTuning.Base_Chi_WarriorStance_Strength);
+			config.addDefault("Abilities.Chi.WarriorStance.Resistance", BloodTuning.Base_Chi_WarriorStance_Resistance);
 
-			config.addDefault("Abilities.Chi.QuickStrike.Enabled", true);
-			config.addDefault("Abilities.Chi.QuickStrike.Damage", 4);
-			config.addDefault("Abilities.Chi.QuickStrike.Cooldown", 500);
-			config.addDefault("Abilities.Chi.QuickStrike.ChiBlockChance", 100);
-			config.addDefault("Abilities.Chi.QuickStrike.ChiDuration", 800);
-			config.addDefault("Abilities.Chi.QuickStrike.Range", 3);
+			config.addDefault("Abilities.Chi.QuickStrike.Enabled", BloodTuning.Base_Chi_QuickStrike_Enabled);
+			config.addDefault("Abilities.Chi.QuickStrike.Damage", BloodTuning.Base_Chi_QuickStrike_Damage);
+			config.addDefault("Abilities.Chi.QuickStrike.Cooldown", BloodTuning.Base_Chi_QuickStrike_Cooldown);
+			config.addDefault("Abilities.Chi.QuickStrike.ChiBlockChance", BloodTuning.Base_Chi_QuickStrike_ChiBlockChance);
+			config.addDefault("Abilities.Chi.QuickStrike.ChiDuration", BloodTuning.Base_Chi_QuickStrike_ChiDuration);
+			config.addDefault("Abilities.Chi.QuickStrike.Range", BloodTuning.Base_Chi_QuickStrike_Range);
 
-			config.addDefault("Abilities.Chi.SwiftKick.Enabled", true);
-			config.addDefault("Abilities.Chi.SwiftKick.Damage", 6);
-			config.addDefault("Abilities.Chi.SwiftKick.ChiBlockChance", 100);
-			config.addDefault("Abilities.Chi.SwiftKick.ChiDuration", 800);
-			config.addDefault("Abilities.Chi.SwiftKick.ExtraKnockback", false);
-			config.addDefault("Abilities.Chi.SwiftKick.Range", 3);
-			config.addDefault("Abilities.Chi.SwiftKick.Cooldown", 2000);
+			config.addDefault("Abilities.Chi.SwiftKick.Enabled", BloodTuning.Base_Chi_SwiftKick_Enabled);
+			config.addDefault("Abilities.Chi.SwiftKick.Damage", BloodTuning.Base_Chi_SwiftKick_Damage);
+			config.addDefault("Abilities.Chi.SwiftKick.ChiBlockChance", BloodTuning.Base_Chi_SwiftKick_ChiBlockChance);
+			config.addDefault("Abilities.Chi.SwiftKick.ChiDuration", BloodTuning.Base_Chi_SwiftKick_ChiDuration);
+			config.addDefault("Abilities.Chi.SwiftKick.ExtraKnockback", BloodTuning.Base_Chi_SwiftKick_ExtraKnockback);
+			config.addDefault("Abilities.Chi.SwiftKick.Range", BloodTuning.Base_Chi_SwiftKick_Range);
+			config.addDefault("Abilities.Chi.SwiftKick.Cooldown", BloodTuning.Base_Chi_SwiftKick_Cooldown);
 
 			config.addDefault("Storage.engine", "sqlite");
 
@@ -2402,7 +2449,7 @@ public class ConfigManager {
 			config.addDefault("Storage.MySQL.properties", "autoReconnect=true");
 
 			config.addDefault("debug", false);
-			config.addDefault("Properties.Combo.WindowTicks", 100);
+			config.addDefault("Properties.Combo.WindowTicks", BloodTuning.Base_Properties_Combo_WindowTicks);
 			applyAbilityDefaults(config, List.of("air-avatar-defaults.yml", "earth-chi-defaults.yml", "fire-defaults.yml",
 					"water-defaults.yml", "team-combo-defaults.yml"),
 					"historical-ability-defaults.yml");
@@ -2412,53 +2459,49 @@ public class ConfigManager {
 			upgradeBundledStock(config, "ConfigVersion.EarthSphere", "Abilities.Earth.EarthSphere.Combination",
 					List.of("EarthFold:SNEAK_DOWN", "EarthFold:LEFT_CLICK", "EarthFold:SNEAK_UP", "EarthSurf:SNEAK_DOWN", "EarthSurf:SNEAK_UP"));
 			upgradeCombustionSpeed(config);
-			if (config.getInt("ConfigVersion.ChargedAttacks", 0) < 1) {
-				upgradeStock(config, "Abilities.Fire.Lightning.ChargeTime", 1900, 2200);
-				upgradeStock(config, "Abilities.Fire.LightningStream.ChargeTime", 300, 3000);
-				upgradeStock(config, "Abilities.Water.FrostBreath.BreathDuration", 2000, 600);
-				upgradeStock(config, "Abilities.Water.FrostBreath.SlowTicks", 80, 10);
-				config.set("ConfigVersion.ChargedAttacks", 1);
-			}
+			upgradeGroup(config, config, "ConfigVersion.ChargedAttacks", BloodRules.SETTINGS_OP_CHARGED,
+					"Abilities.Fire.Lightning.ChargeTime",
+					"Abilities.Fire.LightningStream.ChargeTime",
+					"Abilities.Water.FrostBreath.BreathDuration",
+					"Abilities.Water.FrostBreath.SlowTicks");
 			// A stock primary migration used to leave two Tornado finishes. Repair only that pair once.
-			if (config.getInt("ConfigVersion.TwisterDefaults", 0) < 1) {
-				if (twister.equals(config.getStringList("Abilities.Air.Twister.Combination"))
-						&& twister.equals(config.getStringList("Abilities.Air.Twister.AlternateCombination"))) {
-					config.set("Abilities.Air.Twister.AlternateCombination", twisterLegacy);
-				}
-				config.set("ConfigVersion.TwisterDefaults", 1);
-			}
+			int twisterPlan = BloodRules.settings_list(config.getInt("ConfigVersion.TwisterDefaults", 0),
+					twister.equals(config.getStringList("Abilities.Air.Twister.Combination")),
+					twister.equals(config.getStringList("Abilities.Air.Twister.AlternateCombination")));
+			if (twisterPlan == 2) config.set("Abilities.Air.Twister.AlternateCombination", twisterLegacy);
+			if (twisterPlan != 0) config.set("ConfigVersion.TwisterDefaults", 1);
 
 			defaultConfig.save();
 		} else if (type == ConfigType.AVATAR_STATE) {
 			config = avatarStateConfig.get();
 
-			config.addDefault("AvatarState.Enabled", true);
-			config.addDefault("AvatarState.Cooldown", 7200000);
-			config.addDefault("AvatarState.Duration", 480000);
-			config.addDefault("AvatarState.ScaleCooldownByDuration", false);
-			config.addDefault("AvatarState.ReferenceAttributeScaling", true);
-			config.addDefault("AvatarState.PlaySound", true);
-			config.addDefault("AvatarState.ShowParticles", true);
-			config.addDefault("AvatarState.GlowEnabled", false);
+			config.addDefault("AvatarState.Enabled", BloodTuning.Avatar_AvatarState_Enabled);
+			config.addDefault("AvatarState.Cooldown", BloodTuning.Avatar_AvatarState_Cooldown);
+			config.addDefault("AvatarState.Duration", BloodTuning.Avatar_AvatarState_Duration);
+			config.addDefault("AvatarState.ScaleCooldownByDuration", BloodTuning.Avatar_AvatarState_ScaleCooldownByDuration);
+			config.addDefault("AvatarState.ReferenceAttributeScaling", BloodTuning.Avatar_AvatarState_ReferenceAttributeScaling);
+			config.addDefault("AvatarState.PlaySound", BloodTuning.Avatar_AvatarState_PlaySound);
+			config.addDefault("AvatarState.ShowParticles", BloodTuning.Avatar_AvatarState_ShowParticles);
+			config.addDefault("AvatarState.GlowEnabled", BloodTuning.Avatar_AvatarState_GlowEnabled);
 			config.addDefault("AvatarState.Sound.Sound", ((org.bukkit.Keyed) Sound.BLOCK_BEACON_ACTIVATE).getKey().getKey());
-			config.addDefault("AvatarState.Sound.Volume", 1);
-			config.addDefault("AvatarState.Sound.Pitch", 1.5);
-			config.addDefault("AvatarState.CanBeChiblocked", false);
+			config.addDefault("AvatarState.Sound.Volume", BloodTuning.Avatar_AvatarState_Sound_Volume);
+			config.addDefault("AvatarState.Sound.Pitch", BloodTuning.Avatar_AvatarState_Sound_Pitch);
+			config.addDefault("AvatarState.CanBeChiblocked", BloodTuning.Avatar_AvatarState_CanBeChiblocked);
 
-			config.addDefault("LowHealth.Enabled", true);
-			config.addDefault("LowHealth.Threshold", 4);
-			config.addDefault("LowHealth.BoostHealth.Enabled", true);
-			config.addDefault("LowHealth.BoostHealth.Amount", 2);
-			config.addDefault("LowHealth.BoostHealth.YellowHearts", false);
-			config.addDefault("LowHealth.PreventDeath", false);
+			config.addDefault("LowHealth.Enabled", BloodTuning.Avatar_LowHealth_Enabled);
+			config.addDefault("LowHealth.Threshold", BloodTuning.Avatar_LowHealth_Threshold);
+			config.addDefault("LowHealth.BoostHealth.Enabled", BloodTuning.Avatar_LowHealth_BoostHealth_Enabled);
+			config.addDefault("LowHealth.BoostHealth.Amount", BloodTuning.Avatar_LowHealth_BoostHealth_Amount);
+			config.addDefault("LowHealth.BoostHealth.YellowHearts", BloodTuning.Avatar_LowHealth_BoostHealth_YellowHearts);
+			config.addDefault("LowHealth.PreventDeath", BloodTuning.Avatar_LowHealth_PreventDeath);
 
 			//Because the effects are "keys", they are always added back if removed.
 			//We also check "Abilities" instead of PotionEffects in case users remove the entire section
 			if (!config.contains("Abilities")) {
-				config.addDefault("PotionEffects.Regeneration", 4);
-				config.addDefault("PotionEffects.Speed", 3);
-				config.addDefault("PotionEffects.Resistance", 3);
-				config.addDefault("PotionEffects.Fire_Resistance", 3);
+				config.addDefault("PotionEffects.Regeneration", BloodTuning.Avatar_PotionEffects_Regeneration);
+				config.addDefault("PotionEffects.Speed", BloodTuning.Avatar_PotionEffects_Speed);
+				config.addDefault("PotionEffects.Resistance", BloodTuning.Avatar_PotionEffects_Resistance);
+				config.addDefault("PotionEffects.Fire_Resistance", BloodTuning.Avatar_PotionEffects_Fire_Resistance);
 			}
 
 			config.addDefault("Abilities._All.Damage", "x2.0");
@@ -2475,33 +2518,33 @@ public class ConfigManager {
 			config.addDefault("Abilities.Air._All.SelectRange", "x3.0");
 			config.addDefault("Abilities.Air.AirBlast.Knockback", "x2.5");
 			config.addDefault("Abilities.Air.AirBlast.SelfPush", "x2.0");
-			config.addDefault("Abilities.Air.AirBlast.Cooldown", 200);
-			config.addDefault("Abilities.Air.AirSpout.Height", 40);
-			config.addDefault("Abilities.Air.AirSuction.Push", 3.5);
-			config.addDefault("Abilities.Air.AirSwipe.Cooldown", 1000);
+			config.addDefault("Abilities.Air.AirBlast.Cooldown", BloodTuning.Avatar_Air_AirBlast_Cooldown);
+			config.addDefault("Abilities.Air.AirSpout.Height", BloodTuning.Avatar_Air_AirSpout_Height);
+			config.addDefault("Abilities.Air.AirSuction.Push", BloodTuning.Avatar_Air_AirSuction_Push);
+			config.addDefault("Abilities.Air.AirSwipe.Cooldown", BloodTuning.Avatar_Air_AirSwipe_Cooldown);
 			config.addDefault("Abilities.Air.AirSwipe.Damage", "x2.0");
 			config.addDefault("Abilities.Air.AirSwipe.Knockback", "x2.0");
 			config.addDefault("Abilities.Air.AirSwipe.Range", "x1.6");
 			config.addDefault("Abilities.Air.AirSwipe.Radius", "x0.5");
-			config.addDefault("Abilities.Air.AirBurst.ChargeTime", 1000);
-			config.addDefault("Abilities.Air.AirBurst.Damage", 3);
-			config.addDefault("Abilities.Air.AirShield.IsToggle", true);
-			config.addDefault("Abilities.Air.AirShield.Knockback", 2.5);
-			config.addDefault("Abilities.Air.Suffocate.Cooldown", 0);
-			config.addDefault("Abilities.Air.Suffocate.ChargeTime", 1000);
-			config.addDefault("Abilities.Air.Suffocate.Damage", 3);
-			config.addDefault("Abilities.Air.Suffocate.Range", 16);
-			config.addDefault("Abilities.Air.AirStream.Range", 60);
+			config.addDefault("Abilities.Air.AirBurst.ChargeTime", BloodTuning.Avatar_Air_AirBurst_ChargeTime);
+			config.addDefault("Abilities.Air.AirBurst.Damage", BloodTuning.Avatar_Air_AirBurst_Damage);
+			config.addDefault("Abilities.Air.AirShield.IsToggle", BloodTuning.Avatar_Air_AirShield_IsToggle);
+			config.addDefault("Abilities.Air.AirShield.Knockback", BloodTuning.Avatar_Air_AirShield_Knockback);
+			config.addDefault("Abilities.Air.Suffocate.Cooldown", BloodTuning.Avatar_Air_Suffocate_Cooldown);
+			config.addDefault("Abilities.Air.Suffocate.ChargeTime", BloodTuning.Avatar_Air_Suffocate_ChargeTime);
+			config.addDefault("Abilities.Air.Suffocate.Damage", BloodTuning.Avatar_Air_Suffocate_Damage);
+			config.addDefault("Abilities.Air.Suffocate.Range", BloodTuning.Avatar_Air_Suffocate_Range);
+			config.addDefault("Abilities.Air.AirStream.Range", BloodTuning.Avatar_Air_AirStream_Range);
 			config.addDefault("Abilities.Air.AirStream.EntityCarryHeight", "x1.5");
-			config.addDefault("Abilities.Air.AirStream.EntityCarryDuration", 20000);
-			config.addDefault("Abilities.Air.AirStream.Cooldown", 0);
+			config.addDefault("Abilities.Air.AirStream.EntityCarryDuration", BloodTuning.Avatar_Air_AirStream_EntityCarryDuration);
+			config.addDefault("Abilities.Air.AirStream.Cooldown", BloodTuning.Avatar_Air_AirStream_Cooldown);
 			config.addDefault("Abilities.Air.AirSweep.Damage", "x2.0");
-			config.addDefault("Abilities.Air.AirSweep.Cooldown", 0);
-			config.addDefault("Abilities.Air.AirSweep.Range", 21);
-			config.addDefault("Abilities.Air.AirSweep.Knockback", 4);
+			config.addDefault("Abilities.Air.AirSweep.Cooldown", BloodTuning.Avatar_Air_AirSweep_Cooldown);
+			config.addDefault("Abilities.Air.AirSweep.Range", BloodTuning.Avatar_Air_AirSweep_Range);
+			config.addDefault("Abilities.Air.AirSweep.Knockback", BloodTuning.Avatar_Air_AirSweep_Knockback);
 			config.addDefault("Abilities.Air.Twister.Range", "x1.5");
 			config.addDefault("Abilities.Air.Twister.Height", "+6");
-			config.addDefault("Abilities.Air.Twister.Cooldown", 0);
+			config.addDefault("Abilities.Air.Twister.Cooldown", BloodTuning.Avatar_Air_Twister_Cooldown);
 
 			config.addDefault("Abilities.Earth._All.Width", "x4.0");
 			config.addDefault("Abilities.Earth._All.Height", "x2.0");
@@ -2509,18 +2552,18 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth._All.Damage", "x2.0");
 			config.addDefault("Abilities.Earth._All.Speed", "x1.5");
 			config.addDefault("Abilities.Earth._All.Range", "x1.5");
-			config.addDefault("Abilities.Earth.Catapult.MaxDistance", 80);
-			config.addDefault("Abilities.Earth.Catapult.Cooldown", 0);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftCooldown", 1500);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCooldown", 1500);
+			config.addDefault("Abilities.Earth.Catapult.MaxDistance", BloodTuning.Avatar_Earth_Catapult_MaxDistance);
+			config.addDefault("Abilities.Earth.Catapult.Cooldown", BloodTuning.Avatar_Earth_Catapult_Cooldown);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftCooldown", BloodTuning.Avatar_Earth_LavaFlow_ShiftCooldown);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaCooldown", BloodTuning.Avatar_Earth_LavaFlow_ClickLavaCooldown);
 			config.addDefault("Abilities.Earth.LavaFlow.ClickSpeed", "x2.5");
 			config.addDefault("Abilities.Earth.LavaFlow.ShiftSpeed", "x2.0");
-			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaStartDelay", 500);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickLavaStartDelay", BloodTuning.Avatar_Earth_LavaFlow_ClickLavaStartDelay);
 			config.addDefault("Abilities.Earth.LavaFlow.ClickRange", "x2.0");
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftPlatformRadius", 2);
-			config.addDefault("Abilities.Earth.LavaFlow.ClickRadius", 12);
-			config.addDefault("Abilities.Earth.LavaFlow.ShiftRadius", 20);
-			config.addDefault("Abilities.Earth.MetalClips.Cooldown", 2000);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftPlatformRadius", BloodTuning.Avatar_Earth_LavaFlow_ShiftPlatformRadius);
+			config.addDefault("Abilities.Earth.LavaFlow.ClickRadius", BloodTuning.Avatar_Earth_LavaFlow_ClickRadius);
+			config.addDefault("Abilities.Earth.LavaFlow.ShiftRadius", BloodTuning.Avatar_Earth_LavaFlow_ShiftRadius);
+			config.addDefault("Abilities.Earth.MetalClips.Cooldown", BloodTuning.Avatar_Earth_MetalClips_Cooldown);
 			config.addDefault("Abilities.Earth.MetalClips.Range", "x3.0");
 			config.addDefault("Abilities.Earth.MetalClips.CrushDamage", "x2.5");
 			config.addDefault("Abilities.Earth.RaiseEarth.Height", "x2.0");
@@ -2528,29 +2571,29 @@ public class ConfigManager {
 			config.addDefault("Abilities.Earth.RaiseEarth.Speed", "x0.8");
 			config.addDefault("Abilities.Earth.Collapse.Height", "x2.0");
 			config.addDefault("Abilities.Earth.Collapse.Speed", "x0.8");
-			config.addDefault("Abilities.Earth.Collapse.Radius", 15);
-			config.addDefault("Abilities.Earth.EarthArmor.Cooldown", 2000);
-			config.addDefault("Abilities.Earth.EarthArmor.GoldHearts", 6);
-			config.addDefault("Abilities.Earth.EarthBlast.Cooldown", 200);
+			config.addDefault("Abilities.Earth.Collapse.Radius", BloodTuning.Avatar_Earth_Collapse_Radius);
+			config.addDefault("Abilities.Earth.EarthArmor.Cooldown", BloodTuning.Avatar_Earth_EarthArmor_Cooldown);
+			config.addDefault("Abilities.Earth.EarthArmor.GoldHearts", BloodTuning.Avatar_Earth_EarthArmor_GoldHearts);
+			config.addDefault("Abilities.Earth.EarthBlast.Cooldown", BloodTuning.Avatar_Earth_EarthBlast_Cooldown);
 			config.addDefault("Abilities.Earth.EarthBlast.Damage", "x2.0");
-			config.addDefault("Abilities.Earth.EarthGrab.Cooldown", 0);
-			config.addDefault("Abilities.Earth.EarthGrab.Height", 6);
-			config.addDefault("Abilities.Earth.EarthGrab.Radius", 6);
+			config.addDefault("Abilities.Earth.EarthGrab.Cooldown", BloodTuning.Avatar_Earth_EarthGrab_Cooldown);
+			config.addDefault("Abilities.Earth.EarthGrab.Height", BloodTuning.Avatar_Earth_EarthGrab_Height);
+			config.addDefault("Abilities.Earth.EarthGrab.Radius", BloodTuning.Avatar_Earth_EarthGrab_Radius);
 			config.addDefault("Abilities.Earth.Shockwave.Range", "x1.5");
-			config.addDefault("Abilities.Earth.Shockwave.Cooldown", 0);
-			config.addDefault("Abilities.Earth.Shockwave.ChargeTime", 500);
-			config.addDefault("Abilities.Earth.Shockwave.Damage", 5);
+			config.addDefault("Abilities.Earth.Shockwave.Cooldown", BloodTuning.Avatar_Earth_Shockwave_Cooldown);
+			config.addDefault("Abilities.Earth.Shockwave.ChargeTime", BloodTuning.Avatar_Earth_Shockwave_ChargeTime);
+			config.addDefault("Abilities.Earth.Shockwave.Damage", BloodTuning.Avatar_Earth_Shockwave_Damage);
 			config.addDefault("Abilities.Earth.Shockwave.Knockback", "x2.0");
-			config.addDefault("Abilities.Earth.EarthSmash.SelectRange", 12);
-			config.addDefault("Abilities.Earth.EarthSmash.GrabRange", 16);
-			config.addDefault("Abilities.Earth.EarthSmash.ChargeTime", 500);
-			config.addDefault("Abilities.Earth.EarthSmash.Cooldown", 0);
-			config.addDefault("Abilities.Earth.EarthSmash.MinimumDamage", 3);
-			config.addDefault("Abilities.Earth.EarthSmash.MaximumDamage", 7);
+			config.addDefault("Abilities.Earth.EarthSmash.SelectRange", BloodTuning.Avatar_Earth_EarthSmash_SelectRange);
+			config.addDefault("Abilities.Earth.EarthSmash.GrabRange", BloodTuning.Avatar_Earth_EarthSmash_GrabRange);
+			config.addDefault("Abilities.Earth.EarthSmash.ChargeTime", BloodTuning.Avatar_Earth_EarthSmash_ChargeTime);
+			config.addDefault("Abilities.Earth.EarthSmash.Cooldown", BloodTuning.Avatar_Earth_EarthSmash_Cooldown);
+			config.addDefault("Abilities.Earth.EarthSmash.MinimumDamage", BloodTuning.Avatar_Earth_EarthSmash_MinimumDamage);
+			config.addDefault("Abilities.Earth.EarthSmash.MaximumDamage", BloodTuning.Avatar_Earth_EarthSmash_MaximumDamage);
 			config.addDefault("Abilities.Earth.EarthSmash.Knockback", "x1.5");
-			config.addDefault("Abilities.Earth.EarthSmash.FlightSpeed", 1.0);
+			config.addDefault("Abilities.Earth.EarthSmash.FlightSpeed", BloodTuning.Avatar_Earth_EarthSmash_FlightSpeed);
 			config.addDefault("Abilities.Earth.EarthSmash.FlightTimer", "+6000");
-			config.addDefault("Abilities.Earth.EarthSmash.ShootRange", 45);
+			config.addDefault("Abilities.Earth.EarthSmash.ShootRange", BloodTuning.Avatar_Earth_EarthSmash_ShootRange);
 			config.addDefault("Abilities.Earth.EarthTunnel.Radius", "x3.0");
 			config.addDefault("Abilities.Earth.EarthTunnel.Speed", "x10.0");
 			config.addDefault("Abilities.Earth.EarthTunnel.Range", "x2.0");
@@ -2561,43 +2604,43 @@ public class ConfigManager {
 			config.addDefault("Abilities.Fire._All.Duration", "x2.0");
 			config.addDefault("Abilities.Fire._All.Range", "x2.0");
 			config.addDefault("Abilities.Fire._All.Speed", "x1.5");
-			config.addDefault("Abilities.Fire.FireJet.IsToggle", true);
+			config.addDefault("Abilities.Fire.FireJet.IsToggle", BloodTuning.Avatar_Fire_FireJet_IsToggle);
 			config.addDefault("Abilities.Fire.Blaze.Arc", "x1.8");
 			config.addDefault("Abilities.Fire.FireShield.ShieldRadius", "x3.0");
 			config.addDefault("Abilities.Fire.FireShield.DiscRadius", "x3.0");
-			config.addDefault("Abilities.Fire.FireShield.ShieldCooldown", 0);
-			config.addDefault("Abilities.Fire.FireShield.DiscCooldown", 500);
+			config.addDefault("Abilities.Fire.FireShield.ShieldCooldown", BloodTuning.Avatar_Fire_FireShield_ShieldCooldown);
+			config.addDefault("Abilities.Fire.FireShield.DiscCooldown", BloodTuning.Avatar_Fire_FireShield_DiscCooldown);
 			config.addDefault("Abilities.Fire.FireShield.ShieldDuration", "x2.5");
 			config.addDefault("Abilities.Fire.FireShield.DiscDuration", "x2.5");
-			config.addDefault("Abilities.Fire.JetBlast.Cooldown", 0);
+			config.addDefault("Abilities.Fire.JetBlast.Cooldown", BloodTuning.Avatar_Fire_JetBlast_Cooldown);
 			config.addDefault("Abilities.Fire.JetBlast.Speed", "x1.5");
-			config.addDefault("Abilities.Fire.JetBlaze.Cooldown", 0);
+			config.addDefault("Abilities.Fire.JetBlaze.Cooldown", BloodTuning.Avatar_Fire_JetBlaze_Cooldown);
 			config.addDefault("Abilities.Fire.JetBlaze.Speed", "x1.5");
-			config.addDefault("Abilities.Fire.Lightning.ChargeTime", 500);
+			config.addDefault("Abilities.Fire.Lightning.ChargeTime", BloodTuning.Avatar_Fire_Lightning_ChargeTime);
 			config.addDefault("Abilities.Fire.Lightning.Damage", "x2.0");
 			config.addDefault("Abilities.Fire.Lightning.MaxChainArcs", "x4");
-			config.addDefault("Abilities.Fire.Lightning.Cooldown", 0);
-			config.addDefault("Abilities.Fire.Lightning.Range", 60);
-			config.addDefault("Abilities.Fire.FireBurst.ChargeTime", 100);
+			config.addDefault("Abilities.Fire.Lightning.Cooldown", BloodTuning.Avatar_Fire_Lightning_Cooldown);
+			config.addDefault("Abilities.Fire.Lightning.Range", BloodTuning.Avatar_Fire_Lightning_Range);
+			config.addDefault("Abilities.Fire.FireBurst.ChargeTime", BloodTuning.Avatar_Fire_FireBurst_ChargeTime);
 			config.addDefault("Abilities.Fire.FireBurst.Damage", "x1.5");
-			config.addDefault("Abilities.Fire.FireBurst.Cooldown", 0);
+			config.addDefault("Abilities.Fire.FireBurst.Cooldown", BloodTuning.Avatar_Fire_FireBurst_Cooldown);
 			config.addDefault("Abilities.Fire.FireBlast.ChargeTime", "x0.25");
 			config.addDefault("Abilities.Fire.FireBlast.Speed", "x2.0");
 			config.addDefault("Abilities.Fire.FireKick.Damage", "x2.0");
 			config.addDefault("Abilities.Fire.FireKick.Range", "x2.0");
-			config.addDefault("Abilities.Fire.FireSpin.Cooldown", 0);
+			config.addDefault("Abilities.Fire.FireSpin.Cooldown", BloodTuning.Avatar_Fire_FireSpin_Cooldown);
 			config.addDefault("Abilities.Fire.FireSpin.Damage", "x1.8");
 			config.addDefault("Abilities.Fire.FireSpin.Range", "x2.0");
 			config.addDefault("Abilities.Fire.FireSpin.Knockback", "x1.0");
-			config.addDefault("Abilities.Fire.FireWheel.Damage", 6);
+			config.addDefault("Abilities.Fire.FireWheel.Damage", BloodTuning.Avatar_Fire_FireWheel_Damage);
 			config.addDefault("Abilities.Fire.FireWheel.Range", "x2.5");
-			config.addDefault("Abilities.Fire.FireWheel.Height", 3);
+			config.addDefault("Abilities.Fire.FireWheel.Height", BloodTuning.Avatar_Fire_FireWheel_Height);
 			config.addDefault("Abilities.Fire.FireWheel.Speed", "x1.2");
-			config.addDefault("Abilities.Fire.FireWheel.FireTicks", 4);
+			config.addDefault("Abilities.Fire.FireWheel.FireTicks", BloodTuning.Avatar_Fire_FireWheel_FireTicks);
 			config.addDefault("Abilities.Fire.WallOfFire.Height", "x1.6");
 			config.addDefault("Abilities.Fire.WallOfFire.Width", "x2.5");
 			config.addDefault("Abilities.Fire.WallOfFire.Duration", "x1.5");
-			config.addDefault("Abilities.Fire.WallOfFire.FireTicks", 2);
+			config.addDefault("Abilities.Fire.WallOfFire.FireTicks", BloodTuning.Avatar_Fire_WallOfFire_FireTicks);
 			config.addDefault("Abilities.Fire.WallOfFire.Cooldown", "x1.0");
 
 			config.addDefault("Abilities.Water._All.Damage", "x1.5");
@@ -2606,50 +2649,50 @@ public class ConfigManager {
 			config.addDefault("Abilities.Water._All.Duration", "x2.0");
 			config.addDefault("Abilities.Water._All.Range", "x2.0");
 			config.addDefault("Abilities.Water._All.SelectRange", "x3.0");
-			config.addDefault("Abilities.Water.OctopusForm.AttackRange", 3);
+			config.addDefault("Abilities.Water.OctopusForm.AttackRange", BloodTuning.Avatar_Water_OctopusForm_AttackRange);
 			config.addDefault("Abilities.Water.OctopusForm.Radius", "x2.0");
 			config.addDefault("Abilities.Water.OctopusForm.Damage", "x2.0");
 			config.addDefault("Abilities.Water.OctopusForm.Knockback", "x3.0");
 			config.addDefault("Abilities.Water.Surge.WallRadius", "x2.0");
 			config.addDefault("Abilities.Water.Surge.Radius", "x2.0");
-			config.addDefault("Abilities.Water.Surge.WallRange", 8);
-			config.addDefault("Abilities.Water.Torrent.InitialDamage", 5);
+			config.addDefault("Abilities.Water.Surge.WallRange", BloodTuning.Avatar_Water_Surge_WallRange);
+			config.addDefault("Abilities.Water.Torrent.InitialDamage", BloodTuning.Avatar_Water_Torrent_InitialDamage);
 			config.addDefault("Abilities.Water.Torrent.FreezeRadius", "x2.0");
 			config.addDefault("Abilities.Water.Torrent.SuccessiveDamage", "x1.5");
 			config.addDefault("Abilities.Water.Torrent.MaxHits", "x1.5");
 			config.addDefault("Abilities.Water.Torrent.Knockback", "x1.5");
-			config.addDefault("Abilities.Water.WaterManipulation.Damage", 5);
+			config.addDefault("Abilities.Water.WaterManipulation.Damage", BloodTuning.Avatar_Water_WaterManipulation_Damage);
 			config.addDefault("Abilities.Water.PhaseChange.FreezeRadius", "x3.0");
-			config.addDefault("Abilities.Water.PhaseChange.FreezeDepth", 2);
-			config.addDefault("Abilities.Water.PhaseChange.MeltCooldown", 500);
+			config.addDefault("Abilities.Water.PhaseChange.FreezeDepth", BloodTuning.Avatar_Water_PhaseChange_FreezeDepth);
+			config.addDefault("Abilities.Water.PhaseChange.MeltCooldown", BloodTuning.Avatar_Water_PhaseChange_MeltCooldown);
 			config.addDefault("Abilities.Water.PhaseChange.MeltRadius", "x3.0");
 			config.addDefault("Abilities.Water.PhaseChange.MeltSpeed", "x5.0");
 			config.addDefault("Abilities.Water.PhaseChange.SelectRange", "x3.0");
 			config.addDefault("Abilities.Water.PhaseChange.ControlRadius", "x3.0");
-			config.addDefault("Abilities.Water.IceBlast.Damage", 4);
-			config.addDefault("Abilities.Water.IceBlast.Range", 45);
-			config.addDefault("Abilities.Water.IceBlast.Cooldown", 0);
-			config.addDefault("Abilities.Water.IceBullet.Cooldown", 0);
+			config.addDefault("Abilities.Water.IceBlast.Damage", BloodTuning.Avatar_Water_IceBlast_Damage);
+			config.addDefault("Abilities.Water.IceBlast.Range", BloodTuning.Avatar_Water_IceBlast_Range);
+			config.addDefault("Abilities.Water.IceBlast.Cooldown", BloodTuning.Avatar_Water_IceBlast_Cooldown);
+			config.addDefault("Abilities.Water.IceBullet.Cooldown", BloodTuning.Avatar_Water_IceBullet_Cooldown);
 			config.addDefault("Abilities.Water.IceSpike.Damage", "x1.5");
 			config.addDefault("Abilities.Water.IceSpike.Range", "x1.5");
 			config.addDefault("Abilities.Water.IceSpike.Knockup", "+0.3");
 			config.addDefault("Abilities.Water.IceSpike.Height", "+2");
 			config.addDefault("Abilities.Water.IceSpike.NumberOfSpikes", "x5.0");
-			config.addDefault("Abilities.Water.IceSpike.SlowPotency", 3);
-			config.addDefault("Abilities.Water.IceSpike.SlowCooldown", 0);
-			config.addDefault("Abilities.Water.IceSpike.Cooldown", 0);
-			config.addDefault("Abilities.Water.IceSpike.SlowDuration", 90);
+			config.addDefault("Abilities.Water.IceSpike.SlowPotency", BloodTuning.Avatar_Water_IceSpike_SlowPotency);
+			config.addDefault("Abilities.Water.IceSpike.SlowCooldown", BloodTuning.Avatar_Water_IceSpike_SlowCooldown);
+			config.addDefault("Abilities.Water.IceSpike.Cooldown", BloodTuning.Avatar_Water_IceSpike_Cooldown);
+			config.addDefault("Abilities.Water.IceSpike.SlowDuration", BloodTuning.Avatar_Water_IceSpike_SlowDuration);
 			config.addDefault("Abilities.Water.IceSpike.Radius", "x2.5");
-			config.addDefault("Abilities.Water.IceBullet.Damage", 5);
-			config.addDefault("Abilities.Water.IceBullet.Range", 45);
-			config.addDefault("Abilities.Water.IceBullet.MaxShots", 45);
-			config.addDefault("Abilities.Water.IceBullet.ShotCooldown", 100);
-			config.addDefault("Abilities.Water.IceBullet.ShootTime", 15000);
-			config.addDefault("Abilities.Water.IceWave.Damage", 6);
-			config.addDefault("Abilities.Water.IceWave.Cooldown", 0);
-			config.addDefault("Abilities.Water.WaterSpout.Height", 40);
-			config.addDefault("Abilities.Water.WaterSpout.Cooldown", 0);
-			config.addDefault("Abilities.Water.WaterSpout.ChargeTime", 0);
+			config.addDefault("Abilities.Water.IceBullet.Damage", BloodTuning.Avatar_Water_IceBullet_Damage);
+			config.addDefault("Abilities.Water.IceBullet.Range", BloodTuning.Avatar_Water_IceBullet_Range);
+			config.addDefault("Abilities.Water.IceBullet.MaxShots", BloodTuning.Avatar_Water_IceBullet_MaxShots);
+			config.addDefault("Abilities.Water.IceBullet.ShotCooldown", BloodTuning.Avatar_Water_IceBullet_ShotCooldown);
+			config.addDefault("Abilities.Water.IceBullet.ShootTime", BloodTuning.Avatar_Water_IceBullet_ShootTime);
+			config.addDefault("Abilities.Water.IceWave.Damage", BloodTuning.Avatar_Water_IceWave_Damage);
+			config.addDefault("Abilities.Water.IceWave.Cooldown", BloodTuning.Avatar_Water_IceWave_Cooldown);
+			config.addDefault("Abilities.Water.WaterSpout.Height", BloodTuning.Avatar_Water_WaterSpout_Height);
+			config.addDefault("Abilities.Water.WaterSpout.Cooldown", BloodTuning.Avatar_Water_WaterSpout_Cooldown);
+			config.addDefault("Abilities.Water.WaterSpout.ChargeTime", BloodTuning.Avatar_Water_WaterSpout_ChargeTime);
 			config.addDefault("Abilities.Water.WaterSpout.FlightDuration", "x2.0");
 			config.addDefault("Abilities.Water.WaterBubble.Radius", "x1.5");
 			config.addDefault("Abilities.Water.WaterBubble.ClickDuration", "x10.0");
@@ -2667,64 +2710,85 @@ public class ConfigManager {
 
 
 	private static void upgradeCombustionSpeed(FileConfiguration config) {
-		String version = "ConfigVersion.CombustionSpeed";
-		int previous = config.getInt(version, 0);
-		if (previous >= 2) return;
-		String path = "Abilities.Fire.Combustion.Speed";
-		Object stock = java.util.Objects.requireNonNull(config.getDefaults().get(path), path);
-		// Once v1 ran, 50 is an explicit owner choice. Unversioned servers may have either stock value.
-		if (previous < 1) upgradeStock(config, path, 50.0, stock);
-		upgradeStock(config, path, 42.5, stock);
-		config.set(version, 2);
+		upgradeGroup(config, config, "ConfigVersion.CombustionSpeed", BloodRules.SETTINGS_OP_COMBUSTION,
+				"Abilities.Fire.Combustion.Speed");
+	}
+
+	/** Pass each group as one ordered snapshot. Keep the saved types and revision markers in Bukkit. */
+	private static void upgradeGroup(FileConfiguration config, FileConfiguration markers, String version,
+			int group, String... paths) {
+		int revision = markers.getInt(version, 0);
+		double[] values = new double[paths.length];
+		int[] edits = new int[paths.length];
+		for (int i = 0; i < paths.length; i++) {
+			String path = paths[i];
+			boolean present = config.contains(path, true);
+			Object value = present ? config.get(path) : null;
+			values[i] = switch (path) {
+				case "Abilities.Earth.EarthBlast.MatchWaterSpeed" -> !present ? 2 : config.getBoolean(path) ? 1 : 0;
+				case "Abilities.Earth.EarthBlast.Speed" -> config.getDouble(path);
+				case "Abilities.Water.FrostBreath.Snow.Lasting" -> Boolean.TRUE.equals(value) ? 1 : 0;
+				default -> value instanceof Number number ? number.doubleValue() : Double.NaN;
+			};
+		}
+		int next = BloodRules.settings_tuning(group, revision, values, edits);
+		if (next == 0) return;
+		if (next < 0) throw new IllegalStateException("Invalid migration group " + version);
+		Object bundled = group == BloodRules.SETTINGS_OP_COMBUSTION
+				? java.util.Objects.requireNonNull(config.getDefaults().get(paths[0]), paths[0]) : null;
+		for (int i = 0; i < paths.length; i++) {
+			switch (edits[i]) {
+				case 0 -> { }
+				case 1 -> config.set(paths[i], (int) values[i]);
+				case 2 -> config.set(paths[i], values[i]);
+				case 3 -> config.set(paths[i], null);
+				case 4 -> config.set(paths[i], false);
+				case 5 -> config.set(paths[i], bundled);
+				default -> throw new IllegalStateException("Invalid migration operation " + version);
+			}
+		}
+		markers.set(version, next);
 	}
 
 	/** Only migrate the old stock timings once. Later explicit edits, even back to those timings, win. */
 	private static void upgradeEarthAttacks(FileConfiguration config) {
-		String version = "ConfigVersion.EarthAttacks";
-		if (config.getInt(version, 0) >= 1) return;
-		upgradeStock(config, "Abilities.Earth.Push.Speed", 1.2, 0.9);
-		upgradeStock(config, "Abilities.Earth.MetalClips.Shoot.Speed", 1.2, 0.9);
-		upgradeStock(config, "Abilities.Earth.EarthSmash.Shoot.AnimationInterval", 50, 67);
-		config.set(version, 1);
+		upgradeGroup(config, config, "ConfigVersion.EarthAttacks", BloodRules.SETTINGS_OP_EARTH,
+				"Abilities.Earth.Push.Speed",
+				"Abilities.Earth.MetalClips.Shoot.Speed",
+				"Abilities.Earth.EarthSmash.Shoot.AnimationInterval");
 	}
 
 	private static void upgradeTerrainDefaults(FileConfiguration config) {
-		String version = "ConfigVersion.TerrainRecovery";
-		if (config.getInt(version, 0) >= 1) return;
-		String speed = "Abilities.Earth.EarthBlast.Speed";
-		String match = "Abilities.Earth.EarthBlast.MatchWaterSpeed";
-		if (config.getDouble(speed) == 10 && (!config.contains(match, true) || config.getBoolean(match))) {
-			config.set(match, false);
-			config.set(speed, 5);
-		}
-		upgradeStock(config, "Properties.Earth.RevertCheckTime", 300000, 120000);
-		upgradeStock(config, "Abilities.Air.AirBreath.TempBlockRevertTime", 2000, 120000);
-        upgradeStock(config, "Abilities.Air.AirBlast.CoolingTicks", 60, 2400);
-        upgradeStock(config, "Abilities.Earth.Passive.Duration", 1500, 120000);
-		upgradeStock(config, "Abilities.Earth.EarthFold.Duration", 6000, 120000);
-		upgradeStock(config, "Abilities.Earth.RaiseEarth.Duration", 6000, 120000);
-		upgradeStock(config, "Abilities.Earth.Collapse.Duration", 6000, 120000);
-		upgradeStock(config, "Abilities.Earth.EarthDome.Duration", 6000, 120000);
-		upgradeStock(config, "Abilities.Earth.Catapult.TerrainRevert", 300000, 120000);
-		upgradeStock(config, "Abilities.Earth.EarthArmor.WallDuration", 3000, 120000);
-		upgradeStock(config, "Abilities.Earth.EarthPillars.Duration", 300000, 120000);
-		upgradeStock(config, "Abilities.Earth.EarthTunnel.RevertCheckTime", 300000, 120000);
-		upgradeStock(config, "Abilities.Earth.LavaFlow.ShiftCleanupDelay", 10000, 120000);
-		upgradeStock(config, "Abilities.Earth.LavaFlow.ClickLavaCleanupDelay", 15500, 120000);
-		upgradeStock(config, "Abilities.Earth.LavaFlow.ClickLandCleanupDelay", 5000, 120000);
-		upgradeStock(config, "Abilities.Water.Plantbending.RegrowTime", 180000, 120000);
-		upgradeStock(config, "Abilities.Water.IceBridge.SectionLifetime", 5000, 120000);
-		upgradeStock(config, "Abilities.Water.FrostBreath.Snow.Duration", 10000, 120000);
-		upgradeStock(config, "Abilities.Water.Surge.Wall.SolidifyLava.Duration", 36000, 120000);
-		upgradeStock(config, "Abilities.Water.Surge.Wave.SolidifyLava.Duration", 36000, 120000);
-		upgradeStock(config, "Abilities.Water.Surge.Wave.IceRevertTime", 1800, 120000);
-		upgradeStock(config, "Abilities.Water.Torrent.RevertTime", 600000, 120000);
-		upgradeStock(config, "Abilities.Fire.HeatControl.Melt.RevertTime", 300000, 120000);
-		upgradeStock(config, "Abilities.Fire.HeatControl.Solidify.RevertTime", 12000, 120000);
-		upgradeStock(config, "Abilities.Water.IceBridge.MaxSections", 16, 256);
-		upgradeStock(config, "Abilities.Fire.Combustion.RevertTicks", 400, 2400);
-		upgradeStock(config, "Abilities.Water.FrostBreath.Snow.Lasting", true, false);
-		config.set(version, 1);
+		upgradeGroup(config, config, "ConfigVersion.TerrainRecovery", BloodRules.SETTINGS_OP_TERRAIN,
+				"Abilities.Earth.EarthBlast.MatchWaterSpeed",
+				"Abilities.Earth.EarthBlast.Speed",
+				"Properties.Earth.RevertCheckTime",
+				"Abilities.Air.AirBreath.TempBlockRevertTime",
+				"Abilities.Air.AirBlast.CoolingTicks",
+				"Abilities.Earth.Passive.Duration",
+				"Abilities.Earth.EarthFold.Duration",
+				"Abilities.Earth.RaiseEarth.Duration",
+				"Abilities.Earth.Collapse.Duration",
+				"Abilities.Earth.EarthDome.Duration",
+				"Abilities.Earth.Catapult.TerrainRevert",
+				"Abilities.Earth.EarthArmor.WallDuration",
+				"Abilities.Earth.EarthPillars.Duration",
+				"Abilities.Earth.EarthTunnel.RevertCheckTime",
+				"Abilities.Earth.LavaFlow.ShiftCleanupDelay",
+				"Abilities.Earth.LavaFlow.ClickLavaCleanupDelay",
+				"Abilities.Earth.LavaFlow.ClickLandCleanupDelay",
+				"Abilities.Water.Plantbending.RegrowTime",
+				"Abilities.Water.IceBridge.SectionLifetime",
+				"Abilities.Water.FrostBreath.Snow.Duration",
+				"Abilities.Water.Surge.Wall.SolidifyLava.Duration",
+				"Abilities.Water.Surge.Wave.SolidifyLava.Duration",
+				"Abilities.Water.Surge.Wave.IceRevertTime",
+				"Abilities.Water.Torrent.RevertTime",
+				"Abilities.Fire.HeatControl.Melt.RevertTime",
+				"Abilities.Fire.HeatControl.Solidify.RevertTime",
+				"Abilities.Water.IceBridge.MaxSections",
+				"Abilities.Fire.Combustion.RevertTicks",
+				"Abilities.Water.FrostBreath.Snow.Lasting");
 	}
 
 	/** Use the loaded resource as the new value. Each file tracks its own one-time upgrade. */
@@ -2755,15 +2819,10 @@ public class ConfigManager {
 		FileConfiguration config = ConfigManager.defaultConfig.get();
 		FileConfiguration avatarState = ConfigManager.avatarStateConfig.get();
 
-		if (avatarState.getKeys(false).isEmpty()) { //Don't migrate if they have an AvatarState config file already
+		// Owner settings in the new section take precedence over any retained legacy values.
+		if (!avatarState.getKeys(false).isEmpty()) {
 			return;
 		}
-
-		Map<String, String> translations = new HashMap<>();
-		translations.put("IsAvatarStateToggle", "IsToggle");
-		translations.put("AirBlast.Push.Entities", "AirBlast.Knockback");
-		translations.put("AirBlast.Push.Self", "AirBlast.SelfPush");
-		translations.put("Push", "Knockback");
 
 		//Migrate potion effects.
 		if (config.getBoolean("Abilities.Avatar.AvatarState.PotionEffects.Regeneration.Enabled")) {
@@ -2779,25 +2838,30 @@ public class ConfigManager {
 			avatarState.set("PotionEffects.Fire_Resistance", config.getInt("Abilities.Avatar.AvatarState.PotionEffects.FireResistance.Power"));
 		}
 
-		//Migrate all other ability keys
-		for (String key : config.getConfigurationSection("Abilities.Avatar.AvatarState").getKeys(true)) {
-			String newkey = key;
-
-			if (!key.startsWith("PotionEffects") && !key.startsWith("PowerMultiplier")) { //Dont migrate these two keys
-				//Go through all translations and check the key doesn't need to be translated to something new
-				for (String translation : translations.keySet()) {
-					if (key.endsWith(translation)) {
-						newkey = key.substring(0, key.length() - translation.length()) + translations.get(translation); //Replace the old part with the new part
-						break;
-					}
-				}
-
-				avatarState.set("Abilities." + newkey, config.get("Abilities.Avatar.AvatarState." + key)); //Migrate all other keys
-				continue;
-			}
-
-			config.set("Abilities.AvatarState." + key, null); //Remove the old key from the original config
-
+		// Only copy leaves. Reusing an old section would also edit it when a child is renamed.
+		var legacy = config.getConfigurationSection("Abilities.Avatar.AvatarState");
+		var keys = legacy.getKeys(true).stream().filter(key -> !legacy.isConfigurationSection(key)).toList();
+		int[] plan = new int[keys.size()];
+		int[] units = new int[keys.stream().mapToInt(String::length).reduce(0, Math::addExact)];
+		int cursor = 0;
+		for (int i = 0; i < keys.size(); i++) {
+			String key = keys.get(i);
+			plan[i] = key.length();
+			for (int j = 0; j < key.length(); j++) units[cursor++] = key.charAt(j);
+		}
+		if (!BloodRules.settings_avatar(units, plan)) throw new IllegalStateException("Invalid AvatarState keys");
+		for (int i = 0; i < keys.size(); i++) {
+			String key = keys.get(i);
+			if (plan[i] == -1) continue;
+			String migrated = switch (plan[i]) {
+				case 0 -> key;
+				case 1 -> key.substring(0, key.length() - "IsAvatarStateToggle".length()) + "IsToggle";
+				case 2 -> key.substring(0, key.length() - "AirBlast.Push.Entities".length()) + "AirBlast.Knockback";
+				case 3 -> key.substring(0, key.length() - "AirBlast.Push.Self".length()) + "AirBlast.SelfPush";
+				case 4 -> key.substring(0, key.length() - "Push".length()) + "Knockback";
+				default -> throw new IllegalStateException("Invalid AvatarState mapping");
+			};
+			avatarState.set("Abilities." + migrated, legacy.get(key));
 		}
 
 		//Save both configs
@@ -2816,32 +2880,31 @@ public class ConfigManager {
 
     /** Preserve owner tuning. Only retire timing keys whose previous stock value is untouched. */
     private static void upgradeTechniqueSettings(FileConfiguration config) {
-        if (config.getInt("ConfigVersion.TechniqueSettings", 0) >= 1) return;
-        upgradeStock(config, "Abilities.Air.EchoCast.Charge", 10, null);
-        upgradeStock(config, "Abilities.Air.SlipstreamStep.Charge", 5, null);
-        upgradeStock(config, "Abilities.Air.SlipstreamStep.Timeout", 20, null);
-        upgradeStock(config, "Abilities.Earth.LavaDisc.Formation", 20, 12);
-        upgradeStock(config, "Abilities.Earth.LavaDisc.SelectRange", 4, 6);
-        upgradeStock(config, "Abilities.Fire.LightningSpan.Range", 9, 12);
-        upgradeStock(config, "Abilities.Fire.LightningSpan.Length", 6, 10);
-        upgradeStock(config, "Abilities.Fire.LightningSpan.Timeout", 30, 80);
-        upgradeStock(config, "Abilities.Fire.LightningSpan.Warning", 14, 8);
-        upgradeStock(config, "Abilities.Fire.TwinCrescents.Charge", 13, null);
-        upgradeStock(config, "Abilities.Fire.TwinCrescents.Timeout", 30, null);
-        upgradeStock(config, "Abilities.Fire.TwinCrescents.Range", 6, 10);
-        upgradeStock(config, "Abilities.Fire.TwinCrescents.Offset", 2, 1.35);
-        upgradeStock(config, "Abilities.Fire.TwinCrescents.Speed", 0.4, 0.8);
-        upgradeStock(config, "Abilities.Fire.TwinCrescents.Damage", 3, 6);
-        upgradeStock(config, "Abilities.Fire.TwinCrescents.Burn", 20, 40);
-        upgradeStock(config, "Abilities.Water.IceShelf.SelectRange", 6, 10);
-        upgradeStock(config, "Abilities.Water.IceShelf.Range", 5, 8);
-        upgradeStock(config, "Abilities.Water.IceShelf.Timeout", 40, 120);
-        upgradeStock(config, "Abilities.Water.IceShelf.Preview", 8, null);
-        upgradeStock(config, "Abilities.Water.VineSwing.Range", 9, 12);
-        upgradeStock(config, "Abilities.Water.VineSwing.MinimumRange", 4, 2);
-        upgradeStock(config, "Abilities.Water.VineSwing.Charge", 8, null);
-        upgradeStock(config, "Abilities.Water.VineSwing.Duration", 30, 50);
-        config.set("ConfigVersion.TechniqueSettings", 1);
+        upgradeGroup(config, config, "ConfigVersion.TechniqueSettings", BloodRules.SETTINGS_OP_TECHNIQUE,
+                "Abilities.Air.EchoCast.Charge",
+                "Abilities.Air.SlipstreamStep.Charge",
+                "Abilities.Air.SlipstreamStep.Timeout",
+                "Abilities.Earth.LavaDisc.Formation",
+                "Abilities.Earth.LavaDisc.SelectRange",
+                "Abilities.Fire.LightningSpan.Range",
+                "Abilities.Fire.LightningSpan.Length",
+                "Abilities.Fire.LightningSpan.Timeout",
+                "Abilities.Fire.LightningSpan.Warning",
+                "Abilities.Fire.TwinCrescents.Charge",
+                "Abilities.Fire.TwinCrescents.Timeout",
+                "Abilities.Fire.TwinCrescents.Range",
+                "Abilities.Fire.TwinCrescents.Offset",
+                "Abilities.Fire.TwinCrescents.Speed",
+                "Abilities.Fire.TwinCrescents.Damage",
+                "Abilities.Fire.TwinCrescents.Burn",
+                "Abilities.Water.IceShelf.SelectRange",
+                "Abilities.Water.IceShelf.Range",
+                "Abilities.Water.IceShelf.Timeout",
+                "Abilities.Water.IceShelf.Preview",
+                "Abilities.Water.VineSwing.Range",
+                "Abilities.Water.VineSwing.MinimumRange",
+                "Abilities.Water.VineSwing.Charge",
+                "Abilities.Water.VineSwing.Duration");
     }
 
     private static void updateTechniqueControls(FileConfiguration config) {

@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -22,14 +25,13 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 public class CooldownCommand extends BendingCommand {
 
+    private static final List<String> ACTIONS = List.of("", "view", "set", "reset");
     private static final Set<String> COOLDOWNS = new HashSet<>();
 
     public CooldownCommand() {
@@ -39,7 +41,10 @@ public class CooldownCommand extends BendingCommand {
 
         Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, () -> {
             for (CoreAbility ability : CoreAbility.getAbilities()) {
-                if (ability.isHiddenAbility() || ability instanceof PassiveAbility || !ability.isEnabled()) continue;
+                var liveBranch159 = BloodGate.CooldownCommand_open_branch1.observe(ability.isHiddenAbility());
+                if (liveBranch159.probe == 2) liveBranch159 = liveBranch159.observe(ability instanceof PassiveAbility);
+                if (liveBranch159.probe == 3) liveBranch159 = liveBranch159.observe(ability.isEnabled());
+                if (liveBranch159.accept()) continue;
 
                 COOLDOWNS.add(ability.getName());
             }
@@ -49,30 +54,33 @@ public class CooldownCommand extends BendingCommand {
     @Override
     public void execute(CommandSender sender, List<String> args) {
         if (!hasPermission(sender)) return;
-        String action = args.isEmpty() ? "" : actionName(args.getFirst());
-        if (action.isEmpty() || action.equals("view") && args.size() > 2
-                || action.equals("reset") && args.size() < 3 || action.equals("set") && args.size() < 4) {
+        int[] plan = new int[3];
+        int verb = BloodRules.latch_request(args.isEmpty() ? new int[0]
+                : args.getFirst().toLowerCase(java.util.Locale.ROOT).chars().toArray(), args.size(), plan);
+        if (verb == 0) {
             help(sender, false);
             return;
         }
+        String action = ACTIONS.get(verb);
         if (!hasPermission(sender, action)) return;
-        if (args.size() == 1 && !isPlayer(sender)) return;
-        // The view links use the real cooldown key, including spaces in e.g. "MetalClips Shoot".
-        List<String> list = switch (action) {
-            case "reset" -> args.size() > 3
-                    ? List.of(action, args.get(1), String.join(" ", args.subList(2, args.size()))) : args;
-            case "set" -> args.size() > 4
-                    ? List.of(action, args.get(1), String.join(" ", args.subList(2, args.size() - 1)), args.getLast()) : args;
-            default -> args;
-        };
-
-        if (list.size() == 1) {
-            _execute(sender, list, (Player) sender);
+        if (plan[0] != 0) {
+            if (isPlayer(sender)) _execute(sender, args, (Player) sender);
             return;
+        }
+        // View links can contain a literal multi-word key such as "MetalClips Shoot".
+        List<String> list;
+        if (plan[1] == 0) list = args;
+        else {
+            String key = String.join(" ", args.subList(2, plan[1]));
+            list = plan[2] != 0 ? List.of(action, args.get(1), key, args.getLast())
+                    : List.of(action, args.get(1), key);
         }
 
         this.getPlayer(list.get(1)).thenAccept(oPlayer -> {
-            if (oPlayer == null || (!oPlayer.isOnline() && !oPlayer.hasPlayedBefore())) {
+            var liveBranch160 = BloodGate.CooldownCommand_execute_branch1.observe(oPlayer == null);
+            if (liveBranch160.probe == 2) liveBranch160 = liveBranch160.observe(oPlayer.isOnline());
+            if (liveBranch160.probe == 3) liveBranch160 = liveBranch160.observe(oPlayer.hasPlayedBefore());
+            if (liveBranch160.accept()) {
                 ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Cooldown.InvalidPlayer"));
                 return;
             }
@@ -86,33 +94,39 @@ public class CooldownCommand extends BendingCommand {
     public void _execute(CommandSender sender, List<String> list, OfflinePlayer oPlayer) {
 
         BendingPlayer.getOrLoadOfflineAsync(oPlayer).thenAcceptAsync(bPlayer -> {
-            if (!currentProfile(sender, bPlayer) || !hasPermission(sender)) return;
-            if (Arrays.asList(new String[] {"view", "v"}).contains(list.get(0).toLowerCase(java.util.Locale.ROOT))) {
-                if (!this.hasPermission(sender, "view")) {
-                    return;
-                }
-
+            var liveBranch161 = BloodGate.CooldownCommand__execute_branch1.observe(currentProfile(sender, bPlayer));
+            if (liveBranch161.probe == 2) liveBranch161 = liveBranch161.observe(hasPermission(sender));
+            if (liveBranch161.accept()) return;
+            int verb = BloodRules.latch_dispatch(list.getFirst().toLowerCase(java.util.Locale.ROOT).chars().toArray(),
+                    list.size(), list.size() > 2 && list.get(2).isBlank());
+            if (verb == 0) {
+                help(sender, false);
+                return;
+            }
+            if (!hasPermission(sender, ACTIONS.get(verb))) return;
+            if (verb == 1) {
                 long now = System.currentTimeMillis();
-                var cooldowns = bPlayer.getCooldowns().entrySet().stream()
-                        .sorted(Comparator.comparingLong(entry -> entry.getValue().getCooldown()))
-                        .filter(entry -> entry.getValue().getCooldown() > now)
-                        .limit(11).toList();
+                var snapshot = new ArrayList<>(bPlayer.getCooldowns().entrySet());
+                long[] deadlines = snapshot.stream().mapToLong(e -> e.getValue().getCooldown()).toArray();
+                int[] order = new int[11];
+                int visible = BloodRules.latch_timers(now, deadlines, order);
+                int count = Math.abs(visible);
 
-                if (cooldowns.isEmpty()) {
+                if (count == 0) {
                     String titleMessage = ConfigManager.languageConfig.get().getString("Commands.Cooldown.ViewNone").replace("{player}", oPlayer.getName());
                     ChatUtil.sendBrandingMessage(sender, UiColors.MUTED + titleMessage);
                     return;
                 }
 
                 String titleMessage = ConfigManager.languageConfig.get().getString("Commands.Cooldown.View");
-                if (cooldowns.size() > 10) {
+                if (visible < 0) {
                     titleMessage = ConfigManager.languageConfig.get().getString("Commands.Cooldown.ViewMax");
                 }
-                titleMessage = titleMessage.replace("{player}", oPlayer.getName()).replace("{number}", Math.min(cooldowns.size(), 10) + "");
+                titleMessage = titleMessage.replace("{player}", oPlayer.getName()).replace("{number}", String.valueOf(count));
                 ChatUtil.sendBrandingMessage(sender, UiColors.TITLE + titleMessage);
                 ChatUtil.sectionBreak(sender);
-                for (int i = 0; i < 10 && i < cooldowns.size(); i++) {
-                    var entry = cooldowns.get(i);
+                for (int i = 0; i < count; i++) {
+                    var entry = snapshot.get(order[i]);
                     String cooldownName = entry.getKey();
                     String message = UiColors.LINK + cooldownName + UiColors.DIVIDER + ": " + UiColors.WARNING +
                             TimeUtil.formatTime(entry.getValue().getCooldown() - now);
@@ -131,62 +145,43 @@ public class CooldownCommand extends BendingCommand {
                 return;
             }
 
-            boolean set = Arrays.asList(new String[] {"set", "s"}).contains(list.get(0).toLowerCase(java.util.Locale.ROOT));
-
-            if (list.size() != (set ? 4 : 3) || list.get(2).isBlank()) {
-                help(sender, false);
-                return;
-            }
             String cooldown = list.get(2);
-            if (set) {
-                if (!this.hasPermission(sender, "set")) {
-                    return;
-                }
-
-                long time;
+            long time = 0;
+            if (verb == 2) {
                 try {
                     time = TimeUtil.unformatTime(list.get(3));
-					if (time < 0) throw new NumberFormatException("Negative cooldown");
                 } catch (NumberFormatException e) {
-                    ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Cooldown.InvalidTime").replace("{value}", list.get(3)));
-                    return;
+                    time = -1;
                 }
-                if (time == 0 && !hasPermission(sender, "reset")) return;
-                if (cooldown.equals("*") || cooldown.equalsIgnoreCase("ALL")) {
-                    if (time == 0) {
-                        resetAll(sender, bPlayer, oPlayer);
-                        return;
-                    }
-                    ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Cooldown.SetAll").replace("{player}", oPlayer.getName()));
-                    return;
-                }
-
-                String fixedCooldown = setCooldown(sender, bPlayer, cooldown, time);
-                if (fixedCooldown == null) {
-                    return;
-                }
-
-                String message = ConfigManager.languageConfig.get().getString("Commands.Cooldown.Set").replace("{player}",
-                        oPlayer.getName()).replace("{cooldown}", fixedCooldown).replace("{value}", TimeUtil.formatTime(Math.max(0L, bPlayer.getCooldown(fixedCooldown) - System.currentTimeMillis())));
-                ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + message);
-            } else {
-                if (!this.hasPermission(sender, "reset")) {
-                    return;
-                }
-                if (cooldown.equals("*") || cooldown.equalsIgnoreCase("ALL")) {
-                    resetAll(sender, bPlayer, oPlayer);
-                    return;
-                }
-
-                String fixedCooldown = setCooldown(sender, bPlayer, cooldown, 0);
-                if (fixedCooldown == null) {
-                    return;
-                }
-
-                String message = ConfigManager.languageConfig.get().getString("Commands.Cooldown.Reset").replace("{player}",
-                        oPlayer.getName()).replace("{cooldown}", fixedCooldown);
-                ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + message);
             }
+            int[] plan = new int[2];
+            int operation = BloodRules.latch_update(verb, cooldown.equals("*") || cooldown.equalsIgnoreCase("ALL"), time, plan);
+            var liveBranch162 = BloodGate.CooldownCommand__execute_branch2.observe(plan[0] != 0);
+            if (liveBranch162.probe == 2) liveBranch162 = liveBranch162.observe(hasPermission(sender, "reset"));
+            if (liveBranch162.accept()) return;
+            if (operation == -1) {
+                ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get()
+                        .getString("Commands.Cooldown.InvalidTime").replace("{value}", list.get(3)));
+                return;
+            }
+            if (operation == -2) {
+                ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get()
+                        .getString("Commands.Cooldown.SetAll").replace("{player}", oPlayer.getName()));
+                return;
+            }
+            if (operation == 1) {
+                resetAll(sender, bPlayer, oPlayer);
+                return;
+            }
+            String fixedCooldown = setCooldown(sender, bPlayer, cooldown, time);
+            if (fixedCooldown == null) return;
+            String message = ConfigManager.languageConfig.get().getString(plan[1] != 0 ? "Commands.Cooldown.Set" : "Commands.Cooldown.Reset")
+                    .replace("{player}", oPlayer.getName()).replace("{cooldown}", fixedCooldown);
+            if (plan[1] != 0) {
+                message = message.replace("{value}", TimeUtil.formatTime(Math.max(0L,
+                        bPlayer.getCooldown(fixedCooldown) - System.currentTimeMillis())));
+            }
+            ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + message);
         }, task -> {
             if (Bukkit.isPrimaryThread()) task.run();
             else Bukkit.getScheduler().runTask(ProjectSevenHavens.plugin, task);
@@ -198,18 +193,41 @@ public class CooldownCommand extends BendingCommand {
 
     private void resetAll(CommandSender sender, OfflineBendingPlayer player, OfflinePlayer target) {
         var snapshot = new java.util.HashMap<>(player.getCooldowns());
-        for (var entry : snapshot.entrySet()) {
-            if (!currentProfile(sender, player) || !hasPermission(sender) || !hasPermission(sender, "reset")) break;
-            if (player.getCooldowns().get(entry.getKey()) == entry.getValue()) player.removeCooldown(entry.getKey());
+        int[] sweep = new int[5], finish = new int[3];
+        if (!BloodRules.registergate_reset(sweep, finish)) return;
+        timers: for (var entry : snapshot.entrySet()) {
+            for (int step : sweep) {
+                boolean pass = switch (Math.abs(step)) {
+                    case BloodRules.REGISTERGATE_OP_CURRENT -> currentProfile(sender, player);
+                    case BloodRules.REGISTERGATE_OP_PERMISSION -> hasPermission(sender);
+                    case BloodRules.REGISTERGATE_OP_RESET_PERMISSION -> hasPermission(sender, "reset");
+                    case BloodRules.REGISTERGATE_OP_UNCHANGED -> player.getCooldowns().get(entry.getKey()) == entry.getValue();
+                    case BloodRules.REGISTERGATE_OP_REMOVE -> {
+                        player.removeCooldown(entry.getKey());
+                        yield true;
+                    }
+                    default -> throw new IllegalStateException("Unknown cooldown reset step");
+                };
+                if (!pass) {
+                    if (step < 0) break timers;
+                    continue timers;
+                }
+            }
         }
-        if (!currentProfile(sender, player)) return;
-        if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) player.saveCooldowns();
-        if (!player.getCooldowns().isEmpty()) {
-            ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Some cooldowns could not be reset.");
-            return;
+        for (int step : finish) {
+            switch (step) {
+                case BloodRules.REGISTERGATE_OP_CURRENT -> { if (!currentProfile(sender, player)) return; }
+                case BloodRules.REGISTERGATE_OP_PERSIST -> { if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) player.saveCooldowns(); }
+                case BloodRules.REGISTERGATE_OP_REPORT -> {
+                    if (!player.getCooldowns().isEmpty()) {
+                        ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Some cooldowns could not be reset.");
+                        return;
+                    }
+                    ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + ConfigManager.languageConfig.get()
+                            .getString("Commands.Cooldown.ResetAll").replace("{player}", target.getName()));
+                }
+            }
         }
-        ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + ConfigManager.languageConfig.get()
-                .getString("Commands.Cooldown.ResetAll").replace("{player}", target.getName()));
     }
 
     private String setCooldown(CommandSender sender, OfflineBendingPlayer bPlayer, String cooldown, long time) {
@@ -223,23 +241,30 @@ public class CooldownCommand extends BendingCommand {
         Cooldown previous = bPlayer.getCooldowns().get(fixedCooldown);
         final PlayerCooldownChangeEvent event = new PlayerCooldownChangeEvent(bPlayer.getPlayer(), fixedCooldown, time, time <= 0 ? PlayerCooldownChangeEvent.Result.REMOVED : PlayerCooldownChangeEvent.Result.SET);
         Bukkit.getServer().getPluginManager().callEvent(event);
-        if (!event.isCancelled() && currentProfile(sender, bPlayer) && hasPermission(sender)
-                && bPlayer.getCooldowns().get(fixedCooldown) == previous) {
-            if (time > 0 && !hasPermission(sender, "set")) return null;
-            if (time > 0) time = event.getCooldown();
-            if (time <= 0) {
+        var liveBranch163 = BloodGate.CooldownCommand_setCooldown_branch1.observe(event.isCancelled());
+        if (liveBranch163.probe == 2) liveBranch163 = liveBranch163.observe(currentProfile(sender, bPlayer));
+        if (liveBranch163.probe == 3) liveBranch163 = liveBranch163.observe(hasPermission(sender));
+        if (liveBranch163.probe == 4) liveBranch163 = liveBranch163.observe(bPlayer.getCooldowns().get(fixedCooldown) == previous);
+        if (liveBranch163.accept()) {
+            var liveBranch164 = BloodGate.CooldownCommand_setCooldown_branch2.observe(time > 0);
+            if (liveBranch164.probe == 2) liveBranch164 = liveBranch164.observe(hasPermission(sender, "set"));
+            if (liveBranch164.accept()) return null;
+            long deadline = BloodRules.menu_cooldown_time(time, time > 0 ? event.getCooldown() : 0L, System.currentTimeMillis());
+            if (deadline == 0) {
                 if (!hasPermission(sender, "reset")) return null;
                 bPlayer.getCooldowns().remove(fixedCooldown);
             } else {
-                long now = System.currentTimeMillis();
-                Cooldown cooldownObject = new Cooldown(now + Math.min(time, Long.MAX_VALUE - now),
+                Cooldown cooldownObject = new Cooldown(deadline,
                         !bPlayer.isOnline() || (previous != null && previous.isDatabase()));
                 bPlayer.getCooldowns().put(fixedCooldown, cooldownObject);
             }
             if (ProjectSevenHavens.isDatabaseCooldownsEnabled()) bPlayer.saveCooldowns();
-            if (bPlayer instanceof BendingPlayer online && online.getPlayer().isOnline()
-                    && BendingPlayer.getBendingPlayer(online.getPlayer()) == online) {
-                BendingBoardManager.updateBoard(online.getPlayer(), fixedCooldown, time > 0, 0);
+            if (bPlayer instanceof BendingPlayer online) {
+                var liveBranch165 = BloodGate.CooldownCommand_setCooldown_branch3.observe(online.getPlayer().isOnline());
+                if (liveBranch165.probe == 2) liveBranch165 = liveBranch165.observe(BendingPlayer.getBendingPlayer(online.getPlayer()) == online);
+                if (liveBranch165.accept()) {
+                BendingBoardManager.updateBoard(online.getPlayer(), fixedCooldown, deadline > 0, 0);
+            }
             }
             return fixedCooldown;
         }
@@ -248,12 +273,7 @@ public class CooldownCommand extends BendingCommand {
     }
 
     private static String actionName(String token) {
-        return switch (token.toLowerCase(java.util.Locale.ROOT)) {
-            case "v", "view" -> "view";
-            case "s", "set" -> "set";
-            case "r", "reset" -> "reset";
-            default -> "";
-        };
+        return ACTIONS.get(BloodRules.latch_verb(token.toLowerCase(java.util.Locale.ROOT).chars().toArray()));
     }
 
     @Override
@@ -261,20 +281,23 @@ public class CooldownCommand extends BendingCommand {
         if (args.isEmpty()) return java.util.stream.Stream.of("view", "set", "reset")
                 .filter(action -> sender.hasPermission("bending.command.cooldown." + action)).toList();
         String action = actionName(args.getFirst());
-        if (action.isEmpty() || !sender.hasPermission("bending.command.cooldown." + action)) return List.of();
-        if (args.size() < 2) return getOnlinePlayerNames(sender);
-        if (action.equals("view")) return List.of();
-        if (args.size() == 2) {
+        var liveBranch166 = BloodGate.CooldownCommand_getTabCompletion_branch1.observe(action.isEmpty());
+        if (liveBranch166.probe == 2) liveBranch166 = liveBranch166.observe(sender.hasPermission("bending.command.cooldown." + action));
+        if (liveBranch166.accept()) return List.of();
+        int tab = BloodRules.latch_timer_tab(action.equals("set"), action.equals("reset"), args.size(),
+                args.size() > 2 && action.equals("set") && (args.get(2).equals("*") || args.get(2).equalsIgnoreCase("all")));
+        if (tab == 1) return getOnlinePlayerNames(sender);
+        if (tab == 2 || tab == 3) {
             var names = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
             names.addAll(COOLDOWNS);
-            if (action.equals("reset")) names.add("all");
+            if (tab == 3) names.add("all");
             else {
                 names.remove("*");
                 names.remove("all");
             }
             return new ArrayList<>(names);
         }
-        if (action.equals("set") && !args.get(2).equals("*") && !args.get(2).equalsIgnoreCase("all")
+        if (tab == 4
                 && COOLDOWNS.stream().anyMatch(String.join(" ", args.subList(2, args.size()))::equalsIgnoreCase)) {
             return List.of("60s", "30m", "2h", "30d");
         }

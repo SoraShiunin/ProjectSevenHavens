@@ -1,5 +1,6 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,19 +17,23 @@ import com.projectsevenhavens.util.TempArmor;
 record DaggerAmmo(int index, ItemStack stack) {
     static DaggerAmmo find(PlayerInventory inventory) {
         ItemStack offhand = inventory.getItemInOffHand();
-        if (usable(offhand)) return new DaggerAmmo(-1, offhand.clone());
         ItemStack[] items = inventory.getStorageContents();
-        int hand = inventory.getHeldItemSlot();
-        if (usable(items[hand])) return new DaggerAmmo(hand, items[hand].clone());
-        for (int i = 0; i < items.length; i++) if (usable(items[i])) return new DaggerAmmo(i, items[i].clone());
-        return null;
+        int[] slots = new int[(items.length + 1) * 2];
+        for (int i = -1; i < items.length; i++) {
+            ItemStack item = i < 0 ? offhand : items[i];
+            if (!usable(item)) continue;
+            slots[2 * (i + 1)] = item.getAmount();
+            slots[2 * (i + 1) + 1] = item.getMaxStackSize();
+        }
+        int index = BloodRules.tools_ammo(slots, inventory.getHeldItemSlot());
+        if (index < -1) return null;
+        return new DaggerAmmo(index, (index < 0 ? offhand : items[index]).clone());
     }
 
     private static boolean usable(ItemStack item) {
-        if (item == null || item.getAmount() < 1 || item.getAmount() > item.getMaxStackSize()
-                || TempArmor.isBorrowed(item)) return false;
+        if (item == null) return false;
         return switch (item.getType()) {
-            case ARROW, SPECTRAL_ARROW, TIPPED_ARROW -> true;
+            case ARROW, SPECTRAL_ARROW, TIPPED_ARROW -> !TempArmor.isBorrowed(item);
             default -> false;
         };
     }
@@ -51,8 +56,13 @@ record DaggerAmmo(int index, ItemStack stack) {
         List<PotionEffect> result = new ArrayList<>();
         if (potion.getBasePotionType() != null) {
             double scale = potion.hasDurationScale() ? potion.getDurationScale() : .125;
-            for (var base : potion.getBasePotionType().getPotionEffects()) {
-                int duration = Math.clamp((int) (base.getDuration() * scale), 1, 120000);
+            var effects = potion.getBasePotionType().getPotionEffects().toArray(PotionEffect[]::new);
+            int[] durations = new int[effects.length];
+            for (int i = 0; i < effects.length; i++) durations[i] = effects[i].getDuration();
+            if (durations.length != 0) BloodRules.tools_arrow_effects(scale, durations);
+            for (int i = 0; i < effects.length; i++) {
+                var base = effects[i];
+                int duration = durations[i];
                 result.add(new PotionEffect(base.getType(), duration, base.getAmplifier(),
                         base.isAmbient(), base.hasParticles(), base.hasIcon()));
             }

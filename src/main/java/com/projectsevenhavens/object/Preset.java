@@ -1,5 +1,8 @@
 package com.projectsevenhavens.object;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.io.ByteArrayInputStream;
@@ -100,10 +103,7 @@ public class Preset {
 				try (ResultSet rs = ps.executeQuery()) {
 					while (rs.next()) {
 						HashMap<Integer, String> moves = new HashMap<>();
-						for (int slot = 1; slot <= 9; slot++) {
-							String move = PlayerProfile.savedAbilityName(rs.getString("slot" + slot));
-							if (move != null && !move.isBlank() && !"null".equalsIgnoreCase(move)) moves.put(slot, move);
-						}
+						PlayerProfile.readSlots(rs, moves);
 						saved.put(rs.getString("name"), moves);
 					}
 				}
@@ -135,13 +135,23 @@ public class Preset {
 
 	/** Personal presets can retain eligible operator binds. Shared presets keep the public roster. */
 	public static boolean selectable(Player player, CoreAbility ability) {
-		return selectable(ability) || com.projectsevenhavens.ability.util.ComboManager.canDebugBind(player, ability);
+		var policy = BloodGate.Preset_selectable;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> selectable(ability);
+		        case 2 -> com.projectsevenhavens.ability.util.ComboManager.canDebugBind(player, ability);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public static boolean selectable(CoreAbility ability) {
-		return ability != null && ability.isEnabled() && !ability.isHiddenAbility()
-				&& !(ability instanceof com.projectsevenhavens.ability.PassiveAbility)
-				&& !(ability instanceof com.projectsevenhavens.ability.ComboAbility);
+		if (ability == null) return false;
+		boolean enabled = ability.isEnabled();
+		return com.projectsevenhavens.util.BloodRules.profile_selectable(enabled, enabled && ability.isHiddenAbility(),
+				ability instanceof com.projectsevenhavens.ability.PassiveAbility,
+				ability instanceof com.projectsevenhavens.ability.ComboAbility);
 	}
 
 	/**
@@ -171,14 +181,31 @@ public class Preset {
 	}
 
 	public static boolean editingMode(Player player) {
-		return MultiAbilityManager.hasMultiAbilityBound(player)
-				|| com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player)
-				|| com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player);
+		var policy = BloodGate.Preset_editingMode;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> MultiAbilityManager.hasMultiAbilityBound(player);
+		        case 2 -> com.projectsevenhavens.spirit.ability.spirit.SelfScale.ownsModeInput(player);
+		        case 3 -> com.projectsevenhavens.spirit.ability.light.LightForm.ownsModeInput(player);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private static boolean current(Player player, BendingPlayer profile) {
-		return profile != null && player.isOnline() && profile.getPlayer() == player
-				&& profile == BendingPlayer.getBendingPlayer(player) && !profile.isPermaRemoved();
+		var policy = BloodGate.Preset_current;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> profile != null;
+		        case 2 -> player.isOnline();
+		        case 3 -> profile.getPlayer() == player;
+		        case 4 -> profile == BendingPlayer.getBendingPlayer(player);
+		        case 5 -> profile.isPermaRemoved();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/** A missing move or a reentrant permission callback cannot leave a partial preset behind. */
@@ -195,8 +222,19 @@ public class Preset {
 	}
 
 	public static boolean canSave(Player player, BendingPlayer profile, Map<Integer, String> slots) {
-		return current(player, profile) && !editingMode(player) && validated(profile, slots) != null
-				&& current(player, profile) && !editingMode(player) && slots.equals(profile.savedBinds());
+		var policy = BloodGate.Preset_canSave;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> current(player, profile);
+		        case 2 -> editingMode(player);
+		        case 3 -> validated(profile, slots) != null;
+		        case 4 -> current(player, profile);
+		        case 5 -> editingMode(player);
+		        case 6 -> slots.equals(profile.savedBinds());
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private static boolean equip(Player player, Map<Integer, String> slots, Preset source) {
@@ -204,9 +242,13 @@ public class Preset {
 		if (!current(player, profile) || editingMode(player)) return false;
 		var before = profile.savedBinds();
 		var incoming = validated(profile, slots);
-		if (incoming == null || !current(player, profile) || editingMode(player) || !before.equals(profile.savedBinds())) return false;
-		if (source != null && (getPreset(player, source.name) != source || !slots.equals(source.abilities)
-				|| !withinLimit(player, source.name))) return false;
+		if (incoming == null) return false;
+		boolean live = current(player, profile);
+		boolean editing = live && editingMode(player);
+		if (!BloodRules.shared_equip(live, editing, live && !editing && before.equals(profile.savedBinds()),
+				source != null, source == null || getPreset(player, source.name) == source,
+				source == null || slots.equals(source.abilities))) return false;
+		if (source != null && !withinLimit(player, source.name)) return false;
 		profile.setAbilities(incoming);
 		if (!current(player, profile)) return false;
 		BendingBoardManager.updateAllSlots(player);
@@ -215,8 +257,16 @@ public class Preset {
 
 	/** Named presets are checked and equipped as a complete set. */
 	public static boolean bindPreset(final Player player, final Preset preset) {
-		return preset != null && withinLimit(player, preset.name)
-				&& equip(player, new HashMap<>(preset.abilities), preset);
+		var policy = BloodGate.Preset_bindPreset;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> preset != null;
+		        case 2 -> withinLimit(player, preset.name);
+		        case 3 -> equip(player, new HashMap<>(preset.abilities), preset);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/**
@@ -280,8 +330,9 @@ public class Preset {
 	private static final java.util.Set<UUID> swapping = new java.util.HashSet<>();
 
 	public static boolean swapOffhand(Player player, BendingPlayer bender) {
-		if (!org.bukkit.Bukkit.isPrimaryThread() || !current(player, bender) || player.isDead()
-				|| bender.spiritSwitch().active() || !bender.isToggled() || bender.getElements().isEmpty()
+		if (!org.bukkit.Bukkit.isPrimaryThread() || !current(player, bender)
+				|| !BloodRules.shared_swap_ready(player.isDead(), bender.spiritSwitch().active(), bender.isToggled(),
+						bender.getElements().size(), false, false, true, true, true)
 				|| !player.hasPermission("bending.command.preset.bind") || !ready(player)
 				|| !swapping.add(player.getUniqueId())) return false;
 		try {
@@ -293,17 +344,19 @@ public class Preset {
 
 	private static boolean exchange(Player player, BendingPlayer bender) {
 		String overlay = MultiAbilityManager.getBoundMultiAbility(player);
-		if (overlay != null && !"WaterArms".equals(overlay) && !"Flight".equals(overlay)) return false;
+		if (overlay != null && !BloodRules.shared_overlay(overlay.chars().toArray())) return false;
 		var overlayBinds = MultiAbilityManager.playerAbilities.get(player);
 		var outgoing = bender.savedBinds();
 		Preset cached = getPreset(player, OFFHAND_SWAP);
 		Map<Integer, String> stored = cached == null ? Map.of() : new HashMap<>(cached.abilities);
 		// Permission hooks can edit bindings. Run them before opening a SQL transaction.
 		var incoming = validated(bender, stored);
-		if (incoming == null || !current(player, bender) || bender.spiritSwitch().active() || player.isDead() || !bender.isToggled()
-				|| bender.getElements().isEmpty() || BendingPlayer.isWorldDisabled(player.getWorld())
-				|| overlayBinds != MultiAbilityManager.playerAbilities.get(player) || !outgoing.equals(bender.savedBinds())
-				|| cached != getPreset(player, OFFHAND_SWAP) || cached != null && !stored.equals(cached.abilities)
+		if (incoming == null || !current(player, bender)) return false;
+		boolean switching = bender.spiritSwitch().active();
+		if (!BloodRules.shared_swap_ready(player.isDead(), switching, bender.isToggled(), bender.getElements().size(),
+				true, BendingPlayer.isWorldDisabled(player.getWorld()),
+				overlayBinds == MultiAbilityManager.playerAbilities.get(player), outgoing.equals(bender.savedBinds()),
+				cached == getPreset(player, OFFHAND_SWAP) && (cached == null || stored.equals(cached.abilities)))
 				|| !player.hasPermission("bending.command.preset.bind") || !withinLimit(player, OFFHAND_SWAP)) return false;
 
 		var db = DBConnection.sql;
@@ -388,7 +441,7 @@ public class Preset {
 			var slots = config.getStringList(name);
 			if (slots.isEmpty() || slots.size() > 9) continue;
 			if (ConfigManager.STARTER_PRESETS.containsKey(key)
-					&& slots.stream().allMatch(move -> move.isBlank() || "null".equalsIgnoreCase(move))) continue;
+					&& PlayerProfile.occupiedSlots(slots.toArray(String[]::new), true) == null) continue;
 			var moves = new ArrayList<>(slots);
 			moves.replaceAll(PlayerProfile::savedAbilityName);
 			presets.put(key, moves);
@@ -550,26 +603,27 @@ public class Preset {
 			}
 
 			HashMap<Integer, String> abilities = new HashMap<>();
-			String[] bindParts = parts[1].split(";");
-
-			for (String bindPart : bindParts) {
-				if (bindPart.isEmpty()) continue;
-
-				String[] bindData = bindPart.split(",", 2);
-				if (bindData.length == 2) {
-					try {
-						int slot = Integer.parseInt(bindData[0]);
-						if (slot >= 1 && slot <= 9) {
-							final CoreAbility coreAbil = CoreAbility.getAbility(PlayerProfile.savedAbilityName(bindData[1]));
-							if (!selectable(player, coreAbil)) {
-								ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportAbilityNotFound").replace("{ability}", bindData[1]));
-								continue;
-							}
-							abilities.put(slot, coreAbil.getName());
-						}
-					} catch (NumberFormatException e) {
-						// Skip invalid slot
+			String bindings = parts[1];
+			int[] units = new int[bindings.length() + 1];
+			for (int i = 0; i < bindings.length(); i++) {
+				char unit = bindings.charAt(i);
+				int digit = Character.digit(unit, 10);
+				units[i] = digit < 0 ? unit : '0' + digit;
+			}
+			units[bindings.length()] = ';';
+			int length = com.projectsevenhavens.util.BloodRules.profile_import(units);
+			for (int i = 0; i < length; i += 3) {
+				int slot = units[i];
+				String move = bindings.substring(units[i + 1], units[i + 2]);
+				try {
+					final CoreAbility coreAbil = CoreAbility.getAbility(PlayerProfile.savedAbilityName(move));
+					if (!selectable(player, coreAbil)) {
+						ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString("Commands.Preset.ImportAbilityNotFound").replace("{ability}", move));
+						continue;
 					}
+					abilities.put(slot, coreAbil.getName());
+				} catch (NumberFormatException ignored) {
+					// Preserve per-entry failure handling for addon callbacks.
 				}
 			}
 			if (abilities.isEmpty()) {

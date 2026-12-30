@@ -4,24 +4,20 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.Ability;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.util.BoundingBox;
-import org.bukkit.util.Vector;
 
 /** Body contact with visible shots and bursts, independent of aim assist and ability clashes. */
 public final class ProjectileContact {
-    private static final double EPSILON = 1e-7;
-
     private ProjectileContact() {}
 
     /** Keep smaller configured hitboxes, but never let a search radius add invisible reach. */
     public static double radius(double configured, double visual) {
-        return Double.isFinite(configured) ? Math.clamp(configured, 0, visual) : visual;
+        return BloodRules.damage_radius(configured, visual);
     }
 
     /** Unscoped geometry for callers without an ability. */
@@ -32,18 +28,14 @@ public final class ProjectileContact {
     /** Real block projectiles are drawn in grid cells, regardless of the fractional aiming point. */
     public static List<Entity> inBlock(Ability cast, Block block, double configured) {
         Location center = block.getLocation().add(.5, .5, .5);
-        return between(cast, center, center, radius(configured, .5));
+        return sweep(cast, center, center, configured, true);
     }
 
     /** A round effect reaches the nearest point of the body, excluding the corners of its search box. */
     public static boolean overlapsSphere(Location center, double radius, BoundingBox body) {
-        double x = center.getX() - Math.clamp(center.getX(), body.getMinX(), body.getMaxX());
-        double y = center.getY() - Math.clamp(center.getY(), body.getMinY(), body.getMaxY());
-        double z = center.getZ() - Math.clamp(center.getZ(), body.getMinZ(), body.getMaxZ());
-        return Double.isFinite(radius) && radius >= 0 && x * x + y * y + z * z <= radius * radius;
+        return BloodRules.moving_sphere(center.getX(), center.getY(), center.getZ(), radius,
+                body.getMinX(), body.getMinY(), body.getMinZ(), body.getMaxX(), body.getMaxY(), body.getMaxZ());
     }
-
-    private record Hit(Entity entity, double distanceSquared) {}
 
     /** Unscoped geometry for callers without an ability. */
     public static List<Entity> between(Location from, Location to, double halfExtent) {
@@ -52,22 +44,38 @@ public final class ProjectileContact {
 
     /** Filter before the sweep so a muzzle inside the caster never consumes the first hit. */
     public static List<Entity> between(Ability cast, Location from, Location to, double halfExtent) {
-        if (from.getWorld() != to.getWorld() || !Double.isFinite(halfExtent) || halfExtent < 0) return List.of();
-        var bounds = BoundingBox.of(from, to).expand(Math.max(EPSILON, halfExtent));
+        return sweep(cast, from, to, halfExtent, false);
+    }
+
+    private static List<Entity> sweep(Ability cast, Location from, Location to, double configured, boolean grid) {
+        boolean sameWorld = from.getWorld() == to.getWorld();
+        double[] query = {from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ()};
+        double halfExtent = BloodRules.flying_bounds(sameWorld, grid, configured, query);
+        if (halfExtent < 0) return List.of();
+        var bounds = new BoundingBox(query[0], query[1], query[2], query[3], query[4], query[5]);
         var nearby = from.getWorld().getNearbyEntities(bounds, GeneralMethods.getContactFilter(cast));
         if (nearby.isEmpty()) return List.of();
 
-        Vector start = from.toVector();
-        Vector delta = to.toVector().subtract(start);
-        double length = delta.length();
-        List<Hit> contacts = new ArrayList<>();
-        for (Entity entity : nearby) {
-            double distance = contact(start, delta, length, halfExtent, entity.getBoundingBox());
-            if (Double.isFinite(distance)) contacts.add(new Hit(entity, distance));
+        Entity[] candidates = nearby.toArray(Entity[]::new);
+        double[] rows = new double[Math.multiplyExact(7, candidates.length)];
+        for (int i = 0, j = 0; i < candidates.length; i++) {
+            var box = candidates[i].getBoundingBox();
+            rows[j++] = box.getMinX();
+            rows[j++] = box.getMinY();
+            rows[j++] = box.getMinZ();
+            rows[j++] = box.getMaxX();
+            rows[j++] = box.getMaxY();
+            rows[j++] = box.getMaxZ();
+            rows[j++] = candidates[i].getEntityId();
         }
-        if (contacts.isEmpty()) return List.of();
-        contacts.sort(Comparator.comparingDouble(Hit::distanceSquared).thenComparingInt(hit -> hit.entity().getEntityId()));
-        return contacts.stream().map(Hit::entity).toList();
+        int[] order = new int[candidates.length * 2];
+        int hits = BloodRules.damage_sweep(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(),
+                halfExtent, Double.POSITIVE_INFINITY, rows, order);
+        if (hits < 0) throw new IllegalStateException("Invalid body contact batch");
+        if (hits == 0) return List.of();
+        var result = new ArrayList<Entity>(hits);
+        for (int i = 0; i < hits; i++) result.add(candidates[order[i]]);
+        return List.copyOf(result);
     }
 
     public static boolean touches(Location from, Location to, double halfExtent, BoundingBox target) {
@@ -76,20 +84,13 @@ public final class ProjectileContact {
 
     /** For shots that reuse a candidate list. A miss returns positive infinity. */
     public static double entryDistanceSquared(Location from, Location to, double halfExtent, BoundingBox target) {
-        if (from.getWorld() != to.getWorld() || !Double.isFinite(halfExtent) || halfExtent < 0)
+        var effectGate449 = BloodGate.ProjectileContact_entryDistanceSquared_effect1.observe(from.getWorld() != to.getWorld());
+        if (effectGate449.probe == 2) effectGate449 = effectGate449.observe(Double.isFinite(halfExtent));
+        if (effectGate449.probe == 3) effectGate449 = effectGate449.observe(halfExtent < 0);
+        if (effectGate449.accept())
             return Double.POSITIVE_INFINITY;
-        Vector start = from.toVector();
-        Vector delta = to.toVector().subtract(start);
-        return contact(start, delta, delta.length(), halfExtent, target);
-    }
-
-    private static double contact(Vector start, Vector delta, double length, double halfExtent, BoundingBox target) {
-        // Expanding the target by the cube's half width turns the sweep into one finite ray.
-        // Two faces resting against each other (e.g. a player standing on the block) do not overlap.
-        BoundingBox box = target.clone().expand(Math.max(0, halfExtent - EPSILON));
-        if (box.contains(start)) return 0;
-        if (length <= EPSILON) return Double.POSITIVE_INFINITY;
-        var hit = box.rayTrace(start, delta, length);
-        return hit == null ? Double.POSITIVE_INFINITY : start.distanceSquared(hit.getHitPosition());
+        return BloodRules.damage_entry(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(),
+                halfExtent, target.getMinX(), target.getMinY(), target.getMinZ(),
+                target.getMaxX(), target.getMaxY(), target.getMaxZ(), Double.POSITIVE_INFINITY);
     }
 }

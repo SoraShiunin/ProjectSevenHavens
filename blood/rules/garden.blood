@@ -1,0 +1,76 @@
+// Ordered field passes. Only the two supportive fields sample the caster,
+// and that sample must finish before the world supplies nearby entities.
+// 1 = owner, 2 = stop before each candidate, 4 = check removal after sight,
+// 8 = confirm hostility and sight again after a successful corruption roll.
+pub fn garden_field(kind: i32, radius: f64, mut passes: [i32]) -> i32 {
+    if passes.len() < 2 { return 0 }
+    if kind == 2 {
+        passes[0] = 2 | 8
+        return 1
+    }
+    if !radius.is_finite() || radius <= 0.0 { return 0 }
+    let guard: i32 = if kind == 0 { 4 } else { 0 }
+    passes[0] = 1 | guard
+    passes[1] = 2 | guard
+    2
+}
+
+// Vortex caches this ordered query plan by entity class. The results of
+// the queries themselves are never cached, including at the motion hook.
+pub fn garden_vortex(display: bool, stand: bool, living: bool, player: bool, tameable: bool, projectile: bool, mut checks: [i32]) -> i32 {
+    if checks.len() < 10 || display || stand { return 0 }
+    checks[0] = 1
+    checks[1] = 2
+    let n: u64 = 2
+    if living {
+        checks[n] = 3
+        n += 1
+    }
+    checks[n] = 4
+    n += 1
+    if player {
+        checks[n] = 5
+        checks[n+1] = 6
+        n += 2
+    }
+    if tameable {
+        checks[n] = 7
+        n += 1
+    }
+    if projectile {
+        checks[n] = 8
+        n += 1
+    }
+    if living {
+        checks[n] = 9
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Use the original flight clock (milliseconds for Soar, ticks for Agility2).
+// The host checks a fresh route before motion and again in the velocity hook.
+// Dash is one transaction including recovery and unconditional retirement.
+pub fn garden_motion(classic: bool, soaring: bool, preview: bool, age: i64, duration: i64, speed: f64, x: f64, y: f64, z: f64, mut motion: [f64], mut steps: [i32]) -> i32 {
+    if steps.len() < 4 { return 0 }
+    let mode: i32 = if classic { 1 } else if soaring { 3 } else { 2 }
+    let phase = shade_agility(mode, preview, age, duration, speed, x, y, z, mut motion)
+    if preview { return phase }
+    if phase == 0 {
+        steps[0] = 1
+        return 0
+    }
+    steps[0] = 2
+    if phase == 1 {
+        steps[1] = 3
+        return phase
+    }
+    steps[1] = 4
+    if phase == 3 {
+        steps[2] = 5
+        steps[3] = 6
+    } else {
+        steps[2] = 6
+    }
+    phase
+}

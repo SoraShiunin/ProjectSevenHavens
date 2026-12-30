@@ -1,0 +1,108 @@
+// FrostBreath timing and footprint. Charge rounds up, including a partial
+// tick. Preserve x/y/z visit order because the first snow placement consumes
+// that pulse's interval, but freezing exposed water is independent of it.
+pub fn waterfall_breath(charge: i64, hold: i32, mut ground: [i32]) -> i32 {
+    if ground.len() < 86 { return 1 }
+    ground[0] = std.num.clamp(hold, 1, 40)
+    ground[1] = 512
+    ground[2] = 16
+    ground[3] = 128
+    ground[4] = -32
+    for i in 0..27 {
+        ground[5+i*3] = (i/9).to_i32()-1
+        ground[6+i*3] = ((i/3)%3).to_i32()-1
+        ground[7+i*3] = (i%3).to_i32()-1
+    }
+    if charge <= 0 { return 1 }
+    std.num.min(1+(charge-1)/50, 200).to_i32()
+}
+
+// Keep expired casts alive only while a cuff still needs progress. Debit
+// every firing tick, then apply the attack cadence only to paid breaths.
+pub fn waterfall_fire(phase: i32, holds: bool, paid: bool, tick: i64, rate: i32, mut cadence: [i64]) -> i32 {
+    if phase == 4 {
+        if holds { return 1 }
+        return -1
+    }
+    if phase != 3 { return 0 }
+    if !paid { return -2 }
+    if !wave_due(mut cadence, tick, 50, rate) { return 0 }
+    2
+}
+
+pub fn waterfall_cloud(tick: i64, fired: i64, delay: i64, cuffs: bool, range: f64, spread: f64, x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    let length = if range != range { 0.0 } else { range }
+    let width = if std.f64.is_finite(spread) { spread } else { 0.5 }
+    winter_cloud(tick, fired, delay, cuffs, length, width, x, y, z, mut points)
+}
+
+// An existing layer may only extend its own expiry. A covered layer or a
+// full field cannot claim a second lease at that position.
+pub fn waterfall_freeze(duration: i64, now: i64, existing: bool, live: bool, expires: i64, full: bool) -> i64 {
+    let lifetime = glacier_lifetime(false, duration, now, 0)
+    if existing {
+        if !live || expires.wrapping_sub(now) >= lifetime { return 0 }
+    } else if full { return 0 }
+    lifetime
+}
+
+pub fn waterfall_snow(age: i32, last: i32, interval: i32, layers: i32, limit: i32) -> i32 {
+    if age.wrapping_sub(last) < interval || layers >= limit { return 0 }
+    layers + 1
+}
+
+pub fn waterfall_screen(maximum: i32, current: i32) -> i32 {
+    let cue = std.num.min(139, maximum.wrapping_sub(1))
+    if cue > current { cue } else { current }
+}
+
+pub fn waterfall_effect(slow: i32, hold: i32, damage: f64, mut effect: [i32]) -> bool {
+    effect[0] = std.num.clamp(slow, 1, hold)
+    damage > 0.0
+}
+
+// IceBlast routes a punch without replacing the existing lift or flight.
+// A hotbar change or edited binding only cancels an unlaunched selection.
+pub fn waterfall_control(event: i32, prepared: bool, flying: bool, lifting: bool, slot: i32, owner: i32) -> i32 {
+    if event == 0 {
+        if flying {
+            if lifting { return 3 }
+            return 2
+        }
+        if prepared { return 1 }
+    } else if prepared {
+        if event == 1 && slot != owner { return -1 }
+        if event == 2 && slot == owner.wrapping_add(1) { return -1 }
+    }
+    0
+}
+
+pub fn waterfall_clock(prepared: bool, ready: bool, age: i64, lifting: bool, flying: bool, tick: i64, last: i64, period: i64, mut clock: [i64]) -> i32 {
+    let stamp = tick.wrapping_mul(50)
+    let phase = hail_blast(prepared, ready, age, lifting, flying, stamp, last, period)
+    if phase >= 3 { clock[0] = stamp }
+    phase
+}
+
+// Each substep starts at the last contact, never at the initial origin
+// multiplied by a step count. Redirected tips can resume the same sweep.
+pub fn waterfall_samples(x: f64, y: f64, z: f64, first: i32, steps: i32, mut plan: [f64]) -> bool {
+    if first < 0 || first > steps || plan.len() < 12 + steps.to_u64()*3 { return false }
+    let p = 9+first.to_u64()*3
+    plan[p] = x
+    plan[p+1] = y
+    plan[p+2] = z
+    while p < 9 + steps.to_u64()*3 {
+        plan[p+3] = plan[p] + plan[5]
+        plan[p+4] = plan[p+1] + plan[6]
+        plan[p+5] = plan[p+2] + plan[7]
+        p += 3
+    }
+    true
+}
+
+pub fn waterfall_flight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, reach: f64, traveled: f64, mut plan: [f64]) -> i32 {
+    let steps = sleet_sweep(tx-x, ty-y, tz-z, speed, reach, traveled, mut plan)
+    if !waterfall_samples(x, y, z, 0, steps, mut plan) { return -1 }
+    steps
+}

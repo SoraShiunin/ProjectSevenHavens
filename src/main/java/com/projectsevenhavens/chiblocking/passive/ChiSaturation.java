@@ -21,17 +21,17 @@ public class ChiSaturation extends ChiAbility implements PassiveAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.ChiSaturation.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.ChiSaturation.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.ChiSaturation.getCooldown;
 	}
 
 	@Override
@@ -46,11 +46,11 @@ public class ChiSaturation extends ChiAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.ChiSaturation.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.ChiSaturation.isProgressable;
 	}
 }

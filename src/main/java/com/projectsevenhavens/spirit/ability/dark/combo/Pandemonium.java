@@ -1,6 +1,10 @@
 package com.projectsevenhavens.spirit.ability.dark.combo;
 
-import com.projectsevenhavens.interaction.EffectTravel;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
@@ -46,6 +50,7 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	private long durationTicks;
 	private double size;
 	private int rotation;
+    private final double[] storm = new double[37], impulse = new double[3];
 	
 	private Location origin;
 	private boolean closing;
@@ -56,7 +61,9 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 	public Pandemonium(Player player) {
 		super(player);
 
-		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)) {
+		var gate1778 = BloodGate.Pandemonium_Pandemonium_gate1.observe(bPlayer == null);
+		if (gate1778.probe == 2) gate1778 = gate1778.observe(bPlayer.canBendIgnoreBinds(this));
+		if (gate1778.accept()) {
 			return;
 		}
 
@@ -65,15 +72,18 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 		}
 		
 		cooldown = config.getLong(path + "Cooldown");
-		radius = Math.clamp(config.getDouble(path + "Radius"), 0, 24);
+		radius = config.getDouble(path + "Radius");
 		pull = config.getDouble(path + "Pull");
 		duration = config.getLong(path + "Duration");
-		slowPower = Math.clamp(config.getInt(path + "EffectAmplifier"), 0, 10);
+		slowPower = config.getInt(path + "EffectAmplifier");
 		effectDuration = config.getLong(path + "EffectDuration");
 		
-		if (!Double.isFinite(radius) || radius <= 0 || !Double.isFinite(pull)) return;
-        slowDuration = Math.clamp(effectDuration, 1, 600) * 20;
-        durationTicks = Math.clamp(Math.round(duration / 50.0), 1, 1200);
+        int[] settings = new int[3];
+        radius = BloodRules.haunt_storm_settings(duration, effectDuration, slowPower, radius, pull, settings);
+        if (!(radius > 0)) return;
+        durationTicks = settings[0];
+        slowDuration = settings[1];
+        slowPower = settings[2];
 		origin = player.getLocation();
 		fullRadius = radius;
 		size = 0;
@@ -100,36 +110,41 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Pandemonium.isSneakAbility;
 	}
 
 	@Override
 	public void progress() {
-		if (!player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !SpiritFieldTargets.allowed(this, origin)) {
+		var gate1779 = BloodGate.Pandemonium_progress_gate1.observe(player.isOnline());
+		if (gate1779.probe == 2) gate1779 = gate1779.observe(player.isDead());
+		if (gate1779.probe == 3) gate1779 = gate1779.observe(player.getWorld() != origin.getWorld());
+		if (gate1779.probe == 4) gate1779 = gate1779.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate1779.probe == 5) gate1779 = gate1779.observe(SpiritFieldTargets.allowed(this, origin));
+		if (gate1779.accept()) {
 			remove();
 			return;
 		}
-		if (getRunningTicks() > durationTicks) {
-			remove();
-			return;
-		} else {
-			pandemonium();
-		}
+        pandemonium();
 	}
 	
 	private void pandemonium() {
-        radius = EffectTravel.reach(getRunningTicks(), .85, fullRadius);
-        if (radius <= 0) return;
-        rotation++;
-        if (rotation % 3 == 0) {
+        int actions = BloodRules.finalmalady_storm(getRunningTicks(), durationTicks, rotation, fullRadius, pull,
+                Math.PI, Math.toRadians(1), storm);
+        if (actions < 0) { remove(); return; }
+        radius = storm[0];
+        if ((actions & 8) == 0) return;
+        rotation = (int) storm[35];
+        if ((actions & 1) != 0) {
             for (LivingEntity living : SpiritFieldTargets.candidates(origin, radius, player)) {
                 if (isRemoved()) return;
-                if (!com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)
-                        || !SpiritFieldTargets.within(this, origin, radius, living, false)
-                        || com.projectsevenhavens.util.MovementHandler.isStopped(living)) continue;
-                Vector inward = origin.toVector().subtract(living.getLocation().toVector());
-                if (inward.lengthSquared() < 1e-14) continue;
-                Vector velocity = inward.multiply(Math.clamp(pull, 0, 1));
+                var gate1780 = BloodGate.Pandemonium_pandemonium_gate1.observe(com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living));
+                if (gate1780.probe == 2) gate1780 = gate1780.observe(SpiritFieldTargets.within(this, origin, radius, living, false));
+                if (gate1780.probe == 3) gate1780 = gate1780.observe(com.projectsevenhavens.util.MovementHandler.isStopped(living));
+                if (gate1780.accept()) continue;
+                Location at = living.getLocation();
+                if (!BloodRules.finalmalady_pull(origin.getX(), origin.getY(), origin.getZ(), at.getX(), at.getY(),
+                        at.getZ(), storm[2], impulse)) continue;
+                Vector velocity = new Vector(impulse[0], impulse[1], impulse[2]);
                 GeneralMethods.trySetVelocity(this, living, velocity, (affected, actual) ->
                         affected == living && !closing && player.getWorld() == origin.getWorld()
                                 && com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)
@@ -141,35 +156,38 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
                 living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, slowDuration, slowPower));
             }
         }
-        int cycle = (int) Math.ceil(fullRadius / .3) + 1;
-        if (rotation % cycle == 0) {
-            size = radius;
+        size = storm[1];
+        if ((actions & 2) != 0) {
             origin.getWorld().playSound(origin, Sound.BLOCK_BEACON_AMBIENT, 2F, .5F);
             if (rand.nextBoolean()) origin.getWorld().playSound(origin, Sound.BLOCK_PORTAL_TRAVEL, 1F, 1F);
             return;
         }
-        size = Math.min(radius, Math.max(0, fullRadius - .3 * (rotation % cycle)));
         drawShards();
-        if (isRemoved() || rotation % 2 != 0) return;
-        for (int degrees = -180; degrees < 180; degrees += 90) {
-            double angle = Math.toRadians(degrees) + rotation;
+        var gate1781 = BloodGate.Pandemonium_pandemonium_gate2.observe(isRemoved());
+        if (gate1781.probe == 2) gate1781 = gate1781.observe((actions & 4) == 0);
+        if (gate1781.accept()) return;
+        for (int i = 13; i < 17; i++) {
+            double angle = storm[i];
             Location at = origin.clone().add(size * Math.cos(angle), 0, size * Math.sin(angle));
             if (SpiritFieldTargets.allowed(this, at))
                 Methods.spawnParticle(Particle.SMOKE, at, 3, .2F, .2F, .2F, 0);
         }
         var marked = new java.util.HashSet<java.util.UUID>();
-        for (int degrees = -180; degrees < 180; degrees += 20) {
-            double angle = Math.toRadians(degrees) + rotation;
+        for (int i = 17; i < 35; i++) {
+            double angle = storm[i];
             Location at = origin.clone().add(size * Math.cos(angle), 0, size * Math.sin(angle));
             if (!SpiritFieldTargets.allowed(this, at)) continue;
 
             Methods.spawnParticle(Particle.WITCH, at, 1, .1F, .1F, .1F, .1F);
-            if (marked.size() >= 128) continue;
-            for (Entity entity : at.getWorld().getNearbyEntities(at, 1.5, 1.5, 1.5)) {
-                if (marked.size() >= 128) break;
-                if (entity instanceof LivingEntity living && com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living)
-                        && marked.add(entity.getUniqueId())) {
+            if (!BloodTuning.Quota_Pandemonium_marked.admit(marked.size())) continue;
+            for (Entity entity : at.getWorld().getNearbyEntities(at, storm[36], storm[36], storm[36])) {
+                if (!BloodTuning.Quota_Pandemonium_marked.admit(marked.size())) break;
+                if (entity instanceof LivingEntity living) {
+                    var liveBranch541 = BloodGate.Pandemonium_pandemonium_branch1.observe(com.projectsevenhavens.spirit.ability.dark.DarkInputs.opponent(this, living));
+                    if (liveBranch541.probe == 2) liveBranch541 = liveBranch541.observe(marked.add(entity.getUniqueId()));
+                    if (liveBranch541.accept()) {
                     Methods.spawnParticle(Particle.WITCH, entity.getLocation(), 1, .3F, .3F, .3F, .05F);
+                }
                 }
             }
         }
@@ -177,16 +195,16 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 
     private void drawShards() {
         for (int i = 0; !closing && i < 8; i++) {
-            double angle = i * Math.PI / 4 + rotation * .075;
+            double angle = storm[3 + i];
             Vector radial = new Vector(Math.cos(angle), 0, Math.sin(angle));
-            Location at = origin.clone().add(radial.clone().multiply(Math.max(0, size))).add(0, .28, 0);
+            Location at = origin.clone().add(radial.clone().multiply(storm[11])).add(0, .28, 0);
             if (!SpiritFieldTargets.allowed(this, at)) {
                 shards.hide(i);
                 continue;
             }
             at.setDirection(radial);
             if (!shards.due(i)) continue;
-            float length = (float) Math.clamp(size * .28, .12, .7);
+            float length = (float) storm[12];
             var rotation = new org.joml.Quaternionf().rotateZ((float) (angle * .3));
             var material = SpiritPalette.DARK.segment(i);
             if (!shards.pose(i, at, material, .14f, .26f, length, rotation)) continue;
@@ -201,7 +219,9 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 
     @Override
     public void remove() {
-        if (closing || isRemoved()) return;
+        var gate1782 = BloodGate.Pandemonium_remove_gate1.observe(closing);
+        if (gate1782.probe == 2) gate1782 = gate1782.observe(isRemoved());
+        if (gate1782.accept()) return;
         closing = true;
         shards.close();
         super.remove();
@@ -214,12 +234,8 @@ public class Pandemonium extends DarkAbility implements ComboAbility {
 
 	@Override
 	public ArrayList<AbilityInformation> getCombination() {
-		ArrayList<AbilityInformation> combo = new ArrayList<>();
-		combo.add(new AbilityInformation("Intoxicate", ClickType.SHIFT_DOWN));
-		combo.add(new AbilityInformation("Intoxicate", ClickType.SHIFT_UP));
-		combo.add(new AbilityInformation("Intoxicate", ClickType.SHIFT_DOWN));
-		combo.add(new AbilityInformation("Shackle", ClickType.SHIFT_UP));
-		return combo;
+	    return com.projectsevenhavens.ability.util.ComboUtil.spiritSequence(
+	            com.projectsevenhavens.util.BloodRules.ASTRAL_OP_PANDEMONIUM);
 	}
 	
 

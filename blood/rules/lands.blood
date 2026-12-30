@@ -1,0 +1,234 @@
+// Shared Earth sweeps. Catapult checks the caster's eye path separately
+// from the quarter-block permission path. Large velocities are streamed in
+// batches, always using the original step count and including the far end.
+pub fn lands_sweep(mode: i32, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, first: i64, mut points: [f64]) -> i32 {
+    let square = vx * vx + vy * vy + vz * vz
+    if mode == 2 && (!std.f64.is_finite(square) || square > 9.000001) { return -1 }
+    let spacing: f64 = if mode == 0 { 0.25 } else { 0.2 }
+    let count = std.f64.ceil(std.f64.sqrt(square) / spacing)
+    let steps = std.num.min(count, 2147483647.0).to_i64()
+    if mode != 1 && steps < 1 { steps = 1 }
+    let step = first
+    let used: u64 = 0
+    while step <= steps && step >= 0 && used + 3 <= points.len() {
+        let t = step.to_f64() / steps.to_f64()
+        points[used] = x + vx * t
+        points[used+1] = y + vy * t
+        points[used+2] = z + vz * t
+        used += 3
+        step += 1
+    }
+    used.to_i32()
+}
+
+// A takeoff expires on landing. A delayed packet gets three ticks to leave
+// the ground, without ever creating another launch impulse.
+pub fn lands_takeoff(age: i64, airborne: bool, grounded: bool, flying: bool, gliding: bool, vehicle: bool, wet: bool, swimming: bool, climbing: bool) -> i32 {
+    if age > 16 || flying || gliding || vehicle || wet || swimming || climbing { return -1 }
+    if !grounded { return 2 }
+    if airborne || age > 3 { return 0 }
+    1
+}
+
+// Drag always points at the caster, with no division for coincident items.
+pub fn lands_drag(cx: f64, cy: f64, cz: f64, x: f64, y: f64, z: f64, reach: f64, speed: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 || !std.f64.is_finite(speed) || speed <= 0.0 || speed > 3.0 { return false }
+    let dx = cx - x
+    let dy = cy - y
+    let dz = cz - z
+    let square = dx * dx + dy * dy + dz * dz
+    if square > reach * reach { return false }
+    let scale = if square > 0.0 { speed / std.f64.sqrt(square) } else { 1.0 }
+    motion[0] = dx * scale
+    motion[1] = dy * scale
+    motion[2] = dz * scale
+    true
+}
+
+// Early breaks suppress the final warning, including on the warning tick.
+@overflow(wrap)
+pub fn lands_trap(separation: f64, initial: f64, health: f64, threshold: f64, shell_hp: f64, dead: bool, distance: f64, reach: f64, solid_floor: bool, buried: bool, warned: bool, deadline: i64, now: i64) -> i32 {
+    if separation > 2.0 || initial - health >= threshold || shell_hp <= 0.0 || dead { return 0 }
+    if distance > reach || !solid_floor || buried { return 0 }
+    if !warned && deadline - now <= 8 { return 2 }
+    1
+}
+
+// The earthen projectile checks its lift before each movement and
+// retains its mark only while the original slot, world and range agree.
+pub fn lands_legacy(flying: bool, bound: bool, same_world: bool, square: f64, reach: f64, setting_up: bool, block_y: i32, lift_y: i32) -> i32 {
+    if !flying {
+        if !bound || !same_world || square > reach * reach { return 0 }
+        return 1
+    }
+    if setting_up && block_y != lift_y { return 2 }
+    3
+}
+
+// Ground fissures spend three quarters of an attack tick. The remainder
+// belongs to this cast, independent of its cooldown and closure animation.
+pub fn lands_crack(steps: i32, reach: f64, spent: i32, cap: i32, interval: i32, pace: i32, mut clock: [i32]) -> i32 {
+    if clock.len() < 1 || steps.to_f64() >= std.num.clamp(reach, 1.0, 32.0) || spent >= cap { return -1 }
+    let due = 4 * interval
+    let next = pace + 3
+    clock[0] = if next < due { next } else { next - due }
+    if next < due { 0 } else { 1 }
+}
+
+// Centerline probes and the bank stencil are generated in their original
+// encounter order. The first reachable candidate wins ties.
+pub fn lands_gap(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, mut points: [f64]) -> i32 {
+    let d: f64 = 0.0
+    let p: u64 = 0
+    while d <= reach && p + 3 <= points.len() {
+        points[p] = x + dx * d
+        points[p+1] = y + dy * d
+        points[p+2] = z + dz * d
+        p += 3
+        d += 0.2
+    }
+    p.to_i32()
+}
+
+pub fn lands_bank(mut bank: [i32]) -> i32 {
+    let p: u64 = 0
+    for ix in 0..5 {
+        let x = ix.to_i32() - 2
+        for iy in 0..5 {
+            let y = iy.to_i32() - 2
+            for iz in 0..5 {
+                let z = iz.to_i32() - 2
+                let distance = x * x + y * y + z * z
+                if distance.to_f64() >= 2.01 * 2.01 { continue }
+                if p + 4 > bank.len() { return 0 }
+                bank[p] = x
+                bank[p+1] = y
+                bank[p+2] = z
+                bank[p+3] = distance
+                p += 4
+            }
+        }
+    }
+    p.to_i32()
+}
+
+// A slow first column can wait for riders but cannot mark a delayed
+// payment as a new source. Result codes delimit the host's payment hooks.
+pub fn lands_shift(up: bool, occupants: i32, waits: i32, paid: bool, reversible: bool, steps: i32, combo: bool, lane: bool, mut state: [i32]) -> i32 {
+    if state.len() < 3 { return 0 }
+    state[0] = waits
+    state[1] = 0
+    state[2] = 0
+    if occupants > 0 {
+        if !up { return 0 }
+        state[0] = waits + 1
+        if waits >= 20 || occupants > 128 { return 0 }
+        return 1
+    }
+    if !paid {
+        state[1] = 1
+        if steps == 0 && reversible && !combo && lane { state[2] = 1 }
+    }
+    if reversible { 2 } else { 3 }
+}
+
+// Precompute every hinge angle from the original half-pi constant.
+// The adapter supplies the JVM trig values for the exact rotation angle.
+pub fn lands_angles(half_pi: f64, mut radians: [f64]) -> i32 {
+    let n: u64 = 0
+    while n < radians.len() {
+        let phase = (n+1).to_f64() / radians.len().to_f64()
+        radians[n] = half_pi * phase * (2.0 - phase)
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Hinge three strips around their far upper edge. Each tile has its own
+// lever arm. The wall can wait eight extra ticks for its destination.
+pub fn lands_fold(frame: i32, duration: i32, ticks: i64, settled: bool, rotation: i32, fx: f64, fz: f64, cosine: f64, sine: f64, arms: [f64], mut offsets: [f64]) -> i32 {
+    if ticks >= duration.to_i64() + rotation.to_i64() { return 0 }
+    if settled { return 1 }
+    if frame >= rotation { return if frame >= rotation + 8 { 4 } else { 3 } }
+    if offsets.len() < arms.len() * 3 { return 0 }
+    let i: u64 = 0
+    while i < arms.len() {
+        let travel = arms[i] * (1.0 - cosine) - 0.5 * sine
+        offsets[3*i] = fx * travel
+        offsets[3*i+1] = 0.5 * (1.0 - cosine) + arms[i] * sine
+        offsets[3*i+2] = fz * travel
+        i += 1
+    }
+    2
+}
+
+// Ring jitter is independent along both axes. Preserve the Java draw
+// order and angle accumulation for the inner and outer rings.
+pub fn lands_ring(radius: f64, draws: [f64], mut offsets: [f64]) -> i32 {
+    if draws.len() % 4 != 0 || offsets.len() < draws.len() / 2 { return 0 }
+    let p: u64 = 0
+    while p < draws.len() {
+        offsets[p/2] = draws[p] * (radius + draws[p+1] / 3.1)
+        offsets[p/2+1] = draws[p+2] * (radius + draws[p+3] / 3.1)
+        p += 4
+    }
+    (p / 2).to_i32()
+}
+
+// Selection never advances after an expired or denied hold. A confirmed
+// release is still required before the adapter opens any terrain.
+pub fn lands_bulldoze(tick: i64, sneaking: bool, range: f64, length: f64, increment: f64, mut cue: [f64]) -> i32 {
+    if cue.len() < 2 || tick >= 400 || !sneaking { return 0 }
+    let chosen = std.num.min(std.num.clamp(range, 0.1, 64.0), length + increment)
+    cue[0] = chosen
+    cue[1] = 0.14 + 0.14 * std.num.min(1.0, chosen / std.num.max(0.1, range))
+    if tick % 5 == 0 { 2 } else { 1 }
+}
+
+// Dig needs ground only until it has paid for an opening. A paid swimmer
+// that loses the selected face can surface with a final outward impulse.
+pub fn lands_dig(tick: i64, duration: i32, opened: i32, cap: i32, paid: bool, delta: f64) -> i32 {
+    if !(delta <= 16.0) || tick >= duration.to_i64() || opened >= cap { return 0 }
+    if paid { 2 } else { 1 }
+}
+
+// Assemble the descending mass's occupied cells in the same order as
+// the vertical shift. The exposed face is index zero in either direction.
+pub fn lands_mass(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, first: i32, depth: i32, mut cells: [f64]) -> i32 {
+    let p: u64 = 0
+    let i = first
+    while i >= 0 && i < depth && p + 3 <= cells.len() {
+        let scale = -i.to_f64()
+        cells[p] = x + dx * scale
+        cells[p+1] = y + dy * scale
+        cells[p+2] = z + dz * scale
+        i += 1
+        p += 3
+    }
+    p.to_i32()
+}
+
+// Binding edits may cancel multiple preparations on the same slot. Plan
+// only the applicable types. Bukkit must look up each live cast after any
+// earlier cancellation callbacks, retaining released and trapped casts.
+pub fn lands_rebind(previous: i32, replacement: i32, mut cancel: [i32]) -> bool {
+    if cancel.len() < 12 { return false }
+    for n in 1..12 {
+        let kind = n.to_i32()
+        let requires_previous = kind == 2 || kind == 7 || kind == 10
+        let reserved = kind != 8 && (!requires_previous || previous == kind)
+        cancel[n] = if reserved && kind != replacement { 1 } else { 0 }
+    }
+    true
+}
+
+// The builder can ride their own column. Other players still need PvP,
+// visibility, and a vulnerable game mode. Body bounds use exactly the
+// same footprint as the subsequent chunk and protection checks.
+pub fn lands_rider(up: bool, immune: bool, frozen: bool, mounted: bool, owner: bool, invulnerable: bool, ally: bool, opponent: bool, pvp: bool, visible: bool, exempt: bool, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, bottom: i32, top: i32, mut bounds: [i32]) -> bool {
+    if immune || frozen || mounted { return false }
+    if !owner && (invulnerable || ally) { return false }
+    if opponent && (!pvp || !visible || exempt) { return false }
+    let lift: f64 = if up { 1.1 } else { -0.75 }
+    stone_rider(lift, min_x, min_y, min_z, max_x, max_y, max_z, bottom, top, mut bounds)
+}

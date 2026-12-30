@@ -1,5 +1,9 @@
 package com.projectsevenhavens.ability.util;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -33,14 +37,34 @@ public class MultiAbilityManager {
 
 	private record Session(BendingPlayer profile, World world, String name, int slot, List<String> modes) {
 		boolean owns(Player player) {
-			return profile.getPlayer() == player && BendingPlayer.getBendingPlayer(player) == profile;
+			var policy = BloodGate.MultiAbilityManager_owns;
+			while (policy.probe > 0) {
+			    policy = policy.observe(switch (policy.probe) {
+			        case 1 -> profile.getPlayer() == player;
+			        case 2 -> BendingPlayer.getBendingPlayer(player) == profile;
+			        default -> throw new IllegalStateException("Unknown cast observation");
+			    });
+			}
+			return policy.accept();
 		}
 
 		boolean usable(Player player) {
-			return owns(player) && player.isOnline() && Bukkit.getPlayer(player.getUniqueId()) == player
-					&& !player.isDead() && player.getGameMode() != GameMode.SPECTATOR && player.getWorld() == world
-					&& profile.canBendInWorld() && !profile.isPermaRemoved()
-					&& !SelfScale.ownsModeInput(player) && !LightForm.ownsModeInput(player);
+			int[] plan = overlayPlan();
+			int op = 32;
+			while (op > 0) {
+				boolean result = switch (op) {
+					case 32 -> owns(player);
+					case 33 -> player.isOnline();
+					case 34 -> Bukkit.getPlayer(player.getUniqueId()) == player;
+					case 35 -> BloodRules.combo_overlay(player.isDead(), player.getGameMode() == GameMode.SPECTATOR,
+							player.getWorld() == world, profile.canBendInWorld(), profile.isPermaRemoved());
+					case 36 -> SelfScale.ownsModeInput(player);
+					case 37 -> LightForm.ownsModeInput(player);
+					default -> throw new IllegalStateException("Invalid overlay owner stage");
+				};
+				op = plan[op * 2 + (result ? 1 : 0)];
+			}
+			return op == -1;
 		}
 
 		boolean permitted(Player player, int index) {
@@ -53,17 +77,29 @@ public class MultiAbilityManager {
 	private static final Map<UUID, Player> opening = new HashMap<>();
 	private static boolean closingAll;
 
+	private static volatile int[] overlayRoutes;
+
+	// Share only branch targets. Live session data stays local to each callback.
+	private static int[] overlayPlan() {
+		int[] plan = overlayRoutes;
+		if (plan == null) {
+			plan = new int[84];
+			if (BloodRules.pattern_overlay(plan) != 1) throw new IllegalStateException("Missing overlay plan");
+			overlayRoutes = plan;
+		}
+		return plan;
+	}
+
 	public MultiAbilityManager() {
 		multiAbilityList.clear();
-		final ArrayList<MultiAbilityInfoSub> waterArms = new ArrayList<MultiAbilityInfoSub>();
-		waterArms.add(new MultiAbilityInfoSub("Pull", Element.WATER));
-		waterArms.add(new MultiAbilityInfoSub("Punch", Element.WATER));
-		waterArms.add(new MultiAbilityInfoSub("Grapple", Element.WATER));
-		waterArms.add(new MultiAbilityInfoSub("Grab", Element.WATER));
-		waterArms.add(new MultiAbilityInfoSub("Freeze", Element.ICE));
-		waterArms.add(new MultiAbilityInfoSub("Spear", Element.ICE));
-        waterArms.add(new MultiAbilityInfoSub("Cling", Element.WATER));
-        waterArms.add(new MultiAbilityInfoSub("Ending", Element.WATER));
+		String[] labels = {"Pull", "Punch", "Grapple", "Grab", "Freeze", "Spear", "Cling", "Ending"};
+		var waterArms = new ArrayList<MultiAbilityInfoSub>();
+		int[] slots = new int[9];
+		int count = BloodRules.pattern_modes(slots);
+		for (int i = 0; i < count; i++) {
+			int mode = slots[i];
+			waterArms.add(new MultiAbilityInfoSub(labels[Math.abs(mode) - 1], mode < 0 ? Element.ICE : Element.WATER));
+		}
 		multiAbilityList.add(new MultiAbilityInfo("WaterArms", waterArms));
 	}
 
@@ -75,7 +111,9 @@ public class MultiAbilityManager {
 	 */
 	public static void bindMultiAbility(final Player player, final String multiAbility) {
 		UUID id = player.getUniqueId();
-		if (closingAll || opening.containsKey(id)) return;
+		var gate107 = BloodGate.MultiAbilityManager_bindMultiAbility_gate1.observe(closingAll);
+		if (gate107.probe == 2) gate107 = gate107.observe(opening.containsKey(id));
+		if (gate107.accept()) return;
 		opening.put(id, player);
 		try {
 			bind(player, multiAbility);
@@ -86,10 +124,16 @@ public class MultiAbilityManager {
 
 	private static List<String> modeNames(MultiAbilityInfo registered) {
 		var modes = registered.getAbilities();
-		if (modes == null || modes.isEmpty() || modes.size() > 9) return List.of();
+		var gate108 = BloodGate.MultiAbilityManager_modeNames_gate1.observe(modes == null);
+		if (gate108.probe == 2) gate108 = gate108.observe(modes.isEmpty());
+		if (gate108.probe == 3) gate108 = gate108.observe(modes.size() > 9);
+		if (gate108.accept()) return List.of();
 		List<String> names = new ArrayList<>(modes.size());
 		for (var mode : modes) {
-			if (mode == null || mode.getName() == null || mode.getName().isBlank()) return List.of();
+			var gate109 = BloodGate.MultiAbilityManager_modeNames_gate2.observe(mode == null);
+			if (gate109.probe == 2) gate109 = gate109.observe(mode.getName() == null);
+			if (gate109.probe == 3) gate109 = gate109.observe(mode.getName().isBlank());
+			if (gate109.accept()) return List.of();
 			names.add(mode.getName());
 		}
 		return List.copyOf(names);
@@ -99,57 +143,98 @@ public class MultiAbilityManager {
 		var registered = getMultiAbility(multiAbility);
 		var profile = BendingPlayer.getBendingPlayer(player);
 		UUID id = player.getUniqueId();
-		if (profile == null || profile.getPlayer() != player || registered == null || Bukkit.getPlayer(id) != player) return;
-		int held = player.getInventory().getHeldItemSlot();
-		var names = modeNames(registered);
-		if (held < 0 || held >= 9 || names.isEmpty()) return;
-		Session previous = sessions.get(id);
-		if (previous != null && !previous.owns(player)) {
-			close(previous);
-			previous = null;
+		int[] plan = overlayPlan();
+		int op = 1, held = 0, action = 0;
+		List<String> names = null;
+		Session previous = null, next = null;
+		HashMap<Integer, String> underlying = null, saved = null, labels = null;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 1 -> profile != null && profile.getPlayer() == player && registered != null && Bukkit.getPlayer(id) == player;
+				case 2 -> {
+					held = player.getInventory().getHeldItemSlot();
+					names = modeNames(registered);
+					yield held >= 0 && held < 9 && !names.isEmpty();
+				}
+				case 3 -> {
+					previous = sessions.get(id);
+					yield previous != null && !previous.owns(player);
+				}
+				case 4 -> {
+					close(previous);
+					previous = null;
+					yield true;
+				}
+				case 5 -> {
+					next = new Session(profile, player.getWorld(), registered.getName(),
+							previous == null ? held : previous.slot(), names);
+					yield next.usable(player);
+				}
+				case 6 -> {
+					underlying = playerAbilities.get(player);
+					saved = profile.savedBinds();
+					var event = new PlayerBindChangeEvent(player, next.name(), 0, true, true);
+					Bukkit.getPluginManager().callEvent(event);
+					yield !event.isCancelled();
+				}
+				case 7 -> sessions.get(id) == previous;
+				case 8 -> ready(player, next, registered, saved, held);
+				case 9 -> {
+					labels = new HashMap<>();
+					var modes = List.copyOf(registered.getAbilities());
+					for (int index = 0; index < modes.size(); index++) {
+						var color = modes.get(index).getAbilityColor();
+						labels.put(index + 1, (color == null ? ChatColor.RESET : color).toString()
+								+ (next.permitted(player, index) ? "" : ChatColor.STRIKETHROUGH.toString()) + names.get(index));
+					}
+					yield ready(player, next, registered, saved, held);
+				}
+				case 10 -> {
+					action = BloodRules.chain_bind(sessions.get(id) == previous, playerAbilities.get(player) == underlying,
+							previous != null, previous != null && previous.equals(next));
+					yield action != 0;
+				}
+				case 11 -> action == 2;
+				case 12 -> {
+					close(previous);
+					yield true;
+				}
+				case 13 -> ready(player, next, registered, saved, next.slot());
+				case 41 -> sessions.containsKey(id);
+				case 14 -> {
+					playerSlot.put(player, next.slot());
+					playerBoundAbility.put(player, next.name());
+					playerAbilities.put(player, saved);
+					profile.getAbilities().clear();
+					profile.getAbilities().putAll(labels);
+					sessions.put(id, next);
+					player.getInventory().setHeldItemSlot(0);
+					BendingBoardManager.updateModeSlots(player);
+					yield true;
+				}
+				default -> throw new IllegalStateException("Invalid overlay transaction stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
 		}
-		var next = new Session(profile, player.getWorld(), registered.getName(),
-				previous == null ? held : previous.slot(), names);
-		if (!next.usable(player)) return;
-		var underlying = playerAbilities.get(player);
-		var saved = profile.savedBinds();
-		var event = new PlayerBindChangeEvent(player, next.name(), 0, true, true);
-		Bukkit.getPluginManager().callEvent(event);
-		if (event.isCancelled() || sessions.get(id) != previous || !ready(player, next, registered, saved, held)) return;
-
-		// Prepare every label before publishing any part of the overlay. Permission
-		// hooks and bind listeners can change the player's profile, selection or binds.
-		var labels = new HashMap<Integer, String>();
-		var modes = List.copyOf(registered.getAbilities());
-		for (int index = 0; index < modes.size(); index++) {
-			var color = modes.get(index).getAbilityColor();
-			labels.put(index + 1, (color == null ? ChatColor.RESET : color).toString()
-					+ (next.permitted(player, index) ? "" : ChatColor.STRIKETHROUGH.toString()) + names.get(index));
-		}
-		if (!ready(player, next, registered, saved, held) || sessions.get(id) != previous
-				|| playerAbilities.get(player) != underlying) return;
-		if (previous != null) {
-			// A repeated request for the active bar must not reset its selected mode.
-			if (previous.equals(next)) return;
-			close(previous);
-			if (!ready(player, next, registered, saved, next.slot()) || sessions.containsKey(id)) return;
-		}
-
-		playerSlot.put(player, next.slot());
-		playerBoundAbility.put(player, next.name());
-		playerAbilities.put(player, saved);
-		profile.getAbilities().clear();
-		profile.getAbilities().putAll(labels);
-		sessions.put(id, next);
-		player.getInventory().setHeldItemSlot(0);
-		BendingBoardManager.updateModeSlots(player);
 	}
 
 	private static boolean ready(Player player, Session next, MultiAbilityInfo registered,
 			Map<Integer, String> saved, int held) {
-		return opening.get(player.getUniqueId()) == player && next.usable(player)
-				&& player.getInventory().getHeldItemSlot() == held && saved.equals(next.profile().savedBinds())
-				&& getMultiAbility(next.name()) == registered && next.modes().equals(modeNames(registered));
+		int[] plan = overlayPlan();
+		int op = 15;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 15 -> opening.get(player.getUniqueId()) == player;
+				case 16 -> next.usable(player);
+				case 17 -> player.getInventory().getHeldItemSlot() == held;
+				case 18 -> saved.equals(next.profile().savedBinds());
+				case 19 -> getMultiAbility(next.name()) == registered;
+				case 20 -> next.modes().equals(modeNames(registered));
+				default -> throw new IllegalStateException("Invalid overlay readiness stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		return op == -1;
 	}
 	
 	/** Opaque identity for the active overlay. Editing a saved bind does not change this token. */
@@ -205,7 +290,15 @@ public class MultiAbilityManager {
 	 * @return true If player has the specified multiability active
 	 */
 	public static boolean hasMultiAbilityBound(final Player player, final String multiAbility) {
-		return multiAbility != null && multiAbility.equalsIgnoreCase(getBoundMultiAbility(player));
+		var policy = BloodGate.MultiAbilityManager_hasMultiAbilityBound;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> multiAbility != null;
+		        case 2 -> multiAbility.equalsIgnoreCase(getBoundMultiAbility(player));
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/**
@@ -216,7 +309,9 @@ public class MultiAbilityManager {
 	public static void remove(final Player player) {
 		UUID id = player.getUniqueId();
 		boolean guard = !opening.containsKey(id);
-		if (guard || opening.get(id) == player) opening.put(id, null);
+		var effectGate12 = BloodGate.MultiAbilityManager_remove_effect1.observe(guard);
+		if (effectGate12.probe == 2) effectGate12 = effectGate12.observe(opening.get(id) == player);
+		if (effectGate12.accept()) opening.put(id, null);
 		try {
 			unbindMultiAbility(player);
 		} finally {
@@ -240,11 +335,22 @@ public class MultiAbilityManager {
 	 * Keeps track of the player's selected slot while a MultiAbility is active.
 	 */
 	public static boolean canChangeSlot(final Player player, int slot) {
-		if (slot < 0 || slot >= 9) return false;
-		Session session = sessions.get(player.getUniqueId());
-		if (session == null || !session.owns(player)) return true;
-		return slot < session.modes().size() && session.permitted(player, slot)
-				&& session.usable(player) && sessions.get(player.getUniqueId()) == session;
+		Session session = slot < 0 || slot >= 9 ? null : sessions.get(player.getUniqueId());
+		int action = BloodRules.chain_slot(slot, session == null ? 0 : session.modes().size(),
+				session != null && session.owns(player));
+		if (action != 1) return action == 0;
+		int[] plan = overlayPlan();
+		int op = 38;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 38 -> session.permitted(player, slot);
+				case 39 -> session.usable(player);
+				case 40 -> sessions.get(player.getUniqueId()) == session;
+				default -> throw new IllegalStateException("Invalid slot stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		return op == -1;
 	}
 
 	/**
@@ -257,27 +363,52 @@ public class MultiAbilityManager {
 		UUID id = player.getUniqueId();
 		if (opening.get(id) == player) opening.put(id, null);
 		Session session = sessions.get(id);
-		if (session != null && session.profile().getPlayer() == player) close(session);
+		var liveBranch11 = BloodGate.MultiAbilityManager_unbindMultiAbility_branch1.observe(session != null);
+		if (liveBranch11.probe == 2) liveBranch11 = liveBranch11.observe(session.profile().getPlayer() == player);
+		if (liveBranch11.accept()) close(session);
 	}
 
 	private static void close(Session session) {
 		var profile = session.profile();
 		Player player = profile.getPlayer();
 		UUID id = player.getUniqueId();
-		if (sessions.get(id) != session || !sessions.remove(id, session)) return;
-		// An offhand exchange may have replaced the permanent bar while controls
-		// were displayed. Restore the latest saved binds to their original owner.
-		HashMap<Integer, String> saved = playerAbilities.remove(player);
-		playerBoundAbility.remove(player);
-		playerSlot.remove(player);
-		if (saved == null) return;
-		profile.getAbilities().clear();
-		profile.getAbilities().putAll(saved);
-		if (!session.owns(player) || !player.isOnline() || Bukkit.getPlayer(id) != player) return;
-		player.getInventory().setHeldItemSlot(session.slot());
-		// A normal unbind listener may edit the restored binds or immediately reopen.
-		Bukkit.getPluginManager().callEvent(new PlayerBindChangeEvent(player, session.name(), session.slot(), false, true));
-		if (!closingAll && session.owns(player) && !sessions.containsKey(id)) BendingBoardManager.updateModeSlots(player);
+		int[] plan = overlayPlan();
+		int op = 21;
+		HashMap<Integer, String> saved = null;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 21 -> sessions.get(id) == session;
+				case 22 -> sessions.remove(id, session);
+				case 23 -> {
+					// An offhand exchange may have changed the underlying bar.
+					saved = playerAbilities.remove(player);
+					playerBoundAbility.remove(player);
+					playerSlot.remove(player);
+					yield saved != null;
+				}
+				case 24 -> {
+					profile.getAbilities().clear();
+					profile.getAbilities().putAll(saved);
+					yield session.owns(player);
+				}
+				case 25 -> player.isOnline();
+				case 26 -> Bukkit.getPlayer(id) == player;
+				case 27 -> {
+					player.getInventory().setHeldItemSlot(session.slot());
+					Bukkit.getPluginManager().callEvent(new PlayerBindChangeEvent(player, session.name(), session.slot(), false, true));
+					yield true;
+				}
+				case 28 -> closingAll;
+				case 29 -> session.owns(player);
+				case 30 -> sessions.containsKey(id);
+				case 31 -> {
+					BendingBoardManager.updateModeSlots(player);
+					yield true;
+				}
+				default -> throw new IllegalStateException("Invalid overlay restoration stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
 	}
 
 	/**

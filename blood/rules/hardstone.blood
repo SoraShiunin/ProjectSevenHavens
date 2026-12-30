@@ -1,0 +1,160 @@
+// Metal input routes. Keep the shared Earth gesture table authoritative,
+// then resolve its intent to a concrete cast, counter or release action.
+priv const hardstone_op_ore: i32 = 1
+priv const hardstone_op_rich: i32 = 2
+priv const hardstone_op_drop_ore: i32 = 3
+priv const hardstone_op_weld: i32 = 4
+priv const hardstone_op_drop_weld: i32 = 5
+priv const hardstone_op_throw: i32 = 6
+priv const hardstone_op_counter: i32 = 7
+priv const hardstone_op_strip: i32 = 8
+priv const hardstone_op_pull: i32 = 9
+priv const hardstone_op_end_pull: i32 = 10
+priv const hardstone_op_shatter: i32 = 11
+priv const hardstone_op_spread: i32 = 12
+
+pub fn hardstone_input(id: i32, gesture: i32, active: bool) -> i64 {
+    let intent = shell_gesture(id, gesture, active, false)
+    if intent == shell_pass { return 0 }
+    if id == 8 {
+        if intent == shell_remove { return hardstone_op_drop_ore.to_i64() }
+        if intent == shell_hold { return hardstone_op_rich.to_i64() }
+        return hardstone_op_ore.to_i64()
+    }
+    if id == 9 {
+        if intent == shell_remove { return hardstone_op_drop_weld.to_i64() }
+        if intent == shell_start { return hardstone_op_weld.to_i64() }
+    }
+    if id == 10 {
+        if intent == shell_hold { return hardstone_op_counter.to_i64() }
+        return hardstone_op_throw.to_i64()
+    }
+    if id == 11 {
+        if intent == shell_strike { return hardstone_op_strip.to_i64() }
+        if intent == shell_hold { return hardstone_op_pull.to_i64() }
+        if intent == shell_release { return players_first(hardstone_op_end_pull, hardstone_op_shatter.to_i64()) }
+    }
+    if id == 12 && intent == shell_strike { return hardstone_op_spread.to_i64() }
+    0
+}
+
+// Plan both the immediate debit and the checks for settling its receipt.
+// A monitor may only restore the exact stack written in the first hook.
+priv const hardstone_op_cancelled: i32 = 1
+priv const hardstone_op_same: i32 = 2
+priv const hardstone_op_refund: i32 = 3
+
+pub fn hardstone_credit(before: i32, damage: i32, mut receipt: [i32]) -> i64 {
+    if before == 0 || receipt.len() < 3 { return 0 }
+    let used = rocks_credit(before, damage, mut receipt)
+    receipt[1] = used
+    receipt[2] = before
+    let tail = players_first(hardstone_op_same, hardstone_op_refund.to_i64())
+    players_first(hardstone_op_cancelled, tail)
+}
+
+// Fuse the lease decision and the descending equipment write list.
+// The count and ingot debit at slots four and five survive this conversion.
+pub fn hardstone_bands(hit: bool, existing: bool, previous: i32, four: bool, owners: i32, mut slots: [i32]) -> i32 {
+    if slots.len() < 4 { return clips_op_stop }
+    let action = clips_op_refresh
+    if hit {
+        action = clips_lease(existing, previous, four, owners, mut slots)
+        if action == clips_op_stop { return action }
+    } else {
+        iron_bands(previous, false, true, mut slots)
+    }
+    for i in 0..4 {
+        if slots[i] != 0 { slots[i] = i.to_i32() + 1 }
+    }
+    action
+}
+
+// Recheck the boulder after the collision callback, including its position.
+// Only the boulder owner retires the source layers. The burst follows removal.
+priv const hardstone_op_maintain: i32 = 1
+priv const hardstone_op_available: i32 = 2
+priv const hardstone_op_authorize: i32 = 3
+priv const hardstone_op_position: i32 = 4
+priv const hardstone_op_break: i32 = 5
+priv const hardstone_op_effect: i32 = 6
+priv const hardstone_op_debris: i32 = 7
+
+pub fn hardstone_release() -> i64 {
+    let plan = players_first(hardstone_op_effect, hardstone_op_debris.to_i64())
+    plan = players_first(hardstone_op_break, plan)
+    plan = players_first(hardstone_op_position, plan)
+    plan = players_first(hardstone_op_available, plan)
+    plan = players_first(hardstone_op_authorize, plan)
+    plan = players_first(hardstone_op_available, plan)
+    players_first(hardstone_op_maintain, plan)
+}
+
+// Check a fresh snapshot of live heads after maintenance. Aborting a single
+// probe retires that head only, including a rejected return step.
+priv const hardstone_op_region: i32 = 1
+priv const hardstone_op_clear: i32 = 2
+priv const hardstone_op_step: i32 = 3
+
+pub fn hardstone_volley(age: i64, lifetime: i64) -> i64 {
+    if age >= lifetime { return 0 }
+    let plan = players_first(hardstone_op_clear, hardstone_op_step.to_i64())
+    players_first(hardstone_op_region, plan)
+}
+
+// The living impulse is based on the original box even when a protection
+// callback changes the target. Recheck that box before applying velocity.
+pub fn hardstone_repel(x: f64, y: f64, z: f64, radius: f64, mx: f64, my: f64, mz: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, mut push: [f64]) -> bool {
+    if !canopy_body(x, y, z, radius, mx, my, mz, lx, ly, lz, hx, hy, hz) { return false }
+    cliffs_dome_force(mx, my, mz, false, mut push)
+}
+
+priv const hardstone_op_discard: i32 = 1
+priv const hardstone_op_warn: i32 = 2
+priv const hardstone_op_open: i32 = 3
+priv const hardstone_op_top: i32 = 4
+priv const hardstone_op_bottom: i32 = 5
+
+// The first warning is advisory only. Publish the opening before releasing
+// the upper layer so reentrant callbacks cannot request a second exit.
+pub fn hardstone_exit(valid: bool, initial: bool, ticks: i64, ready: i64, dx: i32, dz: i32, mut sides: [f64]) -> i64 {
+    if !valid { return hardstone_op_discard.to_i64() }
+    if cliffs_gap(ticks, ready, dx, dz, mut sides) { return hardstone_op_warn.to_i64() }
+    if initial { return 0 }
+    let order = players_first(hardstone_op_top, hardstone_op_bottom.to_i64())
+    players_first(hardstone_op_open, order)
+}
+
+// A covered lease loses all representers in that cell, including duplicate
+// offsets. Compact the indices from the high end to preserve survivor order.
+pub fn hardstone_prune(count: i32, matches: [i32], mut removals: [i32]) -> i32 {
+    if count < 0 || count.to_u64() > matches.len() || removals.len() < matches.len() { return 0 }
+    let used: u64 = 0
+    let i = count.to_u64()
+    while i > 0 {
+        i -= 1
+        if matches[i] == 0 { continue }
+        removals[used] = i.to_i32()
+        used += 1
+    }
+    used.to_i32()
+}
+
+priv const hardstone_op_world: i32 = 1
+priv const hardstone_op_ground: i32 = 2
+priv const hardstone_op_support: i32 = 3
+priv const hardstone_op_proximity: i32 = 4
+
+// Build the flight-enabled half of the boarding table from the mode flags.
+// The other half stays empty, including for a normally boardable boulder.
+pub fn hardstone_board(modes: [i32], mut probes: [i64]) -> f64 {
+    if probes.len() != modes.len()*2 { return 0.0 }
+    let plan = players_first(hardstone_op_support, hardstone_op_proximity.to_i64())
+    plan = players_first(hardstone_op_ground, plan)
+    plan = players_first(hardstone_op_world, plan)
+    for i in 0..modes.len() {
+        probes[i] = 0
+        probes[i + modes.len()] = if (modes[i] & 32) != 0 { plan } else { 0 }
+    }
+    0.1
+}

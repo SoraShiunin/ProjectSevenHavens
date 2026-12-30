@@ -1,5 +1,8 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -33,6 +36,8 @@ import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.wilds.Wilds;
 import com.projectsevenhavens.wilds.WildsInput;
+import com.projectsevenhavens.earthbending.EarthInput.Intent;
+import com.projectsevenhavens.earthbending.EarthInput.Technique;
 
 /** Follow-up gestures and combat events belonging to active earth defenses. */
 public final class ShellInputs implements WildsInput {
@@ -44,62 +49,93 @@ public final class ShellInputs implements WildsInput {
     static boolean validSpherePress(Player player) {
         var inputs = ComboManager.getRecentlyUsedAbilities(player, 2);
         // Operator shortcuts and custom recipes still check the actual foundation at activation.
-        if (inputs.size() != 2 || !"EarthSurf".equals(inputs.getFirst().getAbilityName())
-                || inputs.getFirst().getClickType() != ClickType.SHIFT_DOWN
-                || !"EarthArmor".equals(inputs.getLast().getAbilityName())
-                || inputs.getLast().getClickType() != ClickType.SHIFT_UP) return true;
-        return GROUNDED.get(player.getUniqueId()) == inputs.getFirst();
+        if (inputs.size() != 2) return true;
+        var first = inputs.getFirst();
+        var last = inputs.getLast();
+        return BloodRules.sand_press("EarthSurf".equals(first.getAbilityName()), first.getClickType() == ClickType.SHIFT_DOWN,
+                "EarthArmor".equals(last.getAbilityName()), last.getClickType() == ClickType.SHIFT_UP,
+                GROUNDED.get(player.getUniqueId()) == first);
     }
 
     @Override public boolean handle(Player player, String name, Action action, Entity target, Block block) {
-        if (action == Action.SNEAK_UP) {
-            GROUNDED.remove(player.getUniqueId());
-            SandDome dome = CoreAbility.getAbility(player, SandDome.class);
-            if (dome == null) return false;
-            dome.collapse();
-            return true;
-        }
-        if (action == Action.SNEAK_DOWN) {
-            GROUNDED.remove(player.getUniqueId());
-            EarthSphere sphere = CoreAbility.getAbility(player, EarthSphere.class);
-            if (sphere != null) { sphere.remove(); return true; }
-            if ("EarthSurf".equalsIgnoreCase(name)) {
-                var inputs = ComboManager.getRecentlyUsedAbilities(player, 1);
-                if (!inputs.isEmpty() && inputs.getLast().getClickType() == ClickType.SHIFT_DOWN
-                        && name.equals(inputs.getLast().getAbilityName()) && EarthSphere.foundation(player) != null) {
+        var route = new EarthInput.Route(EarthInput.Family.SHELL, name, action);
+        SandDome dome = null;
+        SandSurge surge = null;
+        for (int checks = route.queries(); checks != 0; checks >>>= 4) {
+            switch (checks & 15) {
+                case BloodRules.ROCKCAST_OP_FORGET -> GROUNDED.remove(player.getUniqueId());
+                case BloodRules.ROCKCAST_OP_COLLAPSE -> {
+                    var current = CoreAbility.getAbility(player, SandDome.class);
+                    if (current == null) return false;
+                    current.collapse();
+                    return true;
+                }
+                case BloodRules.ROCKCAST_OP_SPHERE -> {
+                    var sphere = CoreAbility.getAbility(player, EarthSphere.class);
+                    if (sphere != null) { sphere.remove(); return true; }
+                }
+                case BloodRules.ROCKCAST_OP_GROUND -> {
+                    var inputs = ComboManager.getRecentlyUsedAbilities(player, 1);
+                    var liveBranch377 = BloodGate.ShellInputs_handle_branch1.observe(route.intent(!inputs.isEmpty() && inputs.getLast().getClickType() == ClickType.SHIFT_DOWN,
+                            !inputs.isEmpty() && name.equals(inputs.getLast().getAbilityName())) != Intent.SAVE_PRESS);
+                    if (liveBranch377.probe == 2) liveBranch377 = liveBranch377.observe(EarthSphere.foundation(player) == null);
+                    if (liveBranch377.accept()) return false;
                     GROUNDED.put(player.getUniqueId(), inputs.getLast());
                     return true;
                 }
-                return false;
+                case BloodRules.ROCKCAST_OP_EXISTING -> {
+                    if (route.technique() == Technique.SandDome) dome = CoreAbility.getAbility(player, SandDome.class);
+                    else surge = CoreAbility.getAbility(player, SandSurge.class);
+                }
             }
         }
-        if ("SandDome".equalsIgnoreCase(name)) {
-            if (action == Action.SNEAK_DOWN) { new SandDome(player); return true; }
-            SandDome dome = CoreAbility.getAbility(player, SandDome.class);
-            if (dome == null) return false;
-            if (action == Action.PUNCH) { dome.harden(); return true; }
-        } else if ("SandSurge".equalsIgnoreCase(name)) {
-            if (action == Action.SNEAK_DOWN) { new SandSurge(player); return true; }
-            SandSurge surge = CoreAbility.getAbility(player, SandSurge.class);
-            if (action == Action.PUNCH && surge != null) return surge.launch();
+        switch (route.intent(dome != null || surge != null, false)) {
+            case START -> {
+                if (route.technique() == Technique.SandDome) new SandDome(player);
+                else new SandSurge(player);
+            }
+            case STRIKE -> dome.harden();
+            case RELEASE -> { return surge.launch(); }
+            default -> { return false; }
         }
-        return false;
+        return true;
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void absorb(EntityDamageEvent event) {
-        if (!(event.getEntity() instanceof Player wearer) || !(event.getDamage() > 0)) return;
-        EarthSphere sphere = CoreAbility.getAbility(wearer, EarthSphere.class);
-        if (sphere == null || GeneralMethods.isFakeEvent(event)) return;
-        var source = event.getDamageSource();
-        if (source.getCausingEntity() instanceof LivingEntity attacker) {
-            if (!Wilds.hostile(sphere, attacker)) return;
-        } else if (!(source.getDirectEntity() instanceof Projectile shot)
-                || !AirWallImpact.opposingProjectile(sphere, shot)) return;
-        double debit = sphere.reserve(event.getDamage());
-        if (debit <= 0) return;
-        debits.put(event, new Debit(sphere, debit));
-        event.setDamage(event.getDamage() - debit);
+        if (!(event.getEntity() instanceof Player wearer)) return;
+        EarthSphere sphere = null;
+        org.bukkit.damage.DamageSource source = null;
+        boolean attributed = false;
+        double debit = 0;
+        for (long plan = BloodRules.rockcast_absorb(event.getDamage()); plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.ROCKCAST_OP_LOOKUP -> {
+                    sphere = CoreAbility.getAbility(wearer, EarthSphere.class);
+                    if (sphere == null) return;
+                }
+                case BloodRules.ROCKCAST_OP_REAL -> {
+                    if (GeneralMethods.isFakeEvent(event)) return;
+                }
+                case BloodRules.ROCKCAST_OP_HOSTILE -> {
+                    source = event.getDamageSource();
+                    if (source.getCausingEntity() instanceof LivingEntity attacker) {
+                        if (!Wilds.hostile(sphere, attacker)) return;
+                        attributed = true;
+                    }
+                }
+                case BloodRules.ROCKCAST_OP_PROJECTILE -> {
+                    if (!attributed && (!(source.getDirectEntity() instanceof Projectile shot)
+                            || !AirWallImpact.opposingProjectile(sphere, shot))) return;
+                }
+                case BloodRules.ROCKCAST_OP_RESERVE -> {
+                    debit = sphere.reserve(event.getDamage());
+                    if (debit <= 0) return;
+                }
+                case BloodRules.ROCKCAST_OP_REMEMBER -> debits.put(event, new Debit(sphere, debit));
+                case BloodRules.ROCKCAST_OP_REDUCE -> event.setDamage(event.getDamage() - debit);
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -151,25 +187,33 @@ public final class ShellInputs implements WildsInput {
 
     /** Sweep a free projectile's next step. A dome can redirect more kinds than a shell can absorb. */
     static boolean incoming(CoreAbility cast, Projectile shot, Location center, double radius, boolean dome) {
-        if (!PhysicalObjects.missile(shot) || !AirWallImpact.opposingProjectile(cast, shot)) return false;
+        var gate913 = BloodGate.ShellInputs_incoming_gate1.observe(PhysicalObjects.missile(shot));
+        if (gate913.probe == 2) gate913 = gate913.observe(AirWallImpact.opposingProjectile(cast, shot));
+        if (gate913.accept()) return false;
         if (!switch (shot.getType()) {
             case ARROW, SPECTRAL_ARROW, SNOWBALL, EGG, SMALL_FIREBALL -> true;
             case FIREBALL, TRIDENT, SPLASH_POTION, LINGERING_POTION -> dome;
             default -> false;
         }) return false;
         Location at = shot.getLocation();
-        if (!CastChecks.permitted(cast, at) || at.getWorld() != center.getWorld()) return false;
+        var gate914 = BloodGate.ShellInputs_incoming_gate2.observe(CastChecks.permitted(cast, at));
+        if (gate914.probe == 2) gate914 = gate914.observe(at.getWorld() != center.getWorld());
+        if (gate914.accept()) return false;
         Vector out = at.toVector().subtract(center.toVector());
         Vector flight = shot.getVelocity();
-        double approach = -out.dot(flight);
-        if (approach <= 0 || flight.lengthSquared() < .000001 || flight.lengthSquared() > 25
-                || out.lengthSquared() < .001) return false;
-        Vector path = flight.clone().multiply(Math.min(1, approach / flight.lengthSquared()));
-        Vector near = out.clone().add(path);
-        if (near.lengthSquared() > radius * radius || dome && Math.max(out.getY(), near.getY()) < -.5
-                || !BlockSource.clearAim(center, out.clone().normalize(), out.length(), null)
-                || out.lengthSquared() > radius * radius && !CastChecks.canMove(cast, shot, path)) return false;
-        return CastChecks.active(cast) && shot.getLocation().equals(at) && shot.getVelocity().equals(flight)
-                && PhysicalObjects.missile(shot) && AirWallImpact.opposingProjectile(cast, shot);
+        double[] path = new double[3];
+        int sweep = com.projectsevenhavens.util.BloodRules.shell_incoming(out.getX(), out.getY(), out.getZ(),
+                flight.getX(), flight.getY(), flight.getZ(), radius, dome, path);
+        var gate915 = BloodGate.ShellInputs_incoming_gate3.observe(sweep == 0);
+        if (gate915.probe == 2) gate915 = gate915.observe(BlockSource.clearAim(center, out.clone().normalize(), out.length(), null));
+        if (gate915.probe == 3) gate915 = gate915.observe(sweep == 2);
+        if (gate915.probe == 4) gate915 = gate915.observe(CastChecks.canMove(cast, shot, new Vector(path[0], path[1], path[2])));
+        if (gate915.accept()) return false;
+        var decision525 = BloodGate.ShellInputs_incoming_decision1.observe(CastChecks.active(cast));
+        if (decision525.probe == 2) decision525 = decision525.observe(shot.getLocation().equals(at));
+        if (decision525.probe == 3) decision525 = decision525.observe(shot.getVelocity().equals(flight));
+        if (decision525.probe == 4) decision525 = decision525.observe(PhysicalObjects.missile(shot));
+        if (decision525.probe == 5) decision525 = decision525.observe(AirWallImpact.opposingProjectile(cast, shot));
+        return decision525.accept();
     }
 }

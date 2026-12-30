@@ -1,0 +1,281 @@
+// AirSlam, AirSpin, AirBlade and aerial support. Route checks and hooks
+// execute in the world. Native plans resume from the post-hook state.
+
+// Track the partner pillar separately from the launch/steer/free-flight
+// phases. -2 requests the pillar strike, -1 retires, and a nonnegative
+// result carries the motion flags for the current tick after validation.
+pub fn draft_slam(tick: i64, lifted: i64, pillar: bool) -> i32 {
+    if pillar { return if tick > 40 { -1 } else { -2 } }
+    sky_slam(tick.wrapping_sub(lifted))
+}
+
+pub fn draft_pillar(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut face: [f64]) -> bool {
+    if wind_size(x-face[0], y-face[1], z-face[2]) < 0.01 { return false }
+    face[0] -= dx*0.005
+    face[1] -= dy*0.005
+    face[2] -= dz*0.005
+    true
+}
+
+pub fn draft_catch(tick: i64, range: f64, squared: f64, mut lift: [f64]) -> bool {
+    let limit = range + 1.0
+    if tick > 40 || squared > limit*limit { return false }
+    lift[0] = 2.0
+    lift[1] = 0.1
+    true
+}
+
+pub fn draft_throw(phase: i32, power: f64, mut aim: [f64]) -> bool {
+    let scale = gust_limit(power,0.0,32.0)
+    aim[0] *= scale
+    aim[1] = 0.05*scale
+    aim[2] *= scale
+    (phase & 2) != 0
+}
+
+pub fn draft_slam_end(phase: i32, wall: bool, flight: bool, collided: bool) -> bool {
+    (phase & 16) != 0 && !wall && (!flight || collided)
+}
+
+// The thrown body's center is swept against expanded bystander bounds.
+// Keep each original box for the later ownership and exposure callbacks.
+pub fn draft_sweep(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, span: [f64], infinity: f64, mut rows: [f64], mut order: [i32]) -> i32 {
+    for i in 0..(rows.len()/7) {
+        for j in 0..3 {
+            rows[i*7+j] -= span[j]
+            rows[i*7+j+3] += span[j]
+        }
+    }
+    let hits = damage_sweep(x,y,z,tx,ty,tz,0.0,infinity,mut rows,mut order)
+    std.num.min(hits,128)
+}
+
+pub fn draft_search(width: f64, height: f64, depth: f64, tolerance: f64, mut span: [f64]) -> f64 {
+    span[0] = width*0.5+tolerance
+    span[1] = height*0.5+tolerance
+    span[2] = depth*0.5+tolerance
+    span[1]
+}
+
+// AirSpin steering starts one block above the observed target center.
+// Keep the original operation order on the vertical component.
+pub fn draft_heading(tx: f64, ty: f64, tz: f64, x: f64, y: f64, z: f64, mut direction: [f64]) -> f64 {
+    direction[0] = tx-x
+    direction[1] = ty-y+1.0
+    direction[2] = tz-z
+    let size = wind_size(direction[0], direction[1], direction[2])
+    if size > 0.00000001 {
+        let scale = std.f64.sqrt(size)
+        for i in 0..3 { direction[i] /= scale }
+    }
+    size
+}
+
+pub fn draft_spin(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut gust: [f64], mut path: [f64]) -> i32 {
+    let count = wind_spin(tx-x,ty-y,tz-z,mut gust)
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count.to_u64() {
+        px += gust[3]
+        py += gust[4]
+        pz += gust[5]
+        path[3*i] = px
+        path[3*i+1] = py
+        path[3*i+2] = pz
+    }
+    count
+}
+
+// A contact can reverse the camera only in place. Produce the entire
+// helical trace using JVM sine/cosine values for each phase.
+pub fn draft_reverse(distance: f64, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, trig: [f64], mut spiral: [f64]) -> bool {
+    if !(distance < 0.000001 && x*ax+y*ay+z*az > 0.99) { return false }
+    for i in 0..25 {
+        let r = trig[3*i]*1.15
+        spiral[3*i] = r*trig[3*i+1]
+        spiral[3*i+1] = i.to_f64()*0.1
+        spiral[3*i+2] = r*trig[3*i+2]
+    }
+    true
+}
+
+// Blade basis is finalized before entering the server's cast hook.
+pub fn draft_blade_open(dx: f64, dy: f64, dz: f64, sx: f64, sy: f64, sz: f64, mut params: [f64]) -> bool {
+    let x = sy*dz - sz*dy
+    let y = sz*dx - sx*dz
+    let z = sx*dy - sy*dx
+    let length = std.f64.sqrt(wind_size(x,y,z))
+    params[0] = gust_limit(params[0],0.0,128.0)
+    params[1] = gust_limit(params[1],0.0,1000.0)
+    params[2] = damage_radius(params[2],0.5)
+    params[3] = gust_limit(params[3],0.1,3.0)
+    params[4] = x/length
+    params[5] = y/length
+    params[6] = z/length
+    !(params[0] <= 1.0)
+}
+
+// Generate particle cadence and block coordinates alongside the crescent.
+// Only exposed points can become the last occupied cell.
+pub fn draft_blade(distance: f64, basis: [f64], angles: [f64], mut arc: [f64], mut cells: [i32]) -> f64 {
+    let growth = wind_blade(distance,basis,angles,mut arc)
+    for i in 0..(angles.len()/2) {
+        let n = 4*i
+        cells[n] = if i % 4 == 0 { 2 } else if i % 2 == 0 { 1 } else { 0 }
+        for j in 0..3 { cells[n+1+j] = std.f64.floor(arc[3*i+j]).to_i32() }
+    }
+    growth + 2.0
+}
+
+// The same capability exclusions apply to both launches. AirStep additionally
+// needs unsupported dry feet, while AirGlide can skim a water surface.
+pub fn draft_airborne(ground: bool, flying: bool, gliding: bool, riding: bool, swimming: bool, riptide: bool, wet: bool, climbing: bool) -> bool {
+    !ground && !flying && !gliding && !riding && !swimming && !riptide && !wet && !climbing
+}
+
+// 0 is dry, 1 is submerged, 2 requires checking the block immediately above.
+pub fn draft_water(water: bool, level: i32, y: f64, bottom: i32) -> i32 {
+    if !water { return 0 }
+    if level >= 8 || y-bottom.to_f64() < (8-level).to_f64()/9.0 { return 1 }
+    2
+}
+
+pub fn draft_glide(airborne: bool, slots: i32, launching: bool, paid: bool, speed: f64, fall: f64, mut motion: [f64]) -> i32 {
+    if !airborne || slots == 0 { return 0 }
+    if launching { return if paid { 1 } else { 0 } }
+    wind_glide(speed,fall,mut motion)
+    2
+}
+
+pub fn draft_refresh(now: i64, cooldown: i64) -> i64 {
+    now.wrapping_add(std.num.max(cooldown/100,1))
+}
+
+// The support scan and the forward wall scan both visit X/Z columns,
+// then ascending Y within each. Resume in batches for unusually wide boxes.
+pub fn draft_columns(first: i32, cells: [i32], mut columns: [i32]) -> i32 {
+    let width = cells[3].to_i64()-cells[0].to_i64()+1
+    let depth = cells[5].to_i64()-cells[2].to_i64()+1
+    let used: u64 = 0
+    if width <= 0 || depth <= 0 { return 0 }
+    let i = first.to_i64()
+    while i/depth < width && used+4 <= columns.len() {
+        let x = cells[0].to_i64()+i/depth
+        let z = cells[2].to_i64()+i%depth
+        columns[used] = x.to_i32()
+        columns[used+1] = z.to_i32()
+        columns[used+2] = x.to_i32() >> 4
+        columns[used+3] = z.to_i32() >> 4
+        used += 4
+        i += 1
+    }
+    used.to_i32()
+}
+
+// An adjusted lift must remain positive and the original airborne
+// entitlement must still be free when the motion event commits.
+pub fn draft_step(active: bool, y: f64, spent: bool, airborne: bool, same: bool, displacement: f64) -> bool {
+    active && y > 0.0 && !spent && airborne && same && displacement < 0.000001
+}
+
+pub fn draft_puff(age: i64, trig: [f64], mut path: [f64]) -> i32 {
+    if age > 4 { return 0 }
+    let tick = age.to_f64()
+    let radius = 0.32 + 0.13*tick
+    for i in 0..10 {
+        path[i*3] = radius * trig[2*i]
+        path[i*3+1] = -0.04*tick
+        path[i*3+2] = radius * trig[2*i+1]
+    }
+    30
+}
+
+// Observers follow only the original uncontested impulse.
+pub fn draft_observation(cancelled: bool, same: bool, magnitude: f64, change: f64) -> bool {
+    !cancelled && same && std.f64.is_finite(magnitude) && !(change > 0.000001)
+}
+
+pub fn draft_wall_register(caster: bool, active: i32, delay: i32, squared: f64, riding: bool) -> bool {
+    !caster && active < 512 && delay >= 0 && delay <= 40 && std.f64.is_finite(squared) && !riding
+}
+
+pub fn draft_wall_settings(duration: i32, delay: i32, mut values: [f64]) -> i32 {
+    values[0] = gust_limit(values[0],0.0,128.0)
+    values[1] = gust_limit(values[1],0.0,90.0)
+    values[2] = gust_limit(values[2],0.0,20.0)
+    std.num.clamp(duration,delay+1,600)
+}
+
+// Duplicate ticks preserve attribution. A skipped observation, clock rewind
+// or expired tracking window cancels before any world or protection hooks.
+pub fn draft_wall_tick(tick: i64, last: i64, started: i64, duration: i32) -> i32 {
+    if tick == last { return 0 }
+    if tick < last || tick.wrapping_sub(last) > 2 || tick.wrapping_sub(started) > duration.to_i64() { return -1 }
+    1
+}
+
+pub fn draft_wall_resolve(phase: i32, wall: bool, damage: f64) -> i32 {
+    if (phase == 2 || phase == 3) && wall {
+        if damage > 0.0 { return -2 }
+        return -1
+    }
+    if phase == 0 { return 0 }
+    if phase == 3 || phase == 4 { return 2 }
+    1
+}
+
+// LandingDraft phases. Rechecking the footprint and paying are a single
+// commitment. The chime and ring follow the resulting cooldown event.
+pub fn draft_landing(maintained: bool, holding: bool, visible: bool, age: i64, range: f64, charge: i32, mut travel: [f64]) -> i32 {
+    if !maintained { return -1 }
+    if !holding { return 0 }
+    if !visible { return -1 }
+    let stage = gusts_cushion(age, range, charge, mut travel)
+    if stage < 0 { return 1 }
+    if stage > 0 { return 2 }
+    0
+}
+
+pub fn draft_patch(x: f64, y: f64, z: f64, radius: f64, mut columns: [i32], mut bounds: [f64]) -> i32 {
+    let count = gusts_patch(x,z,radius,mut columns)
+    if count < 0 { return -1 }
+    for i in 0..(count.to_u64()/2) {
+        let bx = columns[2*i].to_f64()
+        let bz = columns[2*i+1].to_f64()
+        bounds[6*i] = bx+0.001
+        bounds[6*i+1] = y+0.001
+        bounds[6*i+2] = bz+0.001
+        bounds[6*i+3] = bx+0.999
+        bounds[6*i+4] = y+1.8
+        bounds[6*i+5] = bz+0.999
+    }
+    count*3
+}
+
+pub fn draft_reserve(top: f64, center: f64, cap: f64, damage: f64, mut reduction: [f64]) -> bool {
+    if std.f64.abs(top-center) > 0.05 { return false }
+    reduction[0] = gust_min(cap,damage*0.5)
+    true
+}
+
+// Clip the two aerial support configurations together with their time limits.
+pub fn draft_cushion_config(charge: i32, duration: i32, mut config: [f64]) -> i32 {
+    config[0] = gust_limit(config[0],0.5,3.0)
+    config[1] = gust_limit(config[1],1.0,16.0)
+    config[2] = gust_limit(config[2],0.0,20.0)
+    config[3] = std.num.clamp(charge,1,100).to_f64()
+    std.num.clamp(duration,10,400)
+}
+
+pub fn draft_glide_config(duration: i32, limit: i32, particles: i32, mut config: [f64]) -> i32 {
+    config[0] = gust_limit(config[0],0.0,1.0)
+    config[1] = std.num.clamp(particles,0,32).to_f64()
+    std.num.clamp(duration,0,limit)
+}
+
+// The shooter uses the same visibility, creative-mode and PvP checks as
+// a directly struck body, before any team lookup or impulse attribution.
+pub fn draft_opponent(online: bool, visible: bool, creative: bool, spectator: bool) -> bool {
+    online && visible && !creative && !spectator
+}

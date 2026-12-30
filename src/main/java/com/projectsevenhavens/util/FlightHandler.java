@@ -83,11 +83,17 @@ public class FlightHandler extends Manager {
 	 * @param identifier The ability using Flight
 	 */
 	public void createInstance(final Player player, final Player source, final long duration, final String identifier) {
+		// A reconnect has a new Player and its own pre-cast flight state.
+		Flight previousSession = INSTANCES.get(player.getUniqueId());
+		if (previousSession != null && previousSession.player != player) {
+			if (org.bukkit.Bukkit.getPlayer(player.getUniqueId()) != player) return;
+			forget(previousSession);
+		}
 		Flight flight = INSTANCES.computeIfAbsent(player.getUniqueId(), id -> new Flight(player, source));
-		FlightAbility ability = new FlightAbility(player, identifier, duration);
+		FlightAbility ability = new FlightAbility(player, identifier, duration, flight.abilities.containsKey(identifier));
 		FlightAbility previous = flight.abilities.put(identifier, ability);
-		if (previous != null) CLEANUP.remove(previous);
-		if (duration != Flight.PERMANENT) CLEANUP.add(ability);
+		if ((ability.queue & 1) != 0) CLEANUP.remove(previous);
+		if ((ability.queue & 2) != 0) CLEANUP.add(ability);
 	}
 
 	/**
@@ -101,14 +107,16 @@ public class FlightHandler extends Manager {
 	 * @param identifier The ability using Flight
 	 */
 	public void removeInstance(final Player player, final String identifier) {
-		if (this.INSTANCES.containsKey(player.getUniqueId())) {
-			final Flight flight = this.INSTANCES.get(player.getUniqueId());
-			FlightAbility removed = flight.abilities.remove(identifier);
-			if (removed != null) CLEANUP.remove(removed);
-			if (flight.abilities.isEmpty()) {
-				this.wipeInstance(player);
-			}
-		}
+		Flight flight = INSTANCES.get(player.getUniqueId());
+		if (flight == null || flight.player != player) return;
+		int action = BloodRules.motion_flight_end(false, 0, 0, flight.abilities.size(),
+				flight.abilities.containsKey(identifier));
+		detach(player, identifier, flight, action);
+	}
+
+	private void detach(Player player, String identifier, Flight flight, int action) {
+		if ((action & 1) != 0) CLEANUP.remove(flight.abilities.remove(identifier));
+		if ((action & 2) != 0) wipeInstance(player);
 	}
 
 	/**
@@ -120,19 +128,19 @@ public class FlightHandler extends Manager {
 	private void wipeInstance(final Player player) {
 		final Flight flight = this.INSTANCES.get(player.getUniqueId());
 
-		if (player.getGameMode() == GameMode.SPECTATOR) {
-			player.setAllowFlight(true);
-			player.setFlying(true);
-		} else if (player.getGameMode() == GameMode.CREATIVE) {
-			player.setAllowFlight(true);
-			player.setFlying(flight.wasFlying);
-		} else {
-			player.setAllowFlight(flight.couldFly);
-			player.setFlying(flight.wasFlying);
-		}
+		GameMode mode = player.getGameMode();
+		int flags = BloodRules.terrain_flight(mode == GameMode.SPECTATOR, mode == GameMode.CREATIVE,
+				flight.initialMode == GameMode.SPECTATOR, flight.initialMode == GameMode.CREATIVE,
+				flight.couldFly, flight.wasFlying);
+		player.setAllowFlight((flags & 1) != 0);
+		player.setFlying((flags & 2) != 0);
 
+		forget(flight);
+	}
+
+	private void forget(Flight flight) {
 		flight.abilities.values().forEach(ability -> this.CLEANUP.remove(ability));
-		this.INSTANCES.remove(player.getUniqueId());
+		this.INSTANCES.remove(flight.player.getUniqueId(), flight);
 	}
 
 	/**
@@ -142,15 +150,15 @@ public class FlightHandler extends Manager {
 	 * @return Flight instance
 	 */
 	public Flight getInstance(final Player player) {
-		if (this.INSTANCES.containsKey(player.getUniqueId())) {
-			return this.INSTANCES.get(player.getUniqueId());
-		}
-		return null;
+		Flight flight = INSTANCES.get(player.getUniqueId());
+		return flight != null && flight.player == player ? flight : null;
 	}
 
 	public void release(Player player) {
 		Flight flight = INSTANCES.get(player.getUniqueId());
-		if (flight != null && flight.player == player) wipeInstance(player);
+		var effectGate445 = BloodGate.FlightHandler_release_effect1.observe(flight != null);
+		if (effectGate445.probe == 2) effectGate445 = effectGate445.observe(flight.player == player);
+		if (effectGate445.accept()) wipeInstance(player);
 	}
 
 	public void releaseAll() {
@@ -167,12 +175,13 @@ public class FlightHandler extends Manager {
 				final long currentTime = System.currentTimeMillis();
 				while (!FlightHandler.this.CLEANUP.isEmpty()) {
 					final FlightAbility ability = FlightHandler.this.CLEANUP.peek();
-					if (currentTime >= ability.expiry()) {
-						FlightHandler.this.CLEANUP.poll();
-						FlightHandler.this.removeInstance(ability.player, ability.identifier);
-					} else {
-						break;
-					}
+					Flight flight = getInstance(ability.player);
+					int action = BloodRules.motion_flight_end(true, currentTime, ability.expiry(),
+							flight == null ? 0 : flight.abilities.size(),
+							flight != null && flight.abilities.get(ability.identifier) == ability);
+					if (action < 0) break;
+					FlightHandler.this.CLEANUP.poll();
+					if (flight != null) detach(ability.player, ability.identifier, flight, action);
 				}
 			}
 		}.runTaskTimer(ProjectSevenHavens.plugin, 0, 1);
@@ -184,6 +193,7 @@ public class FlightHandler extends Manager {
 
 		private final Player player;
 		private final Player source;
+		private final GameMode initialMode;
 		private final boolean couldFly;
 		private final boolean wasFlying;
 		private final Map<String, FlightAbility> abilities;
@@ -191,6 +201,7 @@ public class FlightHandler extends Manager {
 		public Flight(final Player player, final Player source) {
 			this.player = player;
 			this.source = source;
+			this.initialMode = player.getGameMode();
 			this.couldFly = player.getAllowFlight();
 			this.wasFlying = player.isFlying();
 			this.abilities = new HashMap<>();
@@ -216,16 +227,25 @@ public class FlightHandler extends Manager {
 		private final String identifier;
 		private final long duration;
 		private final long startTime;
+		private final long deadline;
+		private final int queue;
 
 		private long expiry() {
-			return duration > Long.MAX_VALUE - startTime ? Long.MAX_VALUE : startTime + duration;
+			return deadline;
 		}
 
 		public FlightAbility(final Player player, final String identifier, final long duration) {
+			this(player, identifier, duration, false);
+		}
+
+		private FlightAbility(Player player, String identifier, long duration, boolean replacing) {
 			this.player = player;
 			this.identifier = identifier;
 			this.duration = duration;
 			this.startTime = System.currentTimeMillis();
+			long[] scheduled = new long[1];
+			this.queue = BloodRules.vest_flight(startTime, duration, Flight.PERMANENT, replacing, scheduled);
+			this.deadline = scheduled[0];
 		}
 
 		@Override

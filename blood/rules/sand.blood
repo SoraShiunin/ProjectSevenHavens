@@ -1,0 +1,195 @@
+// Earth casts. Bukkit supplies the current world, permissions, and callback results.
+// A new cast cannot displace an uncommitted selection or another cast's flight.
+pub fn sand_open(total: i32, active: i32, selecting: bool) -> bool {
+    total < 128 && active < 6 && !selecting
+}
+
+pub fn sand_ammo(sneaking: bool, requested: i32, flying: i32) -> i32 {
+    let count: i32 = if sneaking { std.num.clamp(requested, 1, 16) } else { 1 }
+    if flying > 32 - count { 0 } else { count }
+}
+
+// A remembered fall belongs to the same player profile, slot, world and adjacent tick.
+@overflow(wrap)
+pub fn sand_continuous(same_slot: bool, squared: f64, now: i64, tick: i64) -> bool {
+    same_slot && squared <= 144.0 && now - tick >= 0 && now - tick <= 1
+}
+
+// A negative result discards the sample. Spigot resets fall distance on landing,
+// so use the peak from the air even on landings that deal no damage.
+pub fn sand_observe(grounded: bool, known: bool, previous: f64, distance: f64, claimed: bool) -> f64 {
+    if claimed || (grounded && !known) || !std.f64.is_finite(distance) || (!grounded && distance <= 0.0) { return -1.0 }
+    if known && previous > distance { previous } else { distance }
+}
+
+pub fn sand_impact(known: bool, previous: f64, distance: f64, threshold: f64) -> bool {
+    let peak = if known && previous > distance { previous } else { distance }
+    std.f64.is_finite(peak) && std.f64.is_finite(threshold) && peak >= threshold
+}
+
+// -1 abort, 0 gathering, 1 fully charged, 2 release.
+@overflow(wrap)
+pub fn sand_charge(tick: i64, millis: i64, charged: bool, held: bool) -> i32 {
+    let ready = charged || tick * 50 >= std.num.max(0, millis)
+    if held { return if ready { 1 } else { 0 } }
+    if ready { 2 } else { -1 }
+}
+
+// Share the crest schedule across all rays in this frame. Index eight retires a
+// display, age seven hides a reusable model only when another crest can follow.
+pub fn sand_wave(tick: i32, range: f64, cadence: i32, mut crests: [i32]) -> f64 {
+    if crests.len() < 9 || cadence <= 0 || tick < 1 { return 0.0 }
+    let reach = rock_min(32.0, range)
+    let stride: f64 = 0.375
+    let age: i32 = 0
+    while age < 8 {
+        let flags: i32 = if age % cadence == 0 { 1 } else { 0 }
+        if age == 7 && tick.to_f64() * stride < reach { flags += 2 }
+        crests[age.to_u64()] = flags
+        age += 1
+    }
+    crests[8] = 4
+    let remaining = reach - (tick - 1).to_f64() * stride
+    if remaining > 0.0 { rock_min(stride, remaining) } else { 0.0 }
+}
+
+// Toss retains the same single windup for every mark and moves all claimed ramps together.
+@overflow(wrap)
+pub fn sand_toss(committed: bool, eligible: bool, empty: bool, tick: i64, cadence: i32) -> i32 {
+    if !eligible || empty || cadence <= 0 { return -1 }
+    let elapsed = tick - 8
+    if !committed {
+        if elapsed >= 0 { return 2 }
+        if tick == 4 { return 1 }
+    } else {
+        if elapsed > 45 * cadence.to_i64() { return -1 }
+        if elapsed % cadence.to_i64() == 0 { return 3 }
+    }
+    0
+}
+
+pub fn sand_ramps(x: f64, z: f64, squared: f64, length: f64, mut offsets: [f64]) -> i32 {
+    if offsets.len() < 6 || squared < 0.001 { return 0 }
+    let dx = x / length * -1.0
+    let dz = z / length * -1.0
+    offsets[0] = dx
+    offsets[1] = dz
+    offsets[2] = 2.0
+    offsets[3] = dx * 2.0
+    offsets[4] = dz * 2.0
+    offsets[5] = 1.0
+    6
+}
+
+// Landing with terrain enabled uses the fall threshold for radius and the
+// unmodified vertical kick for damage. The host preserves Spigot's fall precision.
+pub fn sand_pillars(fall: bool, terrain: bool, fall_bonus: f64, threshold: f64, radius: f64, damage: f64, kick: f64, enabled: bool, mut plan: [f64]) -> bool {
+    if plan.len() < 3 { return false }
+    if fall && terrain {
+        plan[0] = threshold
+        plan[1] = damage * kick
+        plan[2] = kick + fall_bonus
+        return true
+    }
+    plan[0] = radius
+    plan[1] = damage
+    plan[2] = kick
+    enabled
+}
+
+// A visual column rises, holds and retracts. A negative height requests rollback.
+@overflow(wrap)
+pub fn sand_column_height(now: i64, launched: i64) -> f64 {
+    let age = now - launched + 1
+    if age >= 30 { return -1.0 }
+    1.6 * rock_min(1.0, age.to_f64() / 6.0) * rock_min(1.0, (30 - age).to_f64() / 8.0)
+}
+
+// Physical columns schedule from the actual step, never catching up across a veto.
+// -1 remove, 0 wait, 1 animate visual columns, 2 advance terrain.
+@overflow(wrap)
+pub fn sand_columns(terrain: bool, now: i64, finished: i64, next_step: i64, duration: i64) -> i32 {
+    if !terrain { return 1 }
+    if finished >= 0 {
+        if now - finished >= std.num.max(50, duration) { return -1 }
+        return 0
+    }
+    if now < next_step { 0 } else { 2 }
+}
+
+@overflow(wrap)
+pub fn sand_next_step(now: i64, speed: f64) -> i64 {
+    let delay = 1000.0 / (if speed < 0.1 { 0.1 } else { speed })
+    if !std.f64.is_finite(delay) { return now + 50 }
+    now + std.num.max(50, sand_round_delay(delay))
+}
+
+// Monitor a descent until it lands or ceases to qualify. The same actor
+// may emit at most one landing pulse within twenty ticks.
+@overflow(wrap)
+pub fn sand_landing(grounded: bool, distance: f64, now: i64, previous: i64) -> i32 {
+    if !grounded { return if distance < 5.0 { -1 } else { 0 } }
+    if now - previous < 20 { -1 } else { 1 }
+}
+
+// Admission precedes any actor probes. A remote fall can refresh contact,
+// ordinary movement can only use an existing contact.
+pub fn sand_receive(enabled: bool, active: bool, pulses: i32, tick: i64, until: i64, radius: f64, movement: bool, fall: bool, remote: bool) -> i32 {
+    if !enabled || !active || pulses >= 4 || tick > until || radius <= 0.0 { return 0 }
+    if fall && remote { return 3 }
+    if fall || movement { 2 } else { 1 }
+}
+
+pub fn sand_glow(light: i32, threshold: i32, wants: bool, tick: i64, until: i64) -> i32 {
+    if light <= threshold { return 1 }
+    if !wants && tick > until { return -1 }
+    0
+}
+
+// Small or off-grid falls are cushioned without changing terrain. Larger
+// landings use a per-player lease ceiling and a global limit checked on each edit.
+pub fn sand_soften(distance: f64, height: f64, floor_y: f64, mut offsets: [i32]) -> i32 {
+    if distance <= 3.0 || height != floor_y { return 0 }
+    soil_patch(false, mut offsets)
+}
+
+// Positive bounded delay, rounded like Java Math.round without adding 0.5
+// to the original floating point value just below a half tick.
+priv fn sand_round_delay(delay: f64) -> i64 {
+    if !std.f64.is_finite(delay) { return 0 }
+    let whole = delay.to_i64()
+    if delay - whole.to_f64() >= 0.5 { whole += 1 }
+    whole
+}
+
+pub fn sand_toss_settings(reach: f64, limited: bool, maximum: i32, speed: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return 0 }
+    plan[0] = rock_clamp(reach, 1.0, 32.0)
+    plan[1] = if limited { std.num.clamp(maximum, 1, 64).to_f64() } else { 64.0 }
+    let cadence = sand_round_delay(20.0 / rock_clamp(speed, 1.0, 20.0))
+    std.num.max(1, cadence.to_i32())
+}
+
+// Keep the ordinary stone projectile's terminal contact even at zero damage.
+// A vetoed rapid strike instead skips this victim for the rest of the sweep.
+pub fn sand_volley(distance: f64, x: f64, y: f64, z: f64, damage: f64, rapid: bool, mut step: [f64]) -> i32 {
+    let count = rock_volley(distance, x, y, z, damage, rapid, mut step)
+    if count > 0 && step[3] != 0.0 {
+        step[3] = if rapid { 1.0 } else if damage > 0.0 { 2.0 } else { 3.0 }
+    }
+    count
+}
+
+// A projected dome uses only the horizontal component. Return a negative
+// range when there is no horizontal ray, before cooldown or stamina checks.
+pub fn sand_dome(configured: f64, x: f64, z: f64, squared: f64, length: f64, mut aim: [f64]) -> f64 {
+    let reach = rock_clamp(configured, 1.0, 64.0)
+    if aim.len() < 2 || !std.f64.is_finite(reach) || squared < 0.00000001 { return -1.0 }
+    aim[0] = x / length
+    aim[1] = z / length
+    reach
+}
+
+pub fn sand_press(surf: bool, down: bool, armor: bool, up: bool, grounded: bool) -> bool {
+    !(surf && down && armor && up) || grounded
+}

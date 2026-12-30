@@ -1,0 +1,374 @@
+// Air currents, impact responses and spiritual channels.
+// The server supplies a fresh snapshot after each event or protection hook.
+
+// The selected current does not pay until the clipped span has clearance.
+pub fn gusts_span(maximum: f64, mut vector: [f64]) -> f64 {
+    let squared = wind_size(vector[0], vector[1], vector[2])
+    if !std.f64.is_finite(squared) || squared < 0.64 { return -1.0 }
+    let distance = std.f64.sqrt(squared)
+    let size = gust_min(distance, gust_limit(maximum, 1.0, 24.0))
+    for i in 0..3 {
+        vector[i] = vector[i] / distance * size
+    }
+    size
+}
+
+// Radius and current length drive both the physical bounds and stream marks.
+pub fn gusts_current(tick: i64, radius: f64, length: f64, mut frame: [f64]) -> i32 {
+    frame[0] = gust_limit(radius, 0.25, 3.0)
+    frame[1] = if std.f64.is_finite(length) { contact_reach(tick, 1.3, length) } else { 0.0 }
+    frame[2] = frame[0] * 0.28
+    frame[3] = if tick % 16 == 0 { 1.0 } else { 0.0 }
+    let n: u64 = 4
+    let d = (tick % 6).to_f64() * 0.28
+    while d <= frame[1] && n < frame.len() {
+        frame[n] = d
+        n += 1
+        d += 1.68
+    }
+    n.to_i32()
+}
+
+// Opposing key pairs cancel before normalizing the one-time launch direction.
+pub fn gusts_sidestepping(forward: bool, back: bool, left: bool, right: bool, mut facing: [f64]) -> bool {
+    let along: f64 = 0.0
+    let across: f64 = 0.0
+    if forward { along += 1.0 }
+    if back { along -= 1.0 }
+    if left { across += 1.0 }
+    if right { across -= 1.0 }
+    if along == 0.0 && across == 0.0 { return false }
+    let x = facing[0]*along + facing[2]*across
+    let y = facing[1]*along + 0.0*across
+    let z = facing[2]*along + (-facing[0])*across
+    let length = std.f64.sqrt(wind_size(x,y,z))
+    facing[0] = x/length
+    facing[1] = y/length
+    facing[2] = z/length
+    true
+}
+
+pub fn gusts_external(x: f64, y: f64, z: f64, launched: bool, dx: f64, dy: f64, dz: f64, distance: f64, strides: i32) -> bool {
+    if wind_size(x,y,z) < 0.0001 { return false }
+    let scale = distance / strides.to_f64()
+    !launched || wind_size(x-dx*scale, 0.0-dy*scale, z-dz*scale) > 0.01
+}
+
+// Every column intersecting the open landing disk, in original X then Z order.
+pub fn gusts_patch(x: f64, z: f64, radius: f64, mut columns: [i32]) -> i32 {
+    let start = std.f64.floor(z-radius).to_i32()
+    let last = std.f64.floor(z+radius).to_i32()
+    let a = std.f64.floor(x-radius).to_i32()
+    let end = std.f64.floor(x+radius).to_i32()
+    let n: u64 = 0
+    while a <= end {
+        let dx = x - gust_limit(x, a.to_f64(), a.to_f64()+1.0)
+        let b = start
+        while b <= last {
+            let dz = z - gust_limit(z, b.to_f64(), b.to_f64()+1.0)
+            if !(dx*dx + dz*dz >= radius*radius) {
+                if n+2 > columns.len() { return -1 }
+                columns[n] = a
+                columns[n+1] = b
+                n += 2
+            }
+            b += 1
+        }
+        a += 1
+    }
+    n.to_i32()
+}
+
+// LandingDraft: travel first, then wait or commit the cushion.
+pub fn gusts_cushion(age: i64, range: f64, charge: i32, mut delta: [f64]) -> i32 {
+    let reach = if std.f64.is_finite(range) { contact_reach(age, 1.1, range) } else { 0.0 }
+    if wind_size(delta[0],delta[1],delta[2]) > reach*reach {
+        contact_tip(reach, mut delta)
+        return -1
+    }
+    if age >= charge.to_i64() { 1 } else { 0 }
+}
+
+pub fn gusts_landing(reserved: bool, age: i64, ready: i64, duration: i32, cap: f64, sneak: bool, spectator: bool, dead: bool, immune: bool, dx: f64, dy: f64, dz: f64, radius: f64) -> bool {
+    !reserved && ready >= 0 && age.wrapping_sub(ready) < duration.to_i64()
+        && !(cap <= 0.0) && sneak && !spectator && !dead && !immune
+        && !(std.f64.abs(dy) > 0.08 || dx*dx + dz*dz > radius*radius)
+}
+
+// Counter only confirmed melee injuries. Build both the impulse and the
+// sample positions from the same horizontal direction.
+pub fn gusts_counter(push: f64, lift: f64, mut path: [f64]) -> f64 {
+    let square = wind_size(path[0], 0.0, path[2])
+    if square < 0.001 {
+        path[0] = path[3]
+        path[1] = path[4]
+        path[2] = path[5]
+    } else {
+        let length = std.f64.sqrt(square)
+        path[0] /= length
+        path[1] = 0.0
+        path[2] /= length
+    }
+    for i in 0..3 {
+        path[i+3] = path[i]
+    }
+    for i in 0..5 {
+        let scale = (i+1).to_f64()*0.35
+        for j in 0..3 { path[6+3*i+j] = path[3+j]*scale }
+    }
+    wind_counter(push, lift, mut path)
+}
+
+pub fn gusts_stance(countering: bool, now: i64, next: i64, damage: f64) -> bool {
+    !countering && now >= next && damage > 0.0 && std.f64.is_finite(damage)
+}
+
+// The three spiritual techniques use the same release deadline, with a
+// different focus geometry and marker cadence at the point of commitment.
+// Return values encode charging (1), commitment (2), and marker due (+4).
+pub fn gusts_focus(kind: i32, age: i64, charge: i32, height: f64, width: f64, mut pose: [f64]) -> i32 {
+    let charging = age < charge.to_i64()
+    let state: i32 = if charging { 1 } else { 2 }
+    if age % 4 == 0 && (kind == 0 || charging) { state += 4 }
+    if kind == 0 {
+        pose[3] = age.to_f64()*0.25
+        pose[4] = 0.5 + (age % 20).to_f64()*0.05
+    }
+    if !charging { return state }
+    let fraction = age.to_f64() / charge.to_f64()
+    pose[0] = fraction
+    if kind == 0 {
+        pose[1] = 0.35 + fraction*1.4
+        pose[2] = 0.58
+    } else if kind == 1 {
+        pose[1] = (fraction - 0.5) * height * 0.65
+        pose[2] = gust_limit(width*0.5 + 0.18, 0.4, 1.4)
+        pose[3] = age.to_f64()*0.2
+    } else {
+        pose[1] = 0.2
+        pose[2] = 0.32 - 0.15*fraction
+    }
+    state
+}
+
+// Sneak-up during preparation aborts. After projection it arms the next press.
+pub fn gusts_scout_press(down: bool, projecting: bool, released: bool, exploring: bool) -> i32 {
+    if !down {
+        if projecting { return 1 }
+        return -1
+    }
+    if released && exploring { return 2 }
+    0
+}
+
+pub fn gusts_anchor(npc: bool, ground: bool, riding: bool, carrying: bool, sleeping: bool, raised: bool, displacement: f64) -> bool {
+    !npc && ground && !riding && !carrying && !sleeping && !raised && displacement <= 0.25
+}
+
+pub fn gusts_scout_tick(age: i64, projected: i64, duration: i32, ending: bool, spectator: bool, attached: bool) -> i32 {
+    let elapsed = age.wrapping_sub(projected)
+    if ending || elapsed >= duration.to_i64() || !spectator || attached { return -1 }
+    if elapsed % 5 == 1 { 1 } else { 0 }
+}
+
+// A neutral owned animal is not a truce target. A wild, ownerless pet
+// qualifies for a real tame only when the caster is not an NPC.
+pub fn gusts_truce(pet: bool, wild: bool, owned: bool, hostile: bool, tracking: bool, angry: bool) -> bool {
+    if pet { return wild || (owned && (tracking || angry)) }
+    hostile || tracking
+}
+
+pub fn gusts_calm(age: i64, since: i64, duration: i32) -> i32 {
+    let elapsed = age.wrapping_sub(since)
+    if elapsed >= duration.to_i64() { return -1 }
+    if elapsed % 4 == 0 { 1 } else { 0 }
+}
+
+// Keep the closest animals using stable insertion into just the requested
+// slots. Equal distances retain the server's encounter order.
+pub fn gusts_pack(distances: [f64], mut order: [i32]) -> i32 {
+    let used: u64 = 0
+    for i in 0..distances.len() {
+        let j = used
+        while j > 0 {
+            let previous = order[j-1]
+            let d = distances[previous.to_u64()]
+            if !(distances[i] < d || (d != d && distances[i] == distances[i])) { break }
+            if j < order.len() { order[j] = previous }
+            j -= 1
+        }
+        if j < order.len() {
+            order[j] = i.to_i32()
+            if used < order.len() { used += 1 }
+        }
+    }
+    used.to_i32()
+}
+
+// Hearing follows a fixed source, while the path destination can move.
+// A creature beyond the fully expanded front is released without waking it.
+pub fn gusts_hear(age: i64, range: f64, mut delta: [f64]) -> i32 {
+    let limit = range + 2.0
+    let reach = if std.f64.is_finite(limit) { contact_reach(age, 2.5, limit) } else { 0.0 }
+    let result = wind_hearing(wind_size(delta[0],delta[1],delta[2]), reach, range)
+    if result == 0 { contact_tip(reach, mut delta) }
+    result
+}
+
+// Meditate must remain still until the payment callback. A frame ends the
+// charge at the deadline, otherwise the renderer uses the supplied fraction.
+pub fn gusts_meditation(hurt: bool, grounded: bool, vehicle: bool, sneaking: bool, displacement: f64, current: f64, previous: f64, age: i64, charge: i32, cadence: i32, mut frame: [f64]) -> i32 {
+    if hurt || !grounded || vehicle || !sneaking || !(displacement <= 0.15*0.15)
+        || !(current >= previous) { return -1 }
+    if age >= charge.to_i64() { return 2 }
+    if age % cadence.to_i64() != 0 { return 0 }
+    let fraction = age.to_f64() / charge.to_f64()
+    frame[0] = fraction
+    frame[1] = 0.8 + fraction*0.4
+    frame[2] = 0.3 + fraction*1.4
+    for i in 0..4 {
+        frame[i+3] = age.to_f64()*0.12 + i.to_f64()*std.f64.PI/2.0
+    }
+    1
+}
+
+// Resume after each actual effect. Damage and potion events may remove the
+// target or change later effect settings, so do not commit a whole frame.
+pub fn gusts_affliction(tick: i32, after: i32, damage: f64, damage_delay: f64, damage_interval: f64, slow: f64, slow_delay: f64, slow_interval: f64, blind: f64, blind_delay: f64, blind_interval: f64, mut effect: [i32]) -> i32 {
+    if after < 1 && damage > 0.0 && gust_pulse(tick, damage_delay, damage_interval, 1) > 0 { return 1 }
+    if after < 2 && slow > 0.0 {
+        let ticks = gust_pulse(tick, slow_delay, slow_interval, 4)
+        if ticks > 0 {
+            effect[0] = ticks
+            effect[1] = gust_min(255.0, slow).to_i32()
+            return 2
+        }
+    }
+    if after < 3 && blind > 0.0 {
+        let ticks = gust_pulse(tick, blind_delay, blind_interval, 1)
+        if ticks > 0 {
+            effect[0] = ticks
+            effect[1] = gust_min(255.0, blind).to_i32()
+            return 3
+        }
+    }
+    0
+}
+
+// Grounding failure or a timeout starts cooldown. A region veto takes
+// priority over a simultaneous timeout and releases without cooldown.
+pub fn gusts_funnel_tick(interrupted: bool, veto: bool, age: i64, duration: i64, travelling: bool) -> i32 {
+    if interrupted { return -2 }
+    if veto { return -1 }
+    if duration != 0 && age.wrapping_mul(50) >= duration { return -2 }
+    if travelling { 1 } else { 0 }
+}
+
+// A frame is cut off at the first particle at or above the actual ceiling.
+pub fn gusts_funnel_frame(age: i32, grown: f64, height: f64, radius: f64, first: i32, mut frame: [f64]) -> i32 {
+    let n = first
+    while n < 60 {
+        let i = n.to_f64()
+        let h = (i+0.5)/60.0 * grown
+        if h >= height { break }
+        let j = n.to_u64()*3
+        frame[j] = h
+        frame[j+1] = 1.1*i + age.to_f64()*0.3
+        frame[j+2] = 0.3 + radius*h/gust_max(0.1,grown)
+        n += 1
+    }
+    n
+}
+
+// Retire wake samples before drawing any of them. A new sample contributes
+// to the active tail on its first tick but emits nothing until the next.
+pub fn gusts_wake(age: i64, radius: f64, born: [i64], mut frame: [f64]) -> i32 {
+    let retained: i32 = 0
+    for i in 0..born.len() {
+        let elapsed = age.wrapping_sub(born[i])
+        let j = 4*i
+        if elapsed.wrapping_add(1).to_f64()*0.12 > radius {
+            frame[j] = -1.0
+            continue
+        }
+        retained += 1
+        frame[j] = elapsed.to_f64()*0.12
+        if elapsed == 0 { continue }
+        for k in 0..3 {
+            frame[j+1+k] = elapsed.to_f64()*0.6 + k.to_f64()*std.f64.PI*2.0/3.0
+        }
+    }
+    retained
+}
+
+// SonicBlast separates the release decision from the paid travel state.
+// An early release still enters the release handler and retires its notes.
+pub fn gusts_sonic(age: i64, charge: i32, range: f64, flying: bool, held: bool, release: bool) -> i32 {
+    if flying { return 3 }
+    if age > 200 { return -1 }
+    if !release && held { return 1 }
+    if release && (age < charge.to_i64() || range <= 0.0) { return -1 }
+    2
+}
+
+pub fn gusts_notes(age: i64, charge: i32, pulse: f64, mut frame: [f64]) -> bool {
+    let full = age >= charge.to_i64()
+    frame[0] = if full { 0.24 + 0.03*pulse } else { 0.5 - 0.26*combo_progress(age,charge.to_i64()) }
+    for i in 0..4 {
+        frame[i+1] = age.to_f64()*0.16 + i.to_f64()*std.f64.PI/2.0
+    }
+    full && age % 3 == 0
+}
+
+// A persistent recovery record may be created only outside other flight
+// and projection sessions. Never journal an invalid flight state.
+pub fn gusts_capture(spectator: bool, flying: bool, allowed: bool, leased: bool, grant: bool, saved: bool, pending: bool) -> bool {
+    !spectator && (!flying || allowed) && !leased && !grant && !saved && !pending
+}
+
+// EchoCast uses the face's own plane. Compute all eight world coordinates
+// once for the tap, leaving per-listener access and sounds to Bukkit.
+pub fn gusts_echo_tap(x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, trig: [f64], mut dots: [f64]) -> i32 {
+    let sx: f64 = if ny == 0.0 { 0.0 } else { 1.0 }
+    let sy: f64 = if ny == 0.0 { 1.0 } else { 0.0 }
+    let ax = ny*0.0 - nz*sy
+    let ay = nz*sx - nx*0.0
+    let az = nx*sy - ny*sx
+    for i in 0..8 {
+        let c = 0.19*trig[i*2]
+        let s = 0.19*trig[i*2+1]
+        dots[3*i] = x + sx*c + ax*s
+        dots[3*i+1] = y + sy*c + ay*s
+        dots[3*i+2] = z + 0.0*c + az*s
+    }
+    24
+}
+
+// Ordinary animals have no boss, control, transport, or external ownership
+// exemption. Taming and WhistleCall check this before accessing plugin data.
+pub fn gusts_ordinary(valid: bool, alive: bool, ai: bool, aware: bool, immune: bool, same_world: bool, riding: bool, carrying: bool, boss: bool, warden: bool) -> bool {
+    valid && alive && ai && aware && !immune && same_world && !riding && !carrying && !boss && !warden
+}
+
+pub fn gusts_whistle(age: i64, distance: f64, arrival: f64) -> i32 {
+    if distance <= arrival*arrival || distance > 64.0*64.0 { return -1 }
+    if age % 5 == 0 { 1 } else { 0 }
+}
+
+// No control inputs, vehicle or flight mode may take ownership during a stride.
+pub fn gusts_free(same_world: bool, blood: bool, clipped: bool, paralyzed: bool, riptide: bool, riding: bool, flying: bool, gliding: bool, wet: bool) -> bool {
+    same_world && !blood && !clipped && !paralyzed && !riptide && !riding && !flying && !gliding && !wet
+}
+
+// Single-target Suffocate samples the aim line in whole blocks. Stop on
+// the first protected step or first valid body when the host visits the rows.
+pub fn gusts_aim_line(x: f64, y: f64, z: f64, range: f64, mut points: [f64]) -> i32 {
+    let i: u64 = 0
+    while i.to_f64() < range && i*3+2 < points.len() {
+        points[i*3] = x*i.to_f64()
+        points[i*3+1] = y*i.to_f64()
+        points[i*3+2] = z*i.to_f64()
+        i += 1
+    }
+    i.to_i32()
+}

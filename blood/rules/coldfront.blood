@@ -1,0 +1,210 @@
+// A wall is bought either by the builder or by the hostile player
+// breaking it. Start, payment and cooldown each permit reentrant callbacks.
+// Revalidate the exact source or opposing wall between those hooks.
+priv const coldfront_op_begin: i32 = 1
+priv const coldfront_op_normal: i32 = 2
+priv const coldfront_op_match: i32 = 3
+priv const coldfront_op_base: i32 = 4
+priv const coldfront_op_aim: i32 = 5
+priv const coldfront_op_follow: i32 = 6
+priv const coldfront_op_shape: i32 = 7
+priv const coldfront_op_draw: i32 = 8
+priv const coldfront_op_permit: i32 = 9
+priv const coldfront_op_pay: i32 = 10
+priv const coldfront_op_cool: i32 = 11
+priv const coldfront_op_grow: i32 = 12
+priv const coldfront_op_break: i32 = 13
+priv const coldfront_op_select: i32 = 14
+
+pub fn coldfront_open(breaking: bool, aimed: bool, mut actions: [i32]) -> i32 {
+    actions[0] = if breaking { coldfront_op_permit } else { coldfront_op_select }
+    actions[1] = coldfront_op_begin
+    if breaking {
+        actions[2] = coldfront_op_aim
+        actions[3] = coldfront_op_permit
+        actions[4] = coldfront_op_pay
+        actions[5] = coldfront_op_cool
+        actions[6] = coldfront_op_break
+        return 7
+    }
+    actions[2] = coldfront_op_normal
+    actions[3] = coldfront_op_match
+    actions[4] = coldfront_op_base
+    actions[5] = if aimed { coldfront_op_aim } else { coldfront_op_follow }
+    actions[6] = coldfront_op_shape
+    actions[7] = coldfront_op_match
+    actions[8] = coldfront_op_draw
+    actions[9] = coldfront_op_cool
+    actions[10] = coldfront_op_grow
+    11
+}
+
+pub fn coldfront_reach(distance: f64) -> f64 {
+    std.num.clamp(distance, 1.0, 64.0)
+}
+
+pub fn coldfront_duration(ticks: i32) -> i32 {
+    std.num.clamp(ticks, 1, 2400)
+}
+
+// Prepare cosine arguments in the same order as the rising columns.
+// Even widths have a longer negative wing. The center is the one
+// anchor allowed to skip the ordinary line of sight check.
+pub fn coldfront_arch(raw: i32, pi: f64, mut angles: [f64], mut shape: [i32]) -> i32 {
+    let width = std.num.clamp(raw, 2, 24)
+    let middle = width / 2
+    shape[0] = middle
+    shape[1] = 64
+    for i in 0..width.to_u64() {
+        angles[i] = pi * (i.to_i32() - middle).to_f64() / (2 * middle).to_f64()
+    }
+    width
+}
+
+pub fn coldfront_column(size: i32, height: i32, center: bool) -> i32 {
+    if size <= 1 { return 0 }
+    let peak = std.num.max(height, size)
+    if center { -peak } else { peak }
+}
+
+pub fn coldfront_ready(gone: bool, breaking: bool, height: i32, row: i32, empty: bool) -> bool {
+    !gone && !breaking && height > 0 && row >= height && !empty
+}
+
+// Once per row, specify the ordered tests a column must pass. Paid
+// ice replaces the original base. Extracted plants may change material
+// only at that level. All other levels need an exposed support below.
+priv const coldfront_op_spent: i32 = 1
+priv const coldfront_op_support: i32 = 2
+priv const coldfront_op_clear: i32 = 3
+priv const coldfront_op_extracted: i32 = 4
+priv const coldfront_op_unchanged: i32 = 5
+pub fn coldfront_rise(row: i32, mut gates: [i32]) -> i32 {
+    gates[0] = if row == 0 { coldfront_op_spent } else { coldfront_op_support }
+    gates[1] = coldfront_op_clear
+    gates[2] = if row == 0 { coldfront_op_extracted } else { coldfront_op_unchanged }
+    3
+}
+
+// The exposed midpoint is reserved for debris. Fragments first seek
+// clear lines to nearby bodies. Launch free fragments from the leftover
+// budget with the same golden-angle samples on both sides.
+pub fn coldfront_burst(cells: i32, limit: i32, mut burst: [f64]) -> i32 {
+    if cells <= 0 { return -1 }
+    burst[0] = 2.5
+    burst[1] = 128.0
+    burst[2] = limit.to_f64()
+    cells / 2
+}
+
+pub fn coldfront_fan(sent: i32, limit: i32, mut angles: [f64]) -> i32 {
+    let space = limit - sent
+    for i in 0..space.to_u64() {
+        angles[i * 3] = i.to_f64() * 2.399963
+        angles[i * 3 + 1] = 1.1
+    }
+    space
+}
+
+// A recovered draw and an explicit bottle both bypass terrain.
+// A paid interception suppresses the fallback pillar, not a valid spike.
+priv const coldfront_op_muzzle: i32 = 1
+priv const coldfront_op_bottle: i32 = 2
+priv const coldfront_op_recent: i32 = 3
+priv const coldfront_op_find_ice: i32 = 4
+priv const coldfront_op_field: i32 = 5
+priv const coldfront_op_prepare: i32 = 6
+
+pub fn coldfront_sources(bottle: bool, recovered: bool, intercepted: bool, mut actions: [i32]) -> i32 {
+    if bottle {
+        actions[0] = coldfront_op_bottle
+        return 1
+    }
+    if recovered {
+        actions[0] = coldfront_op_muzzle
+        actions[1] = coldfront_op_bottle
+        return 2
+    }
+    actions[0] = coldfront_op_recent
+    actions[1] = coldfront_op_find_ice
+    actions[2] = coldfront_op_prepare
+    if intercepted { return 3 }
+    actions[3] = coldfront_op_field
+    4
+}
+
+// Validate the live state at the payment callback, after any protection
+// hooks. A prior redirect debit satisfies only the stamina portion.
+pub fn coldfront_debit(gone: bool, held: bool, prepaid: bool) -> i32 {
+    if gone || !held { return -1 }
+    if prepaid { 0 } else { 1 }
+}
+
+pub fn coldfront_slot(held: bool, original: i32, changed: i32, binding: bool) -> bool {
+    if !held { return false }
+    if binding { original.wrapping_add(1) == changed } else { original != changed }
+}
+
+// Readiness requires a strictly interior point. A flight is lost at
+// or beyond the range. Neither comparison is true for unordered inputs.
+pub fn coldfront_leash(square: f64, reach: f64) -> i32 {
+    let edge = reach * reach
+    if square < edge { return 1 }
+    if square >= edge { return -1 }
+    0
+}
+
+pub fn coldfront_clock(far: bool, marked: bool, ready: bool, age: i64, flying: bool, tick: i64, previous: i64, interval: i64, mut cadence: [i64]) -> i32 {
+    let phase = winter_spike(far, marked, ready, age, flying, tick, previous, interval, mut cadence)
+    if phase > 0 { cadence[2] = tick.wrapping_mul(50) }
+    phase
+}
+
+// For a new cell, commit movement only after the reaction callback.
+// Resolve the first confirmed hit before rolling a sound. Revalidate
+// the layer after damage and sound hooks, including on tight turns.
+priv const coldfront_op_refund: i32 = 1
+priv const coldfront_op_react: i32 = 2
+priv const coldfront_op_move: i32 = 3
+priv const coldfront_op_refresh: i32 = 4
+priv const coldfront_op_contact: i32 = 5
+priv const coldfront_op_sound: i32 = 6
+priv const coldfront_op_continue: i32 = 7
+priv const coldfront_op_reuse: i32 = 8
+priv const coldfront_op_lay: i32 = 9
+priv const coldfront_op_expose: i32 = 10
+
+pub fn coldfront_flight(own: bool, same: bool, laid: bool, rising: bool, spent: bool, occupied: bool, recovery: bool, clear: bool, liquid: bool, water: bool, x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, mut motion: [f64], mut actions: [i32]) -> i32 {
+    let trail = sleet_trail(own, same, laid, rising, spent, occupied, recovery, clear, liquid, water, x, y, z, nx, ny, nz, mut motion)
+    if trail < 0 {
+        actions[0] = coldfront_op_refund
+        return 1
+    }
+    if trail < 2 {
+        actions[0] = coldfront_op_move
+        if trail == 0 { return 1 }
+        actions[1] = coldfront_op_refresh
+        return 2
+    }
+    motion[4] = 4.0
+    actions[0] = coldfront_op_react
+    actions[1] = coldfront_op_move
+    actions[2] = coldfront_op_contact
+    actions[3] = coldfront_op_sound
+    actions[4] = coldfront_op_continue
+    actions[5] = if trail == 3 { coldfront_op_reuse } else { coldfront_op_lay }
+    actions[6] = coldfront_op_expose
+    7
+}
+
+// Own flights may be steered but not blocked. Only other casters need
+// a hostility check before protection and deflection ray probes.
+pub fn coldfront_deflection(flying: bool, gone: bool, blocking: bool, own: bool) -> i32 {
+    if !flying || gone || (blocking && own) { return 0 }
+    if own { 1 } else { 2 }
+}
+
+pub fn coldfront_close(square: f64) -> bool {
+    square < 0.001
+}
+

@@ -1,0 +1,97 @@
+// Fire contacts retain different reservation and post-hit policies. Execute
+// commands low nibble first and stop as soon as a live check fails.
+priv const heatwave_op_reach: i32 = 1
+priv const heatwave_op_claim: i32 = 2
+priv const heatwave_op_damage: i32 = 3
+priv const heatwave_op_flare: i32 = 4
+priv const heatwave_op_guard: i32 = 5
+priv const heatwave_op_burn: i32 = 6
+priv const heatwave_op_push: i32 = 7
+priv const heatwave_op_active: i32 = 8
+priv const heatwave_op_snapshot: i32 = 9
+priv const heatwave_op_alive: i32 = 10
+
+// A wave snapshots before probing the front. Its burn always runs on a
+// stationary hostile after confirmed damage. Recheck after the burn hook.
+pub fn heatwave_wave(samples: i32, removed: bool, mut contact: [f64]) -> i64 {
+    if samples <= 0 || removed || contact.len() < 1 { return 0 }
+    contact[0] = 0.5
+    let hit = heatwave_op_snapshot | (heatwave_op_reach << 4) | (heatwave_op_damage << 8) | (heatwave_op_claim << 12)
+    let burn = heatwave_op_active | (heatwave_op_guard << 4) | (heatwave_op_burn << 8)
+    let motion = heatwave_op_guard | (heatwave_op_push << 4)
+    hit.to_i64() | (burn.to_i64() << 16) | (motion.to_i64() << 28)
+}
+
+// Crescents consume a target on attempted damage, before hooks can
+// re-enter. The initial guard runs even for a purely damaging strike.
+pub fn heatwave_crescent(burn: i32, push: f64) -> i64 {
+    let hit = heatwave_op_reach | (heatwave_op_claim << 4) | (heatwave_op_snapshot << 8) | (heatwave_op_damage << 12)
+    let show = heatwave_op_alive | (heatwave_op_flare << 4) | (heatwave_op_guard << 8)
+    let follow: i32 = 0
+    if push > 0.0 { follow = heatwave_op_alive | (heatwave_op_guard << 4) | (heatwave_op_push << 8) }
+    if burn > 0 { follow = heatwave_op_burn | (follow << 4) }
+    hit.to_i64() | (show.to_i64() << 16) | (follow.to_i64() << 28)
+}
+
+// Test strict body overlap against the captured volume. RagingFire traces
+// from the closest point on its vertical axis and spends an attempt even
+// on cancelled damage. EmberTrace spends a hit only on confirmation.
+pub fn heatwave_field(column: bool, center: f64, bottom: f64, top: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, mut contact: [f64]) -> i32 {
+    if contact.len() < 1 || demon_overlap(lx, ly, lz, hx, hy, hz, ax, ay, az, bx, by, bz, 0, 1) == 0 { return 0 }
+    if column {
+        contact[0] = team_clamp(center, bottom, top)
+        return heatwave_op_reach | (heatwave_op_claim << 4) | (heatwave_op_damage << 8)
+    }
+    heatwave_op_reach | (heatwave_op_damage << 4) | (heatwave_op_claim << 8)
+}
+
+// FireWave may climb one stair or drop three. A passable dry cell
+// advances to the next probe, any other cell must support the wave.
+priv const heatwave_op_gap: i32 = 11
+priv const heatwave_op_floor: i32 = 12
+priv const heatwave_op_permit: i32 = 13
+priv const heatwave_op_seat: i32 = 14
+
+pub fn heatwave_descent(mut steps: [i32]) -> i32 {
+    if steps.len() < 5 { return 0 }
+    for i in 0..5 { steps[i] = -i.to_i32() }
+    heatwave_op_gap | (heatwave_op_floor << 4) | (heatwave_op_permit << 8) | (heatwave_op_seat << 12)
+}
+
+// Preserve immediate fire at the original cell, then prefer a one-block
+// ascent over a level continuation or descent. Nearby fuel can only be
+// consulted when the top fifth of the supporting block is unoccupied.
+priv const heatwave_op_loaded: i32 = 1
+priv const heatwave_op_support: i32 = 2
+priv const heatwave_op_temporary: i32 = 3
+priv const heatwave_op_passable: i32 = 4
+priv const heatwave_op_tile: i32 = 5
+priv const heatwave_op_solid: i32 = 6
+priv const heatwave_op_fuel: i32 = 7
+
+pub fn heatwave_arc(mut steps: [i32]) -> i32 {
+    if steps.len() < 3 { return 0 }
+    steps[0] = 1
+    steps[1] = 0
+    steps[2] = -1
+    let loaded = heatwave_op_loaded | (heatwave_op_support << 4)
+    let cell = heatwave_op_temporary | (heatwave_op_passable << 4) | (heatwave_op_tile << 8)
+    let base = heatwave_op_solid | (heatwave_op_fuel << 4)
+    loaded | (cell << 8) | (base << 20)
+}
+
+pub fn heatwave_fuel(x: f64, y: f64, z: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64) -> i32 {
+    if demon_overlap(lx, ly, lz, hx, hy, hz, x, y+0.8, z, x+1.0, y+1.0, z+1.0, 0, 1) != 0 { return 0 }
+    // North, east, south, west, up. The floor is already known loaded.
+    1 | (2 << 4) | (3 << 8) | (4 << 12) | (5 << 16)
+}
+
+// Only the effect is suppressed by interception. The caller still owns
+// its independent dash or landing impact.
+pub fn heatwave_explosion(permitted: bool, reacted: bool, landing: bool, mut counts: [i32]) -> i32 {
+    if !permitted || reacted || counts.len() < 3 { return 0 }
+    counts[0] = if landing { 2 } else { 1 }
+    counts[1] = counts[0] * 12
+    counts[2] = if landing { 6 } else { 0 }
+    if landing { 2 } else { 1 }
+}

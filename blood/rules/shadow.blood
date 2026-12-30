@@ -1,0 +1,293 @@
+// Dark tendrils and light fields. The host samples the world and reports
+// live contacts, protection, payments and event outcomes between phases.
+pub fn shadow_tendril(reach: f64, radius: f64, speed: f64) -> bool {
+    reach > 0.0 && radius > 0.0 && speed > 0.0 && reach.is_finite() && radius.is_finite() && speed.is_finite()
+}
+
+// Round to the nearest tick after modifiers. Restrict before adding the
+// half-tick so an extreme attribute value cannot overflow the numerator.
+pub fn shadow_duration(millis: i64) -> i64 {
+    (std.num.clamp(millis, 50, 60000) + 25) / 50
+}
+
+// 0 remove silently, 1 advance, 2 restrain, 3 release with timeout sound.
+pub fn shadow_shackle(age: i64, captured: bool, since: i64, millis: i64) -> i32 {
+    if age > 1300 { return 0 }
+    if !captured { return 1 }
+    if age - since >= shadow_duration(millis) { return 3 }
+    2
+}
+
+pub fn shadow_tip(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, ox: f64, oy: f64, oz: f64, reach: f64, turn: f64, pi: f64, mut tip: [f64]) -> bool {
+    if tip.len() < 4 { return false }
+    let nx = x + dx
+    let ny = y + dy
+    let nz = z + dz
+    tip[0] = nx
+    tip[1] = ny
+    tip[2] = nz
+    tip[3] = 0.04 * (4.0 * pi + turn)
+    let limit = dark_min(48.0, reach)
+    let a = ox - nx
+    let b = oy - ny
+    let c = oz - nz
+    !(a*a + b*b + c*c > limit*limit)
+}
+
+// Preserve the last body position and lateral normal. Transport the normal
+// along the new rope axis and use its perpendicular when they coincide.
+pub fn shadow_tether(tick: i64, caught: bool, height: f64, width: f64, cosine: f64, sine: f64, x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, mut state: [f64], mut spring: [f64], mut joints: [f64]) -> i32 {
+    if state.len() < 16 || spring.len() < 6 || joints.len() < 66 { return 0 }
+    let h = if caught { dark_min(2.0, height) } else { 0.0 }
+    let w = if caught { dark_bound(width * 0.65 + 0.08, 0.22, 3.0) } else { 0.0 }
+    let bx = ex + 0.0
+    let by = ey + h * 0.15
+    let bz = ez + 0.0
+    let tx = bx + w * cosine
+    let ty = by + 0.0
+    let tz = bz + w * sine
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    if state[6] != 0.0 {
+        dark_shackle(x-state[0], y-state[1], z-state[2], mut spring)
+    }
+    state[0] = x
+    state[1] = y
+    state[2] = z
+    state[6] = 1.0
+    state[7] = h
+    state[8] = w
+    state[9] = by
+    state[10] = tx
+    state[11] = ty
+    state[12] = tz
+    state[13] = dx
+    state[14] = dy
+    state[15] = dz
+    let length = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    if length > 0.00001 {
+        let scale = 1.0 / length
+        let a = dx * scale
+        let b = dy * scale
+        let c = dz * scale
+        let dot = state[3] * a + state[4] * b + state[5] * c
+        let u = state[3] - a * dot
+        let v = state[4] - b * dot
+        let w2 = state[5] - c * dot
+        if u*u + v*v + w2*w2 < 0.000001 {
+            if b > 0.9 || b < -0.9 {
+                u = b - c*0.0
+                v = c*0.0 - a
+                w2 = a*0.0 - b*0.0
+            } else {
+                u = b*0.0 - c
+                v = c*0.0 - a*0.0
+                w2 = a - b*0.0
+            }
+        }
+        let norm = std.f64.sqrt(u*u + v*v + w2*w2)
+        state[3] = u / norm
+        state[4] = v / norm
+        state[5] = w2 / norm
+    }
+    malice_tether(length, tick, mut joints)
+}
+
+// Exact trigonometric samples arrive in the output rows. Replace each row
+// with its world position, leaving the final knot free of sway and sag.
+pub fn shadow_knots(count: i32, state: [f64], spring: [f64], joints: [f64], mut knots: [f64]) -> bool {
+    if count < 1 || count > 32 || state.len() < 16 || spring.len() < 3 || joints.len() < 66 || knots.len() < 96 { return false }
+    for i in 0..count.to_u64() {
+        let offset = i*3
+        let t = joints[2+2*i]
+        let x = state[0] + state[13]*t
+        let y = state[1] + state[14]*t
+        let z = state[2] + state[15]*t
+        if i+1 < count.to_u64() {
+            let envelope = knots[offset]
+            let sway = knots[offset+1] * joints[0] * envelope
+            let sag = (knots[offset+2]*0.03 - joints[1]) * envelope
+            x = x + state[3]*sway + 0.0 + spring[0]*envelope
+            y = y + state[4]*sway + sag + spring[1]*envelope
+            z = z + state[5]*sway + 0.0 + spring[2]*envelope
+        }
+        knots[offset] = x
+        knots[offset+1] = y
+        knots[offset+2] = z
+    }
+    true
+}
+
+// Orb release. A held preview ignores readiness. An explicit release plants
+// without arming until the next tick, even with no configured warm-up.
+// 0 cancel, 1 preview, 2 plant, 3 plant and continue into the arming phase.
+pub fn shadow_orb_aim(held: bool, releasing: bool, charge: f64, grounded: bool, reach: i32, x: f64, y: f64, z: f64, mut plan: [f64], mut path: [f64]) -> i32 {
+    if plan.len() < 4 { return 0 }
+    if !releasing && held {
+        plan[0] = x * 0.7
+        plan[1] = y * 0.7
+        plan[2] = z * 0.7
+        return 1
+    }
+    if charge < 1.0 { return 0 }
+    plan[0] = halo_orb_path(reach, x, y, z, mut path).to_f64()
+    plan[1] = if grounded { 4.0 } else { 0.0 }
+    plan[2] = 1.35
+    plan[3] = 0.25
+    if releasing { 2 } else { 3 }
+}
+
+// The impact row describes a single expanding tick. Only a paid hit may
+// apply effects when damage is enabled. Both potions require revalidation.
+pub fn shadow_orb_burst(age: i32, ticks: i32, radius: f64, blind: i32, nausea: i32, mut frame: [f64]) -> i32 {
+    if frame.len() < 4 { return 2 }
+    let flags = light_orb_burst(age, ticks, radius, mut frame)
+    frame[1] = (age + 1).to_f64()
+    frame[2] = 128.0
+    let effects: i32 = 0
+    if blind > 0 { effects += 4 }
+    if nausea > 0 { effects += 8 }
+    flags + effects
+}
+
+// All six satellites orbit together while charging. When the center breaks,
+// freeze the azimuth and expand each point along a unit direction.
+pub fn shadow_orbit(tick: i64, age: i32, charge: f64, pi: f64, mut parts: [f64]) -> i32 {
+    if parts.len() < 42 { return 0 }
+    let first: i32 = if age < 0 { 0 } else { 1 }
+    let phase = (tick - std.num.max(0, age).to_i64()).to_f64() * 0.065
+    let radius = if age < 0 { 0.9 - 0.48 * charge } else { 0.42 + age.to_f64() * 0.12 }
+    let fade = dark_max(0.0, 1.0 - std.num.max(0, age+1).to_f64() / 16.0)
+    for i in first.to_u64()..7 {
+        let j = 6*i
+        let angle = phase + (i.to_f64()-1.0)*pi / 3.0
+        parts[j] = angle
+        parts[j+1] = angle*2.0 + i.to_f64() - 1.0
+        parts[j+2] = radius
+        parts[j+3] = if i == 0 { 0.18 + charge*0.16 } else { 0.14*fade }
+        parts[j+4] = if age < 0 { tick.to_f64()*0.035 + (if i == 0 { 0.0 } else { 0.35 }) } else { age.to_f64()*0.09 }
+    }
+    if first == 1 { return 1 }
+    if tick % 6 == 0 { 2 } else { 0 }
+}
+
+// Keep the platform's trigonometric rounding. Reuse angle rows to return
+// normalized directions, retaining the radius, scale and rotation columns.
+pub fn shadow_orb_vectors(burst: bool, mut parts: [f64]) -> bool {
+    if parts.len() < 42 { return false }
+    for i in 1..7 {
+        let j = 6*i
+        let x = parts[j]
+        let y = 0.55 * parts[j+1]
+        let z = parts[j+5]
+        let length = if burst { std.f64.sqrt(x*x + y*y + z*z) } else { 1.0 }
+        parts[j] = x / length
+        parts[j+1] = y / length
+        parts[j+5] = z / length
+    }
+    true
+}
+
+// Awakening's field clock and plant sampler share the same radius. Expiry
+// releases spirits immediately but lets beams already in flight finish.
+pub fn shadow_awakening(age: i64, duration: i64, particles: bool, radius: f64, interval: i32, sample: i32, due: i64, mut frame: [f64], mut cells: [i32]) -> i32 {
+    if frame.len() < 7 { return -1 }
+    let schedule = halo_awakening(age, duration, particles, radius, interval, mut frame)
+    if schedule < 0 { return -1 }
+    let extent = frame[1].to_i32()
+    let count = light_plants(extent, sample, mut cells)
+    frame[3] = count.to_f64()
+    frame[4] = 64.0
+    frame[5] = radius * radius
+    frame[6] = radius * 2.0
+    if age >= due { return schedule + 4 }
+    schedule
+}
+
+// Select a shooter after removal of dead or protected summons. Failed aim
+// advances the round robin but does not commit the next-shot deadline.
+pub fn shadow_shooter(living: i32, active: i32, turn: i32, age: i64, interval: i64, mut shot: [i64]) -> i32 {
+    if living <= 0 || active >= 32 || shot.len() < 3 { return -1 }
+    let index = turn % living
+    shot[0] = turn.wrapping_add(1).to_i64()
+    shot[1] = age + interval
+    shot[2] = 64
+    if index < 0 { index + living } else { index }
+}
+
+// Plan the complete beam segment, shield probe offsets and distal motes.
+// Stop rendering on the final segment but still test it for contact.
+pub fn shadow_beam(left: f64, dx: f64, dy: f64, dz: f64, mut flight: [f64]) -> i32 {
+    if flight.len() < 30 { return 0 }
+    let samples = halo_beam(left, mut flight)
+    let remaining = flight[1]
+    flight[8] = if remaining <= 0.0 { -1.0 } else { 3.0 }
+    for i in 0..7 {
+        let span = if i == 0 { flight[0] } else { flight[i+1] }
+        flight[9 + 3*i] = dx * span
+        flight[10 + 3*i] = dy * span
+        flight[11 + 3*i] = dz * span
+    }
+    samples
+}
+
+// Miss, absorb, heal, damage. A light recipient consumes the beam even
+// when healing is disabled. A rejected heal cannot turn into an attack.
+pub fn shadow_impact(light: bool, dark: bool, healing: f64, damage: f64) -> i32 {
+    if light {
+        if healing.is_finite() && healing > 0.0 { return 2 }
+        return 1
+    }
+    if dark && damage.is_finite() && damage > 0.0 { return 3 }
+    0
+}
+
+pub fn shadow_regain(health: f64, maximum: f64, granted: f64) -> f64 {
+    if !(health < maximum) || !granted.is_finite() || granted <= 0.0 { return -1.0 }
+    dark_min(maximum, health + granted)
+}
+
+// Strike starts with a free moving search zone and commits only on acquisition.
+// The attached phase gets two extra blocks of leash and a separate timeout.
+pub fn shadow_strike_route(tick: i64, acquired: i64, attached: bool, range: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return 0 }
+    let reach = dark_min(24.0, range)
+    plan[0] = reach
+    plan[1] = (reach + 2.0) * (reach + 2.0)
+    if attached {
+        if tick - acquired > 35 { return 0 }
+        return 2
+    }
+    if tick > 60 { 0 } else { 1 }
+}
+
+pub fn shadow_strike_contact(radius: f64, width: f64, reach: f64, contact: f64, sight: f64) -> bool {
+    let edge = dark_max(radius, width / 2.0)
+    contact <= edge*edge && sight <= (reach + 2.0) * (reach + 2.0)
+}
+
+// Bite rewards are awarded in order, and the binding is checked after each
+// effect. If still distant, the plan holds the bounded pull vector instead.
+pub fn shadow_strike_action(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, width: f64, speed: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 4 { return 0 }
+    let action = dark_strike(tx-x, ty-y, tz-z, width, speed, mut plan)
+    if action == 1 {
+        plan[0] = 40.0
+        plan[1] = 1.0
+        plan[2] = 60.0
+        plan[3] = 7.0
+    }
+    action
+}
+
+// Retain previously visible links for one sample, folded to zero length.
+// The thinner terminal segment stays at the tip as the cord grows or reels in.
+pub fn shadow_fold(visible: i32, count: i32, reserve: i32, mut widths: [f64]) -> i32 {
+    let keep = std.num.max(visible, reserve)
+    if keep < 1 || keep.to_u64() > widths.len() { return 0 }
+    for i in 0..keep.to_u64() {
+        widths[i] = if i.to_i32() >= count { 0.0 } else if i.to_i32() == count-1 { 0.12 } else { 0.22 }
+    }
+    keep
+}

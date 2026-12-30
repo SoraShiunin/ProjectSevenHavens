@@ -1,11 +1,35 @@
 # ProjectSevenHavens patch notes
 
+## Version 2.0.0 · Spigot 26.4.1 and 26.3
+
+**Check your server before updating.** ProjectSevenHavens now requires Java 25 with native access enabled. One JAR includes the Blood libraries for Windows x64 and Linux x64 with glibc. **Linux is untested.** If the library cannot load, the plugin stays disabled. The previous [portable Java release, 1.2.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0), remains available for Spigot 26.3.
+
+The source now includes Blood rules for cast timing, targeting, stamina and more. The port is partial. Java still handles Spigot integration and some gameplay. **0.5.1** is the internal Blood integration version.
+
+### Changes in play
+
+- **PhaseChange** can refreeze water you just melted. Release Sneak, aim at the exposed water and left-click. You can also freeze a moving **WaterRing** shot while the other portions stay liquid.
+- **WaterSaw** stops dealing damage where a wall cuts the blade short. Interrupted **Torrent**, **OctopusForm** and **IceBullet** casts clean up temporary blocks.
+- **EarthBlast** preserves the source and its snow when a point-blank launch fails. **Evaporate** can reach the water you aimed at past a shallow bank.
+- **Lightning** keeps the catch flash visible as the next charge starts. **WaterArms Freeze** and **IceBlast** use snowball particles compatible with Spigot 26.4.1.
+- Logging out at zero stamina preserves the remaining exhaustion time. Rejoining no longer restarts the penalty.
+
+### Coming from 1.1.1 on Modrinth?
+
+You also get the 1.2.0 moves, including Echoes, VineSwing and LightningSpan, plus [17 team combos](docs/ability-guide.md#team-combos). Invite a partner with `/b teamcombo <player>`. Sixteen recipes combine two moves. For **UndertowRescue**, only the rescuer binds the ability. Aim at your swimming partner from shore and hold Sneak to bring them back.
+
+### Updating
+
+Stop the server and back up your world, plugin folder and database. Replace the old JAR with `ProjectSevenHavens-2.0.0.jar` and keep your data folder. Add `--enable-native-access=ALL-UNNAMED` before `-jar` in your [launch command](README.md#installation). After startup, check `/b version` and `/hb` as an operator. Players can keep using vanilla clients.
+
+---
+
 ## Version 1.2.0 · 24 December 2026 · Spigot 26.3
 
 Merry Christmas, everyone! 🎄 Thank you for playing, sharing ability ideas and telling us what felt off in a fight.
 
 ### Team combos
-Invite a partner with `/b teamcombo <player>`. Once they accept, open `/b help teamcombos` to see all 16 techniques. Your link stays active between sessions until one of you leaves.
+Invite a partner with `/b teamcombo <player>`. Once they accept, open `/b help teamcombos` to see the recipes. Your link stays active between sessions until one of you leaves.
 
 - **DragonDance** — Sweep AirSwipe through your partner’s FireBlast. Steer the flame with your aim and watch the tail flare on turns.
 - **WaterSaw** — Cross two WaterManipulation streams near a source you can both bend. Hold Sneak together while the second player steers the blade. Only the teeth deal damage.

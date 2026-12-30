@@ -1,0 +1,162 @@
+// FireBurst shares the global admission limit with live FireBlast groups.
+// The per-burst cap counts successful rays only. A veto or an immediately
+// removed FireBlast does not spend a slot in the group.
+pub fn firestorm_capacity(charging: i32, flying: i64) -> i32 {
+    if charging.to_i64().wrapping_add(flying) >= 128 { 0 } else { 2048 }
+}
+
+// Enumerate every row in the same order as the original spherical sweep.
+// The host supplies the exact JVM sine and cosine pairs. Capture all
+// azimuths before creating the first FireBlast, so reentrant callbacks
+// cannot change the spacing or ordering of an already committed burst.
+pub fn firestorm_spokes(spacing: f64, latitude: [f64], mut ends: [i32], mut row: [f64], mut rays: [f64]) -> i32 {
+    if latitude.len()/2 < ends.len() || row.len() < 543 { return -1 }
+    let used: u64 = 0
+    for i in 0..ends.len() {
+        let n = torch_longitudes(spacing, latitude[2*i], mut row).to_u64()
+        if used+n > rays.len() { return -1 }
+        let k: u64 = 0
+        while k < n {
+            rays[used+k] = row[k]
+            k += 3
+        }
+        used += n
+        ends[i] = used.to_i32()
+    }
+    used.to_i32()
+}
+
+// Project all rows to unit directions and compact the accepted cone in
+// place. Copy the full input row before writing any filtered results.
+pub fn firestorm_rays(cone: bool, x: f64, y: f64, z: f64, threshold: f64, latitude: [f64], ends: [i32], mut row: [f64], mut rays: [f64]) -> i32 {
+    if latitude.len()/2 < ends.len() { return -1 }
+    let begin: u64 = 0
+    let used: u64 = 0
+    for i in 0..ends.len() {
+        if ends[i] < 0 { return -1 }
+        let stop = ends[i].to_u64()
+        if stop < begin || stop > rays.len() || stop-begin > row.len() { return -1 }
+        let n = stop-begin
+        for k in 0..n { row[k] = rays[begin+k] }
+        let count = embers_ring(n.to_i32(), latitude[2*i], latitude[2*i+1], cone, x, y, z, threshold, mut row)
+        for k in 0..count.to_u64() { rays[used+k] = row[k] }
+        used += count.to_u64()
+        begin = stop
+    }
+    used.to_i32()
+}
+
+// A paid burst always schedules cooldown, even if no ray survives.
+// Debris requires at least one live child. Only the sphere uses deferred
+// visibility. The cone makes each successful child visible immediately.
+pub fn firestorm_finish(removed: bool, survivor: bool, cone: bool) -> i32 {
+    let events: i32 = if cone { 0 } else { 2 }
+    if !removed && survivor { events |= 1 }
+    events
+}
+
+
+// Combustion charge input is tied to the original slot, not the current
+// selection. A bind replacement cancels an owned charge. Releasing while
+// unselected or unstable may require the next progression tick instead.
+// 0 ignore, 1 defer, 2 resolve, -1 cancel.
+pub fn firestorm_input(event: i32, bound: bool, slot: i32, prepared: i32, unstable: bool, age: i32, maximum: i32) -> i32 {
+    if event == 1 { return if slot == prepared.wrapping_add(1) && !bound { -1 } else { 0 } }
+    if event == 2 { return if bound { 2 } else { 0 } }
+    if !bound || unstable && age < maximum { 1 } else { 0 }
+}
+
+pub fn firestorm_age(elapsed: i64, maximum: i32) -> i32 {
+    std.num.clamp(elapsed, 0, maximum.to_i64()).to_i32()
+}
+
+// A pending recovery is consumed before any cooldown callback. An
+// existing longer or equal recovery must not be overwritten on removal.
+pub fn firestorm_recovery(duration: i64, deadline: i64, now: i64) -> i64 {
+    if duration > 0 && deadline.wrapping_sub(now) < duration { duration } else { 0 }
+}
+
+// JVM trigonometry receives a clamped dot product and exact angular cap.
+// The near-parallel case keeps the original unnormalized heading.
+pub fn firestorm_cosine(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64) -> f64 {
+    let c = x*ax + y*ay + z*az
+    std.f64.maximum(-1.0, std.f64.minimum(c, 1.0))
+}
+
+pub fn firestorm_turn(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, dot: f64, turn: f64, cosine: f64, sine: f64, mut next: [f64]) -> bool {
+    if turn < 0.00000001 { return false }
+    storm_turn(x, y, z, ax, ay, az, dot, cosine, sine, mut next)
+}
+
+// The steering window uses a signed 32-bit configuration sum, while
+// flight age remains on the original 64-bit server tick clock.
+pub fn firestorm_steering(speed: f64, tick: i64, launched: i64, delay: i32, span: i32, classic: bool, steering: f64, mut frame: [f64]) -> i32 {
+    let age = tick.wrapping_sub(launched)
+    let stop = if classic && age >= delay.to_i64() { delay.wrapping_add(span) } else { 0 }
+    volt_combustion_frame(speed, age, delay, stop, classic, steering, mut frame)
+}
+
+// Sample acceptance is checked after the ring and entity hooks. The
+// previous sweep is valid only while speed and heading stay unchanged.
+// Replan the unflown distance when the sample buffer is exhausted as
+// well. Never turn on the last sample unless more travel is owed.
+// -1 prime on range, 0 continue, 1 replan, 2 finish the curved flight.
+pub fn firestorm_follow(distance: f64, range: f64, speed: f64, planned: f64, advanced: f64, last: bool, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, curve: f64) -> i32 {
+    if distance >= std.f64.minimum(128.0, range) { return -1 }
+    if speed != planned || last && advanced < planned { return 1 }
+    if !last && (x != dx || y != dy || z != dz) { return 1 }
+    if last && curve >= 1.0 { return 2 }
+    0
+}
+
+// Follow the blast from its origin to the center of the target. An
+// overlapping center needs no ray. Targets outside the augmented wet
+// radius must not reach either the direct or shock damage callbacks.
+pub fn firestorm_probe(x: f64, y: f64, z: f64, outer: f64, width: f64, mut ray: [f64]) -> i32 {
+    if ray.len() < 4 { return -1 }
+    let distance = volt_distance(x,y,z)
+    if distance > outer + width/2.0 { return -1 }
+    ray[3] = distance
+    if !(distance > 0.001) { return 0 }
+    ray[0] = x/distance
+    ray[1] = y/distance
+    ray[2] = z/distance
+    1
+}
+
+
+// Separate direct impact from water shock. Only a drop in health plus
+// absorption opens the direct follow-up. A rejected or displaced direct
+// target may still be hit by shock, but must be rechecked in water first.
+// 0 done, 1 verify direct, 2 ignite and push, 3 recheck water, 4 shock.
+pub fn firestorm_effect(stage: i32, hit: i32, before: f64, after: f64, authorized: bool, distance: f64, width: f64, outer: f64) -> i32 {
+    if hit < 0 { return 0 }
+    if stage == 0 && (hit & 1) != 0 && before > after { return 1 }
+    if stage == 1 && authorized && distance < 0.000001 { return 2 }
+    if (hit & 2) == 0 { return 0 }
+    if stage == 3 { return if authorized && distance <= outer + width/2.0 { 4 } else { 0 } }
+    3
+}
+
+// The ignition hook runs before the live push setting is read. Supply
+// the same displacement tolerance to the later velocity event as well.
+pub fn firestorm_ignite(duration: i32, mut motion: [f64]) -> i32 {
+    if motion.len() < 4 { return 0 }
+    motion[3] = 0.000001
+    std.num.clamp(duration, 1, 1200)
+}
+
+// An unstable cast pays its self-damage before deciding whether the
+// impact can break blocks. Power and break permission may change there.
+// The effect stage is entered a second time after that live hook.
+pub fn firestorm_debris(stage: i32, unstable: bool, enabled: bool, power: f64, removed: bool, same_world: bool) -> i32 {
+    if removed || !same_world { return -1 }
+    if stage == 0 { return if unstable { 1 } else { 0 } }
+    if enabled && power > 0.0 { 2 } else { 0 }
+}
+
+// Non-solid, passable or liquid cells are skipped before inventory,
+// structural and region checks. Spigot retains all live block handles.
+pub fn firestorm_crater(tile: bool, inventory: bool, structural: bool) -> bool {
+    !tile && !inventory && !structural
+}

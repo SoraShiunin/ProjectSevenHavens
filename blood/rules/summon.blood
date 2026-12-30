@@ -1,0 +1,339 @@
+// Tether lifecycle. Host code performs cancellable operations only at a
+// requested boundary. A detached cast stops immediately after a callback.
+// 0 done, -1 remove, 1 check gesture, 2 spend, 3 retire windup, 4 cooldown,
+// 5 follow the tips, 6 emit benefits, 7 draw the charging endpoints.
+pub fn summon_tether(phase: i32, success: bool, charged: bool, cleaned: bool, ends: i32, joined: i32, health: bool, age: i64, delay: i64, mut clock: [i32], mut frame: [f64]) -> i32 {
+    if !success { return -1 }
+    if phase == 0 { return if charged { 5 } else { 1 } }
+    if cleaned { return 0 }
+    if phase == 1 {
+        let charge = channel_charge(age, delay, ends, mut frame)
+        if charge < 0 { return -1 }
+        if charge > 0 { return 7 }
+        return 2
+    }
+    if phase == 2 { return 3 }
+    if phase == 3 { return 4 }
+    if phase == 4 { return 5 }
+    if phase == 5 {
+        let pulse = channel_pulse(ends, joined, health, mut clock)
+        if pulse < 0 { return -1 }
+        if pulse > 0 { return 6 }
+    }
+    0
+}
+
+// Charge defaults, selection bounds and the recast lock belong to the same
+// gesture. The clock stays in i64 even for very long-running servers.
+pub fn summon_select(reach: f64, delay: i64, area: bool, radius: f64, previous: bool, joined: i32, retired: bool, now: i64, deadline: i64, mut plan: [f64]) -> i64 {
+    if plan.len() < 5 { return 0 }
+    let duration = channel_tether(reach, delay, area, radius, mut plan)
+    plan[3] = plan[0] * plan[0]
+    plan[4] = if area { 0.0 } else { 0.35 }
+    if previous {
+        let next = spirit_recast(joined, retired, now, deadline, area)
+        if next <= 0 { return next.to_i64() }
+    }
+    duration
+}
+
+// The first arriving tip opens a 10 tick retarget lock. A new accepted
+// recipient must finish its own charge before it can share effects.
+pub fn summon_arrival(arrive: bool, now: i64, mut joined: [i64]) -> bool {
+    if joined.len() < 3 { return false }
+    if !arrive {
+        joined[0] = joined[0].wrapping_sub(1)
+        return true
+    }
+    if joined[0] == 0 {
+        joined[1] = now
+        joined[2] = now.wrapping_add(10)
+    }
+    joined[0] = joined[0].wrapping_add(1)
+    true
+}
+
+pub fn summon_retarget(same: bool, empty: bool, used: i32, now: i64, mut joined: [i64]) -> i32 {
+    let next = spirit_retarget(same, empty, used)
+    if next < 0 && joined.len() >= 3 { joined[2] = now.wrapping_add(10) }
+    next
+}
+
+// One hoop geometry per charge tick. The two opposite rotations preserve
+// Java's long negation before the division. Math.sin/cos stay on the host.
+pub fn summon_hoops(elapsed: i64, pulse: f64, x: [f64], y: [f64], mut frame: [f64]) -> bool {
+    if frame.len() < 43 || x.len() < 12 || y.len() < 12 { return false }
+    let radius = 0.5 + 0.12 * pulse + frame[0] * 0.15
+    for i in 0..12 {
+        frame[11+i] = x[i] * radius
+        frame[23+i] = y[i] * radius
+    }
+    for i in 0..3 {
+        let angle = i.to_f64() * 6.283185307179586 / 3.0
+        frame[35+i] = angle + elapsed.to_f64() / 300.0
+        frame[38+i] = angle + elapsed.wrapping_mul(-1).to_f64() / 300.0
+    }
+    frame[41] = radius
+    frame[42] = 0.14 + 0.09 * frame[0]
+    true
+}
+
+// Zero suppresses repeat instant effects, one grants once, two refreshes
+// the maintained grant. A negative decision terminates this recipient pulse.
+pub fn summon_grant(distance_sq: f64, limit_sq: f64, instant: bool, applied: bool) -> i32 {
+    if distance_sq > limit_sq { return -1 }
+    if !instant { return 2 }
+    if applied { return 0 }
+    1
+}
+
+// A recipient's first frame establishes its growth clock. Gold and ivory
+// swap the path's smoothing history without restarting expansion.
+pub fn summon_strand(now: i64, cadence: i32, arrived: bool, health: bool, light: bool, reach: f64, area: bool, awakened: bool, mut growth: [i64], mut frame: [f64]) -> i32 {
+    if growth.len() < 3 { return 0 }
+    let palette: i64 = if awakened { 1 } else { 0 }
+    growth[2] = if growth[0] < 0 || growth[1] != palette { 1 } else { 0 }
+    growth[1] = palette
+    if growth[0] < 0 { growth[0] = now }
+    spirits_tether(now.wrapping_sub(growth[0]), cadence, arrived, health, light, reach, area, awakened, mut frame)
+}
+
+// Beam flight. Use an unclipped grid to select the bend tangents before
+// any collision queries. Never reparameterize a bend after hitting terrain.
+pub fn summon_beam(age: i32, reach: f64, damage: f64, width: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 70 { return 0 }
+    let quarters = spirit_beam(age, reach, damage, width, mut plan)
+    let count = (quarters + 3) / 4
+    plan[3] = plan[2] * 0.5
+    plan[4] = count.to_f64()
+    plan[5] = 0.45
+    if count > 0 {
+        let scale = std.num.max(1, count - 1).to_f64()
+        for i in 0..count.to_u64() { plan[6+i] = i.to_f64() / scale }
+    }
+    quarters
+}
+
+// Clip only after the ordered terrain, shield and water checks. A zero
+// length origin remains a clash candidate but cannot sample targets.
+// Each output row holds an endpoint and the surviving arc length.
+pub fn summon_clip(accepted: i32, samples: [f64], mut ends: [f64]) -> i32 {
+    if accepted <= 0 || accepted > 256 || samples.len() < accepted.to_u64()*3 { return 0 }
+    let count = (accepted.to_u64()+3)/4
+    if ends.len() < 4*count { return 0 }
+    for i in 0..count {
+        let stop = std.num.min(accepted.to_u64(), (i+1)*4)
+        for k in 0..3 { ends[4*i+k] = samples[(stop-1)*3+k] }
+        ends[4*i+3] = (stop - i*4).to_f64() * 0.25
+    }
+    count.to_i32()
+}
+
+// Rows from the host are min.xyz, max.xyz, entity ID. After a successful
+// contact the first two columns are reused for distance and segment index.
+// Reconstruct the exact quarter-grid endpoints used by channel_trace.
+priv fn summon_entry(spans: [f64], p: u64, extent: f64, body: [f64], j: u64, miss: f64) -> f64 {
+    let length = spans[p+6]
+    return damage_entry(spans[p], spans[p+1], spans[p+2],
+        spans[p] + spans[p+3]*length, spans[p+1] + spans[p+4]*length, spans[p+2] + spans[p+5]*length,
+        extent, body[j], body[j+1], body[j+2], body[j+3], body[j+4], body[j+5], miss)
+}
+
+priv fn summon_before(rows: [f64], a: i32, b: i32) -> bool {
+    let left = a.to_u64()*7+1
+    let right = b.to_u64()*7+1
+    if rows[left] != rows[right] { return rows[left] < rows[right] }
+    damage_first(rows, a, b)
+}
+
+pub fn summon_contacts(spans: [f64], extent: f64, miss: f64, mut rows: [f64], mut order: [i32]) -> i32 {
+    let count = rows.len()/7
+    if order.len() < count*2 || spans.len()%13 != 0 { return -1 }
+    let hits: u64 = 0
+    let parts = spans.len()/13
+    for i in 0..count {
+        let j = 7*i
+        for k in 0..parts {
+            let p = k*13
+            if !(spans[p+7] < rows[j+3]+extent && spans[p+10] > rows[j]-extent &&
+                spans[p+8] < rows[j+4]+extent && spans[p+11] > rows[j+1]-extent &&
+                spans[p+9] < rows[j+5]+extent && spans[p+12] > rows[j+2]-extent) { continue }
+            let d = summon_entry(spans, p, extent, rows, j, miss)
+            if !d.is_finite() { continue }
+            rows[j] = d
+            rows[j+1] = k.to_f64()
+            order[hits] = i.to_i32()
+            hits += 1
+            break
+        }
+    }
+    // Stable merge by segment, then local entry distance, then entity ID.
+    let stride: u64 = 1
+    let src: u64 = 0
+    while stride < hits {
+        let dst = hits - src
+        let start: u64 = 0
+        while start < hits {
+            let mid = std.num.min(start + stride, hits)
+            let end = std.num.min(mid + stride, hits)
+            let left = start
+            let right = mid
+            for i in start..end {
+                if right == end || (left < mid && summon_before(rows, order[src+left], order[src+right])) {
+                    order[dst+i] = order[src+left]
+                    left += 1
+                } else {
+                    order[dst+i] = order[src+right]
+                    right += 1
+                }
+            }
+            start = end
+        }
+        src = dst
+        stride *= 2
+    }
+    if src != 0 {
+        for i in 0..hits { order[i] = order[src+i] }
+    }
+    hits.to_i32()
+}
+
+// A permission hook may have moved the target since initial selection.
+// Recheck the new box against all remaining spans in one projection pass.
+pub fn summon_connect(spans: [f64], start: i32, extent: f64, miss: f64, body: [f64], mut points: [f64]) -> bool {
+    if body.len() < 9 || !channel_projections(spans, start, body[6], body[7], body[8], mut points) { return false }
+    let count = spans.len()/13
+    for i in start.to_u64()..count {
+        if !summon_entry(spans, i*13, extent, body, 0, miss).is_finite() { points[3*i] = miss }
+    }
+    true
+}
+
+// Rotating Surge discs intercept only inside the exact cylindrical slab.
+pub fn summon_wall(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, radius: f64) -> bool {
+    let depth = x*dx + y*dy + z*dz
+    !(depth <= -1.0 || depth >= 1.0 || x*x+y*y+z*z - depth*depth > radius*radius)
+}
+
+// Sample short links incrementally, avoiding endpoint drift on the final
+// sample. Use the same reciprocal and multiply sequence as Bukkit vectors.
+pub fn summon_bridge(distance: f64, mut delta: [f64]) -> i32 {
+    if delta.len() < 3 { return 0 }
+    let count: i32 = 1
+    let exact = distance * 4.0
+    if exact >= 2147483647.0 {
+        count = 2147483647
+    } else if exact > 1.0 {
+        count = exact.to_i32()
+        if count.to_f64() < exact { count += 1 }
+    }
+    let inverse = 1.0 / count.to_f64()
+    for i in 0..3 { delta[i] *= inverse }
+    count
+}
+
+// Only damaging rays expire locks. Return 0 to leave the map alone, 1 to
+// retire expired locks only, 2 to search the current path for contacts.
+pub fn summon_beam_frame(damage: f64, age: i32, limit: i32, mut expiry: [i32]) -> i32 {
+    if damage <= 0.0 { return 0 }
+    let kept: i32 = 0
+    for i in 0..expiry.len() {
+        let keep = expiry[i] > age
+        expiry[i] = if keep { 1 } else { 0 }
+        if keep { kept += 1 }
+    }
+    if kept >= limit { return 1 }
+    2
+}
+
+
+// A detached portal reserves its full group before asking for admission.
+// Advance only after the previous host operation succeeds. Epoch changes
+// invalidate even an otherwise successful admission or payment.
+// 0 refuse, 1 reserve, 2 admit, 3 pay, 4 announce, 5 commit.
+pub fn summon_open(phase: i32, amount: i32, started: bool, removed: bool, same_epoch: bool, success: bool) -> i32 {
+    if !success { return 0 }
+    if phase == 1 { return 2 }
+    if phase == 3 { return 4 }
+    if phase == 4 { return if same_epoch && !removed { 5 } else { 0 } }
+    let kind = spirits_portal(amount, started, removed, phase == 2, same_epoch)
+    if kind == 0 { return 0 }
+    if phase == 0 { return if kind == 2 { 1 } else { 2 } }
+    if phase == 2 { return if kind == 2 { 3 } else { 5 } }
+    0
+}
+
+// Live mobs and reservations share the same owner and global capacities.
+// Each committed or skipped position releases exactly one pending claim.
+pub fn summon_quota(take: bool, amount: i32, alive: i32, owned: i64, mut counts: [i32]) -> bool {
+    if counts.len() != 2 { return false }
+    if take {
+        if !soul_reserve(amount, alive, counts[0], owned, counts[1]) { return false }
+        counts[0] = counts[0].wrapping_add(amount)
+        counts[1] = counts[1].wrapping_add(amount)
+    } else {
+        counts[0] = counts[0].wrapping_sub(amount)
+        counts[1] = if counts[1] <= amount { 0 } else { counts[1].wrapping_sub(amount) }
+    }
+    true
+}
+
+// Phase zero checks the proposed summoning point before region callbacks.
+// Phase one consumes a held slot, or requests a fresh reservation (-1).
+pub fn summon_position(after: bool, retired: bool, same_epoch: bool, distance_sq: f64, held: i32) -> i32 {
+    if retired || !same_epoch || distance_sq > 576.0 { return -2 }
+    if !after { return 0 }
+    if held == 0 { return -1 }
+    held - 1
+}
+
+// Rim rotations and display dimensions, in the same frame as the charge
+// growth and pulse clock. Bukkit keeps the transforms and world checks.
+pub fn summon_rim(age: i64, charge: i32, mut frame: [f64]) -> bool {
+    if frame.len() < 37 { return false }
+    let pulse = soul_portal(age, charge, mut frame)
+    frame[33] = 1.5707963267948966
+    frame[34] = 0.12
+    frame[35] = 0.30
+    frame[36] = 0.01
+    for i in 0..16 { frame[17+i] = frame[1+i] + frame[33] }
+    pulse
+}
+
+// Do not ask a protection provider about self, owner, or a leased victim.
+// After its callbacks the lease and world must still match.
+pub fn summon_prey(check_range: bool, own_mob: bool, owner: bool, summoned: bool, same_world: bool, distance_sq: f64) -> bool {
+    if check_range { return same_world && !(distance_sq > 2304.0) }
+    !(own_mob || owner || summoned)
+}
+
+// Ordinary mobs use the main target, Withers publish both additional
+// targets after a fresh lease check. Wardens must lose all stale anger
+// before reading their new focus's current anger level.
+pub fn summon_focus(steer: bool, warden: bool, wither: bool, clear_previous: bool, clear_current: bool, anger: i32) -> i32 {
+    if !warden { return if wither { 2 } else { 1 } }
+    if steer { return if anger < 80 { 100 } else { 0 } }
+    let mode: i32 = 4
+    if clear_previous { mode += 8 }
+    if clear_current { mode += 16 }
+    mode
+}
+
+// First resolve unmanaged or orphaned projectiles without consulting any
+// permission hooks. Gate a leased skull on its focus, spawn point and caps.
+// -1 cancel, 0 unmanaged, 1 check permission, 2 track the skull.
+pub fn summon_launch(after: bool, leased: bool, tagged: bool, skull: bool, ai: bool, allowed: bool, total: i32, owned: i64) -> i32 {
+    if !leased { return if tagged { -1 } else { 0 } }
+    if !skull || !ai { return -1 }
+    if !after { return 1 }
+    if allowed && soul_skull_room(total, owned) { return 2 }
+    -1
+}
+
+// The native target event can fire before indexing or after lease cleanup.
+// Only a currently assigned target can reach the live permission callback.
+pub fn summon_acquire(leased: bool, tagged: bool, assigned: bool) -> i32 {
+    if !leased { return if tagged { -1 } else { 0 } }
+    if assigned { return 1 }
+    -1
+}

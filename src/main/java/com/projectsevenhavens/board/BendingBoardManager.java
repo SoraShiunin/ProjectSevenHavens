@@ -233,26 +233,19 @@ public final class BendingBoardManager {
 	 */
 	public static void updateBoard(Player player, String name, boolean forceCooldown, int slot) {
 		getBoard(player).ifPresent((board) -> {
-			if (slot > 0 && MultiAbilityManager.hasMultiAbilityBound(player)) {
-				board.updateModeSlots();
-				return;
-			}
-			
-			if (name == null || name.isEmpty()) {
-				board.clearSlot(slot);
-				return;
-			}
-			
-			CoreAbility coreAbility = CoreAbility.getAbility(name);
-			ChatColor color = cooldownColor(name, null);
-			if (coreAbility instanceof ComboAbility) {
-				board.updateMisc(name, color == null ? coreAbility.getElement().getColor() : color, forceCooldown);
-			} else if (coreAbility == null && color != null) {
-				board.updateMisc(name, color, forceCooldown);
-			} else if (coreAbility != null && slot > 0) {
-				board.setSlot(slot, name, forceCooldown);
-			} else {
-				board.setAbilityCooldown(name, forceCooldown);
+			boolean mode = slot > 0 && MultiAbilityManager.hasMultiAbilityBound(player);
+			boolean empty = name == null || name.isEmpty();
+			CoreAbility coreAbility = mode || empty ? null : CoreAbility.getAbility(name);
+			ChatColor color = mode || empty ? null : cooldownColor(name, null);
+			int action = com.projectsevenhavens.util.BloodRules.ledger_board(slot, mode, empty,
+					coreAbility != null, coreAbility instanceof ComboAbility, color != null);
+			switch (action) {
+				case 1 -> board.updateModeSlots();
+				case 2 -> board.clearSlot(slot);
+				case 3 -> board.updateMisc(name, color == null ? coreAbility.getElement().getColor() : color, forceCooldown);
+				case 4 -> board.setSlot(slot, name, forceCooldown);
+				case 0 -> board.setAbilityCooldown(name, forceCooldown);
+				default -> throw new IllegalStateException("Unknown board action " + action);
 			}
 		});
 	}

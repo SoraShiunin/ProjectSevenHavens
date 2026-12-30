@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import com.projectsevenhavens.interaction.ElementalPart;
@@ -18,8 +24,11 @@ import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 
 public class BlazeArc extends FireAbility {
 
-	private static final long DISSIPATE_REMOVE_TIME = 400;
-	private static final int[] TERRAIN_STEPS = {1, 0, -1};
+	private static final long DISSIPATE_REMOVE_TIME = BloodTuning.Constant_BlazeArc_DISSIPATE_REMOVE_TIME;
+	private static final class Ignition {
+		static final int[] STEPS = new int[3];
+		static final int CHECKS = BloodRules.heatwave_arc(STEPS);
+	}
 	private static final BlockFace[] IGNITION_NEIGHBORS = {
 			BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST, BlockFace.UP
 	};
@@ -36,6 +45,8 @@ public class BlazeArc extends FireAbility {
 	private Vector direction;
 	private BlazeCast cast;
 	private boolean advancing;
+	private final long[] timing = new long[2];
+	private final double[] advancePlan = new double[4];
 
 	public BlazeArc(final Player player, final Location location, final Vector direction, final double range) {
 		this(player, location, direction, range, null);
@@ -46,15 +57,11 @@ public class BlazeArc extends FireAbility {
 		this.cast = cast;
 		this.range = range;
 		this.speed = getConfig().getDouble("Abilities.Fire.Blaze.Speed");
-		this.interval = (long) Math.max(50, Math.ceil(1000.0 / Math.clamp(this.speed, .1, 200)));
-
+		double[] heading = new double[3];
+		this.interval = BloodRules.finalburning_arc(this.speed, direction.getX(), direction.getZ(), heading, timing);
 		this.origin = location.clone();
-		this.location = this.origin.clone();
-
-		this.direction = direction.clone();
-		this.direction.setY(0);
-		this.direction = this.direction.clone().normalize();
-		this.location = this.location.clone().add(this.direction);
+		this.direction = direction.clone().setX(heading[0]).setY(heading[1]).setZ(heading[2]);
+		this.location = this.origin.clone().add(this.direction);
 
 		this.time = System.currentTimeMillis();
 		this.start(false);
@@ -62,19 +69,31 @@ public class BlazeArc extends FireAbility {
 
 	private boolean ignite(final Block block) {
 		if (isFire(block.getType())) return true;
-		long duration = Math.max(1L, getConfig().getLong("Abilities.Fire.Blaze.FireDuration", DISSIPATE_REMOVE_TIME));
-		if (canFireGrief() && (isPlant(block) || isSnow(block))) {
+		long duration = Math.max(timing[1], getConfig().getLong("Abilities.Fire.Blaze.FireDuration", DISSIPATE_REMOVE_TIME));
+		var gate1147 = BloodGate.BlazeArc_ignite_gate1.observe(canFireGrief());
+		if (gate1147.probe == 2) gate1147 = gate1147.observe(isPlant(block));
+		if (gate1147.probe == 3) gate1147 = gate1147.observe(isSnow(block));
+		if (gate1147.accept()) {
 			return PlantRegrowth.burn(this, block, cell -> !cell.equals(block) || canIgnite(cell),
 					() -> createTempFire(block.getLocation(), duration));
 		}
-		if (!canIgnite(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return false;
+		var gate1148 = BloodGate.BlazeArc_ignite_gate2.observe(canIgnite(block));
+		if (gate1148.probe == 2) gate1148 = gate1148.observe(GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()));
+		if (gate1148.accept()) return false;
 		createTempFire(block.getLocation(), duration);
-		return isFire(block.getType()) && TempBlock.isTempBlock(block);
+		var decision638 = BloodGate.BlazeArc_ignite_decision1.observe(isFire(block.getType()));
+		if (decision638.probe == 2) decision638 = decision638.observe(TempBlock.isTempBlock(block));
+		return decision638.accept();
 	}
 
 	@Override
 	public void progress() {
-		if (!isStarted() || isRemoved() || advancing || cast != null && !cast.ready()) return;
+		var gate1149 = BloodGate.BlazeArc_progress_gate1.observe(isStarted());
+		if (gate1149.probe == 2) gate1149 = gate1149.observe(isRemoved());
+		if (gate1149.probe == 3) gate1149 = gate1149.observe(advancing);
+		if (gate1149.probe == 4) gate1149 = gate1149.observe(cast != null);
+		if (gate1149.probe == 5) gate1149 = gate1149.observe(cast.ready());
+		if (gate1149.accept()) return;
 		advancing = true;
 		try {
 			advance();
@@ -84,39 +103,77 @@ public class BlazeArc extends FireAbility {
 	}
 
 	private boolean active() {
-		return !isRemoved() && this.player.isOnline() && !this.player.isDead() && this.player.getWorld() == this.origin.getWorld()
-				&& bPlayer != null && BendingPlayer.getBendingPlayer(player) == bPlayer && bPlayer.canBendIgnoreBindsCooldowns(this);
+		var policy = BloodGate.BlazeArc_active;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isRemoved();
+		        case 2 -> this.player.isOnline();
+		        case 3 -> this.player.isDead();
+		        case 4 -> this.player.getWorld() == this.origin.getWorld();
+		        case 5 -> bPlayer != null;
+		        case 6 -> BendingPlayer.getBendingPlayer(player) == bPlayer;
+		        case 7 -> bPlayer.canBendIgnoreBindsCooldowns(this);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private void advance() {
-		if (getRunningTicks() > 1200 || !active() || isRemoved()) {
+		var gate1150 = BloodGate.BlazeArc_advance_gate1.observe(getRunningTicks() > timing[0]);
+		if (gate1150.probe == 2) gate1150 = gate1150.observe(active());
+		if (gate1150.probe == 3) gate1150 = gate1150.observe(isRemoved());
+		if (gate1150.accept()) {
 			this.remove();
 			return;
 		}
-		if (getRunningTicks() - lastStep < Math.clamp(Math.ceil(interval / 50.0), 1, 400)) return;
+		int action = BloodRules.finalburning_branch(getRunningTicks(), lastStep, interval,
+				location.getX(), location.getY(), location.getZ(), direction.getX(), direction.getY(), direction.getZ(), range,
+				origin == null ? 0 : origin.getX(), origin == null ? 0 : origin.getY(), origin == null ? 0 : origin.getZ(), advancePlan);
+		if (action < 0) { remove(); return; }
+		if (action == 0) return;
 		lastStep = getRunningTicks();
-
-		final Location next = this.location.clone().add(this.direction);
+		final Location next = this.location.clone();
+		next.setX(advancePlan[0]);
+		next.setY(advancePlan[1]);
+		next.setZ(advancePlan[2]);
 		this.time = System.currentTimeMillis();
-		if (!(this.range > 0) || next.distanceSquared(this.origin) > this.range * this.range || !isLoaded(next)) {
+		var effectGate200 = BloodGate.BlazeArc_advance_effect1.observe(action != 2);
+		if (effectGate200.probe == 2) effectGate200 = effectGate200.observe(origin == null);
+		if (effectGate200.probe == 3) effectGate200 = effectGate200.observe(next.getWorld() == null);
+		if (effectGate200.probe == 4) effectGate200 = effectGate200.observe(next.getWorld() != origin.getWorld());
+		if (effectGate200.accept()) next.distanceSquared(origin);
+		var gate1151 = BloodGate.BlazeArc_advance_gate2.observe(action >= 2);
+		if (gate1151.probe == 2) gate1151 = gate1151.observe(isLoaded(next));
+		if (gate1151.accept()) {
 			this.remove();
 			return;
 		}
 
 		Block ignitable = getIgnitable(next.getBlock());
-		if (ignitable == null || isRemoved()) {
+		var liveBranch407 = BloodGate.BlazeArc_advance_branch1.observe(ignitable == null);
+		if (liveBranch407.probe == 2) liveBranch407 = liveBranch407.observe(isRemoved());
+		if (liveBranch407.accept()) {
 			this.remove();
 			return;
 		}
 		if (cast != null) {
-			if (!cast.commit(this) || !active() || isRemoved() || !isLoaded(next)) {
+			var gate1152 = BloodGate.BlazeArc_advance_gate3.observe(cast.commit(this));
+			if (gate1152.probe == 2) gate1152 = gate1152.observe(active());
+			if (gate1152.probe == 3) gate1152 = gate1152.observe(isRemoved());
+			if (gate1152.probe == 4) gate1152 = gate1152.observe(isLoaded(next));
+			if (gate1152.accept()) {
 				this.remove();
 				return;
 			}
 			// A cooldown or parent end listener can edit the terrain or its protection.
 			ignitable = getIgnitable(next.getBlock());
 		}
-		if (ignitable == null || isRemoved() || reactAt(ignitable.getLocation().add(.5,.5,.5)) || !this.ignite(ignitable)) {
+		var gate1153 = BloodGate.BlazeArc_advance_gate4.observe(ignitable == null);
+		if (gate1153.probe == 2) gate1153 = gate1153.observe(isRemoved());
+		if (gate1153.probe == 3) gate1153 = gate1153.observe(reactAt(ignitable.getLocation().add(.5,.5,.5)));
+		if (gate1153.probe == 4) gate1153 = gate1153.observe(this.ignite(ignitable));
+		if (gate1153.accept()) {
 			this.remove();
 			return;
 		}
@@ -142,25 +199,42 @@ public class BlazeArc extends FireAbility {
 	}
 
 	private static Block findIgnitable(final Block block, final FireAbility ability) {
-		if (!isLoaded(block.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation())) return null;
+		var gate1154 = BloodGate.BlazeArc_findIgnitable_gate1.observe(isLoaded(block.getLocation()));
+		if (gate1154.probe == 2) gate1154 = gate1154.observe(GeneralMethods.isRegionProtectedFromBuild(ability, block.getLocation()));
+		if (gate1154.accept()) return null;
 		if (isFire(block.getType())) return block;
-		for (final int step : TERRAIN_STEPS) {
+		for (final int step : Ignition.STEPS) {
 			final Block cell = block.getRelative(0, step, 0);
-			if (!isLoaded(cell.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(ability, cell.getLocation())) continue;
-			if (isFire(cell.getType()) || canIgnite(cell)) return cell;
+			var gate1155 = BloodGate.BlazeArc_findIgnitable_gate2.observe(isLoaded(cell.getLocation()));
+			if (gate1155.probe == 2) gate1155 = gate1155.observe(GeneralMethods.isRegionProtectedFromBuild(ability, cell.getLocation()));
+			if (gate1155.accept()) continue;
+			var gate1156 = BloodGate.BlazeArc_findIgnitable_gate3.observe(isFire(cell.getType()));
+			if (gate1156.probe == 2) gate1156 = gate1156.observe(canIgnite(cell));
+			if (gate1156.accept()) return cell;
 		}
 		return null;
 	}
 
 	private static boolean canIgnite(final Block block) {
 		final Block support = block.getRelative(BlockFace.DOWN);
-		if (!isLoaded(block.getLocation()) || !isLoaded(support.getLocation()) || TempBlock.isTempBlock(block)
-				|| !block.isPassable() || block.getState() instanceof TileState || !support.getType().isSolid()) return false;
-		// The legacy fire helper may inspect adjacent fuel when the floor surface is too low.
-		final Location floor = support.getLocation();
-		if (!support.getBoundingBox().overlaps(floor.clone().add(0, .8, 0).toVector(), floor.add(1, 1, 1).toVector())) {
-			for (final BlockFace side : IGNITION_NEIGHBORS) {
-				if (!isLoaded(block.getRelative(side).getLocation())) return false;
+		for (int checks = Ignition.CHECKS; checks != 0; checks >>>= 4) {
+			switch (checks & 15) {
+				case BloodRules.HEATWAVE_OP_LOADED -> { if (!isLoaded(block.getLocation())) return false; }
+				case BloodRules.HEATWAVE_OP_SUPPORT -> { if (!isLoaded(support.getLocation())) return false; }
+				case BloodRules.HEATWAVE_OP_TEMPORARY -> { if (TempBlock.isTempBlock(block)) return false; }
+				case BloodRules.HEATWAVE_OP_PASSABLE -> { if (!block.isPassable()) return false; }
+				case BloodRules.HEATWAVE_OP_TILE -> { if (block.getState() instanceof TileState) return false; }
+				case BloodRules.HEATWAVE_OP_SOLID -> { if (!support.getType().isSolid()) return false; }
+				case BloodRules.HEATWAVE_OP_FUEL -> {
+					final Location floor = support.getLocation();
+					final var box = support.getBoundingBox();
+					int sides = BloodRules.heatwave_fuel(floor.getX(), floor.getY(), floor.getZ(),
+							box.getMinX(), box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(), box.getMaxZ());
+					for (; sides != 0; sides >>>= 4) {
+						BlockFace side = IGNITION_NEIGHBORS[(sides & 15) - 1];
+						if (!isLoaded(block.getRelative(side).getLocation())) return false;
+					}
+				}
 			}
 		}
 		return isIgnitable(block);
@@ -175,7 +249,9 @@ public class BlazeArc extends FireAbility {
 	public static void removeAroundPoint(final Location location, final double radius) {
 		for (final BlazeArc stream : getAbilities(BlazeArc.class)) {
 			if (stream.location.getWorld().equals(location.getWorld())) {
-				if (stream.location.distanceSquared(location) <= radius * radius) {
+				if (stream.location.getWorld() != location.getWorld()) stream.location.distanceSquared(location);
+				if (BloodRules.combustionflight_near(stream.location.getX(), stream.location.getY(), stream.location.getZ(),
+						location.getX(), location.getY(), location.getZ(), radius)) {
 					stream.remove();
 				}
 			}
@@ -197,22 +273,22 @@ public class BlazeArc extends FireAbility {
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.BlazeArc.getCooldown;
 	}
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.BlazeArc.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.BlazeArc.isHarmlessAbility;
 	}
 
 	@Override
 	public boolean consumesSustainedStamina() {
-		return false; // The fan or ring pays once, independently of its branch count.
+		return com.projectsevenhavens.util.BloodCatalog.BlazeArc.consumesSustainedStamina; // The fan or ring pays once, independently of its branch count.
 	}
 
 	public long getTime() {
@@ -221,7 +297,7 @@ public class BlazeArc extends FireAbility {
 
 	public void setTime(final long time) {
 		this.time = time;
-		lastStep = getRunningTicks() - (System.currentTimeMillis() - Math.max(0L, time)) / 50;
+		lastStep = BloodRules.blazejet_clock(getRunningTicks(), System.currentTimeMillis(), time);
 	}
 
 	public long getInterval() {

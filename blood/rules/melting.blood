@@ -1,0 +1,118 @@
+// LavaDisc. Resolve the settings together, preserving the reduced flight
+// speed and the longer line of sight used to monitor an unspent source.
+priv const melting_op_hold: i32 = 1
+priv const melting_op_out: i32 = 2
+priv const melting_op_back: i32 = 3
+priv const melting_op_stop: i32 = 4
+priv const melting_op_center: i32 = 5
+priv const melting_op_lane: i32 = 6
+
+pub fn melting_disc(select_range: f64, reach: f64, speed: f64, radius: f64, formation: i32, lifetime: i32, flight: i32, mut options: [f64]) -> i32 {
+    if options.len() < 8 { return 0 }
+    options[0] = rock_clamp(select_range, 1.0, 16.0)
+    options[1] = rock_clamp(reach, 1.0, 64.0)
+    options[2] = rock_clamp(speed, 0.1, 2.0)*0.75
+    options[3] = rock_clamp(radius, 0.3, 2.0)
+    options[4] = std.num.clamp(formation, 1, 200).to_f64()
+    options[5] = std.num.clamp(lifetime, 1, 1200).to_f64()
+    options[6] = std.num.clamp(flight, 1, 400).to_f64()
+    options[7] = options[0] + 0.875
+    32
+}
+
+// The state at the end of source validation matters. A validation hook
+// can remove or redirect the disc after the original phase was selected.
+pub fn melting_route(phase: i32, source_ok: bool, age: i32, returning: bool) -> i32 {
+    if phase == 0 || (phase == 1 && (!source_ok || age > 200)) { return melting_op_stop }
+    if phase <= 2 { return melting_op_hold }
+    if returning { melting_op_back } else { melting_op_out }
+}
+
+pub fn melting_crosshair(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, mut target: [f64]) -> bool {
+    if target.len() < 3 { return false }
+    target[0] = x + dx*reach
+    target[1] = y + dy*reach
+    target[2] = z + dz*reach
+    true
+}
+
+// Prepare the broad sweep and reverse wake without changing the fine
+// stride. The host still resolves each reaction against its current point.
+pub fn melting_sweep(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mut path: [f64]) -> bool {
+    if path.len() < 6 { return false }
+    path[0] = x + vx
+    path[1] = y + vy
+    path[2] = z + vz
+    path[3] = -vx
+    path[4] = -vy
+    path[5] = -vz
+    true
+}
+
+// Use the host sine/cosine values for exact particle block boundaries.
+// Store the edge displacement, tangent velocity and smoke decision per spark.
+pub fn melting_edges(count: i32, plan: [f64], mut points: [f64]) -> bool {
+    if count < 0 || count.to_u64()*7 > points.len() || plan.len() < 3 { return false }
+    for i in 0..count.to_u64() {
+        let n = 7*i
+        let dx = points[n]
+        let dz = points[n+1]
+        points[n] = plan[0]*dx
+        points[n+1] = 0.04
+        points[n+2] = plan[0]*dz
+        points[n+3] = dz*plan[1]
+        points[n+4] = 0.012
+        points[n+5] = -dx*plan[1]
+        points[n+6] = if i == 0 { plan[2] } else { 0.0 }
+    }
+    true
+}
+
+// A throw draws from a two-block lift, bounded around the original pool.
+// One common shape governs source preview, lift, marker and contact query.
+pub fn melting_salvo(mut shape: [f64]) -> i32 {
+    if shape.len() < 4 { return 0 }
+    shape[0] = 2.0
+    shape[1] = 1.0
+    shape[2] = 0.65
+    shape[3] = 0.5
+    32
+}
+
+pub fn melting_pool(ax: i32, ay: i32, az: i32, bx: i32, by: i32, bz: i32, limit: f64) -> bool {
+    let x = ax.to_f64() - bx.to_f64()
+    let y = ay.to_f64() - by.to_f64()
+    let z = az.to_f64() - bz.to_f64()
+    !(x*x + y*y + z*z > limit)
+}
+
+pub fn melting_punch(busy: bool, unused: bool, closed: bool, removed: bool) -> bool {
+    !busy && !unused && !closed && !removed
+}
+
+// Each stream encounters water before claiming a new wake. A stationary
+// head checks for a victim once, and entering a new cell always checks again.
+priv const melting_op_quench: i32 = 7
+priv const melting_op_wake: i32 = 8
+priv const melting_op_hit: i32 = 9
+priv const melting_op_pass: i32 = 10
+
+pub fn melting_probe(entered: bool, water: bool, first_sample: bool) -> i32 {
+    if entered {
+        if water { return melting_op_quench }
+        return melting_op_wake
+    }
+    if first_sample { melting_op_hit } else { melting_op_pass }
+}
+
+// The central pool has already been paid for. Flanking cells are independent
+// optional melts, each immediately followed by its own crest on success.
+pub fn melting_flux(wave: bool, damage: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 5 { return 0 }
+    plan[0] = if wave { 1.0 } else { 0.0 }
+    plan[1] = rock_clamp(damage, 0.0, 100.0)
+    plan[2] = melting_op_center.to_f64()
+    plan[3] = melting_op_lane.to_f64()
+    plan[4] = melting_op_lane.to_f64()
+    3
+}

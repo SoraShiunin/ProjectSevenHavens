@@ -1,6 +1,10 @@
 package com.projectsevenhavens.earthbending.combo;
 
-import com.projectsevenhavens.interaction.EffectTravel;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.board.BendingBoardManager;
@@ -42,6 +46,22 @@ import com.projectsevenhavens.util.DamageHandler;
 
 public class EarthPillars extends EarthAbility implements ComboAbility {
 
+	private static final int[] COLUMN_FRONT = new int[12];
+	private static final int[] COLUMN_READY = new int[18];
+	private static final int[] COLUMN_EDITABLE = new int[18];
+	private static final int[] COLUMN_SUPPORT = new int[28];
+	private static final int[] COLUMN_PLAYER = new int[12];
+	private static final int[] COLUMN_LOADED = new int[10];
+	private static final int[] COLUMN_LIFT = new int[28];
+	private static final int[] COLUMN_GROUNDED = new int[8];
+	private static final int[] COLUMN_ADMISSION = new int[8];
+	private static final int[] COLUMN_STRIKE = new int[6];
+	static {
+		if (!BloodRules.columncast_paths(COLUMN_FRONT, COLUMN_READY, COLUMN_EDITABLE, COLUMN_SUPPORT,
+				COLUMN_PLAYER, COLUMN_LOADED, COLUMN_LIFT, COLUMN_GROUNDED, COLUMN_ADMISSION, COLUMN_STRIKE))
+			throw new IllegalStateException("EarthPillars path size");
+	}
+
 	@Attribute(Attribute.RADIUS)
 	private double radius;
 	@Attribute(Attribute.DAMAGE)
@@ -51,7 +71,10 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 	private boolean damaging;
 	private boolean moveTerrain;
 	private boolean blockDisplays;
-	private static final int HEIGHT = 3;
+	private final int[] limits = new int[2];
+	private final int[] policy = new int[9];
+	private final long[] castClock = new long[5];
+	private double liftLimit = 3;
 	private final List<Pillar> pillars = new ArrayList<>();
 	private boolean firstTime = true;
 	private long nextStep;
@@ -65,7 +88,10 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 	private boolean progressing;
 
 	@Override
-	public boolean consumesSustainedStamina() { return !firstTime && finishedAt < 0; }
+	public boolean consumesSustainedStamina() {
+		if (castClock == null) return false; // Registry prototypes skip field initialization.
+		return BloodGate.EarthPillars_consumesSustainedStamina.observe(castClock[3] != 0).accept();
+	}
 
 	private final class Pillar {
 		private final DisplayMotion motion = new DisplayMotion();
@@ -81,6 +107,10 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		private long launched = -1;
 		private final Location impact;
 		private BlockDisplay display;
+		private final double[] frame = new double[3];
+		private final int[] column = new int[6];
+		private final int[] kinds = new int[3], rows = new int[12];
+		private int rowEnd;
 
 		private Pillar(Block floor, LivingEntity target) {
 			this.floor = floor;
@@ -88,76 +118,141 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			this.target = target;
 			Block above = floor.getRelative(BlockFace.UP);
 			this.cover = above.getType() == Material.SNOW ? above.getBlockData() : null;
-			for (int depth = 0; depth < (moveTerrain ? HEIGHT : 1); depth++) {
+			for (int depth = 0; depth < limits[1]; depth++) {
 				Block block = floor.getRelative(0, -depth, 0);
 				if (EarthLayers.settledSource(block)) borrowed.put(block, TempBlock.get(block));
-				if (!canEdit(block) || !isEarthbendable(block)) break;
-				source.add(block.getBlockData());
+				var gate1001 = BloodGate.EarthPillars_Pillar_gate1.observe(canEdit(block));
+				if (gate1001.probe == 2) gate1001 = gate1001.observe(isEarthbendable(block));
+				if (gate1001.accept()) break;
+				BlockData data = block.getBlockData();
+				kinds[depth] = materialKind(data.getMaterial());
+				source.add(data);
 			}
+			rowEnd = BloodRules.drill_rows(steps, source.size(), cover != null, kinds, rows);
 		}
 
 		private boolean openFront(Block block) {
-			if (steps == 0 && cover != null)
-				return block.equals(floor.getRelative(BlockFace.UP)) && EarthLayers.openSurface(EarthPillars.this, block)
-						&& cover.equals(block.getBlockData());
-			return block.getType().isAir();
+			int op = COLUMN_FRONT[0];
+			while (op > 0) {
+				boolean result = switch (op) {
+					case BloodRules.COLUMNCAST_OP_COVERED -> rows[0] != 0;
+					case BloodRules.COLUMNCAST_OP_ABOVE -> block.equals(floor.getRelative(BlockFace.UP));
+					case BloodRules.COLUMNCAST_OP_SURFACE -> EarthLayers.openSurface(EarthPillars.this, block);
+					case BloodRules.COLUMNCAST_OP_SNOW -> cover.equals(block.getBlockData());
+					case BloodRules.COLUMNCAST_OP_AIR -> block.getType().isAir();
+					default -> throw new IllegalStateException("Unknown pillar front query");
+				};
+				op = COLUMN_FRONT[2 * op + (result ? 1 : 0)];
+			}
+			return op == -1;
 		}
 
 		private boolean ready() {
 			Block above = floor.getRelative(BlockFace.UP);
-			return !source.isEmpty() && validTarget(target) && canEdit(above)
-					&& (moveTerrain ? openFront(above) : EarthLayers.openSurface(EarthPillars.this, above))
-					&& intact() && atTargetFloor(target, floor);
+			int op = COLUMN_READY[0];
+			while (op > 0) {
+				boolean result = switch (op) {
+					case BloodRules.COLUMNCAST_OP_DEPTH -> rows[2] != 0;
+					case BloodRules.COLUMNCAST_OP_TARGET -> validTarget(target);
+					case BloodRules.COLUMNCAST_OP_EDIT -> canEdit(above);
+					case BloodRules.COLUMNCAST_OP_PHYSICAL -> moveTerrain;
+					case BloodRules.COLUMNCAST_OP_FRONT -> openFront(above);
+					case BloodRules.COLUMNCAST_OP_EXPOSED -> EarthLayers.openSurface(EarthPillars.this, above);
+					case BloodRules.COLUMNCAST_OP_INTACT -> intact();
+					case BloodRules.COLUMNCAST_OP_FLOOR -> atTargetFloor(target, floor);
+					default -> throw new IllegalStateException("Unknown pillar ready query");
+				};
+				op = COLUMN_READY[2 * op + (result ? 1 : 0)];
+			}
+			return op == -1;
 		}
 
 		private boolean intact() {
-			for (int offset = 0; offset < source.size(); offset++) {
-				Block from = floor.getRelative(0, steps - offset, 0);
-				if (!canEdit(from) || !from.getBlockData().equals(steps == 0 ? source.get(offset) : harden(source.get(offset)))) return false;
+			for (int p = 3, offset = 0; p < rowEnd; p += 3, offset++) {
+				Block from = floor.getRelative(0, rows[p], 0);
+				var liveBranch280 = BloodGate.EarthPillars_intact_branch1.observe(canEdit(from));
+				if (liveBranch280.probe == 2) liveBranch280 = liveBranch280.observe(from.getBlockData().equals(rows[1] != 0 ? source.get(offset)
+						: harden(source.get(offset), rows[p + 2])));
+				if (liveBranch280.accept()) return false;
 			}
 			return !isRemoved();
 		}
 
+		private boolean strikeReady() {
+			int op = COLUMN_STRIKE[0];
+			while (op > 0) {
+				boolean result = switch (op) {
+					case BloodRules.COLUMNCAST_OP_SUPPORT -> supported();
+					case BloodRules.COLUMNCAST_OP_READY -> ready();
+					default -> throw new IllegalStateException("Unknown pillar strike query");
+				};
+				op = COLUMN_STRIKE[2 * op + (result ? 1 : 0)];
+			}
+			return op == -1;
+		}
+
 		private void launch() {
-			if (launched >= 0 || finished || firstTime) return;
-			double reach = EffectTravel.reach(getRunningTicks() - released, .95, 64);
-			if (reach == 0) return;
-			Location front = EffectTravel.tip(center, impact, reach);
-			if (!loaded(front) || GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, front) || isRemoved()) {
+			int action = BloodRules.quake_front(firstTime, finished, launched, getRunningTicks(), released,
+					impact.getX() - center.getX(), impact.getY() - center.getY(), impact.getZ() - center.getZ(), frame);
+			if (action == 0) return;
+			Location front = action == 2 ? impact.clone() : center.clone().add(frame[0], frame[1], frame[2]);
+			var gate1002 = BloodGate.EarthPillars_launch_gate1.observe(loaded(front));
+			if (gate1002.probe == 2) gate1002 = gate1002.observe(GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, front));
+			if (gate1002.probe == 3) gate1002 = gate1002.observe(isRemoved());
+			if (gate1002.accept()) {
 				finished = true;
 				return;
 			}
 			castWorld.spawnParticle(Particle.BLOCK, front, 4, .11, .08, .11, .015, admitted);
-			if (front.distanceSquared(impact) > .000001) return;
+			if (!BloodRules.drill_contact(false, front.distanceSquared(impact))) return;
 			launched = getRunningTicks();
 			// A veto or a move during either event also cancels this target's physical column.
-			finished = !supported() || !ready()
-					|| damaging && damage > 0 && !DamageHandler.damageEntityConfirmed(target, damage, EarthPillars.this)
-					|| !supported() || !ready()
-					|| knockup > 0 && !lift(target, Math.min(3, knockup), this, null);
+			double strike = BloodRules.quake_strike(false, strikeReady(), damaging, damage, knockup);
+			var gate1003 = BloodGate.EarthPillars_launch_gate2.observe(strike < 0);
+			if (gate1003.probe == 2) gate1003 = gate1003.observe(strike > 0);
+			if (gate1003.probe == 3) gate1003 = gate1003.observe(DamageHandler.damageEntityConfirmed(target, damage, EarthPillars.this));
+			if (gate1003.accept()) {
+				finished = true;
+				return;
+			}
+			double speed = BloodRules.quake_strike(true, strikeReady(), damaging, damage, knockup);
+			var decision567 = BloodGate.EarthPillars_launch_decision1.observe(speed < 0);
+			if (decision567.probe == 2) decision567 = decision567.observe(speed > 0);
+			if (decision567.probe == 3) decision567 = decision567.observe(lift(target, speed, this, null));
+			finished = decision567.accept();
 		}
 
 		private void animate() {
-			if (finished || isRemoved() || launched < 0) return;
-			long age = getRunningTicks() - launched + 1;
-			if (age >= 30) { finished = true; revert(); return; }
+			if (isRemoved()) return;
+			int action = BloodRules.quake_pose(finished, launched, getRunningTicks(), blockDisplays, DisplayMotion.TICKS, frame);
+			if (action == 0) return;
+			if (action < 0) { finished = true; revert(); return; }
+			double height = frame[0];
 			Location base = floor.getLocation().add(.5, 1, .5);
-			double height = 1.6 * Math.min(1, age / 6.0) * Math.min(1, (30 - age) / 8.0);
 			Location top = base.clone().add(0, height, 0);
-			if (!loaded(base) || !loaded(top) || GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, base)
-					|| GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, top) || isRemoved()) {
+			var gate1004 = BloodGate.EarthPillars_animate_gate1.observe(loaded(base));
+			if (gate1004.probe == 2) gate1004 = gate1004.observe(loaded(top));
+			if (gate1004.probe == 3) gate1004 = gate1004.observe(GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, base));
+			if (gate1004.probe == 4) gate1004 = gate1004.observe(GeneralMethods.isRegionProtectedFromBuild(EarthPillars.this, top));
+			if (gate1004.probe == 5) gate1004 = gate1004.observe(isRemoved());
+			if (gate1004.accept()) {
 				finished = true;
 				revert();
 				return;
 			}
-			if (!blockDisplays) {
-				if (age % 2 == 0) castWorld.spawnParticle(Particle.BLOCK, top, 5, .3, .1, .3, 0, source.getFirst());
+			int pose = BloodRules.drill_display(action, blockDisplays, display != null,
+					blockDisplays && display != null && display.isValid(), frame);
+			if (pose == 0) return;
+			if (pose == 1) {
+				castWorld.spawnParticle(Particle.BLOCK, top, 5, .3, .1, .3, 0, source.getFirst());
 				return;
 			}
-			if (display != null && display.isValid() && age % DisplayMotion.TICKS != 0) return;
-			if (display == null) {
-				display = DisplaySpawn.pending(base.clone().subtract(.375, 0, .375));
-				if (isRemoved() || !display.isValid()) {
+			float width = (float) frame[2];
+			if (pose == 2) {
+				display = DisplaySpawn.pending(base.clone().subtract(width / 2, 0, width / 2));
+				var gate1005 = BloodGate.EarthPillars_animate_gate2.observe(isRemoved());
+				if (gate1005.probe == 2) gate1005 = gate1005.observe(display.isValid());
+				if (gate1005.accept()) {
 					display.remove();
 					finished = true;
 					return;
@@ -167,49 +262,67 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 				display.setInterpolationDuration(DisplayMotion.TICKS);
 			}
 			if (!display.isValid()) { finished = true; return; }
-			float h = (float) Math.max(.05, height);
-			if (!motion.pose(0, display, base.add(0, h / 2, 0), .75f, h, .75f, null)) return;
+			float h = (float) frame[1];
+			if (!motion.pose(0, display, base.add(0, h / 2, 0), width, h, width, null)) return;
 			var transform = display.getTransformation();
-			transform.getScale().set(.75f, h, .75f);
+			transform.getScale().set(width, h, width);
 			DisplayMotion.transform(display, transform);
 		}
 
 		private void rise() {
-			if (finished || launched < 0) return;
-			Block destination = floor.getRelative(0, steps + 1, 0);
-			if (!canEdit(destination) || !openFront(destination) || !intact()) {
+			var gate1006 = BloodGate.EarthPillars_rise_gate1.observe(finished);
+			if (gate1006.probe == 2) gate1006 = gate1006.observe(launched < 0);
+			if (gate1006.accept()) return;
+			if (BloodRules.quake_column(false, source.size(), steps, waits, column) == 0) return;
+			Block destination = floor.getRelative(0, column[0], 0);
+			var gate1007 = BloodGate.EarthPillars_rise_gate2.observe(canEdit(destination));
+			if (gate1007.probe == 2) gate1007 = gate1007.observe(openFront(destination));
+			if (gate1007.probe == 3) gate1007 = gate1007.observe(intact());
+			if (gate1007.accept()) {
 				finished = true;
 				return;
 			}
 			var occupants = destination.getWorld().getNearbyEntities(BoundingBox.of(destination), entity -> entity instanceof LivingEntity);
-			if (!occupants.isEmpty()) {
-				if (++waits > 20 || occupants.stream().anyMatch(entity -> !(entity instanceof LivingEntity living)
-						|| !canLift(living, .75))) {
+			int action = BloodRules.drill_push(!occupants.isEmpty(), column[5], column, frame);
+			waits = column[5];
+			if (action < 0) { finished = true; return; }
+			if (action == 1) {
+				double push = frame[2];
+				if (occupants.stream().anyMatch(entity -> !(entity instanceof LivingEntity living)
+						|| !canLift(living, push))) {
 					finished = true;
 					return;
 				}
 				for (Entity entity : occupants) {
-					if (!lift((LivingEntity) entity, .75, this, destination)) {
+					if (!lift((LivingEntity) entity, push, this, destination)) {
 						finished = true;
 						break;
 					}
 				}
 				return;
 			}
-			waits = 0;
-			for (int offset = 0; offset < source.size(); offset++) {
-				Block next = destination.getRelative(0, -offset, 0);
-				BlockData data = harden(source.get(offset));
+			for (int p = 3, offset = 0; p < rowEnd; p += 3, offset++) {
+				Block next = destination.getRelative(0, rows[p + 1], 0);
+				BlockData data = harden(source.get(offset), rows[p + 2]);
 				TempBlock prior = TempBlock.get(next);
-				if (!canEdit(next) || (!next.getBlockData().equals(data) || prior != null && borrowed.get(next) == prior)
-						&& !EarthLayers.shift(EarthPillars.this, next, data, changes, prior)) {
+				if (!canEdit(next)) {
+					finished = true;
+					revert();
+					return;
+				}
+				boolean same = next.getBlockData().equals(data);
+				var liveBranch281 = BloodGate.EarthPillars_rise_branch1.observe(policy[!same ? 3 : prior != null && borrowed.get(next) == prior ? 5 : 4] == 1);
+				if (liveBranch281.probe == 2) liveBranch281 = liveBranch281.observe(EarthLayers.shift(EarthPillars.this, next, data, changes, prior));
+				if (liveBranch281.accept()) {
 					finished = true;
 					revert();
 					return;
 				}
 			}
-			Block tail = floor.getRelative(0, steps - source.size() + 1, 0);
-			if (!canEdit(tail) || !EarthLayers.shift(EarthPillars.this, tail, Material.AIR.createBlockData(), changes, TempBlock.get(tail))) {
+			Block tail = floor.getRelative(0, column[1], 0);
+			var gate1008 = BloodGate.EarthPillars_rise_gate3.observe(canEdit(tail));
+			if (gate1008.probe == 2) gate1008 = gate1008.observe(EarthLayers.shift(EarthPillars.this, tail, Material.AIR.createBlockData(), changes, TempBlock.get(tail)));
+			if (gate1008.accept()) {
 				finished = true;
 				revert();
 				return;
@@ -217,26 +330,50 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			destination.getWorld().spawnParticle(Particle.BLOCK, destination.getLocation().add(.5, .5, .5),
 					10, .45, .1, .45, source.getFirst());
 			destination.getWorld().playSound(destination.getLocation(), org.bukkit.Sound.BLOCK_GRAVEL_BREAK, 1, 1);
-			if (++steps >= source.size()) {
+			steps = column[2];
+			rowEnd = BloodRules.drill_rows(steps, source.size(), cover != null, kinds, rows);
+			if (column[4] != 0) {
 				finished = true;
 				// Only expose the final solid column, never an intermediate step hidden below another lease.
 				for (TempBlock layer : List.copyOf(changes)) {
 					Block cell = layer.getBlock();
-					if (TempBlock.get(cell) != layer && changes.contains(TempBlock.get(cell))) {
+					var decision568 = BloodGate.EarthPillars_rise_decision1.observe(TempBlock.get(cell) != layer);
+					if (decision568.probe == 2) decision568 = decision568.observe(changes.contains(TempBlock.get(cell)));
+					boolean buried = decision568.accept();
+					int settle = policy[buried ? 6 : cell.getY() > floor.getY() ? 8 : 7];
+					if (settle == 2) {
 						EarthLayers.retire(layer);
 						changes.remove(layer);
-					} else if (cell.getY() > floor.getY() && layer.isExposed() && cell.getType().isSolid()) {
+					} else {
+						var liveBranch282 = BloodGate.EarthPillars_rise_branch2.observe(settle == 3);
+						if (liveBranch282.probe == 2) liveBranch282 = liveBranch282.observe(layer.isExposed());
+						if (liveBranch282.probe == 3) liveBranch282 = liveBranch282.observe(cell.getType().isSolid());
+						if (liveBranch282.accept()) {
 						EarthLayers.settled(layer);
+					}
 					}
 				}
 			}
 		}
 
 		private boolean canEdit(Block block) {
-			if (!dryCell(block)) return false;
-			TempBlock layer = TempBlock.get(block);
-			return layer == null ? !borrowed.containsKey(block) && !TempBlock.hasRecoveryRecord(block)
-					: changes.contains(layer) && layer.isExposed() || borrowed.get(block) == layer && EarthLayers.settledSource(block);
+			TempBlock layer = null;
+			int op = COLUMN_EDITABLE[0];
+			while (op > 0) {
+				boolean result = switch (op) {
+					case BloodRules.COLUMNCAST_OP_DRY -> dryCell(block);
+					case BloodRules.COLUMNCAST_OP_LAYER -> (layer = TempBlock.get(block)) != null;
+					case BloodRules.COLUMNCAST_OP_ABSENT -> borrowed.containsKey(block);
+					case BloodRules.COLUMNCAST_OP_RECOVERY -> TempBlock.hasRecoveryRecord(block);
+					case BloodRules.COLUMNCAST_OP_OWNED -> changes.contains(layer);
+					case BloodRules.COLUMNCAST_OP_UNCOVERED -> layer.isExposed();
+					case BloodRules.COLUMNCAST_OP_BORROWED -> borrowed.get(block) == layer;
+					case BloodRules.COLUMNCAST_OP_SETTLED -> EarthLayers.settledSource(block);
+					default -> throw new IllegalStateException("Unknown pillar editable query");
+				};
+				op = COLUMN_EDITABLE[2 * op + (result ? 1 : 0)];
+			}
+			return op == -1;
 		}
 
 		private void revert() {
@@ -250,7 +387,9 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 
 	public EarthPillars(final Player player, final boolean fall) {
 		super(player);
-		if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)) return;
+		var gate1009 = BloodGate.EarthPillars_EarthPillars_gate1.observe(bPlayer == null);
+		if (gate1009.probe == 2) gate1009 = gate1009.observe(bPlayer.canBendIgnoreBinds(this));
+		if (gate1009.accept()) return;
 		castWorld = player.getWorld();
 		center = player.getLocation();
 		Location below = center.clone().subtract(0, 1, 0);
@@ -260,95 +399,190 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		admitted = support.getBlockData();
 		if (!supported()) return;
 		double threshold = getConfig().getDouble("Abilities.Earth.EarthPillars.FallThreshold");
-		if (fall && player.getFallDistance() < threshold) return;
-		moveTerrain = getConfig().getBoolean("Abilities.Earth.EarthPillars.MoveTerrain", false);
-		blockDisplays = getConfig().getBoolean("Abilities.Earth.EarthPillars.BlockDisplays", true);
-		radius = fall && moveTerrain ? threshold : getConfig().getDouble("Abilities.Earth.EarthPillars.Radius");
-		damage = getConfig().getDouble("Abilities.Earth.EarthPillars.Damage.Value");
-		knockup = getConfig().getDouble("Abilities.Earth.EarthPillars.Knockup");
-		damaging = fall && moveTerrain || getConfig().getBoolean("Abilities.Earth.EarthPillars.Damage.Enabled");
-		if (fall && moveTerrain) {
-			damage *= knockup;
-			knockup += player.getFallDistance() / 100;
-		}
-		if (!moveTerrain) center = support.getLocation().add(.5, 1, .5);
+		if (!BloodRules.drill_fall(fall, fall ? player.getFallDistance() : 0, threshold)) return;
+		moveTerrain = getConfig().getBoolean("Abilities.Earth.EarthPillars.MoveTerrain", BloodTuning.Read_Earth_EarthPillars_MoveTerrain);
+		blockDisplays = getConfig().getBoolean("Abilities.Earth.EarthPillars.BlockDisplays", BloodTuning.Read_Earth_EarthPillars_BlockDisplays);
+		var decision569 = BloodGate.EarthPillars_EarthPillars_decision1.observe(fall);
+		if (decision569.probe == 2) decision569 = decision569.observe(moveTerrain);
+		boolean impact = decision569.accept();
+		double[] plan = new double[6];
+		damaging = BloodRules.finallandscape_pillars(fall, moveTerrain, impact ? player.getFallDistance() : 0f, threshold,
+				impact ? 0 : getConfig().getDouble("Abilities.Earth.EarthPillars.Radius"),
+				getConfig().getDouble("Abilities.Earth.EarthPillars.Damage.Value"),
+				getConfig().getDouble("Abilities.Earth.EarthPillars.Knockup"),
+				!impact && getConfig().getBoolean("Abilities.Earth.EarthPillars.Damage.Enabled"), plan);
+		radius = plan[0];
+		damage = plan[1];
+		knockup = plan[2];
+		liftLimit = plan[5];
+		if (!moveTerrain) center = support.getLocation().add(plan[3], plan[4], plan[3]);
 		start(false);
-		if (isStarted() && !isRemoved() && !supported()) remove();
+		var effectGate173 = BloodGate.EarthPillars_EarthPillars_effect1.observe(isStarted());
+		if (effectGate173.probe == 2) effectGate173 = effectGate173.observe(isRemoved());
+		if (effectGate173.probe == 3) effectGate173 = effectGate173.observe(supported());
+		if (effectGate173.accept()) remove();
 	}
 
 	private boolean activeCaster() {
-		return !isRemoved() && player.isOnline() && !player.isDead() && player.getWorld() == castWorld
-				&& bPlayer == BendingPlayer.getBendingPlayer(player);
+		var policy = BloodGate.EarthPillars_activeCaster;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isRemoved();
+		        case 2 -> player.isOnline();
+		        case 3 -> player.isDead();
+		        case 4 -> player.getWorld() == castWorld;
+		        case 5 -> bPlayer == BendingPlayer.getBendingPlayer(player);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean dryCell(Block block) {
 		Location at = block.getLocation();
-		return activeCaster() && at.getWorld() == castWorld && loaded(at)
-				&& castWorld.getWorldBorder().isInside(at.clone().add(.5, .5, .5))
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, at) && activeCaster() && loaded(at)
-				&& !getMovedEarth().containsKey(block) && !getPreventEarthbendingBlocks().contains(block)
-				&& !(block.getState() instanceof TileState) && !block.isLiquid() && !isWater(block.getBlockData());
+		var decision570 = BloodGate.EarthPillars_dryCell_decision1.observe(activeCaster());
+		if (decision570.probe == 2) decision570 = decision570.observe(at.getWorld() == castWorld);
+		if (decision570.probe == 3) decision570 = decision570.observe(loaded(at));
+		if (decision570.probe == 4) decision570 = decision570.observe(castWorld.getWorldBorder().isInside(at.clone().add(.5, .5, .5)));
+		if (decision570.probe == 5) decision570 = decision570.observe(GeneralMethods.isRegionProtectedFromBuild(this, at));
+		if (decision570.probe == 6) decision570 = decision570.observe(activeCaster());
+		if (decision570.probe == 7) decision570 = decision570.observe(loaded(at));
+		if (decision570.probe == 8) decision570 = decision570.observe(getMovedEarth().containsKey(block));
+		if (decision570.probe == 9) decision570 = decision570.observe(getPreventEarthbendingBlocks().contains(block));
+		if (decision570.probe == 10) decision570 = decision570.observe(block.getState() instanceof TileState);
+		if (decision570.probe == 11) decision570 = decision570.observe(block.isLiquid());
+		if (decision570.probe == 12) decision570 = decision570.observe(isWater(block.getBlockData()));
+		return decision570.accept();
 	}
 
 	// Input, start listeners and the first progress tick can all observe different terrain.
 	private boolean supported() {
-		if (!activeCaster() || !loaded(center) || !dryCell(support) || !isEarthbendable(support)) return false;
-		return dryCell(support.getRelative(BlockFace.UP)) && sameSupport();
+		var gate1010 = BloodGate.EarthPillars_supported_gate1.observe(activeCaster());
+		if (gate1010.probe == 2) gate1010 = gate1010.observe(loaded(center));
+		if (gate1010.probe == 3) gate1010 = gate1010.observe(dryCell(support));
+		if (gate1010.probe == 4) gate1010 = gate1010.observe(isEarthbendable(support));
+		if (gate1010.accept()) return false;
+		var decision571 = BloodGate.EarthPillars_supported_decision1.observe(dryCell(support.getRelative(BlockFace.UP)));
+		if (decision571.probe == 2) decision571 = decision571.observe(sameSupport());
+		return decision571.accept();
 	}
 
 	private boolean sameSupport() {
-		if (!activeCaster() || !loaded(center)) return false;
+		var gate1011 = BloodGate.EarthPillars_sameSupport_gate1.observe(activeCaster());
+		if (gate1011.probe == 2) gate1011 = gate1011.observe(loaded(center));
+		if (gate1011.accept()) return false;
 		Block above = support.getRelative(BlockFace.UP);
-		return EarthLayers.openSurface(this, above) && !above.isLiquid() && !isWater(above.getBlockData())
-				&& !TempBlock.isTempBlock(above) && !TempBlock.hasRecoveryRecord(above)
-				&& (supportLayer == null ? !TempBlock.isTempBlock(support) && !TempBlock.hasRecoveryRecord(support)
-						: TempBlock.get(support) == supportLayer && EarthLayers.settledSource(support))
-				&& admitted.equals(support.getBlockData()) && (!firstTime || player.getLocation().getBlock().equals(above));
+		int op = COLUMN_SUPPORT[0];
+		while (op > 0) {
+			boolean result = switch (op) {
+				case BloodRules.COLUMNCAST_OP_OPEN -> EarthLayers.openSurface(this, above);
+				case BloodRules.COLUMNCAST_OP_LIQUID -> above.isLiquid();
+				case BloodRules.COLUMNCAST_OP_WATER -> isWater(above.getBlockData());
+				case BloodRules.COLUMNCAST_OP_TEMPORARY -> TempBlock.isTempBlock(above);
+				case BloodRules.COLUMNCAST_OP_PENDING -> TempBlock.hasRecoveryRecord(above);
+				case BloodRules.COLUMNCAST_OP_LEASE -> supportLayer != null;
+				case BloodRules.COLUMNCAST_OP_CHANGED -> TempBlock.isTempBlock(support);
+				case BloodRules.COLUMNCAST_OP_RECORD -> TempBlock.hasRecoveryRecord(support);
+				case BloodRules.COLUMNCAST_OP_MATCHES -> TempBlock.get(support) == supportLayer;
+				case BloodRules.COLUMNCAST_OP_STABLE -> EarthLayers.settledSource(support);
+				case BloodRules.COLUMNCAST_OP_ADMITTED -> admitted.equals(support.getBlockData());
+				case BloodRules.COLUMNCAST_OP_INITIAL -> firstTime;
+				case BloodRules.COLUMNCAST_OP_STANDING -> player.getLocation().getBlock().equals(above);
+				default -> throw new IllegalStateException("Unknown pillar support query");
+			};
+			op = COLUMN_SUPPORT[2 * op + (result ? 1 : 0)];
+		}
+		return op == -1;
 	}
 
 	private boolean atTargetFloor(LivingEntity target, Block floor) {
 		Location feet = target.getLocation();
-		double range = Math.clamp(radius, 0, moveTerrain ? 32 : 16);
-		return activeCaster() && feet.getWorld() == castWorld && loaded(feet) && target.isOnGround()
-				&& feet.distanceSquared(center) <= range * range && feet.getBlock().getRelative(BlockFace.DOWN).equals(floor);
+		double sampled = radius;
+		var decision572 = BloodGate.EarthPillars_atTargetFloor_decision1.observe(activeCaster());
+		if (decision572.probe == 2) decision572 = decision572.observe(feet.getWorld() == castWorld);
+		if (decision572.probe == 3) decision572 = decision572.observe(loaded(feet));
+		if (decision572.probe == 4) decision572 = decision572.observe(target.isOnGround());
+		if (decision572.probe == 5) decision572 = decision572.observe(BloodRules.quake_target(sampled, moveTerrain, feet.distanceSquared(center)));
+		if (decision572.probe == 6) decision572 = decision572.observe(feet.getBlock().getRelative(BlockFace.DOWN).equals(floor));
+		return decision572.accept();
 	}
 
 	private boolean validTarget(LivingEntity target) {
-		if (!activeCaster() || target == player || !target.isValid() || target.isDead() || target.isInvulnerable()
-				|| target.hasMetadata("BendingImmunity") || target.getWorld() != castWorld
-				|| !loaded(target.getLocation()) || GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation())) return false;
-		if (target instanceof Player other && (!player.canSee(other) || other.getGameMode() == GameMode.CREATIVE
-				|| other.getGameMode() == GameMode.SPECTATOR || !target.getWorld().getPVP()
-				|| Commands.invincible.contains(target.getName()))) return false;
-		return activeCaster() && target.getWorld() == castWorld && !BendingBoardManager.isTeammate(player, target);
+		var gate1012 = BloodGate.EarthPillars_validTarget_gate1.observe(activeCaster());
+		if (gate1012.probe == 2) gate1012 = gate1012.observe(target == player);
+		if (gate1012.probe == 3) gate1012 = gate1012.observe(target.isValid());
+		if (gate1012.probe == 4) gate1012 = gate1012.observe(target.isDead());
+		if (gate1012.probe == 5) gate1012 = gate1012.observe(target.isInvulnerable());
+		if (gate1012.probe == 6) gate1012 = gate1012.observe(target.hasMetadata("BendingImmunity"));
+		if (gate1012.probe == 7) gate1012 = gate1012.observe(target.getWorld() != castWorld);
+		if (gate1012.probe == 8) gate1012 = gate1012.observe(loaded(target.getLocation()));
+		if (gate1012.probe == 9) gate1012 = gate1012.observe(GeneralMethods.isRegionProtectedFromBuild(this, target.getLocation()));
+		if (gate1012.accept()) return false;
+		if (target instanceof Player other) {
+			int op = COLUMN_PLAYER[0];
+			while (op > 0) {
+				boolean result = switch (op) {
+					case BloodRules.COLUMNCAST_OP_VISIBLE -> player.canSee(other);
+					case BloodRules.COLUMNCAST_OP_CREATIVE -> other.getGameMode() == GameMode.CREATIVE;
+					case BloodRules.COLUMNCAST_OP_SPECTATOR -> other.getGameMode() == GameMode.SPECTATOR;
+					case BloodRules.COLUMNCAST_OP_PVP -> target.getWorld().getPVP();
+					case BloodRules.COLUMNCAST_OP_IMMUNE -> Commands.invincible.contains(target.getName());
+					default -> throw new IllegalStateException("Unknown pillar player query");
+				};
+				op = COLUMN_PLAYER[2 * op + (result ? 1 : 0)];
+			}
+			if (op != -1) return false;
+		}
+		var decision573 = BloodGate.EarthPillars_validTarget_decision1.observe(activeCaster());
+		if (decision573.probe == 2) decision573 = decision573.observe(target.getWorld() == castWorld);
+		if (decision573.probe == 3) decision573 = decision573.observe(BendingBoardManager.isTeammate(player, target));
+		return decision573.accept();
 	}
 
 	private static boolean loaded(final Location at) {
 		var world = at.getWorld();
-		return world != null && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
-				&& world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+		int op = COLUMN_LOADED[0];
+		while (op > 0) {
+			boolean result = switch (op) {
+				case BloodRules.COLUMNCAST_OP_WORLD -> world != null;
+				case BloodRules.COLUMNCAST_OP_LOWER -> at.getBlockY() >= world.getMinHeight();
+				case BloodRules.COLUMNCAST_OP_UPPER -> at.getBlockY() < world.getMaxHeight();
+				case BloodRules.COLUMNCAST_OP_CHUNK -> world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+				default -> throw new IllegalStateException("Unknown pillar loaded query");
+			};
+			op = COLUMN_LOADED[2 * op + (result ? 1 : 0)];
+		}
+		return op == -1;
 	}
 
 	private boolean canLift(final LivingEntity target, final double lift) {
-		if (!Double.isFinite(lift) || lift <= 0 || lift > 3 || !validTarget(target) || target.isInsideVehicle()
-				|| target.hasMetadata("BendingMovementImmunity") || MovementHandler.isStopped(target)) return false;
+		var decision574 = BloodGate.EarthPillars_canLift_decision1.observe(BloodRules.quake_lift(0, lift, 0, liftLimit));
+		if (decision574.probe == 2) decision574 = decision574.observe(validTarget(target));
+		if (decision574.probe == 3) decision574 = decision574.observe(target.isInsideVehicle());
+		if (decision574.probe == 4) decision574 = decision574.observe(target.hasMetadata("BendingMovementImmunity"));
+		if (decision574.probe == 5) decision574 = decision574.observe(MovementHandler.isStopped(target));
+		if (decision574.accept()) return false;
 		// Check the whole rider, including headroom and the far side of a chunk boundary.
 		var box = target.getBoundingBox();
-		if (box.getWidthX() > 8 || box.getWidthZ() > 8 || box.getHeight() > 16) return false;
-		int bottom = (int) Math.floor(box.getMinY() + 1e-7);
-		int top = (int) Math.floor(box.getMaxY() + lift - 1e-7);
-		if (bottom < castWorld.getMinHeight() || top >= castWorld.getMaxHeight()) return false;
-		for (int x = (int) Math.floor(box.getMinX() + 1e-7); x <= Math.floor(box.getMaxX() - 1e-7); x++) {
-			for (int z = (int) Math.floor(box.getMinZ() + 1e-7); z <= Math.floor(box.getMaxZ() - 1e-7); z++) {
-				if (!castWorld.isChunkLoaded(x >> 4, z >> 4)) return false;
-				for (int y = bottom; y <= top; y++) {
-					Block cell = castWorld.getBlockAt(x, y, z);
-					if (!EarthLayers.clearAtFeet(this, cell, box.getMinY()) || !castWorld.getWorldBorder().isInside(cell.getLocation().add(.5, .5, .5))
-							|| GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) return false;
-				}
+		int[] cells = new int[2 + 9 * 9 * 2];
+		int end = BloodRules.quake_rider(lift, box.getMinX(), box.getMinY(), box.getMinZ(),
+				box.getMaxX(), box.getMaxY(), box.getMaxZ(), castWorld.getMinHeight(), castWorld.getMaxHeight(), cells);
+		if (end == 0) return false;
+		for (int i = 2; i < end; i += 2) {
+			int x = cells[i], z = cells[i + 1];
+			if (!castWorld.isChunkLoaded(x >> 4, z >> 4)) return false;
+			for (int y = cells[0]; y <= cells[1]; y++) {
+				Block cell = castWorld.getBlockAt(x, y, z);
+				var gate1013 = BloodGate.EarthPillars_canLift_gate1.observe(EarthLayers.clearAtFeet(this, cell, box.getMinY()));
+				if (gate1013.probe == 2) gate1013 = gate1013.observe(castWorld.getWorldBorder().isInside(cell.getLocation().add(.5, .5, .5)));
+				if (gate1013.probe == 3) gate1013 = gate1013.observe(GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation()));
+				if (gate1013.accept()) return false;
 			}
 		}
-		return activeCaster() && target.getWorld() == castWorld && target.getBoundingBox().equals(box);
+		var decision575 = BloodGate.EarthPillars_canLift_decision2.observe(activeCaster());
+		if (decision575.probe == 2) decision575 = decision575.observe(target.getWorld() == castWorld);
+		if (decision575.probe == 3) decision575 = decision575.observe(target.getBoundingBox().equals(box));
+		return decision575.accept();
 	}
 
 	public void affect(final LivingEntity target) {
@@ -358,31 +592,51 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 	private boolean lift(LivingEntity target, double speed, Pillar pillar, Block destination) {
 		if (!canLift(target, speed)) return false;
 		Location from = target.getLocation();
-		return GeneralMethods.trySetVelocity(this, target, new Vector(0, speed, 0), (affected, velocity) ->
-				affected == target && velocity.getX() == 0 && velocity.getZ() == 0 && velocity.getY() <= speed
-				&& canLift(target, velocity.getY())
-				&& (destination == null ? supported() && pillar.ready()
-						: pillar.intact() && pillar.canEdit(destination) && pillar.openFront(destination)
-						&& target.getBoundingBox().overlaps(BoundingBox.of(destination)))
-				&& activeCaster() && target.getWorld() == castWorld && from.distanceSquared(target.getLocation()) < 1e-8);
+		return GeneralMethods.trySetVelocity(this, target, new Vector(0, speed, 0), (affected, velocity) -> {
+			int op = COLUMN_LIFT[0];
+			while (op > 0) {
+				boolean result = switch (op) {
+					case BloodRules.COLUMNCAST_OP_IDENTITY -> affected == target;
+					case BloodRules.COLUMNCAST_OP_VERTICAL -> BloodRules.quake_lift(velocity.getX(), velocity.getY(), velocity.getZ(), speed);
+					case BloodRules.COLUMNCAST_OP_RIDER -> canLift(target, velocity.getY());
+					case BloodRules.COLUMNCAST_OP_LAUNCH -> destination == null;
+					case BloodRules.COLUMNCAST_OP_SUPPORTED -> supported();
+					case BloodRules.COLUMNCAST_OP_PREPARED -> pillar.ready();
+					case BloodRules.COLUMNCAST_OP_SOLID -> pillar.intact();
+					case BloodRules.COLUMNCAST_OP_ALLOWED -> pillar.canEdit(destination);
+					case BloodRules.COLUMNCAST_OP_CLEAR -> pillar.openFront(destination);
+					case BloodRules.COLUMNCAST_OP_OVERLAP -> target.getBoundingBox().overlaps(BoundingBox.of(destination));
+					case BloodRules.COLUMNCAST_OP_ACTIVE -> activeCaster();
+					case BloodRules.COLUMNCAST_OP_SAMEWORLD -> target.getWorld() == castWorld;
+					case BloodRules.COLUMNCAST_OP_CONTACT -> BloodRules.drill_contact(true, from.distanceSquared(target.getLocation()));
+					default -> throw new IllegalStateException("Unknown pillar lift query");
+				};
+				op = COLUMN_LIFT[2 * op + (result ? 1 : 0)];
+			}
+			return op == -1;
+		});
 	}
 
-	private static BlockData harden(BlockData source) {
-		return switch (source.getMaterial()) {
-			case SAND -> Material.SANDSTONE.createBlockData();
-			case RED_SAND -> Material.RED_SANDSTONE.createBlockData();
-			case GRAVEL -> Material.STONE.createBlockData();
-			default -> {
+	private static BlockData harden(BlockData source, int kind) {
+		return switch (kind) {
+			case 1 -> Material.SANDSTONE.createBlockData();
+			case 2 -> Material.RED_SANDSTONE.createBlockData();
+			case 3 -> Material.STONE.createBlockData();
+			case 4 -> {
 				String name = source.getMaterial().name();
 				Material concrete = name.endsWith("_CONCRETE_POWDER") ? Material.getMaterial(name.replace("_POWDER", "")) : null;
 				yield concrete != null ? concrete.createBlockData() : source;
 			}
+			default -> source;
 		};
 	}
 
 	@Override
 	public void progress() {
-		if (progressing || !isStarted() || isRemoved()) return;
+		var gate1014 = BloodGate.EarthPillars_progress_gate1.observe(progressing);
+		if (gate1014.probe == 2) gate1014 = gate1014.observe(isStarted());
+		if (gate1014.probe == 3) gate1014 = gate1014.observe(isRemoved());
+		if (gate1014.accept()) return;
 		progressing = true;
 		try {
 			advance();
@@ -391,36 +645,78 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 		}
 	}
 
-	private void advance() {
-		if (!activeCaster() || (finishedAt < 0 && !bPlayer.canBendIgnoreBindsCooldowns(this))) {
-			remove();
-			return;
+	private boolean groundedCandidate(Entity entity) {
+		int op = COLUMN_GROUNDED[0];
+		while (op > 0) {
+			boolean result = switch (op) {
+				case BloodRules.COLUMNCAST_OP_LIVING -> entity instanceof LivingEntity;
+				case BloodRules.COLUMNCAST_OP_GROUNDED -> ((LivingEntity) entity).isOnGround();
+				case BloodRules.COLUMNCAST_OP_VALID -> validTarget((LivingEntity) entity);
+				default -> throw new IllegalStateException("Unknown pillar grounded query");
+			};
+			op = COLUMN_GROUNDED[2 * op + (result ? 1 : 0)];
 		}
-		long now = getRunningTicks() * 50L;
-		if (firstTime) {
-			if (!supported() || !Double.isFinite(radius) || radius <= 0) { remove(); return; }
+		return op == -1;
+	}
+
+	private boolean admittedColumns() {
+		int op = COLUMN_ADMISSION[0];
+		while (op > 0) {
+			boolean result = switch (op) {
+				case BloodRules.COLUMNCAST_OP_MINIMUM -> pillars.size() >= policy[1];
+				case BloodRules.COLUMNCAST_OP_PERMITTED -> bPlayer.canBendIgnoreBinds(this);
+				case BloodRules.COLUMNCAST_OP_BASE -> supported();
+				default -> throw new IllegalStateException("Unknown pillar admission query");
+			};
+			op = COLUMN_ADMISSION[2 * op + (result ? 1 : 0)];
+		}
+		return op == -1;
+	}
+
+	private void advance() {
+		var decision576 = BloodGate.EarthPillars_advance_decision1.observe(activeCaster());
+		if (decision576.probe == 2) decision576 = decision576.observe(castClock[2] != 0);
+		if (decision576.probe == 3) decision576 = decision576.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		boolean active = decision576.accept();
+		int action = BloodRules.finallandscape_clock(0, active, pillars.size(), firstTime, moveTerrain, finishedAt,
+				active ? getRunningTicks() : 0, castClock);
+		if (action < 0) { remove(); return; }
+		long now = castClock[0];
+		if (action == 1) {
+			double reach = supported() ? BloodRules.quake_area(radius, moveTerrain, limits) : -1;
+			var decision577 = BloodGate.EarthPillars_advance_decision2.observe(reach < 0);
+			if (decision577.probe == 2) decision577 = decision577.observe(BloodRules.drill_admission(moveTerrain, limits[0], policy) == 0);
+			if (decision577.accept()) { remove(); return; }
 			var columns = new java.util.HashSet<Block>();
-			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, center, Math.clamp(radius, 0, moveTerrain ? 32 : 16))) {
-				if (!(entity instanceof LivingEntity target) || !target.isOnGround() || !validTarget(target)) continue;
+			for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, center, reach)) {
+				if (!groundedCandidate(entity)) continue;
+				LivingEntity target = (LivingEntity) entity;
 				Block floor = target.getLocation().getBlock().getRelative(BlockFace.DOWN);
-				if (!atTargetFloor(target, floor) || moveTerrain && columns.contains(floor)) continue;
+				var gate1015 = BloodGate.EarthPillars_advance_gate1.observe(atTargetFloor(target, floor));
+				if (gate1015.probe == 2) gate1015 = gate1015.observe(policy[0] != 0);
+				if (gate1015.probe == 3) gate1015 = gate1015.observe(columns.contains(floor));
+				if (gate1015.accept()) continue;
 				Pillar pillar = new Pillar(floor, target);
 				if (pillar.ready()) {
 					pillars.add(pillar);
 					columns.add(floor);
 				}
-				if (pillars.size() >= 32) break;
+				if (pillars.size() >= policy[2]) break;
 			}
 			// Bend and region hooks can change either end of the cast during candidate selection.
-			if (pillars.isEmpty() || !bPlayer.canBendIgnoreBinds(this) || !supported()) { remove(); return; }
+			if (!admittedColumns()) { remove(); return; }
 			for (Pillar pillar : List.copyOf(pillars)) if (!pillar.ready()) pillars.remove(pillar);
-			if (pillars.isEmpty() || !sameSupport() || bPlayer.isOnCooldown(this) || !Stamina.spend(this, false)) {
-				remove();
-				return;
-			}
-			released = getRunningTicks();
+			int count = pillars.size();
+			var decision578 = BloodGate.EarthPillars_advance_decision3.observe(count >= policy[1]);
+			if (decision578.probe == 2) decision578 = decision578.observe(sameSupport());
+			if (decision578.probe == 3) decision578 = decision578.observe(bPlayer.isOnCooldown(this));
+			if (decision578.probe == 4) decision578 = decision578.observe(Stamina.spend(this, false));
+			boolean paid = decision578.accept();
+			action = BloodRules.finallandscape_clock(1, paid, count, firstTime, moveTerrain, finishedAt, paid ? getRunningTicks() : 0, castClock);
+			if (action < 0) { remove(); return; }
+			released = castClock[1];
 			firstTime = false;
-			if (!moveTerrain) {
+			if (action == 2) {
 				finishedAt = now;
 				bPlayer.addCooldown(this);
 				if (!supported()) { remove(); return; }
@@ -429,29 +725,37 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 			}
 			// A vetoed hit must never be followed by the physical pillar's displacement.
 		}
-		if (!moveTerrain || finishedAt < 0) {
+		var gate1016 = BloodGate.EarthPillars_advance_gate2.observe(action == 2);
+		if (gate1016.probe == 2) gate1016 = gate1016.observe(action == 3);
+		if (gate1016.accept()) {
 			for (Pillar pillar : List.copyOf(pillars)) {
 				if (isRemoved()) return;
 				pillar.launch();
 			}
 		}
-		if (!moveTerrain) {
+		long duration = castClock[4] != 0
+				? getConfig().getLong("Abilities.Earth.EarthPillars.Duration", BloodTuning.Read_Earth_EarthPillars_Duration) : 0;
+		int phase = BloodRules.sand_columns(moveTerrain, now, finishedAt, nextStep, duration);
+		if (phase < 0) { remove(); return; }
+		if (phase == 0) return;
+		if (phase == 1) {
 			for (Pillar pillar : List.copyOf(pillars)) pillar.animate();
-			if (pillars.stream().allMatch(pillar -> pillar.finished)) remove();
+			finishColumns(now);
 			return;
 		}
-		if (finishedAt >= 0) {
-			if (now - finishedAt >= Math.max(50, getConfig().getLong("Abilities.Earth.EarthPillars.Duration", 120000))) remove();
-			return;
-		}
-		if (now < nextStep) return;
-		double speed = Math.max(.1, getConfig().getDouble("Abilities.Earth.RaiseEarth.Speed", 10));
-		nextStep = now + Math.max(50, Math.round(1000 / speed));
+		nextStep = BloodRules.sand_next_step(now, getConfig().getDouble("Abilities.Earth.RaiseEarth.Speed", BloodTuning.Read_Earth_RaiseEarth_Speed));
 		for (Pillar pillar : List.copyOf(pillars)) {
 			pillar.rise();
 			if (isRemoved()) return;
 		}
-		if (pillars.stream().allMatch(pillar -> pillar.finished)) {
+		finishColumns(now);
+	}
+
+	private void finishColumns(long now) {
+		if (!pillars.stream().allMatch(pillar -> pillar.finished)) return;
+		int action = BloodRules.finallandscape_clock(2, true, pillars.size(), firstTime, moveTerrain, finishedAt, 0, castClock);
+		if (action < 0) remove();
+		else {
 			finishedAt = now;
 			bPlayer.addCooldown(this);
 		}
@@ -466,12 +770,12 @@ public class EarthPillars extends EarthAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.EarthPillars.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthPillars.isHarmlessAbility;
 	}
 
 	@Override

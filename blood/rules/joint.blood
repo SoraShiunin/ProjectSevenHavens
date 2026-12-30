@@ -1,0 +1,214 @@
+// Cooperative fronts, elemental delivery and two-player actions.
+// Coordinates remain in world space. Collision queries and cancellable
+// operations consume the plans in the same order as the server tick.
+priv fn joint_length_sq(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+priv fn joint_lift(y: f64) -> f64 {
+    let floor_y = std.f64.floor(y)
+    if y - floor_y < 0.04 { floor_y + 0.04 } else { y }
+}
+
+// Gravity probes must see raw positions before correcting for the block
+// surface. The first over-limit probe can still encounter solid support.
+pub fn joint_front(x: f64, y: f64, z: f64, dx: f64, dz: f64, speed: f64, drop: f64, mut plan: [f64]) -> i32 {
+    plan[0] = x + dx*speed
+    plan[1] = joint_lift(y)
+    plan[2] = z + dz*speed
+    let low = plan[1] - drop - 0.00001
+    let height = plan[1]
+    let i: u64 = 3
+    while i + 1 < plan.len() {
+        plan[i] = height - 0.2
+        height = joint_lift(plan[i])
+        plan[i+1] = height
+        if height < low { return i.to_i32() }
+        i += 2
+    }
+    -1
+}
+
+// Nearest-first inlet order. Preserve x/y/z scan order within each shell.
+pub fn joint_inlets(radius: i32, mut xyz: [i32]) -> i32 {
+    let side = (2*radius+1).to_u64()
+    let count: u64 = 0
+    let shells = ((radius+1)*(radius+1)+1).to_u64()
+    for shell in 0..shells {
+        for ix in 0..side {
+            let x = ix.to_i32()-radius
+            for iy in 0..side {
+                let y = iy.to_i32()-radius
+                let rest = shell.to_i32() - x*x - y*y
+                if rest < 0 { continue }
+                for iz in 0..side {
+                    let z = iz.to_i32()-radius
+                    if z*z != rest { continue }
+                    xyz[count] = x
+                    xyz[count+1] = y
+                    xyz[count+2] = z
+                    count += 3
+                }
+            }
+        }
+    }
+    count.to_i32()
+}
+
+// Shared cloud travel. 1 uses the cloud's rotation, 2 the destination's.
+// Storms move horizontally and stay tethered to the original impact.
+pub fn joint_cloud(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, storm: bool, ox: f64, oy: f64, oz: f64, mut point: [f64]) -> i32 {
+    let target_y = if storm { y } else { ty }
+    let dx = tx-x
+    let dy = target_y-y
+    let dz = tz-z
+    let squared = joint_length_sq(dx, dy, dz)
+    let arrived = squared <= speed*speed
+    if arrived {
+        point[0] = tx
+        point[1] = target_y
+        point[2] = tz
+    } else {
+        let length = std.f64.sqrt(squared)
+        point[0] = x + dx / length * speed
+        point[1] = y + dy / length * speed
+        point[2] = z + dz / length * speed
+    }
+    if storm && !(joint_length_sq(point[0]-ox, point[1]-oy, point[2]-oz) <= 676.0) { return 0 }
+    if arrived { 2 } else { 1 }
+}
+
+// Initial aim, ongoing steering, released rain, or timeout. Once released
+// each stream has a separate collision result, with a shared falling cap.
+pub fn joint_burst(age: i32, steering: bool, falling: i32, mut state: [i32]) -> i32 {
+    state[0] = falling + 1
+    if age == 1 { return 1 }
+    if steering { return if age > 120 { -1 } else { 2 } }
+    if state[0] >= 16 { 4 } else { 3 }
+}
+
+// The same radial plan drives the pillar's spokes, the molten fragments,
+// and the two alternating rings of rain. Host trigonometry is kept exact.
+pub fn joint_rays(kind: i32, mut rays: [f64]) -> i32 {
+    let count = rays.len()/4
+    for i in 0..count {
+        let b = i*4
+        let radius: f64 = if kind == 0 { 0.65 } else if kind == 1 { 0.39 } else if i % 2 == 0 { 0.7 } else { 1.32 }
+        let x = radius*rays[b]
+        let z = radius*rays[b+2]
+        rays[b] = x
+        rays[b+2] = z
+        if kind == 0 { rays[b+3] = 0.84 / std.f64.maximum(std.f64.abs(x),std.f64.abs(z)) }
+        if kind == 1 { rays[b+1] = if i % 2 == 0 { 0.12 } else { 0.27 } }
+    }
+    count.to_i32()
+}
+
+// Molten boulders and shards are swept in steps of no more than .18.
+// Fragment velocity changes only after the whole sweep succeeds.
+pub fn joint_sweep(x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    let length = std.f64.sqrt(joint_length_sq(x,y,z))
+    let count = std.f64.maximum(1.0, -std.f64.floor(-(length / 0.18)))
+    let fraction = 1.0 / count
+    plan[0] = x * fraction
+    plan[1] = y * fraction
+    plan[2] = z * fraction
+    plan[3] = x * 0.97
+    plan[4] = y * 0.97 - 0.045
+    plan[5] = z * 0.97
+    count.to_i32()
+}
+
+// Mud descends first. Once grounded, evaluate all five wave heights and
+// schedule the sound and burial deadlines in a single frame.
+pub fn joint_mud(tick: i32, falling: bool, y: f64, landing: f64, mut frame: [f64]) -> i32 {
+    if tick > 52 { return -1 }
+    if falling {
+        frame[0] = std.f64.maximum(landing, y - 0.48)
+        return 0
+    }
+    for i in 0..5 {
+        frame[i] = 1.55 - 0.17 * std.f64.abs(i.to_f64() - 2.0) + 0.13 * frame[i]
+    }
+    frame[5] = (tick+22).to_f64()
+    if tick % 6 == 1 { 2 } else { 1 }
+}
+
+// The ridge has at least four samples even for a vertical launch.
+pub fn joint_ridge(x: f64, z: f64, dx: f64, dz: f64, mut path: [f64]) -> i32 {
+    let distance = std.f64.sqrt(dx*dx + dz*dz)
+    let count = std.f64.maximum(4.0, -std.f64.floor(-(distance / 0.35)))
+    if !(count <= (path.len()/2).to_f64()) { return 0 }
+    for i in 0..count.to_u64() {
+        let fraction = (i+1).to_f64() / count
+        path[i*2] = x + dx*fraction
+        path[i*2+1] = z + dz*fraction
+    }
+    count.to_i32()
+}
+
+pub fn joint_kick(x: f64, y: f64, z: f64, speed: f64, launch: bool, mut impulse: [f64]) -> f64 {
+    let scale = if launch { 0.6 } else { speed }
+    impulse[0] = x * scale
+    impulse[1] = z * scale
+    if launch { 0.6 } else { std.f64.minimum(0.16, y * scale) }
+}
+
+// A support pair must flank the victim by at least ninety degrees.
+pub fn joint_flank(ax: f64, az: f64, bx: f64, bz: f64) -> bool {
+    ax*ax + az*az > 0.0001 && bx*bx + bz*bz > 0.0001 && ax*bx + az*bz <= 0.0
+}
+
+pub fn joint_pull(x: f64, y: f64, z: f64, mut motion: [f64]) -> f64 {
+    let dx = x*0.4
+    let dy = y*0.4
+    let dz = z*0.4
+    let square = joint_length_sq(dx,dy,dz)
+    if square > 0.36 {
+        let length = std.f64.sqrt(square)
+        motion[0] = dx / length * 0.6
+        motion[1] = dz / length * 0.6
+        return dy / length * 0.6
+    }
+    motion[0] = dx
+    motion[1] = dz
+    dy
+}
+
+// Eclipse guard accepts the forward spherical cap, including the rim.
+pub fn joint_guard(dx: f64, dy: f64, dz: f64, fx: f64, fy: f64, fz: f64, radius: f64) -> bool {
+    let depth = fx*dx + fy*dy + fz*dz
+    let square = joint_length_sq(dx,dy,dz)
+    depth > 0.0 && depth >= 0.6*std.f64.sqrt(square) && square <= radius*radius
+}
+
+// Membership modes are distinct. A player cannot displace an existing
+// pair, and a self-link must be authorized again after operator changes.
+pub fn joint_link(creating: bool, solo: bool, same: bool, op: bool, linked: bool, free: bool) -> bool {
+    if creating { return free && solo == same && (!same || op) }
+    linked && (!same || op)
+}
+
+// Advance only after a successful host handoff. Startup -> GUARD, catch ->
+// PASS, arrival -> READY, accepted punch -> BEAM. The returned shot has
+// one extra tick in its deadline so that the last block remains reachable.
+pub fn joint_eclipse(stage: i32, now: i64, beam_range: i32, mut clock: [i64]) -> i32 {
+    let ticks: i64 = if stage == -1 { 80 }
+        else if stage == 0 { 40 }
+        else if stage == 1 { 60 }
+        else if stage == 2 { beam_range.to_i64() + 1 }
+        else { 0 }
+    clock[0] = now.wrapping_add(ticks)
+    if ticks == 0 { 4 } else { stage+1 }
+}
+
+// Evaluate the rider before the sweep. Landing is re-read by Bukkit after
+// callbacks, using the returned latch and grace period.
+pub fn joint_flight(flight: i32, airborne: bool, ground: bool, kicking: bool, mut state: [i32]) -> i32 {
+    let raised = airborne || !ground
+    state[0] = if raised { 1 } else { 0 }
+    state[1] = if raised || flight > 4 { 1 } else { 0 }
+    if kicking { return 1 }
+    if raised && !ground && flight % 5 == 0 { return 2 }
+    0
+}

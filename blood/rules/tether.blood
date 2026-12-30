@@ -1,0 +1,169 @@
+// Spirit admission, tether selection, temporary bodies and paint marks.
+// Count in-flight reservations too. Java owns the reservation until the
+// cancellable start event has returned, including reentrant callbacks.
+pub fn tether_reserve(unique: bool, active: bool, total: i32, opening: i32, pending: bool) -> bool {
+    !pending && !(unique && active) && total + opening < 256
+}
+
+// Keep encounter order on ties. The range includes its boundary.
+pub fn tether_nearest(radius: f64, distances: [f64]) -> i32 {
+    let best = radius * radius
+    let selected: i32 = -1
+    for i in 0..distances.len() {
+        let d = distances[i]
+        if d <= best && (selected < 0 || d < best) {
+            selected = i.to_i32()
+            best = d
+        }
+    }
+    selected
+}
+
+// The same UUID after a login does not identify a continuing loan.
+pub fn tether_current(same_player: bool, same_light: bool, saved: i32, enabled: i32, now: i64, deadline: i64) -> bool {
+    same_player && same_light && saved == enabled && now < deadline
+}
+
+// A stale connection releases its glow before the next admission. A release
+// callback may clear the generation or reserve the slot for a different loan.
+pub fn tether_lend(replacing: bool, unchanged: bool, occupied: bool, removed: bool, count: i32, clearing: bool) -> bool {
+    if replacing && (!unchanged || occupied || removed) { return false }
+    count < 128 && !clearing
+}
+
+// A fresh login with a stale journal must not regrant revoked flight.
+pub fn tether_restore_flight(spectator: bool, first_try: bool, mode_matches: bool) -> bool {
+    (spectator || !first_try) && mode_matches
+}
+
+pub fn tether_saved_flight(speed: f64, allowed: bool, flying: bool) -> bool {
+    std.f64.is_finite(speed) && speed >= -1.0 && speed <= 1.0 && (!flying || allowed)
+}
+
+// Keep the bind and cooldown bypasses independent. Values are sampled by
+// the host after canBind and the ability cooldown check have completed.
+pub fn tether_bend(ignore_binds: bool, bound: bool, disabled_world: bool, global_off: bool, toggled: bool, element_on: bool) -> bool {
+    (ignore_binds || bound) && !disabled_world && !global_off && toggled && element_on
+}
+
+// Attribute transition: invalid, unchanged, remove transient, or replace it.
+// The host applies the change and rolls it back if Bukkit rejects a modifier.
+pub fn tether_form(factor: f64, present: bool, amount: f64) -> i32 {
+    if !std.f64.is_finite(factor) || factor <= 0.0 || factor > 3.0 { return 0 }
+    if (!present && factor == 1.0) || (present && amount == factor - 1.0) { return 1 }
+    if factor == 1.0 { return 2 }
+    3
+}
+
+// The vertical scan includes the cell below the feet for tall collision
+// shapes but ignores its hazards. Rounding retains the original .001 inset.
+pub fn tether_scan(low: f64, high: f64, width: f64, depth: f64, minimum: i32, maximum: i32, mut span: [i32]) -> bool {
+    if span.len() < 2 { return false }
+    if low < minimum.to_f64() || high > maximum.to_f64() || width > 16.0 || high - low > 16.0 || depth > 16.0 { return false }
+    let feet = low + 0.001
+    let bottom = feet.to_i32()
+    if feet < bottom.to_f64() { bottom -= 1 }
+    span[0] = bottom
+    span[1] = std.num.max(minimum, bottom - 1)
+    true
+}
+
+// SelfScale: deny, change normally, or journal a safe return before shrinking.
+pub fn tether_resize(factor: f64, online: bool, same_world: bool) -> i32 {
+    if !online || !same_world || !std.f64.is_finite(factor) { return 0 }
+    if factor < 1.0 { return 2 }
+    1
+}
+
+// Zero denotes the checkpoint. Other entries are offsets from the original
+// join location even when a teleport callback redirects the player elsewhere.
+pub fn tether_recover(checkpoint: bool, attempt: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 10 { return 0 }
+    let count: u64 = 0
+    if checkpoint {
+        plan[0] = 0
+        count = 1
+    }
+    for i in 0..8 {
+        plan[count] = i.to_i32() + 1
+        count += 1
+    }
+    plan[9] = if attempt < 5 { 10 } else { 0 }
+    count.to_i32()
+}
+
+// Local eviction precedes the global snapshot. Explicit punches always
+// draw, even when the previous mark was at exactly the same position.
+pub fn tether_mark(manual: bool, gap_squared: f64, count: i32) -> i32 {
+    if !manual && gap_squared < 0.0225 { return 0 }
+    if count >= 64 { return 2 }
+    1
+}
+
+// Each pair is queue length then first expiry. Keep tick values integral.
+pub fn tether_evict(queues: [i64]) -> i32 {
+    let count: i64 = 0
+    let best: i32 = -1
+    let deadline: i64 = 0
+    let i: u64 = 0
+    while i + 1 < queues.len() {
+        count += queues[i]
+        if queues[i] > 0 && (best < 0 || queues[i + 1] < deadline) {
+            deadline = queues[i + 1]
+            best = (i / 2).to_i32()
+        }
+        i += 2
+    }
+    if count >= 256 { return best }
+    -1
+}
+
+priv fn tether_match(chars: [i32], pos: u64, length: u64, word: str) -> bool {
+    if pos + word.len() > length { return false }
+    for i in 0..word.len() {
+        if chars[pos + i] != word.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+priv fn tether_suffix(chars: [i32], length: u64, word: str) -> bool {
+    length >= word.len() && tether_match(chars, length - word.len(), length, word)
+}
+
+// Normalize the legacy material key once, preserving its prefix exceptions
+// and mutually exclusive suffix choices. The RGB catalogue lives in Java.
+// The caller reserves one extra character for _door becoming _block.
+pub fn tether_paint_key(mut chars: [i32], size: i32) -> i32 {
+    if size < 0 || size.to_u64() >= chars.len() { return 0 }
+    let n = size.to_u64()
+    let skip: u64 = 0
+    if tether_match(chars, 0, n, "waxed_") {
+        skip = 6
+    } else if tether_match(chars, 0, n, "smooth_") {
+        let stone = n == 12 && tether_match(chars, 0, n, "smooth_stone")
+        let basalt = n == 13 && tether_match(chars, 0, n, "smooth_basalt")
+        if !stone && !basalt { skip = 7 }
+    }
+    if skip > 0 {
+        n -= skip
+        for i in 0..n { chars[i] = chars[i + skip] }
+    }
+    if tether_suffix(chars, n, "_slab") || tether_suffix(chars, n, "_wall") { return (n - 5).to_i32() }
+    if tether_suffix(chars, n, "_stairs") { return (n - 7).to_i32() }
+    if tether_suffix(chars, n, "_door") {
+        if tether_suffix(chars, n, "_trap_door") { n -= 10 } else { n -= 5 }
+        let block_key: str = "_block"
+        for i in 0..block_key.len() { chars[n + i] = block_key.byte(i).to_i32() }
+        return (n + 6).to_i32()
+    }
+    if n == 13 && (tether_match(chars, 0, n, "chipped_anvil") || tether_match(chars, 0, n, "damaged_anvil")) {
+        for i in 0..5 { chars[i] = chars[i + 8] }
+        return 5
+    }
+    if n == 10 && tether_match(chars, 0, n, "grass_path") {
+        let path_key: str = "dirt_path"
+        for i in 0..path_key.len() { chars[i] = path_key.byte(i).to_i32() }
+        return 9
+    }
+    n.to_i32()
+}

@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +26,18 @@ public class Collapse extends EarthAbility {
 	private boolean precision;
 
 	@Override
-	public boolean consumesSustainedStamina() { return independent && shift != null && shift.paid(); }
+	public boolean consumesSustainedStamina() {
+		var policy = BloodGate.Collapse_consumesSustainedStamina;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> independent;
+		        case 2 -> shift != null;
+		        case 3 -> shift.paid();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
+	}
 
 	private int distance;
 	@Attribute(Attribute.HEIGHT)
@@ -40,13 +55,17 @@ public class Collapse extends EarthAbility {
 	private Block block;
 	private Map<Block, Block> affectedBlocks;
 	private EarthColumnShift shift;
+	private final long[] shiftClock = new long[1];
+	private final double[] displacement = new double[2];
 
 	public Collapse(final Player player) {
 		super(player);
 		precision = player.getCurrentInput().isBackward();
 		this.setFields();
 
-		if (!this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("CollapsePillar")) {
+		var gate555 = BloodGate.Collapse_Collapse_gate1.observe(this.bPlayer.canBend(this));
+		if (gate555.probe == 2) gate555 = gate555.observe(this.bPlayer.isOnCooldown("CollapsePillar"));
+		if (gate555.accept()) {
 			return;
 		}
 
@@ -82,13 +101,13 @@ public class Collapse extends EarthAbility {
 	}
 
 	private void begin(EarthColumnShift.Cast cast) {
-		this.distance = EarthColumnGuard.collapseDepth(this, this.block, Math.clamp(this.height, 0, 16));
+		this.distance = EarthColumnGuard.collapseDepth(this, this.block, this.height);
 		if (EarthColumnGuard.canCollapse(this, this.block, this.distance)) {
 			shift = new EarthColumnShift(this, block, BlockFace.DOWN, distance, cast);
 			this.loadAffectedBlocks();
 			this.start(false);
 			if (!isStarted()) shift.close();
-			this.time = -(long) Math.ceil(1000.0 / Math.max(.1, speed));
+			this.time = -com.projectsevenhavens.util.BloodRules.stone_column_interval(speed);
 		} else {
 			this.remove();
 		}
@@ -105,11 +124,19 @@ public class Collapse extends EarthAbility {
 
 	private void loadAffectedBlocks() {
 		this.affectedBlocks.clear();
-		Block thisBlock;
-
-		for (int i = 0; i < this.distance; i++) {
-			thisBlock = this.block.getWorld().getBlockAt(this.location.clone().add(this.direction.clone().multiply(-i)));
-			this.affectedBlocks.put(thisBlock, thisBlock);
+		double[] cells = new double[16 * 3];
+		for (int first = 0; first < distance;) {
+			int end = com.projectsevenhavens.util.BloodRules.lands_mass(location.getX(), location.getY(), location.getZ(),
+					direction.getX(), direction.getY(), direction.getZ(), first, distance, cells);
+			for (int p = 0; p < end; p += 3) {
+				Location at = location.clone();
+				at.setX(cells[p]);
+				at.setY(cells[p+1]);
+				at.setZ(cells[p+2]);
+				Block cell = block.getWorld().getBlockAt(at);
+				affectedBlocks.put(cell, cell);
+			}
+			first += end / 3;
 		}
 	}
 
@@ -130,35 +157,45 @@ public class Collapse extends EarthAbility {
 
 	@Override
 	public void progress() {
-		if (getRunningTicks() * 50L - this.time >= 1000.0 / Math.max(.1, speed)) {
-			this.time = getRunningTicks() * 50L;
-			var result = shift.advance();
-			if (isRemoved() || result == EarthColumnShift.Result.WAIT) return;
-			if (result != EarthColumnShift.Result.MOVED) { remove(); return; }
-			this.location.add(0, -1, 0);
-			// Limit travel only after shifting the full column. Wall children never use this input.
-			if (precision) {
-				try {
-					settleDust();
-				} finally {
-					remove();
-				}
-				return;
+		if (!BloodRules.pillars_tick(getRunningTicks(), time, 0, speed, false, shiftClock)) return;
+		time = shiftClock[0];
+		var result = shift.advance();
+		int action = BloodRules.pillars_progress(isRemoved(), result == EarthColumnShift.Result.WAIT,
+				result == EarthColumnShift.Result.MOVED, false, precision, false, distance, displacement);
+		if (action == 0) return;
+		if (action == 1) { remove(); return; }
+		location.add(0, displacement[0], 0);
+		if (action == 3) {
+			try {
+				settleDust();
+			} finally {
+				remove();
 			}
-			this.loadAffectedBlocks();
-			if (shift.complete()) remove();
+			return;
+		}
+		loadAffectedBlocks();
+		if (shift.complete()) remove();
+	}
+
+	private static final double[] DUST_CIRCLE = new double[20];
+	static {
+		for (int i = 0; i < 10; i++) {
+			double angle = i * Math.PI / 5;
+			DUST_CIRCLE[2*i] = Math.cos(angle);
+			DUST_CIRCLE[2*i+1] = Math.sin(angle);
 		}
 	}
 
 	private void settleDust() {
-		Location top = location.clone().add(.5, distance - 1, .5);
+		Location top = location.clone().add(.5, displacement[1], .5);
 		if (!CastChecks.permitted(this, top)) return;
 		var data = top.getBlock().getBlockData();
 		top.add(0, 1.04, 0);
 		if (!CastChecks.permitted(this, top)) return;
-		for (int i = 0; i < 10; i++) {
-			double angle = i * Math.PI / 5;
-			top.getWorld().spawnParticle(Particle.BLOCK, top.clone().add(.39 * Math.cos(angle), 0, .39 * Math.sin(angle)),
+		double[] offsets = new double[20];
+		int end = BloodRules.pillars_dust(DUST_CIRCLE, offsets);
+		for (int p = 0; p < end; p += 2) {
+			top.getWorld().spawnParticle(Particle.BLOCK, top.clone().add(offsets[p], 0, offsets[p+1]),
 					1, .02, .02, .02, .01, data);
 		}
 	}
@@ -174,7 +211,7 @@ public class Collapse extends EarthAbility {
 	}
 
 	// The selected construction can carry the builder standing on its surface.
-	@Override public boolean allowsSelfContact() { return true; }
+	@Override public boolean allowsSelfContact() { return com.projectsevenhavens.util.BloodCatalog.Collapse.allowsSelfContact; }
 
 	@Override
 	public String getName() {
@@ -193,12 +230,12 @@ public class Collapse extends EarthAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Collapse.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Collapse.isHarmlessAbility;
 	}
 
 	@Override

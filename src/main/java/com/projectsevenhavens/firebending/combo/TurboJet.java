@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
@@ -27,8 +33,11 @@ public final class TurboJet extends FireAbility implements ComboAbility {
 
     public TurboJet(Player player) {
         super(player);
-        if (bPlayer == null || hasAbility(player, TurboJet.class) || !JetInputs.available(this)
-                || !OPENING.add(player.getUniqueId())) return;
+        var gate1430 = BloodGate.TurboJet_TurboJet_gate1.observe(bPlayer == null);
+        if (gate1430.probe == 2) gate1430 = gate1430.observe(hasAbility(player, TurboJet.class));
+        if (gate1430.probe == 3) gate1430 = gate1430.observe(JetInputs.available(this));
+        if (gate1430.probe == 4) gate1430 = gate1430.observe(OPENING.add(player.getUniqueId()));
+        if (gate1430.accept()) return;
         try {
             if (bPlayer.canBendIgnoreBinds(this)) launch();
         } catch (RuntimeException failure) {
@@ -38,26 +47,38 @@ public final class TurboJet extends FireAbility implements ComboAbility {
     }
 
     private boolean freeFall() {
-        return !player.isOnGround() && !player.isInWater() && !player.isSwimming() && !player.isFlying()
-                && !player.isInsideVehicle() && !player.isClimbing() && !player.isGliding() && !player.isRiptiding()
-                && !bPlayer.isBloodbent() && !bPlayer.isControlledByMetalClips() && !bPlayer.isParalyzed()
-                && !player.getLocation().getBlock().isLiquid();
+        var decision759 = BloodGate.TurboJet_freeFall_decision1.observe(player.isOnGround());
+        if (decision759.probe == 2) decision759 = decision759.observe(player.isInWater());
+        if (decision759.probe == 3) decision759 = decision759.observe(player.isSwimming());
+        if (decision759.probe == 4) decision759 = decision759.observe(player.isFlying());
+        if (decision759.probe == 5) decision759 = decision759.observe(player.isInsideVehicle());
+        if (decision759.probe == 6) decision759 = decision759.observe(player.isClimbing());
+        if (decision759.probe == 7) decision759 = decision759.observe(player.isGliding());
+        if (decision759.probe == 8) decision759 = decision759.observe(player.isRiptiding());
+        if (decision759.probe == 9) decision759 = decision759.observe(bPlayer.isBloodbent());
+        if (decision759.probe == 10) decision759 = decision759.observe(bPlayer.isControlledByMetalClips());
+        if (decision759.probe == 11) decision759 = decision759.observe(bPlayer.isParalyzed());
+        if (decision759.probe == 12) decision759 = decision759.observe(player.getLocation().getBlock().isLiquid());
+        return decision759.accept();
     }
 
     private void launch() {
-        cooldown = Wilds.cooldown(this, 800);
-        boolean brake = !player.isOnGround() && player.getCurrentInput().isBackward();
+        cooldown = Wilds.cooldown(this, BloodTuning.Wilds_TurboJet_Cooldown);
+        var decision760 = BloodGate.TurboJet_launch_decision1.observe(player.isOnGround());
+        if (decision760.probe == 2) decision760 = decision760.observe(player.getCurrentInput().isBackward());
+        boolean brake = decision760.accept();
         Vector before = player.getVelocity();
-        Vector motion;
-        if (brake) {
-            double threshold = Math.clamp(Wilds.number(this, "brake-minimum", .25), .05, 2);
-            if (!freeFall() || before.clone().setY(0).lengthSquared() < threshold * threshold) return;
-            motion = before.clone().multiply(Math.clamp(Wilds.number(this, "brake-retained", .45), .1, .95))
-                    .setY(before.getY());
-        } else {
-            motion = CastChecks.horizontal(player).multiply(Math.clamp(Wilds.number(this, "speed", 1.5), .1, 2))
-                    .setY(Math.clamp(Wilds.number(this, "lift", .45), .1, .7));
-        }
+        var gate1431 = BloodGate.TurboJet_launch_gate1.observe(brake);
+        if (gate1431.probe == 2) gate1431 = gate1431.observe(freeFall());
+        if (gate1431.accept()) return;
+        Vector basis = brake ? before : CastChecks.horizontal(player);
+        double[] thrust = new double[17];
+        int end = BloodRules.combojet_turbo(brake, basis.getX(), basis.getY(), basis.getZ(),
+                brake ? Wilds.number(this, "brake-minimum", BloodTuning.Wilds_TurboJet_BrakeMinimum) : 0,
+                brake ? Wilds.number(this, "brake-retained", BloodTuning.Wilds_TurboJet_BrakeRetained) : Wilds.number(this, "speed", BloodTuning.Wilds_TurboJet_Speed),
+                brake ? 0 : Wilds.number(this, "lift", BloodTuning.Wilds_TurboJet_Lift), thrust);
+        if (end == 0) return;
+        Vector motion = new Vector(thrust[0], thrust[1], thrust[2]);
         if (!CastChecks.canMove(this, player, motion)) return;
         start(false);
         if (!CastChecks.active(this)) return;
@@ -70,11 +91,12 @@ public final class TurboJet extends FireAbility implements ComboAbility {
         ChatUtil.castStarted(this);
         bPlayer.addCooldown(this);
         Location feet = player.getLocation();
-        if (!CastChecks.permitted(this, feet) || reactAt(feet)) return;
-        if (brake) {
-            Vector side = new Vector(-before.getZ(), 0, before.getX()).normalize();
-            for (int i = -3; i <= 3; i++) {
-                Location flare = feet.clone().add(side.clone().multiply(i * .15));
+        var gate1432 = BloodGate.TurboJet_launch_gate2.observe(CastChecks.permitted(this, feet));
+        if (gate1432.probe == 2) gate1432 = gate1432.observe(reactAt(feet));
+        if (gate1432.accept()) return;
+        if (end > 3) {
+            for (int i = 3; i < end; i += 2) {
+                Location flare = feet.clone().add(thrust[i], 0, thrust[i+1]);
                 if (CastChecks.permitted(this, flare)) playFirebendingParticles(flare, 2, .04, .03, .04);
             }
             if (getConfig().getBoolean("Properties.Fire.PlaySound"))
@@ -88,12 +110,12 @@ public final class TurboJet extends FireAbility implements ComboAbility {
     @Override public Object createNewComboInstance(Player player) { return new TurboJet(player); }
     @Override public ArrayList<AbilityInformation> getCombination() { return Wilds.recipe(this); }
     @Override public void progress() { remove(); }
-    @Override public boolean consumesSustainedStamina() { return false; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.TurboJet.consumesSustainedStamina; }
     @Override public String getName() { return "TurboJet"; }
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isCollidable() { return false; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.TurboJet.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.TurboJet.isHarmlessAbility; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.TurboJet.isCollidable; }
     @Override public ElementalPart elementAt(Location point) { return ElementalPart.FLAME; }
 }

@@ -1,5 +1,9 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.function.BooleanSupplier;
 
 import org.bukkit.Location;
@@ -18,18 +22,27 @@ public final class WindImpulse {
                                BooleanSupplier pay) {
         Location source = cast.getPlayer().getLocation();
         Location before = target.getLocation();
-        if (!exposed(cast, target) || !AirMovementRoute.permitsImpulse(cast, target, motion)) return false;
+        var gate322 = BloodGate.WindImpulse_push_gate1.observe(exposed(cast, target));
+        if (gate322.probe == 2) gate322 = gate322.observe(AirMovementRoute.permitsImpulse(cast, target, motion));
+        if (gate322.accept()) return false;
         return GeneralMethods.trySetVelocity(cast, target, motion, (body, adjusted) ->
                 body == target && adjusted.lengthSquared() > .000001 && ready.getAsBoolean()
                         && exposed(cast, target) && AirMovementRoute.permitsImpulse(cast, target, adjusted)
                         && source.getWorld() == cast.getPlayer().getWorld() && before.getWorld() == target.getWorld()
-                        && source.distanceSquared(cast.getPlayer().getLocation()) < .000001
-                        && before.distanceSquared(target.getLocation()) < .000001
+                        && BloodRules.breeze_stable(source.distanceSquared(cast.getPlayer().getLocation()),
+                                before.distanceSquared(target.getLocation()), adjusted.lengthSquared(), true)
                         && CastChecks.active(cast) && pay.getAsBoolean() && CastChecks.active(cast));
     }
 
     private static boolean exposed(CoreAbility cast, LivingEntity target) {
-        return GustContact.movable(cast, target)
-                && GustContact.clear(cast, cast.getPlayer().getEyeLocation(), GustContact.center(target), .08);
+        var policy = BloodGate.WindImpulse_exposed;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> GustContact.movable(cast, target);
+                case 2 -> GustContact.clear(cast, cast.getPlayer().getEyeLocation(), GustContact.center(target), .08);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 }

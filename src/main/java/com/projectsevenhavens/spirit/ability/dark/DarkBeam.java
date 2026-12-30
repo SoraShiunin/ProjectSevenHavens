@@ -1,7 +1,11 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
 import org.bukkit.Location;
-import com.projectsevenhavens.ability.util.CastTiming;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.spirit.ability.api.SpiritBeam;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
@@ -42,8 +46,11 @@ public class DarkBeam extends DarkAbility implements SpiritBeam.Held {
 		range = config.getDouble(path + "Range");
 		damage = config.getDouble(path + "Damage");
 		
-		if (player != null && player.isSneaking() && beam.retainsOrigin()
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation())) {
+		var gate1673 = BloodGate.DarkBeam_DarkBeam_gate1.observe(player != null);
+		if (gate1673.probe == 2) gate1673 = gate1673.observe(player.isSneaking());
+		if (gate1673.probe == 3) gate1673 = gate1673.observe(beam.retainsOrigin());
+		if (gate1673.probe == 4) gate1673 = gate1673.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getEyeLocation()));
+		if (gate1673.accept()) {
 			SpiritBeam.startIfAvailable(this, this::start);
 		}
 	}
@@ -65,13 +72,25 @@ public class DarkBeam extends DarkAbility implements SpiritBeam.Held {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.DarkBeam.isSneakAbility;
 	}
 
 	@Override
 	public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.isSneaking() || !beam.retainsOrigin()
-                || !bPlayer.canBendIgnoreBinds(this) || getRunningTicks() >= CastTiming.ticksFromMillis(duration)) {
+        boolean online = player.isOnline();
+        var decision840 = BloodGate.DarkBeam_progress_decision1.observe(online);
+        if (decision840.probe == 2) decision840 = decision840.observe(player.isDead());
+        boolean alive = decision840.accept();
+        var decision841 = BloodGate.DarkBeam_progress_decision2.observe(alive);
+        if (decision841.probe == 2) decision841 = decision841.observe(player.isSneaking());
+        boolean held = decision841.accept();
+        var decision842 = BloodGate.DarkBeam_progress_decision3.observe(held);
+        if (decision842.probe == 2) decision842 = decision842.observe(beam.retainsOrigin());
+        boolean anchored = decision842.accept();
+        var decision843 = BloodGate.DarkBeam_progress_decision4.observe(anchored);
+        if (decision843.probe == 2) decision843 = decision843.observe(bPlayer.canBendIgnoreBinds(this));
+        boolean allowed = decision843.accept();
+        if (!BloodRules.beam_channel(online, alive, held, anchored, allowed, allowed ? getRunningTicks() : 0L, duration)) {
             remove();
             return;
         }
@@ -79,16 +98,18 @@ public class DarkBeam extends DarkAbility implements SpiritBeam.Held {
     }
 
 	private void createBeam() {
-		beam.advance(range, damage, SpiritModule.getConfig().getDouble(path + "Width", .65));
+		beam.advance(range, damage, SpiritModule.getConfig().getDouble(path + "Width", BloodTuning.Read_DarkBeam_Width));
 	}
 
 	@Override
 	public void remove() {
-		if (closing || isRemoved()) return;
+		var gate1674 = BloodGate.DarkBeam_remove_gate1.observe(closing);
+		if (gate1674.probe == 2) gate1674 = gate1674.observe(isRemoved());
+		if (gate1674.accept()) return;
 		closing = true;
 		try {
 			beam.close();
-			if (isStarted()) bPlayer.addCooldown(this);
+			if (BloodRules.beam_charge_exit(isStarted(), true, false)) bPlayer.addCooldown(this);
 		} finally {
 			super.remove();
 		}

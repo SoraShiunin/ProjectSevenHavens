@@ -1,0 +1,289 @@
+// Order sensitive guards run on live data, one operation at a time. Never
+// cache player state across a payment, protection query or damage callback.
+priv const responses_op_active: i32 = 1
+priv const responses_op_bend: i32 = 2
+priv const responses_op_spend: i32 = 3
+priv const responses_op_notify: i32 = 4
+priv const responses_op_bound: i32 = 5
+priv const responses_op_unbound: i32 = 6
+
+// Least significant nibble runs first. Preserve active checks on both
+// sides of a bending hook and after charging stamina.
+pub fn responses_cast(pay: bool, bound: bool) -> i32 {
+    let second = if pay { responses_op_bend } else if bound { responses_op_bound } else { responses_op_unbound }
+    let actions = responses_op_active + second*16 + responses_op_active*256
+    if pay {
+        actions += responses_op_spend*4096 + responses_op_active*65536 + responses_op_notify*1048576
+    }
+    actions
+}
+
+pub fn responses_open(registered: bool, same_kind: i32) -> bool {
+    !registered && same_kind < 128
+}
+
+pub fn responses_setting(value: f64, fallback: f64, low: f64, high: f64) -> f64 {
+    if !value.is_finite() { return fallback }
+    std.f64.minimum(high, std.f64.maximum(low, value))
+}
+
+pub fn responses_impulse(x: f64, y: f64, z: f64) -> bool {
+    let squared = contact_norm(x, y, z)
+    squared.is_finite() && squared <= 25.0
+}
+
+// Chunk traversal is X,Z,Y. The extra layer below the floor can obstruct
+// motion with fences and walls, but requires no build permissions. The last
+// row advances a per-call cursor, so a protection hook may safely reenter.
+pub fn responses_cells(x0: i32, floor_y: i32, z0: i32, x1: i32, y1: i32, z1: i32, min_height: i32, mut rows: [i32]) -> i32 {
+    if rows.len() < 8 { return -1 }
+    let y0 = std.num.max(min_height, floor_y.wrapping_sub(1))
+    if y0 > y1 || rows[0] < 0 { return 0 }
+    let x = if rows[0] == 0 { x0 } else { rows[1] }
+    let z = if rows[0] == 0 { z0 } else { rows[2] }
+    let y = if rows[0] == 0 { y0 } else { rows[3] }
+    let pos: u64 = 4
+    while x <= x1 && z <= z1 && pos+3 < rows.len() {
+        rows[pos] = x
+        rows[pos+1] = y
+        rows[pos+2] = z
+        rows[pos+3] = if y >= floor_y { 1 } else { 0 }
+        pos += 4
+        if y < y1 {
+            y += 1
+        } else if z < z1 {
+            y = y0
+            z += 1
+        } else if x < x1 {
+            y = y0
+            z = z0
+            x += 1
+        } else {
+            rows[0] = -1
+            return pos.to_i32()
+        }
+    }
+    rows[0] = 1
+    rows[1] = x
+    rows[2] = z
+    rows[3] = y
+    if pos == 4 { 0 } else { pos.to_i32() }
+}
+
+// The direct-motion callback requires strict stationarity. Extinguishing
+// natural fire allows the exact boundary displacement.
+pub fn responses_stationary(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, motion: bool) -> bool {
+    let distance = contact_norm(x-px, y-py, z-pz)
+    if motion { distance < 0.000001 } else { !(distance > 0.000001) }
+}
+
+
+// Natural flames have a cancellable block break. A leased flame is
+// released through its producer. Neither branch may act on a stale cell.
+priv const responses_op_permit: i32 = 15
+priv const responses_op_snapshot: i32 = 2
+priv const responses_op_enabled: i32 = 3
+priv const responses_op_extinguish: i32 = 4
+priv const responses_op_pristine: i32 = 5
+priv const responses_op_break: i32 = 6
+priv const responses_op_still: i32 = 7
+priv const responses_op_data: i32 = 8
+priv const responses_op_air: i32 = 9
+priv const responses_op_steam: i32 = 10
+
+pub fn responses_flame(layer: bool, wet: bool, mut actions: [i32]) -> i32 {
+    if actions.len() < 12 { return -1 }
+    actions[0] = responses_op_permit
+    actions[1] = responses_op_snapshot
+    actions[2] = responses_op_enabled
+    let pos: u64 = 4
+    if layer {
+        actions[3] = responses_op_extinguish
+    } else {
+        actions[3] = responses_op_pristine
+        actions[4] = responses_op_break
+        actions[5] = responses_op_permit
+        actions[6] = responses_op_still
+        actions[7] = responses_op_pristine
+        actions[8] = responses_op_data
+        actions[9] = responses_op_enabled
+        actions[10] = responses_op_air
+        pos = 11
+    }
+    if wet {
+        actions[pos] = responses_op_steam
+        pos += 1
+    }
+    pos.to_i32()
+}
+
+priv const responses_op_owner: i32 = 11
+priv const responses_op_free: i32 = 12
+priv const responses_op_pay: i32 = 13
+priv const responses_op_release: i32 = 14
+
+// Only the selected layer is released. Recheck both participants and the
+// occupancy after the payment callback before allowing that final action.
+pub fn responses_freeze(held: bool, mut actions: [i32]) -> i32 {
+    if !held || actions.len() < 9 { return 0 }
+    actions[0] = responses_op_owner
+    actions[1] = responses_op_free
+    actions[2] = responses_op_pay
+    actions[3] = responses_op_active
+    actions[4] = responses_op_enabled
+    actions[5] = responses_op_permit
+    actions[6] = responses_op_owner
+    actions[7] = responses_op_free
+    actions[8] = responses_op_release
+    9
+}
+
+pub fn responses_lease(count: i32, millis: i64) -> i64 {
+    if count >= 2048 { return 0 }
+    std.num.clamp(millis, 50, 300000)
+}
+
+// An unmarked layer is private. A settled surface is public. Held matter
+// requires a fresh check against the producer and its region.
+pub fn responses_surface(empty: bool, held: bool) -> i32 {
+    if empty { return 0 }
+    if held { 2 } else { 1 }
+}
+
+pub fn responses_cooling(leased: bool, lava: bool, pristine: bool, level: i32) -> i32 {
+    if (leased && !lava) || (!leased && !pristine) { return 0 }
+    react_phase(true, false, level, false, false)
+}
+
+// A field can receive a launched component, consume a deliberately paid
+// transformation, or observe a non-blocking pass. A cancelled event skips
+// this field. A failed payment or post-payment check stops the entire scan.
+priv const responses_op_event: i32 = 1
+priv const responses_op_material: i32 = 2
+priv const responses_op_validate: i32 = 3
+priv const responses_op_receive: i32 = 4
+priv const responses_op_retire: i32 = 5
+priv const responses_op_commit: i32 = 6
+priv const responses_op_recheck: i32 = 7
+priv const responses_op_transform: i32 = 8
+priv const responses_op_apply: i32 = 9
+
+pub fn responses_interaction(consumes: bool, breaks: bool, transform: bool, mut actions: [i32]) -> i32 {
+    if actions.len() < 6 { return -1 }
+    let pos: u64 = 0
+    if consumes || breaks {
+        actions[0] = responses_op_event
+        actions[1] = responses_op_material
+        actions[2] = responses_op_validate
+        if consumes {
+            actions[3] = responses_op_receive
+            actions[4] = responses_op_retire
+            return 5
+        }
+        pos = 3
+    }
+    actions[pos] = responses_op_commit
+    actions[pos+1] = responses_op_recheck
+    actions[pos+2] = if transform { responses_op_transform } else { responses_op_apply }
+    pos.to_i32()+3
+}
+
+pub fn responses_attach(count: i32, radius: f64) -> bool {
+    count > 0 && count <= 576 && radius.is_finite() && radius > 0.0 && radius <= 16.0
+}
+
+pub fn responses_aim(reach: f64) -> f64 {
+    if !reach.is_finite() || reach < 0.0 { return -1.0 }
+    std.f64.minimum(reach, 32.0)
+}
+
+priv fn responses_unit(x: f64, y: f64, z: f64, squared: f64, mut direction: [f64]) -> f64 {
+    let magnitude = std.f64.sqrt(squared)
+    direction[0] = x/magnitude
+    direction[1] = y/magnitude
+    direction[2] = z/magnitude
+    magnitude
+}
+
+// Drawing checks the boundary itself while receiver validation skips it.
+pub fn responses_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, draw: bool, mut direction: [f64]) -> f64 {
+    let squared = contact_norm(tx-x, ty-y, tz-z)
+    if draw {
+        if squared < 0.001 { return 0.0 }
+    } else if !(squared > 0.001) { return 0.0 }
+    responses_unit(tx-x,ty-y,tz-z,squared,mut direction)
+}
+
+pub fn responses_draw(x: f64, z: f64, reach: f64, mut chunks: [i32]) -> f64 {
+    chunks[0] = react_floor(x-reach) >> 4
+    chunks[1] = react_floor(x+reach) >> 4
+    chunks[2] = react_floor(z-reach) >> 4
+    chunks[3] = react_floor(z+reach) >> 4
+    chunks[4] = 32
+    reach*reach
+}
+
+// Solo team contact wakes. Expire the old prefix, then rotate the visible
+// subset over exactly the retained insertion order. Removing a duplicate
+// half-cell and appending its replacement refreshes its age.
+pub fn responses_wake(now: i64, cast_id: i32, budget: i32, ticks: [i64], mut sample: [i32]) -> i32 {
+    let expired: u64 = 0
+    while expired < ticks.len() && !responses_retain(now, ticks[expired]) {
+        expired += 1
+    }
+    let count = (ticks.len()-expired).to_i32()
+    let stride = alliance_wake(now, cast_id, count, budget, mut sample)
+    let offset = sample[0]
+    sample[0] = expired.to_i32()
+    if stride == 0 { return 0 }
+    let selected: u64 = 0
+    let index: i32 = 0
+    while index < count {
+        if (offset+index) % stride == 0 {
+            selected += 1
+            sample[selected] = index
+        }
+        index += 1
+    }
+    selected.to_i32()
+}
+
+pub fn responses_retain(now: i64, tick: i64) -> bool {
+    now.wrapping_sub(tick) <= 120
+}
+
+pub fn responses_partner(recipe: i32, bound: bool) -> bool {
+    bound || recipe == 7 || recipe == 10
+}
+
+pub fn responses_palette(recipe: i32, solo: bool, soul: bool, mut settings: [f64]) -> i32 {
+    settings[0] = if recipe == 1 { 0.2 } else { 0.05 }
+    settings[1] = if recipe == 5 { 0.09 } else { 0.025 }
+    if !solo || recipe == 15 { return 0 }
+    if recipe == 0 { return if soul { 1 } else { 2 } }
+    if recipe == 1 || recipe == 2 || recipe == 5 || recipe == 10 || recipe == 11 || recipe == 14 { return 3 }
+    if recipe == 3 || recipe == 6 || recipe == 7 || recipe == 8 || recipe == 9 { return 4 }
+    if recipe == 12 || recipe == 13 { return 5 }
+    6
+}
+
+// Try, in order, the supplied ray or previous segment, the eye-to-mark
+// vector and finally the actual eye direction. Fetch eyes only on demand.
+pub fn responses_heading(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, relative: bool, last: bool, mut unit: [f64]) -> bool {
+    let dx = if relative { x-px } else { x }
+    let dy = if relative { y-py } else { y }
+    let dz = if relative { z-pz } else { z }
+    let squared = contact_norm(dx,dy,dz)
+    if !last && squared < 0.00000001 { return false }
+    let magnitude = responses_unit(dx,dy,dz,squared,mut unit)
+    unit[3] = magnitude
+    true
+}
+
+pub fn responses_trial(recipe: i32, stone: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, squared: f64, mut unit: [f64]) -> bool {
+    if !alliance_aim(recipe,stone,x-tx,y-ty,z-tz,squared) { return false }
+    let current = contact_norm(tx-x,ty-y,tz-z)
+    let length = responses_unit(tx-x,ty-y,tz-z,current,mut unit)
+    unit[3] = if current == squared { length } else { std.f64.sqrt(squared) }
+    true
+}

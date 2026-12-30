@@ -1,5 +1,7 @@
 package com.projectsevenhavens.util;
 
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.GeneralMethods;
@@ -66,13 +68,13 @@ public class DamageHandler {
 	/** Spigot fires death during damage(). A lethal estimate can still be absorbed, vetoed or survived. */
 	public static void confirmDeath(LivingEntity victim) {
 		Hit hit = HITS.get(victim);
-		if (hit == null || hit.death || hit.event == null || hit.event.isCancelled()) return;
+		var gate2314 = BloodGate.DamageHandler_confirmDeath_gate1.observe(hit == null);
+		if (gate2314.probe == 2) gate2314 = gate2314.observe(hit.death);
+		if (gate2314.probe == 3) gate2314 = gate2314.observe(hit.event == null);
+		if (gate2314.probe == 4) gate2314 = gate2314.observe(hit.event.isCancelled());
+		if (gate2314.accept()) return;
 		hit.death = true;
 		Bukkit.getPluginManager().callEvent(new EntityBendingDeathEvent(victim, hit.amount, hit.ability, hit.attacker));
-	}
-
-	private static boolean checkTicks(LivingEntity entity, double damage) {
-		return entity.getNoDamageTicks() > entity.getMaximumNoDamageTicks() / 2.0f && damage <= entity.getLastDamage();
 	}
 
 	/**
@@ -82,7 +84,9 @@ public class DamageHandler {
 	 */
 	public static boolean ignoreArmor(@NotNull Entity entity) {
 		Hit hit = HITS.get(entity);
-		return hit != null && hit.ignoreArmor > 0;
+		var decision1099 = BloodGate.DamageHandler_ignoreArmor_decision1.observe(hit != null);
+		if (decision1099.probe == 2) decision1099 = decision1099.observe(hit.ignoreArmor > 0);
+		return decision1099.accept();
 	}
 
 	/**
@@ -93,26 +97,18 @@ public class DamageHandler {
 	public static double getIgnoreArmorPercentage(@NotNull final Ability ability) {
 		FileConfiguration config = ProjectSevenHavens.plugin.getConfig();
 
-		double percentage = config.getDouble(IGNORE_ARMOR_PREFIX + "Default", 0.0);
-
-		if (config.isSet(IGNORE_ARMOR_PREFIX + "Ability." + ability.getName())) {
-
-			percentage = config.getDouble(IGNORE_ARMOR_PREFIX + "Ability." + ability.getName(), 0.0);
-
-		} else {
-			if (config.isSet(IGNORE_ARMOR_PREFIX + "Element." + ability.getElement().getName())) {
-				percentage = config.getDouble(IGNORE_ARMOR_PREFIX + "Element." + ability.getElement().getName(), 0.0);
-			}
-
-			if (ability.getElement() instanceof Element.SubElement) {
-				Element parentElement = ((Element.SubElement) ability.getElement()).getParentElement();
-				if (config.isSet(IGNORE_ARMOR_PREFIX + "Element." + parentElement.getName())) {
-					percentage = config.getDouble(IGNORE_ARMOR_PREFIX + "Element." + parentElement.getName(), 0.0);
-				}
-			}
+		double defaults = config.getDouble(IGNORE_ARMOR_PREFIX + "Default", BloodTuning.Read_DamageHandler_Default);
+		String skill = IGNORE_ARMOR_PREFIX + "Ability." + ability.getName();
+		if (config.isSet(skill)) {
+			return BloodRules.moving_piercing(defaults, true, config.getDouble(skill, 0.0), false, 0, false, 0);
 		}
-
-		return Double.isFinite(percentage) ? Math.clamp(percentage, 0, 1) : 0;
+		String element = IGNORE_ARMOR_PREFIX + "Element." + ability.getElement().getName();
+		String parent = ability.getElement() instanceof Element.SubElement sub
+				? IGNORE_ARMOR_PREFIX + "Element." + sub.getParentElement().getName() : null;
+		boolean byElement = config.isSet(element), byParent = parent != null && config.isSet(parent);
+		return BloodRules.moving_piercing(defaults, false, 0,
+				byElement, byElement ? config.getDouble(element, 0.0) : 0,
+				byParent, byParent ? config.getDouble(parent, 0.0) : 0);
 	}
 
 	/**
@@ -133,7 +129,10 @@ public class DamageHandler {
 	 */
 	public static void entityDamageCallback(EntityDamageEvent event) {
 		Hit hit = HITS.get(event.getEntity());
-		if (hit == null || hit.event != event || event.isCancelled()) return;
+		var gate2315 = BloodGate.DamageHandler_entityDamageCallback_gate1.observe(hit == null);
+		if (gate2315.probe == 2) gate2315 = gate2315.observe(hit.event != event);
+		if (gate2315.probe == 3) gate2315 = gate2315.observe(event.isCancelled());
+		if (gate2315.accept()) return;
 		double ignorePercentage = hit.ignoreArmor;
 		hit.ignoreArmor = 0;
 
@@ -141,14 +140,14 @@ public class DamageHandler {
 
 		if (event.getEntity() instanceof ArmorStand) return; //ArmorStands produce errors when we modify the armor damage, so ignore them.
 
-		if (!event.isApplicable(EntityDamageEvent.DamageModifier.ARMOR) || !event.isApplicable(EntityDamageEvent.DamageModifier.MAGIC)) return;
-		if (ignorePercentage >= 1) {
-			event.setDamage(EntityDamageEvent.DamageModifier.ARMOR, 0); //Bypass armor points
-			event.setDamage(EntityDamageEvent.DamageModifier.MAGIC, 0); //Bypass protection enchantments
-		} else {
-			event.setDamage(EntityDamageEvent.DamageModifier.ARMOR, event.getDamage(EntityDamageEvent.DamageModifier.ARMOR) * (1d - ignorePercentage));
-			event.setDamage(EntityDamageEvent.DamageModifier.MAGIC, event.getDamage(EntityDamageEvent.DamageModifier.MAGIC) * (1d - ignorePercentage));
-		}
+		var liveBranch660 = BloodGate.DamageHandler_entityDamageCallback_branch1.observe(event.isApplicable(EntityDamageEvent.DamageModifier.ARMOR));
+		if (liveBranch660.probe == 2) liveBranch660 = liveBranch660.observe(event.isApplicable(EntityDamageEvent.DamageModifier.MAGIC));
+		if (liveBranch660.accept()) return;
+		double[] modifiers = { event.getDamage(EntityDamageEvent.DamageModifier.ARMOR),
+				event.getDamage(EntityDamageEvent.DamageModifier.MAGIC) };
+		if (!BloodRules.damage_modifiers(ignorePercentage, modifiers)) throw new IllegalStateException("Invalid armor modifiers");
+		event.setDamage(EntityDamageEvent.DamageModifier.ARMOR, modifiers[0]);
+		event.setDamage(EntityDamageEvent.DamageModifier.MAGIC, modifiers[1]);
 	}
 
 	/**
@@ -168,43 +167,64 @@ public class DamageHandler {
 	 * @param damage The amount of damage to deal
 	 */
 	public static void damageEntity(final Entity entity, Player source, double damage, final Ability ability, boolean ignoreArmor, boolean doSourcelessDamage) {
-		if (!doSourcelessDamage && !GeneralMethods.canContact(ability, entity)) return;
+		var gate2316 = BloodGate.DamageHandler_damageEntity_gate1.observe(doSourcelessDamage);
+		if (gate2316.probe == 2) gate2316 = gate2316.observe(GeneralMethods.canContact(ability, entity));
+		if (gate2316.accept()) return;
 		applyDamage(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, Mode.NORMAL);
 	}
 
 	/** Damage through the normal ability path, reporting whether the Bukkit hit reduced health or absorption. */
 	public static boolean damageEntityConfirmed(final LivingEntity entity, final double damage, final Ability ability) {
-		return GeneralMethods.canContact(ability, entity)
-				&& applyDamage(entity, null, damage, ability, false, false, Mode.NORMAL);
+		var policy = BloodGate.DamageHandler_damageEntityConfirmed;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> GeneralMethods.canContact(ability, entity);
+		        case 2 -> applyDamage(entity, null, damage, ability, false, false, Mode.NORMAL);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/** Ignore the prior damage threshold for one hostile strike. Explicit invulnerability still applies. */
 	public static boolean rapidDamage(final LivingEntity target, final double damage, final Ability ability) {
 		Player source = ability == null ? null : ability.getPlayer();
-		if (source == null || source.equals(target)) return false;
+		var gate2317 = BloodGate.DamageHandler_rapidDamage_gate1.observe(source == null);
+		if (gate2317.probe == 2) gate2317 = gate2317.observe(source.equals(target));
+		if (gate2317.accept()) return false;
 		return applyDamage(target, source, damage, ability, false, false, Mode.RAPID);
 	}
 
 	/** A deliberate cost, reflected hit or environmental backlash, never an outgoing body contact. */
 	public static boolean damageSelf(final Ability ability, final double damage, final boolean ignoreArmor) {
 		Player caster = ability.getPlayer();
-		return caster != null && applyDamage(caster, caster, damage, ability, ignoreArmor, false, Mode.NORMAL);
+		var decision1100 = BloodGate.DamageHandler_damageSelf_decision1.observe(caster != null);
+		if (decision1100.probe == 2) decision1100 = decision1100.observe(applyDamage(caster, caster, damage, ability, ignoreArmor, false, Mode.NORMAL));
+		return decision1100.accept();
 	}
 
 	/** An interrupted Combustion charge is a self-inflicted explosion, even during a prior hurt window. */
 	public static boolean chargeMisfire(final Player caster, final double damage, final Ability ability) {
-		if (!(ability instanceof Combustion) || caster == null || caster != ability.getPlayer() || damage > 1000) return false;
+		var gate2318 = BloodGate.DamageHandler_chargeMisfire_gate1.observe(ability instanceof Combustion);
+		if (gate2318.probe == 2) gate2318 = gate2318.observe(caster == null);
+		if (gate2318.probe == 3) gate2318 = gate2318.observe(caster != ability.getPlayer());
+		if (gate2318.accept()) return false;
 		return applyDamage(caster, caster, damage, ability, false, false, Mode.MISFIRE);
 	}
 
 	private static boolean applyDamage(final Entity entity, Player source, double damage, final Ability ability,
 			boolean ignoreArmor, boolean doSourcelessDamage, Mode mode) {
-		if (entity == null || ability == null || !Bukkit.isPrimaryThread() || !Double.isFinite(damage)
-				|| damage < 0 || damage > 1_000_000 || mode != Mode.NORMAL && damage == 0) return false;
+		var gate2319 = BloodGate.DamageHandler_applyDamage_gate1.observe(entity == null);
+		if (gate2319.probe == 2) gate2319 = gate2319.observe(ability == null);
+		if (gate2319.probe == 3) gate2319 = gate2319.observe(Bukkit.isPrimaryThread());
+		if (gate2319.accept()) return false;
+		int request = BloodRules.damage_prepare(damage, mode == Mode.NORMAL, mode == Mode.MISFIRE,
+				entity instanceof LivingEntity, source != null);
+		if ((request & BloodRules.DAMAGE_OP_DISPATCH) == 0) return false;
 		UUID victim = entity.getUniqueId();
 		if (!PREPARING.add(victim)) return false;
 		try {
-			return applyOnce(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, mode);
+			return applyOnce(entity, source, damage, ability, ignoreArmor, doSourcelessDamage, mode, request);
 		} finally {
 			PREPARING.remove(victim);
 		}
@@ -213,47 +233,54 @@ public class DamageHandler {
 	/** Check the actual participants after the cancellable ability hook. RegionProtection checks both ends. */
 	private static boolean permitted(LivingEntity victim, Player source, Ability ability) {
 		if (source != null) {
-			if (source.getWorld() != victim.getWorld() || !source.isValid() || !victim.isValid()) return false;
+			var gate2320 = BloodGate.DamageHandler_permitted_gate1.observe(source.getWorld() != victim.getWorld());
+			if (gate2320.probe == 2) gate2320 = gate2320.observe(source.isValid());
+			if (gate2320.probe == 3) gate2320 = gate2320.observe(victim.isValid());
+			if (gate2320.accept()) return false;
 			var at = victim.getLocation();
 			var origin = source.getLocation();
 			if (RegionProtection.isRegionProtected(source, at, ability instanceof CoreAbility core ? core : null)
 					|| !at.equals(victim.getLocation()) || !origin.equals(source.getLocation())
 					|| !source.isValid() || source.isDead() || !source.isOnline() && !source.hasMetadata("NPC")) return false;
 		}
-		if (!victim.isValid() || victim.isDead() || victim.isInvulnerable()
-				|| victim.hasMetadata("BendingImmunity") || BendingPlayer.isWorldDisabled(victim.getWorld())) return false;
-		if (victim instanceof Player player && ((!player.isOnline() && !player.hasMetadata("NPC"))
-				|| player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR
-				|| Commands.invincible.contains(player.getName()))) return false;
-		// Preserve intentional self-hazards, recoil and unowned environmental damage.
-		return source == null || source.equals(victim) || !BendingBoardManager.isTeammate(source, victim)
-				&& (!(victim instanceof Player player) || source.getWorld().getPVP() && source.canSee(player));
+		if (!victim.isValid()) return false;
+		Player player = victim instanceof Player target ? target : null;
+		boolean online = player == null || player.isOnline();
+		GameMode gameMode = player == null ? null : player.getGameMode();
+		int policy = BloodRules.damage_victim(victim.isDead(), victim.isInvulnerable(),
+				victim.hasMetadata("BendingImmunity"), BendingPlayer.isWorldDisabled(victim.getWorld()),
+				player != null, online, !online && player.hasMetadata("NPC"),
+				gameMode == GameMode.CREATIVE, gameMode == GameMode.SPECTATOR,
+				player != null && Commands.invincible.contains(player.getName()), source != null, source != null && source.equals(victim));
+		return switch (policy) {
+			case 1 -> true;
+			case 2 -> !BendingBoardManager.isTeammate(source, victim);
+			case 3 -> !BendingBoardManager.isTeammate(source, victim) && source.getWorld().getPVP() && source.canSee(player);
+			default -> false;
+		};
 	}
 
 	private static boolean applyOnce(final Entity entity, Player source, double damage, final Ability ability,
-			boolean ignoreArmor, boolean doSourcelessDamage, Mode mode) {
-
+			boolean ignoreArmor, boolean doSourcelessDamage, Mode mode, int request) {
 		if (entity.hasMetadata("BendingImmunity")) return false;
-		
-		if (entity instanceof LivingEntity) {
-			if (mode == Mode.NORMAL && checkTicks((LivingEntity) entity, damage)) {
-				return false;
-			}
-			
-			if (TempArmor.hasTempArmor((LivingEntity) entity)) {
-				ignoreArmor = true;
-			}
+		if ((request & BloodRules.DAMAGE_OP_HURT) != 0) {
+			LivingEntity target = (LivingEntity) entity;
+			if (BloodRules.moving_hurt_window(damage, target.getNoDamageTicks(),
+					target.getMaximumNoDamageTicks(), target.getLastDamage())) return false;
 		}
-		
-		if (source == null) {
-			source = ability.getPlayer();
-		}
+		var effectGate441 = BloodGate.DamageHandler_applyOnce_effect1.observe((request & BloodRules.DAMAGE_OP_EQUIPMENT) != 0);
+		if (effectGate441.probe == 2) effectGate441 = effectGate441.observe(TempArmor.hasTempArmor((LivingEntity) entity));
+		if (effectGate441.accept())
+			ignoreArmor = true;
+		if ((request & BloodRules.DAMAGE_OP_CASTER) != 0) source = ability.getPlayer();
 
 		double percentage = getIgnoreArmorPercentage(ability);
 		// Adding source so that we don't need to modify FireDamageTimer class, which would cause breaks.
 		final AbilityDamageEntityEvent damageEvent = new AbilityDamageEntityEvent(entity, ability, damage, (ignoreArmor || percentage == 1.));
 		
-		if (entity instanceof Player && Commands.invincible.contains(entity.getName())) {
+		var gate2321 = BloodGate.DamageHandler_applyOnce_gate1.observe(entity instanceof Player);
+		if (gate2321.probe == 2) gate2321 = gate2321.observe(Commands.invincible.contains(entity.getName()));
+		if (gate2321.accept()) {
 			damageEvent.setCancelled(true);
 		}
 		
@@ -263,50 +290,72 @@ public class DamageHandler {
 		if (damageEvent.isCancelled() || !(entity instanceof LivingEntity lent) || lent.getWorld() != world) return false;
 		final double amount = damageEvent.getDamage();
 		// Preserve intentional zero-damage contacts, but never turn an event veto into a native hit.
-		if (!Double.isFinite(amount) || amount < 0 || amount > (mode == Mode.MISFIRE ? 1000 : 1_000_000)
-				|| amount == 0 && damage > 0 || !permitted(lent, source, ability)
-				|| active != null && active.isRemoved()) return false;
+		var liveBranch661 = BloodGate.DamageHandler_applyOnce_branch1.observe(BloodRules.moving_damage(damage, amount, mode == Mode.NORMAL, mode == Mode.MISFIRE));
+		if (liveBranch661.probe == 2) liveBranch661 = liveBranch661.observe(permitted(lent, source, ability));
+		if (liveBranch661.probe == 3) liveBranch661 = liveBranch661.observe(active != null);
+		if (liveBranch661.probe == 4) liveBranch661 = liveBranch661.observe(active.isRemoved());
+		if (liveBranch661.accept()) return false;
 
-		final DamageSource misfire = mode == Mode.MISFIRE ? DamageSource.builder(DamageType.EXPLOSION)
+		double[] plan = new double[2];
+		int route = BloodRules.damage_route(mode == Mode.NORMAL, mode == Mode.MISFIRE, doSourcelessDamage,
+				source != null, amount, damageEvent.doesIgnoreArmor(), percentage, plan);
+		if (route < 0) throw new IllegalStateException("Invalid damage plan");
+		int kind = route & ~BloodRules.DAMAGE_OP_RAPID;
+		final DamageSource misfire = kind == BloodRules.DAMAGE_OP_EXPLOSION ? DamageSource.builder(DamageType.EXPLOSION)
 				.withCausingEntity(source).withDirectEntity(source).withDamageLocation(source.getEyeLocation()).build() : null;
 
 		final var links = TetherAbility.healthLinks(lent);
 		final double prevHealth = lent.getHealth();
-		final double prevVitality = prevHealth + lent.getAbsorptionAmount();
-		final Hit hit = new Hit(ability, source, amount, amount == 0 ? 0 : damageEvent.doesIgnoreArmor() ? 1 : percentage);
+		final double prevAbsorption = lent.getAbsorptionAmount();
+		final Hit hit = new Hit(ability, source, amount, plan[0]);
 		// Spigot 26.3 exposes temporary invulnerability through getNoDamageTicks(), separately
 		// from the damage cooldown. That cooldown compares against (and subtracts) last damage.
 		// Clear only this threshold so a rapid strike still respects actual invulnerability.
-		final double previous = mode == Mode.NORMAL ? 0 : lent.getLastDamage();
+		final double previous = (route & BloodRules.DAMAGE_OP_RAPID) == 0 ? 0 : lent.getLastDamage();
 		boolean accepted = false;
-		double nextHealth;
+		int outcome;
 		HITS.put(lent, hit);
 		try {
 			if (previous != 0) lent.setLastDamage(0);
-			if (misfire != null) lent.damage(amount, misfire);
-			else if (doSourcelessDamage || source == null) lent.damage(amount);
-			else lent.damage(amount, source);
-			nextHealth = lent.getHealth();
-			accepted = hit.event != null && !hit.event.isCancelled()
-					&& (hit.death || nextHealth + lent.getAbsorptionAmount() < prevVitality - 1e-9);
+			switch (kind) {
+				case BloodRules.DAMAGE_OP_EXPLOSION -> lent.damage(amount, misfire);
+				case BloodRules.DAMAGE_OP_SOURCELESS -> lent.damage(amount);
+				case BloodRules.DAMAGE_OP_ATTACKER -> lent.damage(amount, source);
+				default -> throw new IllegalStateException("Unknown damage route");
+			}
+			double nextHealth = lent.getHealth();
+			var decision1101 = BloodGate.DamageHandler_applyOnce_decision1.observe(hit.event != null);
+			if (decision1101.probe == 2) decision1101 = decision1101.observe(hit.event.isCancelled());
+			boolean confirmed = decision1101.accept();
+			outcome = BloodRules.damage_commit(confirmed, hit.death, prevHealth, prevAbsorption, nextHealth,
+					confirmed && !hit.death ? lent.getAbsorptionAmount() : 0, lent instanceof Player, source != null, plan);
+			accepted = (outcome & BloodRules.DAMAGE_OP_CONFIRM) != 0;
 		} finally {
 			HITS.remove(lent);
-			if (!accepted && previous != 0 && lent.isValid() && !lent.isDead() && lent.getLastDamage() == 0) {
+			var gate2322 = BloodGate.DamageHandler_applyOnce_gate2.observe(accepted);
+			if (gate2322.probe == 2) gate2322 = gate2322.observe(previous != 0);
+			if (gate2322.probe == 3) gate2322 = gate2322.observe(lent.isValid());
+			if (gate2322.probe == 4) gate2322 = gate2322.observe(lent.isDead());
+			if (gate2322.probe == 5) gate2322 = gate2322.observe(lent.getLastDamage() == 0);
+			if (gate2322.accept()) {
 				lent.setLastDamage(previous);
 			}
 		}
 		if (!accepted) return false;
-		double loss = prevHealth - nextHealth;
-		if (loss > 0) {
-			TetherHealthListener.committedDamage(lent, links, loss);
-			if (lent instanceof Player victim) com.projectsevenhavens.spirit.listeners.SpiritReactions.committed(victim, loss);
-			if (source != null && ProjectSevenHavens.isStatisticsEnabled()) {
-				CoreAbility definition = CoreAbility.getAbility(ability.getName());
-				long dealt = (long) loss;
-				if (definition != null && dealt > 0) {
-					if (entity instanceof Player) StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.PLAYER_DAMAGE, dealt);
-					StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.TOTAL_DAMAGE, dealt);
-				}
+		if ((outcome & BloodRules.DAMAGE_OP_TETHER) != 0)
+			TetherHealthListener.committedDamage(lent, links, plan[0]);
+		if ((outcome & BloodRules.DAMAGE_OP_REACT) != 0)
+			com.projectsevenhavens.spirit.listeners.SpiritReactions.committed((Player) lent, plan[0]);
+		var decision1102 = BloodGate.DamageHandler_applyOnce_decision2.observe((outcome & BloodRules.DAMAGE_OP_STAT) != 0);
+		if (decision1102.probe == 2) decision1102 = decision1102.observe(ProjectSevenHavens.isStatisticsEnabled());
+		if (decision1102.accept()) {
+			CoreAbility definition = CoreAbility.getAbility(ability.getName());
+			long dealt = (long) plan[1];
+			var liveBranch662 = BloodGate.DamageHandler_applyOnce_branch2.observe(definition != null);
+			if (liveBranch662.probe == 2) liveBranch662 = liveBranch662.observe(dealt > 0);
+			if (liveBranch662.accept()) {
+				if (entity instanceof Player) StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.PLAYER_DAMAGE, dealt);
+				StatisticsMethods.addStatisticAbility(source.getUniqueId(), definition, Statistic.TOTAL_DAMAGE, dealt);
 			}
 		}
 		return true;

@@ -22,10 +22,13 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
+import com.projectsevenhavens.Manager;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.passive.WallRun;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
@@ -49,6 +52,9 @@ import com.projectsevenhavens.firebending.FireShots;
 import com.projectsevenhavens.firebending.combo.JetBlast;
 import com.projectsevenhavens.firebending.combo.JetBlaze;
 import com.projectsevenhavens.util.Cooldown;
+import com.projectsevenhavens.util.FlightHandler;
+import com.projectsevenhavens.util.TempArmorStand;
+import com.projectsevenhavens.util.TempPotionEffect;
 
 /** Disposable server only. The client reports ground state. One temporary wall cell is restored on cleanup. */
 public final class MobilityCheck extends JavaPlugin implements Listener {
@@ -70,6 +76,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
     private int originalSlot, jumps, vetoes;
     private float flySpeed;
     private boolean allowFlight, flying, moved, running, used, vetoJet, vetoStance, vetoFlight;
+    private boolean addedSlowness;
     private String phase = "login";
     private long launch;
 
@@ -530,12 +537,98 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
                                 check(wall.getBlockData().equals(Bukkit.createBlockData("minecraft:oak_log[axis=x]")),
                                         "WallRun changed terrain");
                                 mark("WALL_CHIPS_PASS");
-                                finish();
+                                flightModeChange();
+                                temporaryEffects();
                             }, 9, null);
                         }, 18, null), 6, null);
                 }, 8, null);
             }
         }, 8, null);
+    }
+
+    private void flightModeChange() {
+        phase = "Flight grant across game modes";
+        var handler = Manager.getManager(FlightHandler.class);
+        String id = "MobilityCheck";
+        check(handler.getInstance(player) == null && player.getGameMode() == GameMode.SURVIVAL,
+                "expected idle survival flight state");
+        try {
+            player.setGameMode(GameMode.CREATIVE);
+            check(player.getGameMode() == GameMode.CREATIVE && player.getAllowFlight(), "creative flight unavailable");
+            player.setFlying(true);
+            handler.createInstance(player, id);
+            player.setGameMode(GameMode.SURVIVAL);
+            check(player.getGameMode() == GameMode.SURVIVAL && handler.getInstance(player) != null,
+                    "mode change did not retain the active grant");
+            handler.removeInstance(player, id);
+            check(handler.getInstance(player) == null && !player.getAllowFlight() && !player.isFlying(),
+                    "ending a grant restored creative flight in survival");
+
+            // Flight already granted independently in survival must still be restored.
+            player.setAllowFlight(true);
+            player.setFlying(true);
+            handler.createInstance(player, id);
+            player.setFlying(false);
+            player.setAllowFlight(false);
+            handler.removeInstance(player, id);
+            check(player.getAllowFlight() && player.isFlying() && handler.getInstance(player) == null,
+                    "ending a grant lost independent survival flight");
+        } finally {
+            handler.removeInstance(player, id);
+            if (player.getGameMode() != GameMode.SURVIVAL) player.setGameMode(GameMode.SURVIVAL);
+            player.setAllowFlight(allowFlight);
+            player.setFlying(flying);
+        }
+        mark("FLIGHT_MODE_CHANGE_PASS");
+    }
+
+    private void temporaryEffects() {
+        phase = "temporary stand cleanup";
+        var trap = new TempArmorStand(floor.clone().add(0, 3, 0));
+        try {
+            check(trap.getArmorStand().isValid() && !trap.getArmorStand().isPersistent()
+                    && TempArmorStand.getTempStands().contains(trap), "missing or persistent temporary stand");
+        } finally {
+            trap.getArmorStand().remove();
+        }
+        await(() -> !TempArmorStand.getTempStands().contains(trap), () -> {
+            phase = "temporary slowness over infinite effect";
+            var slow = PotionEffectType.SLOWNESS;
+            check(!player.hasPotionEffect(slow), "fixture requires an unslowed player");
+            addedSlowness = true;
+            check(player.addPotionEffect(new PotionEffect(slow, PotionEffect.INFINITE_DURATION, 0)),
+                    "infinite slowness rejected");
+            new TempPotionEffect(player, new PotionEffect(slow, 5, 2), 0L);
+            await(() -> {
+                var effect = player.getPotionEffect(slow);
+                return effect != null && effect.getAmplifier() == 2 && !effect.isInfinite();
+            }, () -> await(() -> {
+                var effect = player.getPotionEffect(slow);
+                return effect != null && effect.isInfinite() && effect.getAmplifier() == 0;
+            }, this::weakerSlowness, 8, null), 3, null);
+        }, 3, null);
+    }
+
+    private void weakerSlowness() {
+        phase = "weaker slowness outlasts stronger effect";
+        var slow = PotionEffectType.SLOWNESS;
+        player.removePotionEffect(slow);
+        check(player.addPotionEffect(new PotionEffect(slow, 8, 2)), "initial slowness rejected");
+        long start = CoreAbility.getCurrentTick();
+        new TempPotionEffect(player, new PotionEffect(slow, 32, 0, true, false, false), 0L);
+        await(() -> {
+            var effect = player.getPotionEffect(slow);
+            if (effect == null || effect.getAmplifier() != 0) return false;
+            long elapsed = CoreAbility.getCurrentTick() - start;
+            // The queue first observes the stronger effect on the next server tick.
+            check(elapsed >= 8 && elapsed <= 9 && effect.getDuration() >= 24 && effect.getDuration() <= 25
+                    && effect.isAmbient() && !effect.hasParticles() && !effect.hasIcon(),
+                    "wrong slowness tail at tick " + elapsed + " duration " + effect.getDuration());
+            return true;
+        }, () -> {
+            mark("TEMP_EFFECTS_PASS");
+            finish();
+        }, 10, null);
     }
 
     private String boardLabel(int slot) {
@@ -616,6 +709,7 @@ public final class MobilityCheck extends JavaPlugin implements Listener {
         if (saved == null) return;
         try {
             if (!player.isOnline() || BendingPlayer.getBendingPlayer(player) != bp) return;
+            if (addedSlowness) player.removePotionEffect(PotionEffectType.SLOWNESS);
             for (var type : TYPES) for (var active : List.copyOf(CoreAbility.getAbilities(player, type))) {
                 if (!active.isRemoved()) active.remove();
             }

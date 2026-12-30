@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,11 +31,15 @@ public class CollapseWall extends EarthAbility {
 	private Location location;
 	private Map<Block, Block> blocks;
 	private Map<Block, Integer> baseBlocks;
+	private final int[] descent = new int[8];
+	private int plannedHeight, descentLength;
 
 	public CollapseWall(final Player player) {
 		super(player);
 
-		if (!this.bPlayer.canBend(this) || this.bPlayer.isOnCooldown("CollapseWall")) {
+		var gate556 = BloodGate.CollapseWall_CollapseWall_gate1.observe(this.bPlayer.canBend(this));
+		if (gate556.probe == 2) gate556 = gate556.observe(this.bPlayer.isOnCooldown("CollapseWall"));
+		if (gate556.accept()) {
 			return;
 		}
 
@@ -40,7 +48,9 @@ public class CollapseWall extends EarthAbility {
 		this.radius = getConfig().getDouble("Abilities.Earth.Collapse.Radius");
 		this.cooldown = getConfig().getLong("Abilities.Earth.Collapse.Wall.Cooldown");
 		this.recalculateAttributes();
-		if (!Double.isFinite(radius) || radius <= 0) return;
+		plannedHeight = height;
+		descentLength = BloodRules.finalquake_descent(radius, plannedHeight, true, descent);
+		if (descentLength < 0) return;
 		this.blocks = new ConcurrentHashMap<>();
 		this.baseBlocks = new ConcurrentHashMap<>();
 
@@ -57,22 +67,21 @@ public class CollapseWall extends EarthAbility {
 		Block source = this.location.getBlock();
 		if (!EarthColumnGuard.canCaptureDrySource(this, source)) return;
 
-		int extent = (int) Math.clamp(Math.ceil(radius), 1, 8);
-		int columnHeight = Math.clamp(getConfig().getInt("Abilities.Earth.Collapse.Column.Height"), 0, 16);
-		for (int x = -extent; x <= extent && baseBlocks.size() < 128; x++) {
-			for (int y = 0; y <= extent && baseBlocks.size() < 128; y++) {
-				for (int z = -extent; z <= extent && baseBlocks.size() < 128; z++) {
-					if (x * x + y * y + z * z > radius * radius) continue;
-					Block block = source.getRelative(x, y, z);
-					if (!blocks.containsKey(block) && EarthColumnGuard.canCaptureDrySource(this, block)) {
-						getAffectedBlocks(block);
-					}
-				}
+		int columnHeight = getConfig().getInt("Abilities.Earth.Collapse.Column.Height");
+		int[] bounds = new int[2];
+		int[] candidates = new int[17 * 9 * 17 * 3];
+		int used = BloodRules.pillars_fan(radius, columnHeight, candidates, bounds);
+		for (int p = 0; p < used && baseBlocks.size() < bounds[1]; p += 3) {
+			Block block = source.getRelative(candidates[p], candidates[p + 1], candidates[p + 2]);
+			var gate557 = BloodGate.CollapseWall_CollapseWall_gate2.observe(blocks.containsKey(block));
+			if (gate557.probe == 2) gate557 = gate557.observe(EarthColumnGuard.canCaptureDrySource(this, block));
+			if (gate557.accept()) {
+				getAffectedBlocks(block);
 			}
 		}
 
 		baseBlocks.keySet().removeIf(base -> !EarthColumnGuard.canCollapse(this, base,
-				EarthColumnGuard.collapseDepth(this, base, columnHeight)));
+				EarthColumnGuard.collapseDepth(this, base, bounds[0])));
 		var cast = new EarthColumnShift.Cast("CollapseWall", cooldown, false);
 		for (final Block block : this.baseBlocks.keySet()) {
 			if (isRemoved()) break;
@@ -86,15 +95,17 @@ public class CollapseWall extends EarthAbility {
 		final ArrayList<Block> bendableBlocks = new ArrayList<Block>();
 		bendableBlocks.add(block);
 
-		for (int i = 1; i <= Math.min(this.height, 8); i++) {
-			final Block blocki = block.getRelative(BlockFace.DOWN, i);
-			if (EarthColumnGuard.canCaptureDrySource(this, blocki)) {
-				baseBlock = blocki;
-				bendableBlocks.add(blocki);
-				tall++;
-			} else {
-				break;
+		while (true) {
+			if (plannedHeight != height) {
+				plannedHeight = height;
+				descentLength = BloodRules.finalquake_descent(radius, plannedHeight, false, descent);
 			}
+			if (tall >= descentLength) break;
+			Block next = block.getRelative(BlockFace.DOWN, descent[tall]);
+			if (!EarthColumnGuard.canCaptureDrySource(this, next)) break;
+			baseBlock = next;
+			bendableBlocks.add(next);
+			tall++;
 		}
 
 		this.baseBlocks.put(baseBlock, tall);
@@ -123,12 +134,12 @@ public class CollapseWall extends EarthAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.CollapseWall.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.CollapseWall.isHarmlessAbility;
 	}
 
 	public int getSelectRange() {

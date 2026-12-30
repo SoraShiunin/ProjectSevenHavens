@@ -1,6 +1,10 @@
 package com.projectsevenhavens.waterbending.plant;
 
-import com.projectsevenhavens.waterbending.WaterPace;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,13 +55,14 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
 
     public static void punch(Player player, Entity contact) {
         PlantControl cast = getAbility(player, PlantControl.class);
-        if (cast == null) new PlantControl(player, contact);
-        else if (cast.selecting()) cast.bind(contact);
+        int action = BloodRules.ivy_input(false, cast != null, cast != null && cast.selecting());
+        if (action == 1) new PlantControl(player, contact);
+        else if (action == 2) cast.bind(contact);
     }
 
     public static void grapple(Player player) {
         PlantControl cast = getAbility(player, PlantControl.class);
-        if (cast != null && cast.selecting()) cast.commit(player);
+        if (BloodRules.ivy_input(true, cast != null, cast != null && cast.selecting()) == 3) cast.commit(player);
     }
 
     public PlantControl(Player player) { this(player, null); }
@@ -66,18 +71,21 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
         super(player);
         CastChecks.open(this, () -> {
             if (!bPlayer.canPlantbend()) return;
-            cooldown = Math.max(0, getConfig().getLong(CONFIG + "Cooldown", 4000));
-            duration = CastChecks.ticks(CONFIG + "Duration", 3500, 400);
-            reach = CastChecks.number(CONFIG + "SelectRange", 14, 1, 24);
-            range = CastChecks.number(CONFIG + "Range", 14, 1, 24);
-            speed = CastChecks.number(CONFIG + "Speed", .8, .15, 1.4);
+            cooldown = BloodRules.thorns_cooldown(getConfig().getLong(CONFIG + "Cooldown", BloodTuning.Read_PlantControl_Cooldown));
+            duration = CastChecks.ticks(CONFIG + "Duration", BloodTuning.Limit_PlantControl_Duration_Millis, BloodTuning.Limit_PlantControl_Duration_Cap);
+            reach = CastChecks.number(CONFIG + "SelectRange", BloodTuning.Limit_PlantControl_SelectRange_Initial, BloodTuning.Limit_PlantControl_SelectRange_Min, BloodTuning.Limit_PlantControl_SelectRange_Max);
+            range = CastChecks.number(CONFIG + "Range", BloodTuning.Limit_PlantControl_Range_Initial, BloodTuning.Limit_PlantControl_Range_Min, BloodTuning.Limit_PlantControl_Range_Max);
+            speed = CastChecks.number(CONFIG + "Speed", BloodTuning.Limit_PlantControl_Speed_Initial, BloodTuning.Limit_PlantControl_Speed_Min, BloodTuning.Limit_PlantControl_Speed_Max);
             slot = bPlayer.getCurrentSlot() + 1;
             LivingEntity next = DynamicSources.armed(player, getName()) ? aimedTarget(contact) : null;
             Block block = next == null ? getPlantSourceBlock(player, reach, false)
                     : DynamicSources.next(this, reach, cell -> isPlantSource(cell.getType())
                     && WaterSourceVolume.canDraw(this, cell, 1)
                     && SourceExit.toward(this, cell, attachment(next), 0) != null);
-            if (block == null || !isPlantSource(block.getType()) || !WaterSourceVolume.canSelect(this, block, 1)) return;
+            var gate2975 = BloodGate.PlantControl_PlantControl_gate1.observe(block == null);
+            if (gate2975.probe == 2) gate2975 = gate2975.observe(isPlantSource(block.getType()));
+            if (gate2975.probe == 3) gate2975 = gate2975.observe(WaterSourceVolume.canSelect(this, block, 1));
+            if (gate2975.accept()) return;
             root = WaterSourceVolume.Selection.capture(block);
             anchor = block.getLocation().add(.5,.5,.5);
             start(false);
@@ -94,14 +102,20 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
     }
 
     private boolean rootValid() {
-        return bPlayer.canPlantbend() && root.matches(root.source()) && CastChecks.bound(this, slot)
-                && CastChecks.permitted(this, anchor) && isPlantSource(root.source().getType())
-                && WaterSourceVolume.canDraw(this, root.source(), 1)
-                && GeneralMethods.getBendingEye(player).distanceSquared(anchor) <= (reach + .9) * (reach + .9);
+        var decision1421 = BloodGate.PlantControl_rootValid_decision1.observe(bPlayer.canPlantbend());
+        if (decision1421.probe == 2) decision1421 = decision1421.observe(root.matches(root.source()));
+        if (decision1421.probe == 3) decision1421 = decision1421.observe(CastChecks.bound(this, slot));
+        if (decision1421.probe == 4) decision1421 = decision1421.observe(CastChecks.permitted(this, anchor));
+        if (decision1421.probe == 5) decision1421 = decision1421.observe(isPlantSource(root.source().getType()));
+        if (decision1421.probe == 6) decision1421 = decision1421.observe(WaterSourceVolume.canDraw(this, root.source(), 1));
+        if (decision1421.probe == 7) decision1421 = decision1421.observe(BloodRules.ivy_reach(true, reach, GeneralMethods.getBendingEye(player).distanceSquared(anchor), 0));
+        return decision1421.accept();
     }
 
     private void bind(Entity contact) {
-        if (paying || !CastChecks.maintain(this, true)) return;
+        var gate2976 = BloodGate.PlantControl_bind_gate1.observe(paying);
+        if (gate2976.probe == 2) gate2976 = gate2976.observe(CastChecks.maintain(this, true));
+        if (gate2976.accept()) return;
         LivingEntity living = aimedTarget(contact);
         if (living != null) commit(living);
     }
@@ -109,7 +123,9 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
     private LivingEntity aimedTarget(Entity contact) {
         Location eye = GeneralMethods.getBendingEye(player);
         Vector look = eye.getDirection();
-        var result = eye.getWorld().rayTraceEntities(eye, look, Math.clamp(range, 1, 24), .18,
+        double[] ray = new double[1];
+        double reach = BloodRules.thorns_aim(range, ray);
+        var result = eye.getWorld().rayTraceEntities(eye, look, reach, ray[0],
                 e -> e != player && e instanceof LivingEntity && !(e instanceof org.bukkit.entity.ArmorStand));
         if (result == null || !(result.getHitEntity() instanceof LivingEntity living)
                 || contact != null && contact != living
@@ -118,36 +134,58 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
     }
 
     private Location attachment(LivingEntity subject) {
-        return subject.getLocation().add(0, Math.min(.85, subject.getHeight() * .52), 0);
+        return subject.getLocation().add(0, BloodRules.thorns_height(false, subject.getHeight()), 0);
     }
 
     private boolean allowed(LivingEntity subject) {
-        if (!rootValid() || subject == null || !subject.isValid() || subject.isDead() || subject.isInsideVehicle()
-                || subject.getWorld() != player.getWorld() || subject.hasMetadata("BendingMovementImmunity")
-                || subject != player && (!CastChecks.enemy(this, subject) || subject instanceof org.bukkit.entity.ArmorStand)) return false;
+        var gate2977 = BloodGate.PlantControl_allowed_gate1.observe(rootValid());
+        if (gate2977.probe == 2) gate2977 = gate2977.observe(subject == null);
+        if (gate2977.accept()) return false;
+        int role = BloodRules.ivy_subject(subject.isValid(), subject.isDead(), subject.isInsideVehicle(),
+                subject.getWorld() == player.getWorld(), subject.hasMetadata("BendingMovementImmunity"), subject == player);
+        var gate2978 = BloodGate.PlantControl_allowed_gate2.observe(role == 0);
+        if (gate2978.probe == 2) gate2978 = gate2978.observe(role == 2);
+        if (gate2978.probe == 3) gate2978 = gate2978.observe(CastChecks.enemy(this, subject));
+        if (gate2978.probe == 4) gate2978 = gate2978.observe(subject instanceof org.bukkit.entity.ArmorStand);
+        if (gate2978.accept()) return false;
         Location end = attachment(subject);
-        if (anchor.distanceSquared(end) > (range + .9) * (range + .9)
-                || player.getLocation().distanceSquared(subject.getLocation()) > (range + 1) * (range + 1)) return false;
+        if (!BloodRules.ivy_reach(false, range, anchor.distanceSquared(end),
+                player.getLocation().distanceSquared(subject.getLocation()))) return false;
         stem = SourceExit.toward(this, root.source(), end, 0);
-        return stem != null && (subject == player ? stem.distanceSquared(end) > 1.25 * 1.25
-                : !AirShield.blocksAttack(this, stem, end)) && !isRemoved();
+        if (stem == null) return false;
+        int check = BloodRules.thorns_stem(role, role == 1 ? stem.distanceSquared(end) : 0);
+        var decision1422 = BloodGate.PlantControl_allowed_decision1.observe(check == 1);
+        if (decision1422.probe == 2) decision1422 = decision1422.observe(check == 2);
+        if (decision1422.probe == 3) decision1422 = decision1422.observe(AirShield.blocksAttack(this, stem, end));
+        if (decision1422.probe == 4) decision1422 = decision1422.observe(isRemoved());
+        return decision1422.accept();
     }
 
     private void commit(LivingEntity subject) {
-        if (paying || !selecting()) return;
+        var gate2979 = BloodGate.PlantControl_commit_gate1.observe(paying);
+        if (gate2979.probe == 2) gate2979 = gate2979.observe(selecting());
+        if (gate2979.accept()) return;
         paying = true;
         try {
-            if (!CastChecks.maintain(this, true) || !allowed(subject)) return;
-            if (!WaterSourceVolume.draw(this, root.source(), 1, () -> allowed(subject) && CastChecks.pay(this))) {
-                remove();
-                return;
+            var gate2980 = BloodGate.PlantControl_commit_gate2.observe(CastChecks.maintain(this, true));
+            if (gate2980.probe == 2) gate2980 = gate2980.observe(allowed(subject));
+            if (gate2980.accept()) return;
+            boolean paid = WaterSourceVolume.draw(this, root.source(), 1, () -> allowed(subject) && CastChecks.pay(this));
+            int[] actions = new int[5];
+            int count = BloodRules.thorns_bind(paid, paid && CastChecks.active(this), actions);
+            if (count < 0) remove();
+            for (int i = 0; i < count; i++) {
+                switch (actions[i]) {
+                    case BloodRules.THORNS_OP_BIND -> target = subject;
+                    case BloodRules.THORNS_OP_REMEMBER -> DynamicSources.remember(this, root.source(), root.data().getMaterial());
+                    case BloodRules.THORNS_OP_TIME -> paidAt = getRunningTicks();
+                    case BloodRules.THORNS_OP_COOL -> bPlayer.addCooldown(this);
+                    case BloodRules.THORNS_OP_PLACE -> {
+                        if (!isRemoved()) anchor.getWorld().playSound(anchor, Sound.BLOCK_VINE_PLACE, .9f, .7f);
+                    }
+                    default -> throw new IllegalStateException("Unknown vine commitment");
+                }
             }
-            if (!CastChecks.active(this)) return;
-            target = subject;
-            DynamicSources.remember(this, root.source(), root.data().getMaterial());
-            paidAt = getRunningTicks();
-            bPlayer.addCooldown(this);
-            if (!isRemoved()) anchor.getWorld().playSound(anchor, Sound.BLOCK_VINE_PLACE, .9f, .7f);
         } finally { paying = false; }
     }
 
@@ -156,55 +194,76 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
     }
 
     private void vine(Location start, Vector line, double distance) {
-        Vector reach = line.clone().normalize().multiply(distance);
-        int samples = Math.clamp((int) Math.ceil(distance / .38), 1, 80);
-        List<Location> points = new ArrayList<>(samples + 1);
-        for (int n = 0; n <= samples; n++)
-            points.add(start.clone().add(reach.clone().multiply(n / (double) samples)));
-        ContactFields.publish(this, points, .64);
+        double[] offsets = new double[81 * 3 + 1];
+        int samples = BloodRules.thorns_line(line.getX(), line.getY(), line.getZ(), distance, false, offsets);
+        if (samples < 0) throw new IllegalStateException("Incomplete tendril contacts");
+        List<Location> points = new ArrayList<>(samples);
+        for (int i = 0; i < samples; i++)
+            points.add(start.clone().add(offsets[3*i], offsets[3*i+1], offsets[3*i+2]));
+        ContactFields.publish(this, points, offsets[offsets.length - 1]);
         if (isRemoved()) return;
 
         // A growing vine ends at its current tip. The ankle wrap appears only after a real catch.
-        if (!tendril.vine(start, points.getLast(), getRunningTicks() - paidAt, hold != null ? target : null)
-                && !isRemoved() && getRunningTicks() % 2 == 0) {
+        var liveBranch773 = BloodGate.PlantControl_vine_branch1.observe(tendril.vine(start, points.getLast(), getRunningTicks() - paidAt, hold != null ? target : null));
+        if (liveBranch773.probe == 2) liveBranch773 = liveBranch773.observe(isRemoved());
+        if (liveBranch773.probe == 3) liveBranch773 = liveBranch773.observe(BloodRules.thorns_leaves(false, getRunningTicks()));
+        if (liveBranch773.accept()) {
             for (Location point : points) leaves(point, 1);
         }
     }
 
     @Override public void progress() {
-        if (!CastChecks.maintain(this, target == null || target == player) || !rootValid()) { remove(); return; }
-        if (target == null) {
-            if (getRunningTicks() > 120 || bPlayer.getCurrentSlot() + 1 != slot) remove();
-            else if (getRunningTicks() % 4 == 0) leaves(anchor.clone().add(0,.52,0), 4);
-            return;
-        }
-        if (getRunningTicks() - paidAt >= duration || target == player && !player.isSneaking() || !allowed(target)) {
-            remove();
-            return;
-        }
-        if (getRunningTicks() == paidAt) return;
+        var liveBranch774 = BloodGate.PlantControl_progress_branch1.observe(CastChecks.maintain(this, target == null || target == player));
+        if (liveBranch774.probe == 2) liveBranch774 = liveBranch774.observe(rootValid());
+        if (liveBranch774.accept()) { remove(); return; }
+        int phase = BloodRules.seed_tendril(getRunningTicks(), paidAt, duration, target == null, slot,
+                bPlayer.getCurrentSlot() + 1, target == player, player.isSneaking());
+        if (phase < 0) { remove(); return; }
+        if (phase == 1) leaves(anchor.clone().add(0,.52,0), 4);
+        if (phase < 2) return;
+        if (!allowed(target)) { remove(); return; }
+        if (phase == 3) return;
         Location end = attachment(target);
         Location start = stem;
-        if (start == null || start.distanceSquared(end) < .001) { remove(); return; }
+        if (start == null) { remove(); return; }
         Vector line = end.toVector().subtract(start.toVector());
-        WaterPace pace = target == player ? WaterPace.UTILITY : WaterPace.ATTACK;
-        grown = Math.min(line.length(), grown + pace.scale(1.8));
+        double[] plan = new double[7];
+        int state = BloodRules.finalpetals_pull(target == player, line.getX(), line.getY(), line.getZ(), grown, speed, plan);
+        if (state < 0) { remove(); return; }
+        grown = plan[0];
         vine(start, line, grown);
-        if (isRemoved() || grown + .001 < line.length()) return;
-        if (target == player) {
-            if (grown <= 1.25) { remove(); return; }
-            Vector velocity = line.normalize().multiply(-Math.min(pace.scale(speed), grown - 1));
-            // A flush plant is below the torso. Slide on the surface instead of driving the feet into it.
-            if (velocity.getY() < 0 && !CastChecks.canMove(this, player, velocity)) velocity.setY(0);
-            if (velocity.lengthSquared() < .0001 || !CastChecks.moveSelf(this, velocity)) remove();
+        var gate2981 = BloodGate.PlantControl_progress_gate1.observe(isRemoved());
+        if (gate2981.probe == 2) gate2981 = gate2981.observe(state == 0);
+        if (gate2981.accept()) return;
+        if (state == 3) { remove(); return; }
+        if (state >= 2) {
+            Vector velocity = new Vector(plan[2], plan[3], plan[4]);
+            var gate2982 = BloodGate.PlantControl_progress_gate2.observe(state == 4);
+            if (gate2982.probe == 2) gate2982 = gate2982.observe(CastChecks.canMove(this, player, velocity));
+            if (gate2982.accept()) {
+                if (plan[5] == 0) { remove(); return; }
+                velocity.setY(plan[6]);
+            }
+            if (!CastChecks.moveSelf(this, velocity)) remove();
         } else {
             if (hold == null) hold = FootRestraint.apply(target, this, this::remove);
-            if (hold == null || !hold.progress()) { remove(); return; }
+            var liveBranch775 = BloodGate.PlantControl_progress_branch2.observe(hold == null);
+            if (liveBranch775.probe == 2) liveBranch775 = liveBranch775.observe(hold.progress());
+            if (liveBranch775.accept()) { remove(); return; }
         }
     }
 
     @Override public boolean accepts(Reaction reaction, CoreAbility source, Location where) {
-        return reaction == Reaction.HEAT_BURNS_PLANTS && target != null && rootValid();
+        var policy = BloodGate.PlantControl_accepts;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> reaction == Reaction.HEAT_BURNS_PLANTS;
+                case 2 -> target != null;
+                case 3 -> rootValid();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override public boolean receive(Reaction reaction, CoreAbility source, Location where) {
@@ -225,15 +284,35 @@ public final class PlantControl extends PlantAbility implements ContactFields.Re
     }
 
     public int ownerSlot() { return slot; }
-    public boolean selecting() { return target == null && !isRemoved(); }
-    public boolean grappling() { return target != null && target == player; }
+    public boolean selecting() {
+        var policy = BloodGate.PlantControl_selecting;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> target == null;
+                case 2 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
+    public boolean grappling() {
+        var policy = BloodGate.PlantControl_grappling;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> target != null;
+                case 2 -> target == player;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
     public boolean restraining() { return hold != null; }
     @Override public ElementalPart elementAt(Location point) { return target == null ? ElementalPart.NONE : ElementalPart.VINE; }
-    @Override public boolean consumesSustainedStamina() { return target != null; }
+    @Override public boolean consumesSustainedStamina() { return BloodGate.PlantControl_consumesSustainedStamina.observe(target != null).accept(); }
     @Override public String getName() { return "PlantControl"; }
     @Override public Location getLocation() { return anchor == null ? null : anchor.clone(); }
     @Override public long getCooldown() { return cooldown; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.PlantControl.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.PlantControl.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.PlantControl.isHarmlessAbility; }
 }

@@ -1,0 +1,219 @@
+// Cast-owned display samples. The launch tick holds its pose. Every caller
+// on a due tick sees the same opportunity, including after a long pause.
+pub fn visual_sample(tick: i64, last: i64, period: i32, launch: bool) -> i64 {
+    if launch { return tick.wrapping_sub(period.to_i64()).wrapping_add(1) }
+    if tick.wrapping_sub(last) >= period.to_i64() { tick } else { last }
+}
+
+// The fourth word is the interpolation length shared by all displays in a
+// connected path. Instant channels are left untouched by the Bukkit writer.
+pub fn visual_publish(tick: i64, period: i32, idle: i32, small: bool, mut clock: [i64]) -> bool {
+    if clock.len() < 4 { return false }
+    let publish = react_publish(tick, period, idle, small, mut clock)
+    clock[3] = if clock[2] == 2 { idle.to_i64() } else { period.to_i64() }
+    publish
+}
+
+pub fn visual_path(tick: i64, period: i32, idle: i32, previous: [f64], current: [f64], prior: i32, count: i32, force: bool, threshold: f64, cosine: f64, mut clock: [i64]) -> bool {
+    let small = !force && prior == count && contact_path(previous, current, count, threshold, cosine)
+    visual_publish(tick, period, idle, small, mut clock)
+}
+
+// Keep the last sampled shape even when the frame wasn't published. The
+// previous dimensions, angles and diagonal are single precision in Spigot.
+pub fn visual_pose(tick: i64, period: i32, idle: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, width: f32, height: f32, depth: f32, rotated: bool, dot: f64, step: f64, turn: f64, threshold: f64, mut pose: [f64], mut clock: [i64]) -> bool {
+    if pose.len() < 8 { return false }
+    let w = pose[5].to_f32()
+    let h = pose[6].to_f32()
+    let d = pose[7].to_f32()
+    let shaped = rotated || width != w || height != h || depth != d
+    let dyaw = std.f64.abs((pose[3].to_f32() - yaw).to_f64())
+    let dpitch = std.f64.abs((pose[4].to_f32() - pitch).to_f64())
+    let diagonal = (w*w + h*h + d*d).to_f64()
+    let small = contact_pose(x-pose[0], y-pose[1], z-pose[2], dyaw, dpitch, shaped, (width-w).to_f64(), (height-h).to_f64(), (depth-d).to_f64(), dot, diagonal, step, turn, threshold)
+    pose[0] = x
+    pose[1] = y
+    pose[2] = z
+    pose[3] = yaw.to_f64()
+    pose[4] = pitch.to_f64()
+    pose[5] = width.to_f64()
+    pose[6] = height.to_f64()
+    pose[7] = depth.to_f64()
+    visual_publish(tick, period, idle, small, mut clock)
+}
+
+// Marker expiry is measured from the request. A new pair starts moving
+// one tick after both displays spawn. Renewal never resets its frame.
+pub fn visual_focus(now: i64, ticks: i32, renew: bool, mut clock: [i64]) -> i64 {
+    let deadline = now.wrapping_add(ticks.to_i64())
+    if renew && clock.len() >= 3 { clock[0] = deadline }
+    deadline
+}
+
+pub fn visual_marker(now: i64, pace: i32, valid: bool, mut clock: [i64]) -> i32 {
+    if clock.len() < 4 { return -2 }
+    if pace == 0 {
+        clock[1] = now.wrapping_add(1)
+        clock[2] = 0
+        clock[3] = 4
+        return 0
+    }
+    let frame = select_marker(now, pace, valid, mut clock)
+    if frame >= 0 { clock[3] = (clock[2] + 4) % 8 }
+    frame
+}
+
+// Face order follows the six Bukkit probes. Build both viewing axes in the
+// same call as the face choice so liquid and shelter penalties agree.
+pub fn visual_orbit(dx: f64, dy: f64, dz: f64, faces: [i32], trig: [f64], mut path: [f64]) -> i32 {
+    if path.len() < 26 { return 0 }
+    path[24] = 0.0
+    path[25] = 4.0
+    let mode = source_orbit(dx, dy, dz, std.f64.sqrt(moving_norm2(dx, dy, dz)), faces)
+    let side = mode / 4
+    let x: i32 = if side == 4 { -1 } else if side == 5 { 1 } else { 0 }
+    let y: i32 = if side == 0 { 1 } else if side == 1 { -1 } else { 0 }
+    let z: i32 = if side == 2 { -1 } else if side == 3 { 1 } else { 0 }
+    if !select_orbit(x, y, z, mode%2 != 0, mode%4 >= 2, trig, mut path) { return 0 }
+    side
+}
+
+// Beam frame flags: sample, accept supplied knots, topology changed.
+// A shortened beam clips immediately. A growing beam can wait for a sample.
+pub fn visual_begin(spans: i32, capacity: i32, size: i32, due: bool, age: i64, mut basis: [f64]) -> i32 {
+    if basis.len() < 13 { return 0 }
+    let zero: i64 = 0
+    basis[12] = zero.wrapping_sub(age).to_f64() * 0.32
+    let requested = spans.wrapping_mul(3)
+    if !due && size != 0 && requested >= size { return 0 }
+    let flags: i32 = 1
+    if spans != 0 && spans <= capacity { flags += 2 }
+    if requested != size { flags += 4 }
+    flags
+}
+
+// Reserve exactly one three-strand span. A failed projection leaves the
+// cursor unchanged. All three radii refer to this request, even if a spawn
+// calls back into the owner before the final two strands are published.
+pub fn visual_segment(cursor: i32, capacity: i32, radius: f64, mut section: [f64]) -> i32 {
+    if section.len() < 2 || cursor + 3 > capacity || !radius.is_finite() || radius <= 0.0 { return -1 }
+    section[0] = 0.64 * radius
+    section[1] = 0.44 * radius
+    cursor / 3
+}
+
+// A live permission probe precedes this decision on every frame, including
+// skipped frames. -1 refuses, 0 observes, 1 checks a quiet material, 2 draws.
+pub fn visual_lane(index: i32, draw: bool, core: bool, left: bool, right: bool, fresh: bool, closed: bool, used: i32, limit: i32, dx: f64, dy: f64, dz: f64, length: f64, mut section: [f64]) -> i32 {
+    if !draw { return 0 }
+    if section.len() < 5 || (fresh && (closed || used >= limit)) { return -1 }
+    let factor = 1.0 / length
+    section[0] = dx * factor
+    section[1] = dy * factor
+    section[2] = dz * factor
+    let span: f32 = length.to_f32() + 0.01
+    section[3] = span.to_f64()
+    let lane = index % 3
+    section[4] = lane.to_f64()
+    let publish = if lane == 0 { core } else if lane == 1 { left } else { right }
+    if fresh || publish { 2 } else { 1 }
+}
+
+// Each rod contributes direction XYZ, the two local corner offsets, width
+// and depth. Tiny spans use the original nearly invisible identity cube.
+// Leave the exact float normalization and rotateTo product to JOML.
+priv fn visual_rod_at(x: f64, y: f64, z: f64, width: f32, overlap: f32, start: u64, mut rods: [f64]) -> bool {
+    if rods.len() < start+7 { return false }
+    let length = std.f64.sqrt(moving_norm2(x,y,z))
+    let small = length < 0.000001
+    rods[start] = if small { 0.0 } else { x }
+    rods[start+1] = if small { 0.0 } else { y }
+    rods[start+2] = if small { 0.0 } else { z }
+    rods[start+3] = if small { 0.0 } else { (-width / 2.0).to_f64() }
+    rods[start+4] = if small { 0.0 } else { (-overlap / 2.0).to_f64() }
+    rods[start+5] = if small { 0.001 } else { width.to_f64() }
+    rods[start+6] = if small { 0.001 } else { (length.to_f32() + overlap).to_f64() }
+    true
+}
+
+pub fn visual_rod(x: f64, y: f64, z: f64, width: f32, overlap: f32, mut rod: [f64]) -> bool {
+    visual_rod_at(x,y,z,width,overlap,0,mut rod)
+}
+
+// Append the stem axis, coil phases, and leaf angle samples after the
+// existing stem plan. Native trig arguments keep the server's Math samples.
+pub fn visual_tether(dx: f64, dy: f64, dz: f64, plant: bool, age: f64, catching: bool, links: i32, held: bool, coils: i32, pi: f64, mut layout: [f64]) -> i32 {
+    if layout.len() < 179 { return 0 }
+    let length = std.f64.sqrt(moving_norm2(dx,dy,dz))
+    let count = motion_stem(length,plant,age,catching,links,held,coils,mut layout)
+    if count == 0 { return 0 }
+    layout[123] = length
+    layout[124] = dx / length
+    layout[125] = dy / length
+    layout[126] = dz / length
+    layout[176] = 0.44
+    layout[177] = (pi.to_f32() / 4.0).to_f64()
+    layout[178] = 0.05
+    if held {
+        for i in 0..13 { layout[127+i] = i.to_f64() / 12.0 * pi * 2.7 }
+    }
+    count
+}
+
+// A single call fills every joint, all stem rods and the leaf twists.
+// Points 0..71 are xyz triplets. The 24 seven-value rod records follow.
+pub fn visual_curve(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, length: f64, count: i32, mut layout: [f64], state: [f64], mut scratch: [f64], mut points: [f64]) -> bool {
+    if layout.len() < 179 || points.len() < 240 { return false }
+    if !motion_curve(x,y,z,dx,dy,dz,length,count,layout,state,mut scratch,mut points) { return false }
+    let ax = x
+    let ay = y
+    let az = z
+    let overlap: f32 = 0.025
+    for i in 0..count.to_u64() {
+        let bx = points[3*i]
+        let by = points[3*i+1]
+        let bz = points[3*i+2]
+        if !visual_rod_at(bx-ax,by-ay,bz-az,layout[2*i+1].to_f32(),overlap,72+7*i,mut points) { return false }
+        if layout[72+i] != 0.0 {
+            let slot = i/2
+            let angle = 0.62 * layout[140+slot]
+            layout[140+slot] = angle
+            layout[152+slot] = angle + 0.55
+            layout[164+slot] = if layout[108+slot] == 0.24 { 1.0 } else { 0.0 }
+        }
+        ax = bx
+        ay = by
+        az = bz
+    }
+    true
+}
+
+// Wrap the held entity from the exact tip. Subtract the world-space
+// positions, keeping cancellation at large coordinates identical to Spigot.
+pub fn visual_wrap(width: f64, x: f64, y: f64, z: f64, tip_x: f64, tip_y: f64, tip_z: f64, mut coil: [f64]) -> bool {
+    if coil.len() < 130 || !moving_coil(width, tip_y-y, mut coil) { return false }
+    let ax = tip_x
+    let ay = tip_y
+    let az = tip_z
+    let thickness: f32 = 0.085
+    let overlap: f32 = 0.035
+    for i in 0..13 {
+        let bx = x + coil[3*i]
+        let by = y + coil[3*i+1]
+        let bz = z + coil[3*i+2]
+        if !visual_rod_at(bx-ax,by-ay,bz-az,thickness,overlap,39+7*i,mut coil) { return false }
+        ax = bx
+        ay = by
+        az = bz
+    }
+    true
+}
+
+// Dormant strands are still checked for invalid entities or world changes.
+// Updating an existing segment doesn't consume another slot from the pool.
+pub fn visual_piece(leaf: bool, sample: bool, drawing: bool, index: i32, count: i32, used: i32, limit: i32) -> i32 {
+    let publish = if leaf { sample } else { drawing }
+    if !publish { return if index >= count { 4 } else { 0 } }
+    if index >= count { return if used >= limit { -1 } else { 1 } }
+    if leaf { 2 } else { 3 }
+}

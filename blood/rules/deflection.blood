@@ -1,0 +1,235 @@
+// EarthBlast ownership transfer. Operations run low nibble first. Legacy
+// terrain stays with the same cast. Managed casts acquire the moving head
+// only after their own start, protection and stamina hooks have succeeded.
+priv const deflection_op_pay: i32 = 1
+priv const deflection_op_reassign: i32 = 2
+priv const deflection_op_steer: i32 = 3
+priv const deflection_op_copy: i32 = 4
+priv const deflection_op_target: i32 = 5
+priv const deflection_op_handoff: i32 = 6
+priv const deflection_op_announce: i32 = 7
+priv const deflection_op_cooldown: i32 = 8
+
+pub fn deflection_transfer(managed: bool) -> i32 {
+    if !managed {
+        return deflection_op_pay | (deflection_op_reassign << 4) | (deflection_op_steer << 8) | (deflection_op_cooldown << 12)
+    }
+    deflection_op_copy | (deflection_op_target << 4) | (deflection_op_handoff << 8) | (deflection_op_announce << 12) | (deflection_op_cooldown << 16)
+}
+
+// Keep the unnormalized displacement for the loaded-chunk sweep and the
+// unit vector for the final ray. Both use the same eye and head snapshot.
+pub fn deflection_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut ray: [f64]) -> f64 {
+    if ray.len() < 7 { return 0.0 }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let square = dx*dx + dy*dy + dz*dz
+    ray[0] = dx
+    ray[1] = dy
+    ray[2] = dz
+    let distance = std.f64.sqrt(square)
+    ray[3] = distance
+    if !(square <= 0.0001) {
+        ray[4] = dx / distance
+        ray[5] = dy / distance
+        ray[6] = dz / distance
+    }
+    square
+}
+
+// The focus operation controls the order of the source assignment and
+// world edit. Stone records its source after the edit, unlike both sands.
+pub fn deflection_focus(sand: bool, red: bool, stone: bool) -> i32 {
+    if sand { return 1 }
+    if red { return 2 }
+    if stone { return 3 }
+    0
+}
+
+// A passive sand exposure and an interception repeat only the metal
+// modifier. Lava boosts apply solely to an initial, managed selection.
+pub fn deflection_power(damage: f64, metal: bool, lava: bool, selecting: bool, modifier: f64) -> f64 {
+    if metal || (selecting && lava) { damage * modifier } else { damage }
+}
+
+// The first emerging sample must leave the source even when the lift is
+// short. A cleared second cell gets validated separately at the turn.
+pub fn deflection_first(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut first: [f64]) -> bool {
+    if first.len() < 3 { return false }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let length = blast_length(dx,dy,dz)
+    first[0] = dx / length
+    first[1] = dy / length
+    first[2] = dz / length
+    true
+}
+
+priv const deflection_op_guard: i32 = 9
+priv const deflection_op_shield: i32 = 10
+priv const deflection_op_surge: i32 = 11
+priv const deflection_op_width: i32 = 12
+priv const deflection_op_element: i32 = 13
+priv const deflection_op_lip: i32 = 14
+
+// A recessed hand pull may rise vertically through its own cell. Then every
+// sweep sample runs the same ordered set of world probes. The guard always
+// runs. The other operations consult the live launch flag after each hook.
+pub fn deflection_sweep(lifting: bool, width: f64, recessed: bool, hand_y: f64, cell_y: i32) -> i32 {
+    let order = deflection_op_element
+    if width > 0.0 { order = (order << 4) | deflection_op_width }
+    if !lifting { order = (order << 4) | deflection_op_surge }
+    order = (order << 4) | deflection_op_shield
+    order = (order << 4) | deflection_op_guard
+    if recessed && hand_y > cell_y.to_f64() + 1.0 {
+        order = (order << 4) | deflection_op_lip
+    }
+    order
+}
+
+// A clipped display still strikes bodies between the previous point and the
+// obstruction. An exact endpoint uses the already computed location so its
+// fractional position and orientation remain identical.
+pub fn deflection_endpoint(reach: f64, stride: f64, dx: f64, dy: f64, dz: f64, mut offset: [f64]) -> bool {
+    if reach == stride || offset.len() < 3 { return false }
+    offset[0] = dx * reach
+    offset[1] = dy * reach
+    offset[2] = dz * reach
+    true
+}
+
+// The legacy voxel path only contacts entities on entry into a new cell.
+// The release check comes after the entire contact list. This permits damage
+// callbacks to stop a shot without leaving a duplicated block.
+priv const deflection_op_fraction: i32 = 1
+priv const deflection_op_break: i32 = 2
+priv const deflection_op_hits: i32 = 3
+priv const deflection_op_verify: i32 = 4
+priv const deflection_op_move: i32 = 5
+priv const deflection_op_settle: i32 = 6
+priv const deflection_op_team: i32 = 7
+
+pub fn deflection_legacy(same: bool, lifting: bool) -> i32 {
+    if same { return deflection_op_fraction }
+    let actions = deflection_op_break | (deflection_op_hits << 4) | (deflection_op_verify << 8)
+    actions = actions | (deflection_op_move << 12) | (deflection_op_settle << 16)
+    if !lifting { actions = actions | (deflection_op_team << 20) }
+    actions
+}
+
+// A reverting source is restored before moving earth and deleting both
+// temporary indices. Check gravity materials separately after each write.
+priv const deflection_op_restore: i32 = 8
+priv const deflection_op_shift: i32 = 9
+priv const deflection_op_forget: i32 = 10
+priv const deflection_op_fix_sand: i32 = 11
+priv const deflection_op_fix_gravel: i32 = 12
+priv const deflection_op_replace: i32 = 13
+priv const deflection_op_clear: i32 = 14
+
+pub fn deflection_shift(revert: bool) -> i32 {
+    if !revert { return deflection_op_replace | (deflection_op_clear << 4) }
+    let actions = deflection_op_restore | (deflection_op_shift << 4) | (deflection_op_forget << 8)
+    actions | (deflection_op_fix_sand << 12) | (deflection_op_fix_gravel << 16)
+}
+
+// A legacy hit starts with the attacker's normalized gaze. Take push power
+// after damage has resolved. A later velocity callback may change the vector.
+pub fn deflection_push(dx: f64, dy: f64, dz: f64, force: f64, mut push: [f64]) -> bool {
+    if push.len() < 3 { return false }
+    let length = blast_length(dx,dy,dz)
+    push[0] = dx / length * force
+    push[1] = dy / length * force
+    push[2] = dz / length * force
+    true
+}
+
+pub fn deflection_permit(displacement: f64, vx: f64, vy: f64, vz: f64) -> bool {
+    !(displacement > 0.000001) && (vx*vx + vy*vy + vz*vz).is_finite()
+}
+
+// A fresh gesture may replace a direct mark, but never a busy hand
+// or a mark that is in the middle of a redirect. Moving shots survive.
+pub fn deflection_existing(removed: bool, launched: bool, replaceable: bool, direct: bool, locked: bool) -> i32 {
+    if removed || launched { return 0 }
+    if replaceable && direct && !locked { return 2 }
+    1
+}
+
+// Match blast_launch before touching the marked cell or clearing its cover.
+priv const deflection_op_validate: i32 = 1
+priv const deflection_op_cover: i32 = 2
+priv const deflection_op_launch: i32 = 3
+priv const deflection_op_sound: i32 = 4
+priv const deflection_op_extract: i32 = 5
+priv const deflection_op_repeat: i32 = 6
+priv const deflection_op_redirect: i32 = 7
+
+pub fn deflection_launch(distance_squared: f64) -> i32 {
+    if !(distance_squared > 1.0) { return 0 }
+    let order = deflection_op_validate | (deflection_op_cover << 4) | (deflection_op_launch << 8)
+    order | (deflection_op_sound << 12) | (deflection_op_extract << 16)
+}
+
+// A high target chooses its own lift. Otherwise check the overhead cell
+// and, only if still at or below eye height, the second overhead cell.
+pub fn deflection_ceiling(origin: f64, target: f64, eye: f64, checked_eye: bool) -> i32 {
+    if !checked_eye {
+        if target-origin > 2.0 { return 0 }
+        return 1
+    }
+    if origin > eye { 1 } else { 2 }
+}
+
+// A repeat is allowed only without a selected blast. Legacy throws charge
+// cooldown at the end of the input. Redirect all unconsumed shots last.
+pub fn deflection_release(selected: bool, managed: bool) -> i32 {
+    if !selected { return deflection_op_repeat | (deflection_op_redirect << 4) }
+    if !managed { return deflection_op_cooldown | (deflection_op_redirect << 4) }
+    deflection_op_redirect
+}
+
+pub fn deflection_range(square: f64, radius: f64) -> bool {
+    square <= radius * radius
+}
+
+// Source permissions remain live. A direct shot rejects waterlogged
+// material before testing liquids. Temporary sand bypasses patch ownership.
+priv const deflection_op_dry: i32 = 1
+priv const deflection_op_solid: i32 = 2
+priv const deflection_op_lava: i32 = 3
+priv const deflection_op_patch: i32 = 4
+priv const deflection_op_legacy_layer: i32 = 5
+
+pub fn deflection_selection(direct: bool, managed: bool) -> i32 {
+    let order = if managed { deflection_op_patch } else { deflection_op_legacy_layer }
+    let liquid = if managed { deflection_op_lava } else { deflection_op_solid }
+    order = (order << 4) | liquid
+    if direct { order = (order << 4) | deflection_op_dry }
+    order
+}
+
+// Once a frame is committed, decide which representation is visible and
+// whether team contact is possible. Keep the team test live after display
+// callbacks, which can end the cast or change its launch state.
+priv const deflection_op_teleport: i32 = 6
+priv const deflection_op_particles: i32 = 7
+priv const deflection_op_sample: i32 = 8
+
+pub fn deflection_publish(mode: i32, lifting: bool, radius: f64, mut display: [f64]) -> i32 {
+    if display.len() < 3 { return 0 }
+    let tail: i32 = if lifting { 0 } else { deflection_op_sample }
+    if mode == 1 {
+        display[0] = radius
+        return deflection_op_teleport | (tail << 4)
+    }
+    if mode == 2 {
+        display[1] = 5.0
+        display[2] = 0.15
+        return deflection_op_particles | (tail << 4)
+    }
+    tail
+}
+

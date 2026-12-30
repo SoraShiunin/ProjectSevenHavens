@@ -1,0 +1,204 @@
+// EnergyChannel. The two casts share a fixed recipient and windup. A missed
+// delivery leaves the cast pending, even on the last tick of the windup.
+pub fn force_windup(sever: bool, reach: f64, charge: i32, duration: i32, mut settings: [i32], mut geometry: [f64]) -> f64 {
+    if settings.len() < 4 || geometry.len() < 6 { return 0.0 }
+    let distance = avatar_channel_limits(reach,charge,duration,mut settings)
+    settings[2] = if sever { 1 } else { 0 }
+    settings[3] = 1
+    geometry[5] = distance*distance
+    distance
+}
+
+// Return cancel, wait, commit, quiet orbit or orbit with a progress hint.
+// The host samples JVM trigonometry before submitting the tightening orbit.
+pub fn force_channel(valid: bool, delivered: bool, age: i64, charge: i32, width: f64, mut orbit: [f64]) -> i32 {
+    if !valid || orbit.len() < 6 { return 0 }
+    if !delivered { return 1 }
+    let percent = avatar_channel(age, charge, width, mut orbit)
+    if percent >= 100 { return 2 }
+    orbit[2] = percent.to_f64()
+    orbit[3] = orbit[0]*2.0
+    orbit[4] = 0.18
+    if percent < 0 { 3 } else { 4 }
+}
+
+pub fn force_orbit(cosine: f64, vertical: f64, sine: f64, mut orbit: [f64]) -> bool {
+    if orbit.len() < 6 { return false }
+    let radius = orbit[1]
+    orbit[0] = cosine * radius
+    orbit[1] = orbit[4] * vertical
+    orbit[2] = sine * radius
+    true
+}
+
+// Minimum clearance for channel rays uses length, unlike contact's squared
+// threshold. Drawing and final delivery both use the same obstruction rule.
+pub fn force_channel_ray(x: f64, y: f64, z: f64, mut ray: [f64]) -> f64 {
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    if length < 0.001 || ray.len() < 3 { return 0.0 }
+    ray[0] = x / length
+    ray[1] = y / length
+    ray[2] = z / length
+    length
+}
+
+// A release always ends an owned channel. A replacement only matters in
+// the original one-based binding slot and cannot cancel the same technique.
+pub fn force_release(owned: bool, changed: bool, held: i32, slot: i32, same: bool) -> bool {
+    owned && (!changed || (held+1 == slot && !same))
+}
+
+// Lock state distinguishes an expired or missing record from an active
+// seal and a permanent sever. Severed remains a property of the record.
+pub fn force_status(until: i64, now: i64) -> i32 {
+    let state: i32 = if until > now { 1 } else { 0 }
+    if until == std.i64.MAX { state + 2 } else { state }
+}
+
+// Once payment commits, publish the restriction before any listener can
+// begin a replacement cast. Commands use the EnergyLocks.Step ordinals.
+pub fn force_lock(sever: bool, paid: bool, now: i64, ticks: i32, mut receipt: [i64], mut steps: [i32]) -> i32 {
+    if !paid || receipt.len() < 2 || steps.len() < 8 { return 0 }
+    receipt[0] = avatar_lock_deadline(sever, now, ticks)
+    receipt[1] = (ticks.to_i64() + 19) / 20
+    steps[0] = 0
+    steps[1] = 1
+    steps[2] = 2
+    steps[3] = 3
+    steps[4] = 4
+    steps[5] = 5
+    steps[6] = if sever { 6 } else { 7 }
+    steps[7] = if sever { 8 } else { 9 }
+    8
+}
+
+pub fn force_resume(profile: bool, perma: bool, dead: bool) -> i32 {
+    if !profile { return 0 }
+    if perma || dead { 1 } else { 3 }
+}
+
+pub fn force_restore(console: bool, player: bool, op: bool) -> bool {
+    console || (player && op)
+}
+
+// SpiritAvatar. A link can lend a state for a single dip. Recovery re-arms
+// before checking ownership, while a lost link only releases our own state.
+pub fn force_spirit(present: bool, health: f64, maximum: f64, fraction: f64, armed: bool, owned: bool, mut actions: [i32]) -> i32 {
+    if actions.len() < 4 { return 0 }
+    if !present {
+        actions[0] = 0
+        return 1
+    }
+    let dip = avatar_spirit(health, maximum, fraction, armed)
+    if dip == 2 {
+        actions[0] = 1
+        if !owned { return 1 }
+        actions[1] = 2
+        return 2
+    }
+    actions[0] = 2
+    if dip == 0 { return 1 }
+    actions[1] = 3
+    actions[2] = 4
+    actions[3] = 5
+    4
+}
+
+// On new activation confirm lease ownership before showing the effect.
+// A previously active state is borrowed without taking responsibility for it.
+pub fn force_awaken(active: bool, linked: bool, same: bool) -> i32 {
+    if !active { return 0 }
+    if !linked || !same { return -1 }
+    2
+}
+
+// Slot changes defer the exit until Bukkit commits the selected slot.
+pub fn force_switch(previous: i32, selected: i32, ending: i32) -> bool {
+    selected == ending && previous != selected
+}
+
+pub fn force_budget() -> i32 {
+    512
+}
+
+// Sphere terrain shares one exposure budget across shots. A liquid trail
+// does not need a floor, unlike the two flame variants. Return the lifetime
+// and the material index separately so a rejected trail never spends budget.
+pub fn force_trail(changed: i32, water: bool, blue: bool, mut plan: [i32]) -> i64 {
+    if changed >= force_budget() || plan.len() < 3 { return 0 }
+    plan[0] = if water { 0 } else if blue { 1 } else { 2 }
+    plan[1] = if water { 0 } else { 1 }
+    plan[2] = 1
+    if water { 100 } else { 6000 }
+}
+
+// Structurally unsafe blocks cannot be removed by any sphere. Only
+// a combined stream bypasses the extra earthbending permission query.
+pub fn force_material(stream: bool, solid: bool, passable: bool, gravity: bool, protected_kind: bool, split: bool, soaked: bool) -> i32 {
+    if !solid || passable || gravity || protected_kind || split || soaked { return 0 }
+    if stream { 1 } else { 2 }
+}
+
+// Compute the full candidate sequence of block centers in stable sight order.
+// The host still checks every material, occupant and veto twice. All centers
+// are relative to the original impact, even after removals.
+pub fn force_excavate(radius: i32, duration: i32, cx: f64, cy: f64, cz: f64, x: f64, y: f64, z: f64, mut cells: [i32], mut ranges: [f64], mut order: [i32], mut path: [f64]) -> i64 {
+    if radius < 1 || radius > 6 || order.len() == 0 { return 0 }
+    let timer = cosmic_crater(radius,duration,cx,cy,cz,x,y,z,mut cells,mut ranges,mut order)
+    if timer <= 0 || path.len() < order[0].to_u64()*3 { return 0 }
+    for i in 0..order[0].to_u64() {
+        let j = order[i+1].to_u64()
+        let k = i*3
+        let px = cx + cells[j].to_f64()
+        let py = cy + cells[j+1].to_f64()
+        let pz = cz + cells[j+2].to_f64()
+        path[k] = px
+        path[k+1] = py
+        path[k+2] = pz
+    }
+    timer
+}
+
+// Short sight checks have no block or diagonal traversal. Longer checks
+// retain both original and unit vectors for the two distinct host checks.
+pub fn force_sight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut ray: [f64]) -> f64 {
+    if ray.len() < 6 { return 0.0 }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    ray[3] = dx
+    ray[4] = dy
+    ray[5] = dz
+    tools_sight(dx,dy,dz,mut ray)
+}
+
+// A target cannot be moved while immune, controlled elsewhere or riding.
+// Require the full live check again after a cancellable velocity adjustment.
+pub fn force_movable(immune: bool, stopped: bool, riding: bool, carrying: bool) -> bool {
+    !immune && !stopped && !riding && !carrying
+}
+
+// AvatarVisuals. Extend each beam by a hundredth after narrowing to render
+// precision. The midpoint still depends on the unnormalized axis.
+pub fn force_line(dx: f64, dy: f64, dz: f64, mut pose: [f64]) -> f32 {
+    let len = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    if pose.len() < 6 || !std.f64.is_finite(len) || len < 0.001 { return 0.0 }
+    pose[0] = dx * 0.5
+    pose[1] = dy * 0.5
+    pose[2] = dz * 0.5
+    pose[3] = dx / len
+    pose[4] = dy / len
+    pose[5] = dz / len
+    len.to_f32() + 0.01
+}
+
+// Only the spawn consumes capacity. A reentrant close or competing claim
+// after spawn must discard the uncommitted part without charging the pool.
+pub fn force_display(present: bool, same_world: bool, separation: f64, closed: bool, used: i32) -> i32 {
+    if !present { return if used >= 768 || closed { 0 } else { 1 } }
+    if !same_world || separation > 0.000001 { 2 } else { 3 }
+}
+
+pub fn force_claim(closed: bool, occupied: bool, used: i32) -> bool {
+    !occupied && force_display(false,false,0.0,closed,used) == 1
+}

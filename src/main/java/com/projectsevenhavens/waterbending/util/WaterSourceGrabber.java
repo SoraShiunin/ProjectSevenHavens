@@ -1,5 +1,8 @@
 package com.projectsevenhavens.waterbending.util;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
@@ -11,9 +14,7 @@ import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
-import org.bukkit.util.Vector;
 
-import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.util.TempBlock;
@@ -51,49 +52,46 @@ public class WaterSourceGrabber {
 	}
 
 	public void progress() {
-		if (this.state == AnimationState.FAILED || this.state == AnimationState.FINISHED) {
+		var gate3082 = BloodGate.WaterSourceGrabber_progress_gate1.observe(this.state == AnimationState.FAILED);
+		if (gate3082.probe == 2) gate3082 = gate3082.observe(this.state == AnimationState.FINISHED);
+		if (gate3082.accept()) {
 			return;
-		} else if (!player.isOnline() || player.isDead() || !allowed(currentLoc)) {
+		} else {
+			var liveBranch813 = BloodGate.WaterSourceGrabber_progress_branch1.observe(player.isOnline());
+			if (liveBranch813.probe == 2) liveBranch813 = liveBranch813.observe(player.isDead());
+			if (liveBranch813.probe == 3) liveBranch813 = liveBranch813.observe(allowed(currentLoc));
+			if (liveBranch813.accept()) {
 			remove();
 			return;
-		} else if (this.state == AnimationState.RISING) {
-			this.revertBlocks();
-			final double locDiff = this.player.getEyeLocation().getY() - this.currentLoc.getY();
-			this.currentLoc.add(0, Math.min(this.animimationSpeed, Math.abs(locDiff)) * Math.signum(locDiff), 0);
-			if (!allowed(currentLoc)) { remove(); return; }
-			final Block block = this.currentLoc.getBlock();
+		}
+		}
 
-			if (!passable(block)) {
-				this.remove();
-				return;
-			}
-
-			this.createBlock(block, this.data);
-			if (Math.abs(locDiff) < 1) {
-				this.state = AnimationState.TOWARD;
-			}
-		} else {
-			this.revertBlocks();
-			final Location eyeLoc = this.player.getTargetBlock((HashSet<Material>) null, 2).getLocation();
-			eyeLoc.setY(this.player.getEyeLocation().getY());
-			final Vector vec = GeneralMethods.getDirection(this.currentLoc, eyeLoc);
-			if (vec.lengthSquared() < .000001) {
+		boolean rising = state == AnimationState.RISING;
+		revertBlocks();
+		Location target;
+		if (rising) target = player.getEyeLocation();
+		else {
+			target = player.getTargetBlock((HashSet<Material>) null, 2).getLocation();
+			target.setY(player.getEyeLocation().getY());
+		}
+		double[] movement = new double[3];
+		int action = BloodRules.liquid_grab(rising, currentLoc.getX(), currentLoc.getY(), currentLoc.getZ(),
+				target.getX(), target.getY(), target.getZ(), animimationSpeed, movement);
+		if (action == BloodRules.LIQUID_OP_ARRIVE) {
+			state = AnimationState.FINISHED;
+			return;
+		}
+		currentLoc.add(movement[0], movement[1], movement[2]);
+		if (!allowed(currentLoc)) { remove(); return; }
+		Block block = currentLoc.getBlock();
+		if (!passable(block)) { remove(); return; }
+		createBlock(block, data);
+		switch (BloodRules.liquid_finished(rising, action == BloodRules.LIQUID_OP_TURN,
+				rising ? 0 : currentLoc.distanceSquared(target))) {
+			case BloodRules.LIQUID_OP_TURN -> state = AnimationState.TOWARD;
+			case BloodRules.LIQUID_OP_ARRIVE -> {
 				state = AnimationState.FINISHED;
-				return;
-			}
-			this.currentLoc.add(vec.clone().normalize().multiply(Math.min(vec.length(), this.animimationSpeed)));
-			if (!allowed(currentLoc)) { remove(); return; }
-
-			final Block block = this.currentLoc.getBlock();
-			if (!passable(block)) {
-				this.remove();
-				return;
-			}
-
-			this.createBlock(block, this.data);
-			if (this.currentLoc.distanceSquared(eyeLoc) < 1.2) {
-				this.state = AnimationState.FINISHED;
-				this.revertBlocks();
+				revertBlocks();
 			}
 		}
 	}
@@ -108,15 +106,32 @@ public class WaterSourceGrabber {
 	}
 
 	private boolean allowed(Location at) {
-		return at.getWorld() == player.getWorld() && at.getBlockY() >= player.getWorld().getMinHeight()
-				&& at.getBlockY() < player.getWorld().getMaxHeight()
-				&& player.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
-				&& !RegionProtection.isRegionProtected(player, at, "IceBullet");
+		var policy = BloodGate.WaterSourceGrabber_allowed;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> at.getWorld() == player.getWorld();
+		        case 2 -> at.getBlockY() >= player.getWorld().getMinHeight();
+		        case 3 -> at.getBlockY() < player.getWorld().getMaxHeight();
+		        case 4 -> player.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4);
+		        case 5 -> RegionProtection.isRegionProtected(player, at, "IceBullet");
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean passable(Block block) {
-		return !TempBlock.isTempBlock(block) && !(block.getState() instanceof org.bukkit.block.TileState)
-				&& (WaterAbility.isWaterbendable(player, "IceBullet", block) || ElementalAbility.isAir(block.getType()));
+		var policy = BloodGate.WaterSourceGrabber_passable;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> TempBlock.isTempBlock(block);
+		        case 2 -> block.getState() instanceof org.bukkit.block.TileState;
+		        case 3 -> WaterAbility.isWaterbendable(player, "IceBullet", block);
+		        case 4 -> ElementalAbility.isAir(block.getType());
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public void revertBlocks() {

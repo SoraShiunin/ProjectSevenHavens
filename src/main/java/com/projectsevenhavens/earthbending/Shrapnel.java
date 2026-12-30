@@ -1,5 +1,10 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,22 +37,24 @@ public final class Shrapnel extends MetalVolley {
     }
 
     private boolean fire() {
-        int count = player.isSneaking() ? Math.clamp(Wilds.ticks(this, "spread-count", 5), 1, 16) : 1;
-        if (shots.size() + count > 32) return false;
+        boolean spread = player.isSneaking();
+        int count = BloodRules.sand_ammo(spread, spread ? Wilds.ticks(this, "spread-count", BloodTuning.Wilds_Shrapnel_SpreadCount) : 1, shots.size());
+        if (count == 0) return false;
         MetalSupply ammunition = MetalSupply.nuggets(player, count);
         if (ammunition == null) return false;
         Location eye = GeneralMethods.getBendingEye(player);
-        Vector forward = eye.getDirection().normalize();
-        Vector right = forward.clone().crossProduct(new Vector(0, 1, 0));
-        if (right.lengthSquared() < 1e-8) right = new Vector(1, 0, 0);
-        else right.normalize();
-        Vector up = right.clone().crossProduct(forward).normalize();
-        double spread = Math.clamp(Wilds.number(this, "spread", .12), 0, .5);
+        Vector forward = eye.getDirection();
+        double[] basis = new double[9];
+        double[] rays = new double[count * 3];
+        for (int i = 0; i < count; i++) {
+            rays[i * 3 + 1] = Math.cos(i * GOLDEN_ANGLE);
+            rays[i * 3 + 2] = Math.sin(i * GOLDEN_ANGLE);
+        }
+        if (!BloodRules.ore_spread(forward.getX(), forward.getY(), forward.getZ(),
+                Wilds.number(this, "spread", BloodTuning.Wilds_Shrapnel_Spread), basis, rays)) return false;
         List<Head> volley = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            double radial = spread * Math.sqrt(i / (double) Math.max(1, count - 1));
-            Vector ray = forward.clone().add(right.clone().multiply(Math.cos(i * GOLDEN_ANGLE) * radial))
-                    .add(up.clone().multiply(Math.sin(i * GOLDEN_ANGLE) * radial));
+            Vector ray = new Vector(rays[i * 3], rays[i * 3 + 1], rays[i * 3 + 2]);
             volley.add(new Shard(eye, ray, ammunition.material(i)));
         }
         if (!launch(volley, ammunition, true, 0)) return false;
@@ -56,13 +63,25 @@ public final class Shrapnel extends MetalVolley {
         return true;
     }
 
+    private double[] shardSetup() {
+        double[] setup = new double[3];
+        BloodRules.ore_shard(Wilds.number(this, "range", BloodTuning.Wilds_Shrapnel_Range),
+                Wilds.number(this, "speed", BloodTuning.Wilds_Shrapnel_Speed),
+                Wilds.number(this, "damage", BloodTuning.Wilds_Shrapnel_Damage), setup);
+        return setup;
+    }
+
     private final class Shard extends Head {
-        private final double damage = Math.clamp(Wilds.number(Shrapnel.this, "damage", .5), 0, 100);
+        private final double damage;
 
         Shard(Location eye, Vector heading, Material nugget) {
-            super(eye, heading, Math.clamp(Wilds.number(Shrapnel.this, "range", 24), 1, 64),
-                    Math.clamp(Wilds.number(Shrapnel.this, "speed", 2.2), .1, 5),
+            this(eye, heading, nugget, Shrapnel.this.shardSetup());
+        }
+
+        private Shard(Location eye, Vector heading, Material nugget, double[] setup) {
+            super(eye, heading, setup[0], setup[1],
                     nugget == Material.GOLD_NUGGET ? Material.GOLD_BLOCK : Material.IRON_BLOCK, 1);
+            damage = setup[2];
         }
 
         @Override void draw(Location anchor) {
@@ -73,7 +92,9 @@ public final class Shrapnel extends MetalVolley {
         }
 
         @Override boolean hit(Entity entity) {
-            if (DamageHandler.damageEntityConfirmed((LivingEntity) entity, damage, Shrapnel.this) && live()) impact();
+            var effectGate162 = BloodGate.Shrapnel_hit_effect1.observe(DamageHandler.damageEntityConfirmed((LivingEntity) entity, damage, Shrapnel.this));
+            if (effectGate162.probe == 2) effectGate162 = effectGate162.observe(live());
+            if (effectGate162.accept()) impact();
             return false;
         }
 
@@ -86,6 +107,6 @@ public final class Shrapnel extends MetalVolley {
     }
 
     @Override public String getName() { return "Shrapnel"; }
-    @Override public double getCollisionRadius() { return .055; }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 600); }
+    @Override public double getCollisionRadius() { return com.projectsevenhavens.util.BloodCatalog.Shrapnel.getCollisionRadius; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.Shrapnel.getCooldown); }
 }

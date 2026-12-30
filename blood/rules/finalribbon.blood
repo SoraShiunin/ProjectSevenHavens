@@ -1,0 +1,58 @@
+// Resolve the uncharged tether's held input before any recipient callbacks.
+// The same tick count feeds the payment boundary and the pending charge frame.
+pub fn finalribbon_tether(phase: i32, success: bool, charged: bool, cleaned: bool, ends: i32, joined: i32, health: bool, age: i64, delay: i64, held: bool, slot: i32, binding: i32, mut clock: [i32], mut frame: [f64], mut elapsed: [i64]) -> i32 {
+    let action = summon_tether(phase, success, charged, cleaned, ends, joined, health, age, delay, mut clock, mut frame)
+    if action == 1 && (!held || slot != binding) { return -1 }
+    if action == 7 {
+        if elapsed.len() == 0 { return -1 }
+        elapsed[0] = age.wrapping_mul(50)
+    }
+    action
+}
+
+// Keep the damage gate synchronized with the last advanced beam, even if a
+// moving barrier forces an origin resample before the next damage sweep.
+pub fn finalribbon_aim(advance: bool, age: i32, reach: f64, damage: f64, width: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 79 { return age }
+    let tick = umbra_aim(advance, age, reach, damage, width, x, y, z, dx, dy, dz, mut plan)
+    if advance { plan[78] = if plan[1] <= 0.0 { 0.0 } else { 1.0 } }
+    tick
+}
+
+// A stationary wall hit needs a displacement sample only within the chip
+// delay. Keep one row for a beam clipped before its first quarter step.
+pub fn finalribbon_clip(accepted: i32, wall: bool, age: i32, next: i32, prior: bool, mut tip: [i32]) -> i32 {
+    if tip.len() < 5 || accepted < 0 || accepted > 256 { return 0 }
+    tip[4] = if wall && age < next && prior { 1 } else { 0 }
+    std.num.max(1, (accepted + 3) / 4)
+}
+
+// Share the contact envelope between the initial sweep and the displacement
+// callback. The caster's actual position must be sampled anew in that callback.
+pub fn finalribbon_strike(tick: i64, acquired: i64, attached: bool, reach: f64, mut route: [f64]) -> i32 {
+    if route.len() < 4 { return 0 }
+    route[2] = 0.15
+    route[3] = 0.9
+    shadow_strike_route(tick, acquired, attached, reach, mut route)
+}
+
+// Resolve recipient policy once at launch, before dispatching start hooks.
+// 0 rejects contact, 1 marks for healing, 2 requires live opponent checks.
+pub fn finalribbon_launch(reach: f64, radius: f64, initial: f64, final_speed: f64, click: bool, mut policy: [i32]) -> bool {
+    if policy.len() < 3 { return false }
+    policy[0] = if click { 2 } else { 1 }
+    policy[1] = 0
+    policy[2] = if click { 0 } else { 1 }
+    light_blast_valid(reach, radius, initial, final_speed, click)
+}
+
+// Plan range and substeps together. Recompute just the remaining prefix
+// when a live damage callback alters the configured reach.
+pub fn finalribbon_flight(x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, reach: f64, speed: f64, dx: f64, dy: f64, dz: f64, mut flight: [f64]) -> i32 {
+    if flight.len() < 5 { return 0 }
+    let steps = light_flight(false, reach, 0.0, speed, dx, dy, dz, mut flight)
+    let stop = day_blast_window(x, y, z, ox, oy, oz, reach, steps, flight)
+    flight[3] = stop.to_f64()
+    flight[4] = 0.04
+    steps
+}

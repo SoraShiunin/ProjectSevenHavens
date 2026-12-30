@@ -1,0 +1,95 @@
+// VineSwing. The first three instructions run before a plant is known.
+// After location and material checks the pivot rule supplies the rest of
+// the plan. A rejected source never reaches the capture or start hooks.
+priv const vineward_op_free: i32 = 7
+priv const vineward_op_select: i32 = 8
+priv const vineward_op_plan: i32 = 9
+priv const vineward_op_supply: i32 = 10
+priv const vineward_op_capture: i32 = 11
+priv const vineward_op_place: i32 = 12
+
+pub fn vineward_open(duration: i32, mut options: [f64], mut actions: [i32]) -> i32 {
+    if options.len() < 4 || actions.len() < 12 { return -1 }
+    actions[0] = vineward_op_free
+    actions[1] = vineward_op_select
+    actions[2] = vineward_op_plan
+    options[3] = 1.0
+    seed_swing_limits(duration, mut options)
+}
+
+pub fn vineward_anchor(grass: bool, bush: bool, mut actions: [i32]) -> f64 {
+    if actions.len() < 12 { return 0.0 }
+    let stride = thorns_pivot(grass, bush, mut actions)
+    if stride == 0.0 { return 0.0 }
+    // Move the six pivot probes back to front into the unconsumed tail.
+    for i in 0..6 { actions[10-i] = actions[5-i] }
+    actions[3] = vineward_op_supply
+    actions[4] = vineward_op_capture
+    actions[11] = vineward_op_place
+    stride
+}
+
+// Only a progress tick requires sneak. On tick zero there must be no
+// hand read, movement check or cancellation, even when sneak is released.
+// Later ticks reread the hand before sneak and the clock after validation.
+priv const vineward_op_sneak: i32 = 1
+priv const vineward_op_maintain: i32 = 2
+priv const vineward_op_world: i32 = 3
+priv const vineward_op_root: i32 = 4
+priv const vineward_op_permitted: i32 = 5
+priv const vineward_op_path: i32 = 6
+priv const vineward_op_live: i32 = 13
+
+pub fn vineward_guards(progress: bool, tick: i64) -> i64 {
+    if progress && tick == 0 { return 0 }
+    let body = intent_four(vineward_op_free.to_i64(), vineward_op_maintain.to_i64(), vineward_op_world.to_i64(), vineward_op_root.to_i64())
+    let plant = intent_four(vineward_op_supply.to_i64(), vineward_op_permitted.to_i64(), vineward_op_path.to_i64(), vineward_op_live.to_i64())
+    let probes = body | (plant << 16)
+    if progress { return (probes << 4) | vineward_op_sneak.to_i64() }
+    probes
+}
+
+// A rendered but unfinished tendril only trails leaves. A completed
+// catch records its attachment time after the motion hook succeeds.
+// Cooldown follows the state change, so listeners see a swinging cast.
+priv const vineward_op_cancel: i32 = 1
+priv const vineward_op_trail: i32 = 2
+priv const vineward_op_launch: i32 = 3
+priv const vineward_op_attach: i32 = 4
+priv const vineward_op_cool: i32 = 5
+priv const vineward_op_cue: i32 = 6
+
+pub fn vineward_catch(removed: bool, arrived: bool, ready: bool, height: f64, top: f64, drift: f64) -> i32 {
+    let phase = ivy_grip(removed, arrived, ready, height, top, drift)
+    if phase < 0 { return vineward_op_cancel }
+    if phase == 0 { return 0 }
+    if phase == 1 { return vineward_op_trail }
+    vineward_op_launch | (vineward_op_attach << 4) | (vineward_op_cool << 8) | (vineward_op_cue << 12)
+}
+
+// A failed live probe closes immediately without consulting position or
+// ground state. Expiry and landing follow the existing swing clock rules
+// and produce the same close command as releasing sneak.
+pub fn vineward_step(live: bool, tick: i64, attached: i64, duration: i32, grounded: bool, lifted: bool, reach: f64, square: f64, mut actions: [i32]) -> i32 {
+    if actions.len() < 3 { return 0 }
+    if live {
+        let count = thorns_step(tick, attached, duration, grounded, lifted, reach, square, mut actions)
+        if count >= 0 { return count }
+    }
+    actions[0] = vineward_op_cancel
+    1
+}
+
+// Acceptance is a read-only probe on either side of the collision event.
+// A delivered reaction is already authorized. Produce smoke before removal
+// and acknowledge it even if the particle hook removed the cast.
+priv const vineward_op_smoke: i32 = 1
+priv const vineward_op_remove: i32 = 2
+priv const vineward_op_used: i32 = 3
+pub fn vineward_reaction(delivered: bool, heat: bool) -> i32 {
+    if delivered {
+        return vineward_op_smoke | (vineward_op_remove << 4) | (vineward_op_used << 8)
+    }
+    if !heat { return 0 }
+    vineward_op_live | (vineward_op_root << 4)
+}

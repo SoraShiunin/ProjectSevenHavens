@@ -1,0 +1,292 @@
+// PlantRegrowth keeps both halves of a plant in a single transaction.
+// The occupancy phase goes lower first. Writes clear the upper half before
+// touching its support and start only after every occupancy check passed.
+// Each signed pair index refers to a captured root, with negative for top.
+pub fn grove_debit(paired: [i32], flame: bool, water: bool, mut cells: [i32]) -> i32 {
+    if paired.len() == 0 || cells.len() < 4*paired.len()+1 { return -1 }
+    let n: u64 = 1
+    cells[0] = if flame { 0 } else { if water { 1 } else { 2 } }
+    for i in 0..paired.len() {
+        let root = i.to_i32()+1
+        cells[n] = root
+        n += 1
+        if paired[i] != 0 {
+            cells[n] = -root
+            n += 1
+        }
+    }
+    let split = n
+    for i in 0..paired.len() {
+        let root = i.to_i32()+1
+        if paired[i] != 0 {
+            cells[n] = -root
+            n += 1
+        }
+        cells[n] = root
+        n += 1
+    }
+    split.to_i32()
+}
+
+// An edit during drying invalidates the entire original claim. An
+// unloaded current claim parks until a later tick rather than expiring.
+pub fn grove_claim(closing: bool, applied: bool, current: bool, loaded: bool, now: i64, due: i64) -> i32 {
+    if !applied { return 0 }
+    if closing {
+        if !current { return 0 }
+        return if loaded { 2 } else { 1 }
+    }
+    if !current || !loaded || now >= due { -1 } else { 0 }
+}
+
+// Dried surfaces have a bounded intake window and the particle cue belongs
+// to the first actual claim. The queue capacity is checked after the cue,
+// since even a single visual event may cause other water to be drawn.
+pub fn grove_schedule(now: i64, count: i32, mut deadlines: [i64]) -> i32 {
+    if count < 0 || deadlines.len() < count.to_u64() { return -1 }
+    for i in 0..count.to_u64() {
+        deadlines[i] = now.wrapping_add(1 + i.to_i64()/2)
+    }
+    std.num.max(6, count/2 + count%2)
+}
+
+pub fn grove_pending(pending: i32, due: i64, scheduled: bool, last: i64) -> i32 {
+    if pending >= 1024 { return 0 }
+    if !scheduled || last < due { 2 } else { 1 }
+}
+
+pub fn grove_parked(now: i64, previous: i64, parked: i32) -> i32 {
+    if now == previous { return -1 }
+    std.num.min(32, parked)
+}
+
+pub fn grove_drying(tick: i64, expires: i64, removed: bool, present: bool, online: bool, dead: bool) -> bool {
+    tick < expires && !removed && present && online && !dead
+}
+
+
+// Reshape gestures. Exit always wins, even while a previous spread is live.
+// 0 ignore, 1 dry site, 2 irrigated growth, 3 copy donor, -1 exit.
+pub fn grove_mode(mode: i32, busy: bool) -> i32 {
+    if mode == 6 { return -1 }
+    if busy || mode < 0 || mode == 1 { return 0 }
+    if mode == 2 { return 2 }
+    if mode == 5 { return 3 }
+    1
+}
+
+// A return of zero rejects before asking for permission. The positive
+// actions preserve the lower-then-upper order for protected plants.
+// 1 lower only, 2 both, 3 supported flower, 4 tall supported flower,
+// 5 check the lower cell but reject the mismatched pair.
+pub fn grove_site(mode: i32, anchor: bool, air: bool, soft: bool, crop: bool, saturated: bool, path: bool, grass: bool, short_grass: bool, overhead: bool, flower: bool, prunable: bool, template: bool, tall: bool, bisected: bool, pair: bool) -> i32 {
+    if !vine_site(mode, anchor, air, soft, crop, saturated, path, grass, short_grass, overhead, flower, prunable, template, tall) { return 0 }
+    if bisected && !pair { return 5 }
+    if mode == 5 && !anchor { return if pair || tall { 4 } else { 3 } }
+    if pair || mode == 2 && short_grass { 2 } else { 1 }
+}
+
+// Return the exact sight probe for an ongoing cultivation. A near-zero
+// displacement requires no world ray. Aim normalization uses the same
+// component order as the Bukkit vector.
+pub fn grove_sight(reach: f64, maximum: i32, mut sight: [f64]) -> f64 {
+    if sight.len() < 3 { return -1.0 }
+    let distance = std.f64.sqrt(sight[0]*sight[0] + sight[1]*sight[1] + sight[2]*sight[2])
+    if distance > reach + maximum.to_f64() + 1.0 { return -1.0 }
+    if !(distance > 0.001) { return 0.0 }
+    for i in 0..3 { sight[i] /= distance }
+    distance
+}
+
+// A cast which has not paid for any terrain expires after two minutes.
+// Paths may begin immediately when a failed continuation clears the mode.
+// Cells are metered only after a due ring's live permissions have run.
+// The final stage accounts for release or teleport during the commit hook.
+pub fn grove_frame(stage: i32, mode: i32, active: bool, cultivated: bool, tick: i64, spread: bool, radius: i32, maximum: i32, pending: i32, flowing: bool, budget: i32, mut timing: [i64]) -> i32 {
+    if timing.len() < 3 { return -1 }
+    if stage == 0 {
+        if !active || !cultivated && tick >= 2400 { return -1 }
+        return if mode < 0 { 0 } else { 1 }
+    }
+    if stage == 1 {
+        if mode < 0 { return 0 }
+        if spread && radius < maximum && tick >= timing[2] { return 1 }
+        return 2
+    }
+    if stage == 2 {
+        let count = wave_budget(mut timing, budget, 17)
+        if mode == 2 || mode == 5 { return -count-1 }
+        return count
+    }
+    if !flowing && pending == 0 && (!spread || radius >= maximum) { 1 } else { 0 }
+}
+
+// The first site is queued directly except for Bloom, which skips the
+// source and searches outward for one site on click, or waits on shift.
+pub fn grove_start(mode: i32, spread: bool, tick: i64, interval: i64, mut timing: [i64]) -> i32 {
+    if timing.len() < 3 { return -1 }
+    timing[2] = tick.wrapping_add(interval)
+    if mode != 5 { return 0 }
+    if spread { return 1 }
+    2
+}
+
+pub fn grove_irrigated(mode: i32, spread: bool, successes: i32, limit: i32) -> i32 {
+    if mode != 5 { return successes }
+    let count = successes + 1
+    let cap = if spread { limit } else { 1 }
+    if count >= cap { -count } else { count }
+}
+
+// Growth animation expires on tick ten. Emit the four azimuths, shared
+// rise, sine input for scale and the one-shot particle cue.
+pub fn grove_petals(now: i64, born: [i64], pi: f64, mut frame: [f64]) -> bool {
+    if frame.len()/7 < born.len() { return false }
+    for j in 0..born.len() {
+        let age = now.wrapping_sub(born[j])
+        let start = 7*j
+        if age >= 10 {
+            frame[start] = 0.0
+            continue
+        }
+        let t = (age+1).to_f64()/11.0
+        frame[start] = if age == 0 { 2.0 } else { 1.0 }
+        for i in 0..4 { frame[start+1+i] = i.to_f64()*pi/2.0 + t*0.55 }
+        frame[start+5] = 1.6 - t*1.75
+        frame[start+6] = pi*t
+    }
+    true
+}
+
+
+// Irrigation has two traversals of the same arc. First authorize every
+// third-block interval, then present the shorter moving head and tail.
+// Preserve the separate horizontal interpolation and sinusoidal lift,
+// including the original order of the two additions on the Y axis.
+pub fn grove_arc(x: f64, y: f64, z: f64, length: f64, pi: f64, check: bool, trail: [f64], count: i32, mut offsets: [f64]) -> i32 {
+    let n = if check { std.f64.ceil(length*3.0).to_i32() } else { count }
+    if n < 0 || n.to_u64() > offsets.len()/4 || (!check && n.to_u64() >= trail.len()) { return -1 }
+    for i in 0..n.to_u64() {
+        let travel = if check { length*(i+1).to_f64()/n.to_f64() } else { trail[i+1] }
+        let t = std.num.clamp(travel/length, 0.0, 1.0)
+        offsets[4*i] = x*t
+        offsets[4*i+1] = y*t
+        offsets[4*i+2] = z*t
+        offsets[4*i+3] = pi*t
+    }
+    n
+}
+
+// Feed only an advancing head. Repeated head cells keep their existing
+// level. The submerged tail is bounded even when growth speed changes.
+pub fn grove_flow(same: bool, size: i32, tail: i32) -> i32 {
+    if same { return 0 }
+    if size >= tail+1 { 2 } else { 1 }
+}
+
+
+// The sprout plans its next cell without advancing state. The host can
+// reject either leg or intercept the tip. Only a completed sweep installs
+// the new distance and leaf and stops flight on the range boundary.
+pub fn grove_shoot(heights: [i32], y: f64, half: f64, step: f64, since: f64, node: i32, distance: f64, limit: f64, x: f64, z: f64, mut path: [f64]) -> i32 {
+    if path.len() < 8 { return 0 }
+    let action = seed_sprout(heights, y, half, step, since, node, mut path)
+    if action == 0 { return 0 }
+    path[4] = distance + step
+    path[5] = if path[4] >= limit - 0.00001 { 0.0 } else { 1.0 }
+    if action > 2 {
+        path[6] = -z*path[3]
+        path[7] = x*path[3]
+    }
+    action
+}
+
+// Plan every horizontal sample and the four support corners once per tick.
+pub fn grove_stride(x: f64, y: f64, z: f64, half: f64, range: f64, speed: f64, distance: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 13 { return 0 }
+    let count = plant_flight(false, range, speed, distance, 0.0, mut plan)
+    plan[2] = x*plan[1]
+    plan[3] = y*plan[1]
+    plan[4] = z*plan[1]
+    for i in 0..4 {
+        plan[5+2*i] = if i < 2 { -half } else { half }
+        plan[6+2*i] = if i%2 == 0 { -half } else { half }
+    }
+    count
+}
+
+// A failed hit still stops the leading bud, but does not emit a hit cue.
+// Movement immunity suppresses slowness without canceling confirmed damage.
+pub fn grove_bud(confirmed: bool, active: bool, hostile: bool, immune: bool, duration: i32, strength: i32, mut status: [i32]) -> i32 {
+    if !confirmed || !active || !hostile || status.len() < 2 { return 0 }
+    if immune { return 1 }
+    status[0] = std.num.clamp(duration, 1, 1200)
+    status[1] = std.num.clamp(strength, 0, 4)
+    2
+}
+
+// Tether state actions. A searching tick always resets to idle or enters
+// a pull, but a newly selected plant alone restarts the timer. Resolve
+// the timeout before reading the potentially cross-world target distance.
+pub fn grove_tether(state: i32, age: f64, entity: bool, source: bool, same: bool, checked: bool, distance: f64) -> i32 {
+    if state == 2 {
+        let choice = plant_tether(entity, source, same)
+        if choice == 0 { return 4 }
+        return choice
+    }
+    if state == 1 {
+        if age > 15000.0 { return -2 }
+        if !checked { return 5 }
+        if distance < 0.5 { return -2 }
+    }
+    if state == 0 && age > 1000.0 { return -1 }
+    0
+}
+
+
+// SweatLash has a bounded ready window. At the hunger callback the
+// server can reject the offer, change the food amount, or move the player.
+// No stamina debit is allowed until every observation still matches.
+pub fn grove_window(age: i64, charge: i32, duration: i32, current: i32, slot: i32) -> i32 {
+    if age >= (charge+duration).to_i64() || current != slot { return -1 }
+    if age < charge.to_i64() { 0 } else { 1 }
+}
+
+pub fn grove_offer(age: i64, charge: i32, price: i32) -> i32 {
+    if age < charge.to_i64() { return -1 }
+    price
+}
+
+pub fn grove_hunger(cancelled: bool, accepted: i32, offer: i32, reviewed: bool, current: i32, before: i32, displacement: f64) -> i32 {
+    if cancelled || accepted != offer { return -1 }
+    if !reviewed { return 0 }
+    if current != before || displacement > 0.000001 { -1 } else { 1 }
+}
+
+// Return signed sample count. Negative means splash and finish after
+// the last successful contact check. Expand in reverse so a single
+// per-cast buffer carries the cumulative lengths and all XYZ offsets.
+pub fn grove_stroke(clear: f64, prior: f64, reach: f64, range: f64, age: i64, ticks: i32, x: f64, y: f64, z: f64, mut steps: [f64]) -> i32 {
+    let count = flood_stroke(clear, prior, reach, range, age, ticks, mut steps)
+    let n = if count < 0 { -count } else { count }
+    if n.to_u64() > steps.len()/3 { return 0 }
+    for i in 0..n.to_u64() {
+        let j = n.to_u64()-1-i
+        let d = steps[j]
+        steps[3*j] = x*d
+        steps[3*j+1] = y*d
+        steps[3*j+2] = z*d
+    }
+    count
+}
+
+// A developing lash only produces spray. The first ready cue also
+// rings once, then alternates on the ordinary droplet cadence.
+pub fn grove_gather(age: i64, charge: i32, mut cue: [f64]) -> i32 {
+    if cue.len() < 3 { return -1 }
+    let count = wave_gather(age, charge, mut cue)
+    if count < 0 { return count }
+    cue[1] = if age >= charge.to_i64() { 1.0 } else { 0.0 }
+    cue[2] = if age == charge.to_i64() { 1.0 } else { 0.0 }
+    count
+}

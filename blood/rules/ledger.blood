@@ -1,0 +1,88 @@
+// Statistics use signed Java longs, including wraparound for accumulated totals.
+@overflow(wrap)
+priv fn ledger_add(a: i64, b: i64) -> i64 {
+    a + b
+}
+
+pub fn ledger_total(values: [i64], count: i32) -> i64 {
+    if count <= 0 || count.to_u64() > values.len() { return 0 }
+    let total: i64 = 0
+    for i in 0..count.to_u64() {
+        total = ledger_add(total, values[i])
+    }
+    total
+}
+
+// Scores descend. Break ties with UUID.compareTo's signed high and low halves.
+priv fn ledger_after(rows: [i64], a: u64, b: u64) -> bool {
+    let x = a * 3
+    let y = b * 3
+    if rows[x+2] != rows[y+2] { return rows[x+2] < rows[y+2] }
+    if rows[x] != rows[y] { return rows[x] > rows[y] }
+    rows[x+1] > rows[y+1]
+}
+
+priv fn ledger_swap(mut rows: [i64], a: u64, b: u64) {
+    for k in 0..3 {
+        let value = rows[a*3+k]
+        rows[a*3+k] = rows[b*3+k]
+        rows[b*3+k] = value
+    }
+}
+
+priv fn ledger_sink(mut rows: [i64], start: u64, count: u64) {
+    let node = start
+    while node < count / 2 {
+        let child = node * 2 + 1
+        if child + 1 < count && ledger_after(rows, child + 1, child) { child += 1 }
+        if !ledger_after(rows, child, node) { break }
+        ledger_swap(mut rows, child, node)
+        node = child
+    }
+}
+
+// Merge only deltas whose baseline was pending at snapshot time. Compact
+// positive scores into triples, then heap-sort without native allocations.
+pub fn ledger_rank(mut rows: [i64]) -> i32 {
+    if rows.len() % 4 != 0 { return 0 }
+    let n: u64 = 0
+    let count = rows.len() / 4
+    for i in 0..count {
+        let value = ledger_add(rows[i*4+2], rows[i*4+3])
+        if value <= 0 { continue }
+        rows[n*3] = rows[i*4]
+        rows[n*3+1] = rows[i*4+1]
+        rows[n*3+2] = value
+        n += 1
+    }
+    let start = n / 2
+    while start > 0 {
+        start -= 1
+        ledger_sink(mut rows, start, n)
+    }
+    let size = n
+    while size > 1 {
+        size -= 1
+        ledger_swap(mut rows, 0, size)
+        ledger_sink(mut rows, 0, size)
+    }
+    n.to_i32()
+}
+
+// Sidebar updates: mode overrides clearing, extras override the hotbar.
+pub fn ledger_board(slot: i32, mode: bool, empty: bool, known: bool, combo: bool, colored: bool) -> i32 {
+    if slot > 0 && mode { return 1 }
+    if empty { return 2 }
+    if combo || (!known && colored) { return 3 }
+    if known && slot > 0 { return 4 }
+    0
+}
+
+// An intact receipt may restore owned armor or retire a completed exchange.
+// Conflicting tokens and displaced items remain fenced for later recovery.
+pub fn ledger_recover(conflict: bool, installed: bool, original: bool, unchanged: bool) -> i32 {
+    if conflict { return 0 }
+    if installed { return 1 }
+    if original && unchanged { return 2 }
+    0
+}

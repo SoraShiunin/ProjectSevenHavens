@@ -1,0 +1,195 @@
+// Detached profile recovery, session publication, preference changes and grants.
+// Plans are local to each call. Every mutable Bukkit lookup stays at its own
+// step so a nested login, cancellation or grant renewal can invalidate it.
+priv const identity_op_restore: i32 = 1
+priv const identity_op_unload_cancel: i32 = 2
+priv const identity_op_publish: i32 = 3
+priv const identity_op_online: i32 = 4
+priv const identity_op_idle: i32 = 5
+priv const identity_op_claim: i32 = 6
+priv const identity_op_notify: i32 = 7
+priv const identity_op_complete: i32 = 8
+
+// Negative plans defer a startup load while add-ons register. A reconnect
+// cancels its old eviction and never claims a database request.
+pub fn identity_session(retries: i32, missing: bool, online: bool, cached: bool) -> i64 {
+    if !cached && retries > 0 && missing { return -retries.to_i64() }
+    let plan: i64 = 0
+    if !cached { plan = identity_op_complete.to_i64() }
+    plan = players_first(identity_op_notify, plan)
+    if !cached { plan = players_first(identity_op_claim, plan) }
+    plan = players_first(if online { identity_op_online } else { identity_op_idle }, plan)
+    plan = players_first(identity_op_publish, plan)
+    players_first(if cached { identity_op_unload_cancel } else { identity_op_restore }, plan)
+}
+
+priv const identity_op_roots: i32 = 1
+priv const identity_op_branches: i32 = 2
+priv const identity_op_flags: i32 = 3
+priv const identity_op_enable: i32 = 4
+priv const identity_op_disable: i32 = 5
+priv const identity_op_slots: i32 = 6
+priv const identity_op_clocks: i32 = 7
+priv const identity_op_temporary: i32 = 8
+
+// A legacy record without a mirrored preference leaves the default intact.
+// Suspension preserves saved grants, timers and binds for a later restoration.
+pub fn identity_restore(known: bool, enabled: bool) -> i64 {
+    let plan = players_first(identity_op_clocks, identity_op_temporary.to_i64())
+    plan = players_first(identity_op_slots, plan)
+    if known { plan = players_first(if enabled { identity_op_enable } else { identity_op_disable }, plan) }
+    plan = players_first(identity_op_flags, plan)
+    plan = players_first(identity_op_branches, plan)
+    players_first(identity_op_roots, plan)
+}
+
+priv const identity_op_absent: i32 = 1
+priv const identity_op_root: i32 = 2
+priv const identity_op_branch: i32 = 3
+
+// Keep unknown and wrong-kind names in their original list. A registration
+// mismatch must never silently turn a stored branch into a primary grant.
+pub fn identity_addons(branch: bool, mut kinds: [i32]) -> i32 {
+    let expected = if branch { identity_op_branch } else { identity_op_root }
+    let missing: i32 = 0
+    for i in 0..kinds.len() {
+        if kinds[i] != 0 && kinds[i] != expected {
+            kinds[i] = identity_op_absent
+            missing += 1
+        }
+    }
+    missing
+}
+
+// The persisted switch records a disabled flag. Parent masks do not rewrite
+// child preferences. Only the bending switch is mirrored to offline data.
+priv const identity_op_bending: i32 = 1
+priv const identity_op_passives: i32 = 2
+priv const identity_op_elements: i32 = 3
+priv const identity_op_element_passives: i32 = 4
+priv const identity_op_turn_on: i32 = 5
+priv const identity_op_turn_off: i32 = 6
+priv const identity_op_write_flag: i32 = 7
+priv const identity_op_mirror: i32 = 8
+
+pub fn identity_toggle(group: i32, disabled: bool, online: bool) -> i64 {
+    let plan: i64 = 0
+    if group == identity_op_bending && online { plan = identity_op_mirror.to_i64() }
+    plan = players_first(identity_op_write_flag, plan)
+    players_first(if disabled { identity_op_turn_on } else { identity_op_turn_off }, plan)
+}
+
+priv const identity_op_remove_access: i32 = 1
+priv const identity_op_clear_roots: i32 = 2
+priv const identity_op_clear_branches: i32 = 3
+priv const identity_op_replace_root: i32 = 4
+priv const identity_op_commit_access: i32 = 5
+
+// Replacing a primary element never revokes existing branches. A permanent
+// suspension clears both lists in a single commit, retaining all timers.
+pub fn identity_access(revoke: bool) -> i64 {
+    if !revoke { return players_first(identity_op_clear_roots, identity_op_replace_root.to_i64()) }
+    let plan = players_first(identity_op_clear_branches, identity_op_commit_access.to_i64())
+    plan = players_first(identity_op_clear_roots, plan)
+    players_first(identity_op_remove_access, plan)
+}
+
+priv const identity_op_write_slots: i32 = 1
+priv const identity_op_apply_slots: i32 = 2
+priv const identity_op_blocked: i32 = 3
+priv const identity_op_offer: i32 = 4
+priv const identity_op_success: i32 = 5
+
+// A Spirit's temporary bar is applied without replacing the permanent SQL
+// row. Queue the whole bar before callbacks can change individual slots.
+pub fn identity_bar(unchanged: bool, spirit: bool) -> i64 {
+    if unchanged { return 0 }
+    let plan = identity_op_apply_slots.to_i64()
+    if spirit { return plan }
+    players_first(identity_op_write_slots, plan)
+}
+
+pub fn identity_bind(online: bool, overlay: bool) -> i64 {
+    if overlay { return identity_op_blocked.to_i64() }
+    if !online { return identity_op_offer.to_i64() }
+    players_first(identity_op_offer, identity_op_success.to_i64())
+}
+
+// An Avatar timer is consulted before the independent clock, never as an
+// implicit direct grant. Branch clocks may follow an explicit parent link.
+priv const identity_op_try_avatar: i32 = 1
+priv const identity_op_branch_clock: i32 = 2
+priv const identity_op_root_clock: i32 = 3
+
+pub fn identity_probe(avatar_group: bool, branch: bool) -> i64 {
+    let plan = if branch { identity_op_branch_clock.to_i64() } else { identity_op_root_clock.to_i64() }
+    if avatar_group { return players_first(identity_op_try_avatar, plan) }
+    plan
+}
+
+priv const identity_op_dispatch: i32 = 1
+priv const identity_op_veto: i32 = 4
+priv const identity_op_ownership: i32 = 5
+priv const identity_op_unchanged: i32 = 6
+
+// Reserve the dispatch key before taking the snapshot. A nested action
+// can change the grant or retire the entire login while the event runs.
+pub fn identity_grant_event(branch: bool) -> i64 {
+    let plan = players_first(identity_op_ownership, identity_op_unchanged.to_i64())
+    plan = players_first(identity_op_veto, plan)
+    plan = players_first(identity_op_dispatch, plan)
+    players_first(if branch { identity_op_branch_clock } else { identity_op_root_clock }, plan)
+}
+
+priv const identity_op_skip_avatar: i32 = 1
+priv const identity_op_avatar_member: i32 = 2
+priv const identity_op_add: i32 = 3
+priv const identity_op_set: i32 = 4
+priv const identity_op_link: i32 = 5
+
+// Bulk edits skip the Avatar itself but process every remaining parent.
+// An Avatar grant expands only its own family, checking live registration
+// flags separately for every candidate after the previous child's event.
+pub fn identity_expand(avatar: bool, adding: bool) -> i64 {
+    if avatar { return players_first(identity_op_avatar_member, identity_op_link.to_i64()) }
+    players_first(identity_op_skip_avatar, if adding { identity_op_add.to_i64() } else { identity_op_set.to_i64() })
+}
+
+priv const identity_op_access_required: i32 = 1
+priv const identity_op_read_deadline: i32 = 2
+priv const identity_op_adjust_clock: i32 = 3
+priv const identity_op_apply_expiry: i32 = 4
+
+// A revoked profile can still shorten a live timer. Only an extension
+// requires permanent access, before even looking up the old deadline.
+pub fn identity_adjust(global_group: bool, delta: i64) -> i64 {
+    if global_group || delta == 0 { return 0 }
+    let plan = players_first(identity_op_adjust_clock, identity_op_apply_expiry.to_i64())
+    plan = players_first(identity_op_read_deadline, plan)
+    if delta > 0 { return players_first(identity_op_access_required, plan) }
+    plan
+}
+
+// The PDC is authoritative on login, even for cached sessions. Mirror it
+// before restoring passives and reset both sets before looking up add-ons.
+priv const identity_op_switches: i32 = 9
+priv const identity_op_read_registered: i32 = 10
+
+pub fn identity_preferences() -> i64 {
+    let plan = players_first(identity_op_switches, identity_op_read_registered.to_i64())
+    plan = players_first(identity_op_passives, plan)
+    plan = players_first(identity_op_mirror, plan)
+    players_first(identity_op_bending, plan)
+}
+
+// Never detach a newer login. A departing player is copied first, then
+// unregistered from the online index and all pending timed-grant scans.
+priv const identity_op_copy: i32 = 1
+priv const identity_op_unlist: i32 = 2
+priv const identity_op_unqueue: i32 = 4
+
+pub fn identity_depart(current: bool, connected: bool) -> i64 {
+    if !current || connected { return 0 }
+    let plan = players_first(identity_op_publish, identity_op_unqueue.to_i64())
+    players_first(identity_op_copy, players_first(identity_op_unlist, plan))
+}

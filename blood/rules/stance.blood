@@ -1,0 +1,303 @@
+// Chi stances share an ordered ownership transfer. The incoming stance
+// has to be selected before removing its predecessor, because the old
+// stance can trigger a cooldown or a replacement in its removal hooks.
+priv const stance_op_abort: i32 = 1
+priv const stance_op_enter: i32 = 2
+priv const stance_op_release: i32 = 3
+priv const stance_op_check: i32 = 4
+priv const stance_op_sound: i32 = 5
+
+pub fn stance_entry(active: bool, same_world: bool, previous: bool) -> i64 {
+    if !active { return 0 }
+    if !same_world { return stance_op_abort.to_i64() }
+    let actions = players_first(stance_op_check, stance_op_sound.to_i64())
+    if previous { actions = players_first(stance_op_release, actions) }
+    players_first(stance_op_enter, actions)
+}
+
+// Stance selection and the world snapshot precede element and ability
+// callbacks. Acrobat includes its last tick. Warrior excludes that tick.
+pub fn stance_live(ending: bool, started: bool, removed: bool, owner: bool, online: bool, dead: bool, same_world: bool, age: i64, duration: i64, acrobat: bool) -> bool {
+    if ending || !started || removed || !owner || !online || dead || !same_world { return false }
+    chi_stance_live(age, duration, acrobat)
+}
+
+pub fn stance_combat(enabled: bool, maintained: bool, acrobat: bool, attack: bool, outgoing: f64, incoming: f64) -> f64 {
+    if acrobat {
+        if !maintained || !std.f64.is_finite(outgoing) { return 0.0 }
+        return chi_limit(outgoing, 0.0, 100.0)
+    }
+    if !enabled || !maintained { return 1.0 }
+    if attack { outgoing } else { incoming }
+}
+
+pub fn stance_multiplier(configured: f64, fallback: f64) -> f64 {
+    if !std.f64.is_finite(configured) { return fallback }
+    if configured <= 0.0 { return 0.0 }
+    configured
+}
+
+// Resolve a single effect after the previous live potion callback. In the
+// reference profile the first potion is strength. Legacy grants resistance
+// first, preserving its signed amplifier. Negative reference levels skip.
+priv const stance_op_speed: i32 = 1
+priv const stance_op_jump: i32 = 2
+priv const stance_op_strength: i32 = 3
+priv const stance_op_resist: i32 = 4
+priv const stance_op_armor: i32 = 5
+priv const stance_op_power: i32 = 6
+
+pub fn stance_effects(acrobat: bool, reference: bool, legacy: bool) -> i64 {
+    if acrobat { return players_first(stance_op_speed, stance_op_jump.to_i64()) }
+    if reference { return players_first(stance_op_strength, stance_op_resist.to_i64()) }
+    if legacy { return players_first(stance_op_armor, stance_op_power.to_i64()) }
+    0
+}
+
+pub fn stance_level(acrobat: bool, valid: bool, level: i32) -> i32 {
+    if !valid { return -1 }
+    if acrobat { return std.num.clamp(level, 0, 10) }
+    std.num.clamp(level, -1, 15)
+}
+
+// Cloak expires naturally only after the release edge has been accepted.
+// Sneak interruption and expiry both remove the cloak but only expiry pays
+// recovery. Charge or permission hooks can create a cloak in the same tick.
+@overflow(wrap)
+pub fn stance_cloak(now: i64, duration: i64) -> i64 {
+    now + std.num.clamp(duration, 1, 1200)
+}
+
+priv const stance_op_interrupt: i32 = 1
+priv const stance_op_cue: i32 = 2
+priv const stance_op_renew: i32 = 3
+priv const stance_op_recovery: i32 = 4
+priv const stance_op_refresh: i32 = 5
+
+pub fn stance_stealth(now: i64, began: i64, sneaking: bool, cloaked: bool, expires: i64) -> i64 {
+    let action = fists_stealth(now, began, sneaking, cloaked, expires)
+    if action == 1 { return players_first(stance_op_interrupt, stance_op_refresh.to_i64()) }
+    if action == 2 { return players_first(stance_op_cue, stance_op_refresh.to_i64()) }
+    if action == 4 { return players_first(stance_op_interrupt, stance_op_recovery.to_i64()) }
+    action.to_i64()
+}
+
+// QuickHands. Sort the candidate snapshot by squared distance before
+// running any live hook. Merge in encounter order on equal distances and
+// place NaNs last, matching the original stable comparingDouble sort.
+pub fn stance_candidates(distance: [f64], mut order: [i32], mut scratch: [i32]) -> bool {
+    let n = distance.len()
+    if order.len() < n || scratch.len() < n { return false }
+    for i in 0..n { order[i] = i.to_i32() }
+    let width: u64 = 1
+    while width < n {
+        let start: u64 = 0
+        while start < n {
+            let middle = std.num.min(start + width, n)
+            let end = std.num.min(middle + width, n)
+            let left = start
+            let right = middle
+            let i = start
+            while i < end {
+                let first = right >= end
+                if !first && left < middle {
+                    let a = distance[order[left].to_u64()]
+                    let b = distance[order[right].to_u64()]
+                    first = a <= b || std.f64.is_nan(b)
+                }
+                if first {
+                    scratch[i] = order[left]
+                    left += 1
+                } else {
+                    scratch[i] = order[right]
+                    right += 1
+                }
+                i += 1
+            }
+            start = end
+        }
+        for i in 0..n { order[i] = scratch[i] }
+        width *= 2
+    }
+    true
+}
+
+// The missile must still belong to the same world and be in motion.
+// A second check after start requires the same item, capacity and entity.
+pub fn stance_missile(mobile: bool, grounded: bool, same_world: bool, velocity: f64) -> bool {
+    mobile && !grounded && same_world && velocity > 0.0001
+}
+
+// Storage is a snapshot of compatible stack counts, capacities and
+// ingredients. Consumption may free the only possible arrow slot.
+// Return final stack sizes so the host merely clones the matched item.
+@overflow(wrap)
+pub fn stance_storage(recipe: bool, held: i32, offhand: bool, stock: [i32], amount: i32, maximum: i32, quantities: [i32], mut slots: [i32]) -> i32 {
+    if quantities.len() != slots.len() { return -2 }
+    for i in 0..slots.len() {
+        if slots[i] >= 0 { slots[i] = std.num.max(0, slots[i] - quantities[i]) }
+    }
+    let flint: i32 = 0
+    if recipe {
+        flint = fists_recipe(held, offhand, stock, maximum, mut slots)
+        if flint < -1 { return -2 }
+    } else if !chi_insert(amount, maximum, mut slots) { return -2 }
+    for i in 0..slots.len() {
+        if slots[i] > 0 { slots[i] += quantities[i] }
+    }
+    flint
+}
+
+// The catch owns the missile before spending stamina. Craft never claims
+// an entity. Both commit only a complete inventory plan, never a partial grant.
+priv const stance_op_claim: i32 = 1
+priv const stance_op_spend: i32 = 2
+priv const stance_op_store: i32 = 3
+priv const stance_op_retire: i32 = 4
+priv const stance_op_finish: i32 = 5
+
+pub fn stance_commit(craft: bool, matches: bool, available: bool) -> i64 {
+    if !matches || (!craft && !available) { return 0 }
+    let actions = stance_op_finish.to_i64()
+    if !craft { actions = players_first(stance_op_retire, actions) }
+    actions = players_first(stance_op_store, actions)
+    actions = players_first(stance_op_spend, actions)
+    if !craft { actions = players_first(stance_op_claim, actions) }
+    actions
+}
+
+// Air punches use literal reach for Backstab and SwiftKick. A click
+// during RapidPunch must not reserve a second fallback strike.
+pub fn stance_punch(quick: bool, rapid: bool, kick: bool, behind: bool, grounded: bool) -> i32 {
+    if kick && grounded { return 0 }
+    if behind { return 5 }
+    if kick { return 3 }
+    if quick || rapid { return 1 }
+    0
+}
+
+// Interaction and native damage arrive in either order. The fallback
+// revalidates the original swing after every permission and ability hook.
+priv const stance_op_swing: i32 = 1
+priv const stance_op_origin: i32 = 2
+priv const stance_op_session: i32 = 3
+priv const stance_op_profile: i32 = 4
+priv const stance_op_slot: i32 = 5
+priv const stance_op_weapons: i32 = 6
+priv const stance_op_motion: i32 = 7
+priv const stance_op_spirit: i32 = 8
+priv const stance_op_victim: i32 = 9
+priv const stance_op_ability: i32 = 10
+priv const stance_op_pending: i32 = 11
+
+pub fn stance_pending() -> i64 {
+    let actions: i64 = 0
+    actions = players_first(stance_op_pending, actions)
+    actions = players_first(stance_op_ability, actions)
+    actions = players_first(stance_op_victim, actions)
+    actions = players_first(stance_op_spirit, actions)
+    actions = players_first(stance_op_motion, actions)
+    actions = players_first(stance_op_weapons, actions)
+    actions = players_first(stance_op_slot, actions)
+    actions = players_first(stance_op_profile, actions)
+    actions = players_first(stance_op_session, actions)
+    actions = players_first(stance_op_origin, actions)
+    actions = players_first(stance_op_swing, actions)
+    actions
+}
+
+pub fn stance_binding(changed: bool, selected: bool, rope: bool) -> i32 {
+    if !changed { return 0 }
+    if !selected { return 1 }
+    if rope { return 3 }
+    2
+}
+
+// Combat contact always uses the closest box point for reach. Follow-up
+// strikes require a clear line to the center rather than just the edge.
+pub fn stance_reachable(x: f64, y: f64, z: f64, low_x: f64, low_y: f64, low_z: f64, high_x: f64, high_y: f64, high_z: f64, range: f64, follow: bool, mut point: [f64]) -> i32 {
+    if !chi_contact(x, y, z, low_x, low_y, low_z, high_x, high_y, high_z, range, mut point) { return 0 }
+    if follow { 2 } else { 1 }
+}
+
+// Immobilize owns no cooldown until the foot restraint is committed.
+// Check affordability before touching motion, then recheck identity,
+// range and access before actually spending the activation.
+priv const stance_op_block: i32 = 12
+priv const stance_op_identity: i32 = 1
+priv const stance_op_maintain: i32 = 2
+priv const stance_op_contact: i32 = 3
+priv const stance_op_unique: i32 = 4
+priv const stance_op_afford: i32 = 5
+priv const stance_op_acquire: i32 = 6
+priv const stance_op_retain: i32 = 7
+priv const stance_op_locate: i32 = 8
+priv const stance_op_pay: i32 = 9
+priv const stance_op_bind: i32 = 10
+priv const stance_op_verify: i32 = 11
+
+pub fn stance_restrain(active: bool, player: bool) -> i64 {
+    if !active { return 0 }
+    let actions: i64 = if player { stance_op_block.to_i64() } else { 0 }
+    actions = players_first(stance_op_verify, actions)
+    actions = players_first(stance_op_bind, actions)
+    actions = players_first(stance_op_pay, actions)
+    actions = players_first(stance_op_locate, actions)
+    actions = players_first(stance_op_retain, actions)
+    actions = players_first(stance_op_acquire, actions)
+    actions = players_first(stance_op_afford, actions)
+    actions = players_first(stance_op_unique, actions)
+    actions = players_first(stance_op_contact, actions)
+    actions = players_first(stance_op_maintain, actions)
+    actions = players_first(stance_op_identity, actions)
+    actions
+}
+
+
+pub fn stance_hold_time(duration: i64, mut timer: [i64]) -> i64 {
+    let ticks = martial_hold_ticks(duration)
+    if timer.len() > 0 { timer[0] = ticks * 50 }
+    ticks
+}
+
+// A passive has a single roll, reached only after real-event, cause,
+// ownership and profile checks. Never roll on the shooter's own projectile.
+pub fn stance_dodge(self_hit: bool, living: bool, projectile: bool, own_shot: bool, attacker_player: bool) -> i32 {
+    if self_hit || (!living && !projectile) || own_shot { return 0 }
+    if attacker_player { 2 } else { 1 }
+}
+
+// Arrow and trident damage use shooter identity. Only a physical attack
+// looks up the current hand. A held weapon cannot amplify another cause.
+pub fn stance_weapon(shooter: bool, attack: bool, player: bool, trained: bool) -> i32 {
+    if shooter { return 1 }
+    if attack && player && trained { return 2 }
+    0
+}
+
+// Ability contacts have a bounded reach. The normal punch applies one
+// bonus only, preferring QuickStrike over SwiftKick while the two overlap.
+pub fn stance_reach(same: bool, dead: bool, online: bool, same_world: bool, range: f64) -> f64 {
+    if same || dead || !online || !same_world { return -1.0 }
+    chi_limit(range, 0.0, 8.0)
+}
+
+pub fn stance_roll(chance: f64, boost: f64, quick: bool, strike: i32, kick: i32, roll: f64) -> bool {
+    chi_roll(chance, boost, if quick { strike } else { kick }, roll)
+}
+
+// Chi interrupts a channeled sphere first. The profile and Avatar
+// immunity are read again afterwards because the removal is reentrant.
+priv const stance_op_sphere: i32 = 1
+priv const stance_op_recheck: i32 = 2
+priv const stance_op_apply: i32 = 3
+priv const stance_op_notify: i32 = 4
+priv const stance_op_deadline: i32 = 5
+pub fn stance_block(eligible: bool, sphere: bool) -> i64 {
+    if !eligible { return 0 }
+    let actions = players_first(stance_op_notify, stance_op_deadline.to_i64())
+    actions = players_first(stance_op_apply, actions)
+    actions = players_first(stance_op_recheck, actions)
+    if sphere { actions = players_first(stance_op_sphere, actions) }
+    actions
+}

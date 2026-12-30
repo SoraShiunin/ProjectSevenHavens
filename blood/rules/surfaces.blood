@@ -1,0 +1,127 @@
+// Contact data for individual moving parts, including leased blocks.
+// The host maps Bukkit objects to a compact part specification. The low
+// byte is the material, the next is the stage, followed by the effect mask.
+// Declaration order on the server is independent of these wire IDs.
+priv const surfaces_none: i32 = 0
+priv const surfaces_air: i32 = 1
+priv const surfaces_water: i32 = 2
+priv const surfaces_ice: i32 = 3
+priv const surfaces_plant: i32 = 4
+priv const surfaces_earth: i32 = 5
+priv const surfaces_sand: i32 = 6
+priv const surfaces_metal: i32 = 7
+priv const surfaces_lava: i32 = 8
+priv const surfaces_fire: i32 = 9
+priv const surfaces_electricity: i32 = 10
+priv const surfaces_combustion: i32 = 11
+
+priv const surfaces_inactive: i32 = 0
+priv const surfaces_natural: i32 = 1
+priv const surfaces_held: i32 = 2
+priv const surfaces_orbiting: i32 = 3
+priv const surfaces_launched: i32 = 4
+priv const surfaces_settled: i32 = 5
+priv const surfaces_field: i32 = 6
+
+priv const surfaces_wet: i32 = 1
+priv const surfaces_heat: i32 = 2
+priv const surfaces_thaw: i32 = 4
+priv const surfaces_cold: i32 = 8
+priv const surfaces_electric: i32 = 16
+priv const surfaces_gust: i32 = 32
+priv const surfaces_guard: i32 = 64
+priv const surfaces_quench: i32 = 128
+priv const surfaces_absorb: i32 = 256
+priv const surfaces_fracture: i32 = 512
+priv const surfaces_reuse: i32 = 1024
+
+priv fn surfaces_part(material: i32, stage: i32, effects: i32) -> i32 {
+    material + 256 * stage + 65536 * effects
+}
+
+priv fn surfaces_substrate(kind: i32) -> bool {
+    kind == surfaces_earth || kind == surfaces_sand || kind == surfaces_metal
+}
+
+// One registry request, including the material flags used by source scans.
+pub fn surfaces_load(mut parts: [i32], mut kinds: [i32]) -> bool {
+    if parts.len() != 24 || kinds.len() != 12 { return false }
+    parts[0] = surfaces_part(surfaces_none, surfaces_inactive, 0) // NONE
+    parts[1] = surfaces_part(surfaces_air, surfaces_field, surfaces_gust) // WIND
+    parts[2] = surfaces_part(surfaces_air, surfaces_launched, surfaces_gust) // AIR_SHOT
+    parts[3] = surfaces_part(surfaces_water, surfaces_field, surfaces_wet) // WATER
+    parts[4] = surfaces_part(surfaces_water, surfaces_field, surfaces_wet + surfaces_quench) // WATER_SCREEN
+    parts[5] = surfaces_part(surfaces_ice, surfaces_held, 0) // HELD_ICE
+    parts[6] = surfaces_part(surfaces_water, surfaces_held, surfaces_wet) // HELD_WATER
+    parts[7] = surfaces_part(surfaces_water, surfaces_launched, surfaces_wet) // WATER_SHOT
+    parts[8] = surfaces_part(surfaces_ice, surfaces_launched, surfaces_cold) // ICE_SHOT
+    parts[9] = surfaces_part(surfaces_ice, surfaces_settled, 0) // ICE
+    parts[10] = surfaces_part(surfaces_lava, surfaces_settled, surfaces_heat + surfaces_reuse) // LAVA
+    parts[11] = surfaces_part(surfaces_lava, surfaces_field, surfaces_heat) // LAVA_FIELD
+    parts[12] = surfaces_part(surfaces_metal, surfaces_launched, 0) // METAL_SHOT
+    parts[13] = surfaces_part(surfaces_water, surfaces_field, surfaces_thaw) // THAW
+    parts[14] = surfaces_part(surfaces_ice, surfaces_field, surfaces_cold) // FROST
+    parts[15] = surfaces_part(surfaces_fire, surfaces_field, surfaces_heat) // FLAME
+    parts[16] = surfaces_part(surfaces_fire, surfaces_launched, surfaces_heat) // FIRE_SHOT
+    parts[17] = surfaces_part(surfaces_combustion, surfaces_launched, surfaces_heat) // COMBUSTION
+    parts[18] = surfaces_part(surfaces_electricity, surfaces_field, surfaces_electric) // ELECTRIC
+    parts[19] = surfaces_part(surfaces_plant, surfaces_held, 0) // VINE
+    parts[20] = surfaces_part(surfaces_fire, surfaces_held, surfaces_absorb) // ABSORB
+    parts[21] = surfaces_part(surfaces_earth, surfaces_field, surfaces_fracture) // FRACTURE
+    parts[22] = surfaces_part(surfaces_water, surfaces_orbiting, surfaces_guard) // LIQUID_GUARD
+    parts[23] = surfaces_part(surfaces_ice, surfaces_orbiting, surfaces_guard) // ICE_GUARD
+    for i in 0..kinds.len() {
+        let solid = surfaces_substrate(i.to_i32())
+        kinds[i] = if solid { 3 } else if i.to_i32() == surfaces_lava { 2 } else { 0 }
+    }
+    true
+}
+
+// Pure lookup, also used to recheck the material after an event callback.
+pub fn surfaces_lookup(kind: i32, field: bool, quench: bool, guard: bool, absorb: bool, fracture: bool, incoming: i32, launched: bool, draws: bool, wet: bool, gust: bool, cold: bool, heat: bool, thaw: bool) -> i32 {
+    contact_field(kind == surfaces_fire && field, kind == surfaces_water, kind == surfaces_ice, kind == surfaces_plant, quench, guard, absorb, fracture, launched, incoming == surfaces_fire, surfaces_substrate(incoming), draws, wet, gust, cold, heat, thaw)
+}
+
+// A moving hit uses one native request for the reaction, direction and
+// interception decision. No Bukkit handles survive the call.
+pub fn surfaces_cross(kind: i32, field: bool, quench: bool, guard: bool, absorb: bool, fracture: bool, incoming: i32, launched: bool, draws: bool, wet: bool, gust: bool, cold: bool, heat: bool, thaw: bool, deliberate: bool, same: bool, moving: bool, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64) -> i32 {
+    let code = surfaces_lookup(kind, field, quench, guard, absorb, fracture, incoming, launched, draws, wet, gust, cold, heat, thaw)
+    if code == 0 { return 0 }
+    let outcome = contact_response(code == contact_absorb, code == contact_fracture, code == contact_intercept, code == contact_quench, launched, incoming == surfaces_fire, deliberate, same, moving, x, y, z, vx, vy, vz)
+    if outcome < 0 { 0 } else { code + outcome * 16 }
+}
+
+// Validation steps refer to live state on both sides of ability events.
+// An owner may transform their own field without attacking a teammate.
+priv const surfaces_op_attached: i32 = 1
+priv const surfaces_op_defender: i32 = 2
+priv const surfaces_op_sender: i32 = 3
+priv const surfaces_op_pvp: i32 = 4
+priv const surfaces_op_outgoing: i32 = 5
+priv const surfaces_op_incoming: i32 = 6
+priv const surfaces_op_guard_at_hit: i32 = 7
+priv const surfaces_op_spell_at_hit: i32 = 8
+priv const surfaces_op_guard_at_center: i32 = 9
+priv const surfaces_op_spell_at_center: i32 = 10
+priv const surfaces_op_ray: i32 = 11
+priv const surfaces_op_accept: i32 = 12
+priv const surfaces_op_enabled: i32 = 13
+priv const surfaces_op_owners: i32 = 14
+priv const surfaces_op_live: i32 = 15
+
+priv fn surfaces_permissions() -> i64 {
+    intent_four(surfaces_op_pvp.to_i64(), surfaces_op_outgoing.to_i64(), surfaces_op_incoming.to_i64(), 0)
+}
+
+pub fn surfaces_validate(own: bool, held: bool) -> i64 {
+    let permission: i64 = if own { 0 } else { surfaces_permissions() }
+    if held { return permission }
+    let before = intent_four(surfaces_op_attached.to_i64(), surfaces_op_defender.to_i64(), surfaces_op_sender.to_i64(), 0)
+    let probes = intent_four(surfaces_op_guard_at_hit.to_i64(), surfaces_op_spell_at_hit.to_i64(), surfaces_op_guard_at_center.to_i64(), surfaces_op_spell_at_center.to_i64())
+    let accept = intent_four(surfaces_op_ray.to_i64(), surfaces_op_accept.to_i64(), surfaces_op_attached.to_i64(), surfaces_op_enabled.to_i64())
+    let after = surfaces_op_owners.to_i64() + 16 * surfaces_op_live.to_i64()
+    let checks = probes + 65536 * (accept + 65536 * after)
+    // 3+3+10 may occupy the sign bit. The adapter uses unsigned shifts.
+    let scale: i64 = if own { 4096 } else { 16777216 }
+    before + 4096 * permission + checks.wrapping_mul(scale)
+}

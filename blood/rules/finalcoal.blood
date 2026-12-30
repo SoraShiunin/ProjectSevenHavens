@@ -1,0 +1,113 @@
+// Fire terrain, charge and flight boundaries. Resample after any reentrant effects.
+
+// The trace uses identical floor, sight and volume dimensions from the
+// release edge through the last flare. Only a paid flight acquires a clock.
+pub fn finalcoal_prepare(paid: bool, held: bool, tick: i64, charge: i32, height: f64, mut shape: [f64]) -> bool {
+    if paid || !held || tick < charge.to_i64() || shape.len() < 8 { return false }
+    shape[0] = 0.001
+    shape[1] = 0.05
+    shape[2] = height
+    shape[3] = 0.1
+    shape[4] = 1.25
+    shape[5] = 0.5
+    shape[6] = height * 0.5
+    shape[7] = height * 0.25
+    true
+}
+
+// Arrival starts a delay from the actual arrival tick. Each subsequent
+// flare advances the previous deadline even if processing was late.
+pub fn finalcoal_schedule(phase: i32, age: i64, delay: i32, interval: i32, cursor: i32, count: i32, mut clock: [i64]) -> bool {
+    if clock.len() == 0 { return true }
+    if phase == 5 {
+        clock[0] = age.wrapping_add(delay.to_i64())
+        return false
+    }
+    if phase == 6 { clock[0] = clock[0].wrapping_add(interval.to_i64()) }
+    cursor >= count
+}
+
+// A nested protection hook can shrink the queue. Re-planning then uses
+// the last published reach without advancing the front or opening it again.
+pub fn finalcoal_front(advance: bool, age: i64, opened: i64, now: i64, radius: f64, queued: i32, budget: i32, spread: f64, cx: i32, cz: i32, mut field: [f64]) -> i32 {
+    if field.len() < 20 || queued < 0 || queued > 8 { return 0 }
+    for i in 0..queued.to_u64() {
+        field[2*i] = field[2*i].to_i32().wrapping_sub(cx).to_f64()
+        field[2*i+1] = field[2*i+1].to_i32().wrapping_sub(cz).to_f64()
+    }
+    let tick: i64 = if advance { age.wrapping_sub(opened).wrapping_add(1) } else { 0 }
+    furnace_front(tick, radius, queued, budget, spread, now == opened, mut field)
+}
+
+pub fn finalcoal_shot(opened: i64, spread: f64, x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64) -> bool {
+    furnace_shot(false, false, false, false, false, opened, spread, contact_norm(x-cx, y-cy, z-cz))
+}
+
+// Use the current hand for the intake ray, even when an earlier contact
+// in the same scan moved the caster.
+pub fn finalcoal_intake(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, reach: f64, mut ray: [f64]) -> i32 {
+    charge_sight(x-cx, y-cy, z-cz, reach, mut ray)
+}
+
+pub fn finalcoal_note(age: i64, previous: i64, stored: i32, cap: i32, mut note: [f64]) -> bool {
+    if note.len() > 0 { note[0] = scales_sound(age, previous, stored).to_f64() }
+    stored >= cap
+}
+
+// Solidification must acquire a real lava block to start. An active
+// zero-range cast still probes the eye cell before resolving its miss.
+pub fn finalcoal_lava_range(value: f64, opening: bool) -> f64 {
+    if opening && value <= 0.0 { return -1.0 }
+    let reach = flamefront_limit(0, value)
+    if !std.f64.is_finite(reach) { return -1.0 }
+    reach
+}
+
+// Each sample carries its miss policy alongside the distance. A clipped
+// ray cannot manufacture an endpoint in an unloaded or inaccessible chunk.
+pub fn finalcoal_thaw(x: i32, z: i32, low: i32, high: i32, reach: f64, miss: bool, mut ray: [f64], mut probes: [i32]) -> i32 {
+    let end = flamefront_chunks(x, z, low, high, mut probes)
+    if end <= 0 || (end / 5).to_u64()*4 > ray.len() { return 0 }
+    for i in 0..(end / 5).to_u64() {
+        let d = ray[i*4]
+        ray[i*4+1] = if miss && d == reach { 1.0 } else { 0.0 }
+    }
+    end
+}
+
+// Ordinary and charged shots share a pool. Burst children never debit it.
+pub fn finalcoal_capacity(charged: i32, direct: i64, admission: bool) -> i64 {
+    let used = charged.to_i64() + std.num.min(direct, 256)
+    if admission && used >= 256 { return -1 }
+    used
+}
+
+// Keep exact JVM sine/cosine inputs, and retire steering on the same
+// correction that consumes the remaining turn budget.
+pub fn finalcoal_correct(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, dot: f64, budget: f64, turn: f64, sine: f64, cosine: f64, mut next: [f64]) -> bool {
+    if next.len() < 4 { return true }
+    let left = blaze_steer(x, y, z, ax, ay, az, dot, budget, turn, sine, cosine, mut next)
+    next[3] = left
+    left <= 0.0
+}
+
+// Charge input and projectile contact are mutually exclusive. Primed
+// casts can still own the ability until their fuse reaches detonation.
+pub fn finalcoal_combustion(started: bool, removed: bool, launched: bool, resolving: bool, fuse: i64) -> i32 {
+    if removed || fuse >= 0 { return 0 }
+    if launched { return 2 }
+    if started && !resolving { 1 } else { 0 }
+}
+
+// Evaluate the post-hook lock together with the release decision.
+pub fn finalcoal_release(age: i32, minimum: i32, maximum: i32, sneaking: bool, unstable: bool, started: bool, removed: bool, launched: bool, resolving: bool, fuse: i64) -> i32 {
+    if finalcoal_combustion(started, removed, launched, resolving, fuse) != 1 { return 0 }
+    driving_release(age, minimum, maximum, sneaking, unstable)
+}
+
+// Request a fresh forfeit configuration value only for a paid misfire
+// with positive recovery, after any stamina hook has finished.
+pub fn finalcoal_commit(decision: i32, paid: bool, cooldown: i64, mut fuse: [i64]) -> i32 {
+    if paid && decision == 2 && cooldown > 0 { return 2 }
+    driving_commit(decision, paid, cooldown, 0, mut fuse)
+}

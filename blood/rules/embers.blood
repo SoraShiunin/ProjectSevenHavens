@@ -1,0 +1,313 @@
+// Sample rays in cast order. Fixed spacing for targeting, equal subdivisions for swept travel.
+// A full window may be resumed without changing the original step denominator.
+pub fn embers_path(x: f64, y: f64, z: f64, reach: f64, spacing: f64, first: i32, mut path: [f64]) -> i32 {
+    let count: i32 = 0
+    if reach < 0.0 {
+        let ratio = std.f64.sqrt(x*x + y*y + z*z) / spacing
+        if !(ratio > 0.0) { return 0 }
+        count = std.num.min(2147483647.0, ratio).to_i32()
+        if count < 2147483647 && count.to_f64() < ratio { count += 1 }
+    } else {
+        if !(reach >= spacing) { return 0 }
+        count = (reach / spacing).to_i32()
+    }
+    let i = first
+    let k: u64 = 0
+    while i < count && k + 2 < path.len() {
+        i += 1
+        let scale = if reach < 0.0 { i.to_f64() / count.to_f64() } else { i.to_f64() * spacing }
+        path[k] = x * scale
+        path[k+1] = y * scale
+        path[k+2] = z * scale
+        k += 3
+    }
+    k.to_i32()
+}
+
+// A strand moves towards the focus, then its final snap must also clear the whole route.
+pub fn embers_gather(x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, speed: f64, mut next: [f64]) -> bool {
+    if next.len() < 3 { return false }
+    let fraction = fire_bound(speed / 5.0, 0.01, 0.8)
+    next[0] = x + (fx - x) * fraction
+    next[1] = y + (fy - y) * fraction
+    next[2] = z + (fz - z) * fraction
+    let dx = next[0] - fx
+    let dy = next[1] - fy
+    let dz = next[2] - fz
+    dx*dx + dy*dy + dz*dz <= 1.0
+}
+
+pub fn embers_stream(held: bool, released: i64, tick: i64, speed: f64, particles: i32, mut plan: [f64]) -> i32 {
+    if !held && tick - released > 20 { return 0 }
+    let stride = fire_bound(speed, 0.05, 4.0)
+    let steps = fire_sweep(stride, stride, 0.25, mut plan)
+    plan[0] = fire_bound(particles.to_f64(), 1.0, 100.0)
+    steps
+}
+
+// Return candidate blocks in x, z, y order. Chunk checks and actual drying stay live.
+pub fn embers_dry(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, low: i32, high: i32, radius: f64, mut cells: [i32]) -> i32 {
+    let k: u64 = 0
+    for ix in 0..5 {
+        let px = bx + ix.to_i32() - 2
+        let dx = x - (px.to_f64() + 0.5)
+        for iz in 0..5 {
+            let pz = bz + iz.to_i32() - 2
+            let dz = z - (pz.to_f64() + 0.5)
+            for iy in 0..5 {
+                let py = by + iy.to_i32() - 2
+                if py < low || py >= high { continue }
+                let dy = y - (py.to_f64() + 0.5)
+                if dx*dx + dy*dy + dz*dz > radius*radius { continue }
+                if k + 2 >= cells.len() { return k.to_i32() }
+                cells[k] = px
+                cells[k+1] = py
+                cells[k+2] = pz
+                k += 3
+            }
+        }
+    }
+    k.to_i32()
+}
+
+// Keep the closest 128 eligible crater blocks. Equal distances keep enumeration order.
+pub fn embers_crater(x: f64, y: f64, z: f64, mut centers: [f64], mut order: [i32]) -> i32 {
+    let n: u64 = 0
+    let i: u64 = 0
+    if order.len() == 0 { return 0 }
+    while 3*i + 2 < centers.len() {
+        let dx = centers[3*i] - x
+        let dy = centers[3*i+1] - y
+        let dz = centers[3*i+2] - z
+        let d = dx*dx + dy*dy + dz*dz
+        centers[i] = d
+        let j = n
+        while j > 0 && centers[order[j-1].to_u64()] > d {
+            if j < order.len() { order[j] = order[j-1] }
+            j -= 1
+        }
+        if j < order.len() { order[j] = i.to_i32() }
+        if n < order.len() { n += 1 }
+        i += 1
+    }
+    n.to_i32()
+}
+
+// FireBurst input is hold (0), sphere release (1), or cone punch (2).
+// Early punches preserve the charge. An early release or lost ownership cancels it.
+pub fn embers_burst(owned: bool, input: i32, charged: bool, tick: i64, millis: i64) -> i32 {
+    if !owned { return -1 }
+    if !charged && tick < fire_charge_tick(millis) {
+        if input == 1 { return -1 }
+        return 0
+    }
+    if input == 0 { return 1 }
+    if input == 2 { return 3 }
+    2
+}
+
+// JVM supplies exact trigonometric pairs for the current latitude. Compact in launch order.
+pub fn embers_ring(count: i32, horizontal: f64, vertical: f64, cone: bool, fx: f64, fy: f64, fz: f64, threshold: f64, mut rays: [f64]) -> i32 {
+    let k: u64 = 0
+    let i: u64 = 0
+    while i + 2 < rays.len() && i < count.to_u64() {
+        let x = rays[i] * horizontal
+        let z = rays[i+2] * horizontal
+        i += 3
+        if cone && x*fx + vertical*fy + z*fz < threshold - 0.000000000001 { continue }
+        rays[k] = x
+        rays[k+1] = vertical
+        rays[k+2] = z
+        k += 3
+    }
+    k.to_i32()
+}
+
+// Evaluate each live candidate's captured AABB, preserving first-in-list ties.
+pub fn embers_closest(x: f64, y: f64, z: f64, radius: f64, boxes: [f64]) -> i32 {
+    let best: f64 = 0.0
+    let found: i32 = -1
+    let k: u64 = 0
+    while k + 8 < boxes.len() {
+        let i = k
+        k += 9
+        if boxes[i] != boxes[i] { continue }
+        if !fire_box_touch(x, y, z, boxes[i], boxes[i+1], boxes[i+2], boxes[i+3], boxes[i+4], boxes[i+5], radius) { continue }
+        let dx = boxes[i+6] - x
+        let dy = boxes[i+7] - y
+        let dz = boxes[i+8] - z
+        let d = dx*dx + dy*dy + dz*dz
+        if d.is_finite() && (found < 0 || d < best) {
+            found = i.to_i32() / 9
+            best = d
+        }
+    }
+    found
+}
+
+// Repeat against the selected target's current box after all eligibility callbacks.
+pub fn embers_contact(x: f64, y: f64, z: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, radius: f64, mut delta: [f64]) -> f64 {
+    if delta.len() < 3 { return -1.0 }
+    let dx = fire_bound(x, x0, x1) - x
+    let dy = fire_bound(y, y0, y1) - y
+    let dz = fire_bound(z, z0, z1) - z
+    let d = dx*dx + dy*dy + dz*dz
+    if d > radius*radius { return -1.0 }
+    delta[0] = dx
+    delta[1] = dy
+    delta[2] = dz
+    d
+}
+
+pub fn embers_volley(x: f64, z: f64, left: bool, main: bool, mut hand: [f64]) -> bool {
+    if hand.len() < 3 { return false }
+    let side = if left == main { -0.55 } else { 0.55 }
+    hand[0] = -z * side
+    hand[1] = 1.2
+    hand[2] = x * side
+    true
+}
+
+// FireWave retires obstructed columns independently. Precompute lateral offsets, rise
+// and per-level particle masks before any contact can remove a lane.
+pub fn embers_wave(age: i64, traveled: f64, reach: f64, height: f64, width: i32, sx: f64, sz: f64, mut plan: [f64]) -> bool {
+    if !fire_wave(age, traveled, reach, height, mut plan) { return false }
+    let count = (2 * width + 1).to_u64()
+    if plan.len() < 3 + count * 14 { return false }
+    let levels: u64 = 0
+    while levels < 12 && levels.to_f64() + 0.2 <= plan[1] { levels += 1 }
+    plan[1] = levels.to_f64()
+    plan[2] = if age % 10 == 0 { 1.0 } else { 0.0 }
+    let paint = age % 2 == 0 || traveled + plan[0] <= 0.2
+    for i in 0..count {
+        let lane = i.to_i64() - width.to_i64()
+        let k = 3 + i * 14
+        plan[k] = sx * lane.to_f64()
+        plan[k+1] = sz * lane.to_f64()
+        for level in 0..levels {
+            let smoke = (lane + level.to_i64() + age) % 3 == 0
+            plan[k+2+level] = if !paint { 0.0 } else if smoke { 2.0 } else { 1.0 }
+        }
+    }
+    true
+}
+
+// Later samples win exact ties. A quenched lane disappears from the next lookup.
+pub fn embers_front(x: f64, y: f64, z: f64, points: [f64], mut bounds: [f64]) -> i32 {
+    if points.len() < 3 || bounds.len() < 2 { return -1 }
+    let best = 0.76 * 0.76
+    let selected: i32 = -1
+    let low = points[1]
+    let high = points[1]
+    let i: u64 = 0
+    while i + 2 < points.len() {
+        let dx = x - points[i]
+        let dy = y - points[i+1]
+        let dz = z - points[i+2]
+        let d = dx*dx + dy*dy + dz*dz
+        if d <= best {
+            selected = i.to_i32() / 3
+            best = d
+        }
+        low = std.num.min(low, points[i+1])
+        high = std.num.max(high, points[i+1])
+        i += 3
+    }
+    bounds[0] = (low + high) / 2.0
+    bounds[1] = (high - low) / 2.0 + 1.0
+    selected
+}
+
+// Trace charge, approach, warning cadence and independently timed flares.
+pub fn embers_trace(tick: i64, paid: bool, charge: i32, flying: bool, ignition: i64, next: i32, cells: i32) -> i32 {
+    if !paid {
+        if tick >= 160 { return -1 }
+        if tick % 3 != 0 { return 0 }
+        if tick >= charge.to_i64() { return 4 }
+        return 1
+    }
+    if flying { return 5 }
+    if tick >= ignition {
+        if next >= cells { return -1 }
+        return 6
+    }
+    if tick % 3 == 0 { return 7 }
+    0
+}
+
+// Backdraft intake, reserved direction, delayed ignition and advancing front.
+pub fn embers_backdraft(holding: bool, tick: i64, duration: i32, started: bool, ready: i64) -> i32 {
+    if holding {
+        if tick >= duration.to_i64() { return -1 }
+        return 0
+    }
+    if started { return 3 }
+    if tick < ready { return 1 }
+    2
+}
+
+pub fn embers_pressure(reach: f64, traveled: f64, charges: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 5 { return 0 }
+    let remaining = fire_bound(reach, 1.0, 24.0) - traveled
+    let samples = fire_sweep(1.25, remaining, 0.2, mut plan)
+    if plan[0] <= 0.001 { return 0 }
+    let distance = traveled
+    for i in 0..samples.to_u64() { distance += plan[1] }
+    plan[2] = 0.55 + distance * 0.125
+    plan[3] = 16.0 + charges.to_f64()*3.0
+    plan[4] = plan[2]*0.54
+    samples
+}
+
+// The shield samples block corners, unlike the center-based ribbon. Preserve x/y/z
+// traversal so unloaded blocks never consume any of the 512 live probes.
+pub fn embers_shield(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, low: i32, high: i32, radius: f64, mut cells: [i32]) -> i32 {
+    let r = fire_bound(radius, 0.1, 9.0)
+    let extent = if r.is_finite() { (-std.f64.floor(-r)).to_i32() } else { 0 }
+    let side = (2 * extent + 1).to_u64()
+    let k: u64 = 0
+    for ix in 0..side {
+        let dx = x - (bx - extent + ix.to_i32()).to_f64()
+        for iy in 0..side {
+            let py = by - extent + iy.to_i32()
+            if py < low || py >= high { continue }
+            let dy = y - py.to_f64()
+            for iz in 0..side {
+                let dz = z - (bz - extent + iz.to_i32()).to_f64()
+                if dx*dx + dy*dy + dz*dz > r*r { continue }
+                if k >= cells.len() { return k.to_i32() }
+                let ox = ix.to_i32() - extent + 9
+                let oy = iy.to_i32() - extent + 9
+                let oz = iz.to_i32() - extent + 9
+                cells[k] = (ox * 19 + oy) * 19 + oz
+                k += 1
+            }
+        }
+    }
+    k.to_i32()
+}
+
+// Both jets have six independently occludable samples. Rotate the lateral basis
+// with yaw only, and keep the original start/end interpolation order.
+pub fn embers_ski(x: f64, y: f64, z: f64, fx: f64, fz: f64, cosine: f64, sine: f64, mut jets: [f64]) -> bool {
+    if jets.len() < 48 { return false }
+    let k: u64 = 0
+    for arm in 0..2 {
+        let sign = if arm == 0 { -1.0 } else { 1.0 }
+        let sx = x + (-fz) * (sign * 0.2)
+        let sy = y - 0.5
+        let sz = z + fx * (sign * 0.2)
+        let dx = x + (-fz) * (sign * 1.75) - fx * (cosine * 4.0) - sx
+        let dy = y + (-sine * 4.0 - 1.5) - sy
+        let dz = z + fx * (sign * 1.75) - fz * (cosine * 4.0) - sz
+        for i in 0..6 {
+            let t = i.to_f64() / 5.0
+            jets[k] = sx + dx * t
+            jets[k+1] = sy + dy * t
+            jets[k+2] = sz + dz * t
+            jets[k+3] = (i + 1).to_f64() * 0.05
+            k += 4
+        }
+    }
+    true
+}

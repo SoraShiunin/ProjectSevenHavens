@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.listeners;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -16,12 +18,9 @@ import com.projectsevenhavens.util.DamageHandler;
 public final class PredatorFeedingListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void feed(EntityDamageByEntityEvent event) {
-        if (!(event.getFinalDamage() > 0) || !Double.isFinite(event.getFinalDamage())
-                || event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK
-                || com.projectsevenhavens.GeneralMethods.isFakeEvent(event)
-                || !(event.getDamager() instanceof Player attacker)
-                || !(event.getEntity() instanceof LivingEntity victim)
-                || DamageHandler.isReceivingDamage(victim)) return;
+        if (!(event.getDamager() instanceof Player attacker) || !(event.getEntity() instanceof LivingEntity victim)
+                || !BloodRules.soul_melee(event.getFinalDamage(), event.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK,
+                        com.projectsevenhavens.GeneralMethods.isFakeEvent(event), DamageHandler.isReceivingDamage(victim), true)) return;
         BendingPlayer bender = BendingPlayer.getBendingPlayer(attacker);
         if (bender != null && bender.getStance() instanceof PredatorStance predator) predator.feed(victim);
     }

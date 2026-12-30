@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending.plant;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -36,25 +41,32 @@ import com.projectsevenhavens.interaction.PermanentTerrain;
 import com.projectsevenhavens.interaction.PermanentTerrain.Cell;
 import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.ChatUtil;
-import com.projectsevenhavens.waterbending.WaterPace;
 import com.projectsevenhavens.wilds.Wilds;
 
 /** Permanent surface work. A queued site never grants permission to replace a later edit. */
 public final class Reshape extends PlantAbility implements MultiAbility {
     private enum Mode {
-        FERTILE("Fertile", 0, 20), PATH("Path", 0, 20), BOOST("Boost", 20, 40),
-        REGROW("Regrow", 0, 20), PRUNE("Prune", 0, 20), BLOOM("Bloom", 30, 60), EXIT("Exit", 0, 0);
+        FERTILE("Fertile"), PATH("Path"), BOOST("Boost"),
+        REGROW("Regrow"), PRUNE("Prune"), BLOOM("Bloom"), EXIT("Exit");
 
         final String label;
         final int click, hold;
+        final boolean wet, walking, donor, soilRequired, selectable;
 
-        Mode(String label, int click, int hold) {
+        Mode(String label) {
             this.label = label;
-            this.click = click;
-            this.hold = hold;
+            int[] policy = new int[7];
+            if (!BloodRules.reeds_mode(ordinal(), policy)) throw new IllegalStateException("Unknown Reshape mode");
+            click = policy[0];
+            hold = policy[1];
+            wet = policy[2] != 0;
+            walking = policy[3] != 0;
+            donor = policy[4] != 0;
+            soilRequired = policy[5] != 0;
+            selectable = policy[6] != 0;
         }
 
-        boolean watered() { return this == BOOST || this == BLOOM; }
+        boolean watered() { return wet; }
         String key() { return "mode-" + ordinal() + "-"; }
         String recovery(boolean area) { return "Reshape " + label + (area ? " Spread" : ""); }
     }
@@ -96,10 +108,12 @@ public final class Reshape extends PlantAbility implements MultiAbility {
     private final ArrayDeque<Site> pending = new ArrayDeque<>();
     private final ArrayDeque<Growth> growth = new ArrayDeque<>();
     private final PlantVisuals visuals = new PlantVisuals(this, 48);
-    private final WaterPace.Cadence cadence = new WaterPace.Cadence();
+    private final long[] timing = {19, -1, 0}; // cadence credit, last cadence tick, next ring
+    // Maximum ring, offset capacity, queue bound, level count, descending Y offsets.
+    private final int[] scan = new int[17];
     private Object overlay;
     private int slot, radius, maximum, height, budget, maxFlowers, successes;
-    private long interval, next, generation;
+    private long interval, generation;
     private double reach, price;
     private Location previous;
     private Mode mode;
@@ -111,24 +125,35 @@ public final class Reshape extends PlantAbility implements MultiAbility {
     public Reshape(Player player) {
         super(player);
         CastChecks.open(this, () -> {
-            if (player.hasMetadata("NPC") || !bPlayer.canPlantbend() || MultiAbilityManager.hasMultiAbilityBound(player)) return;
+            var gate3025 = BloodGate.Reshape_Reshape_gate1.observe(player.hasMetadata("NPC"));
+            if (gate3025.probe == 2) gate3025 = gate3025.observe(bPlayer.canPlantbend());
+            if (gate3025.probe == 3) gate3025 = gate3025.observe(MultiAbilityManager.hasMultiAbilityBound(player));
+            if (gate3025.accept()) return;
             slot = bPlayer.getCurrentSlot() + 1;
             previous = player.getLocation();
-            reach = Math.clamp(Wilds.number(this, "range", 12), 1, 24);
-            price = Math.clamp(Wilds.number(this, "cell-stamina", .75), 0, 10);
-            budget = Math.clamp(Wilds.ticks(this, "blocks-per-tick", 3), 1, 8);
-            interval = WaterPace.UTILITY.ticks(Math.clamp(Wilds.ticks(this, "expansion-interval", 12), 1, 1200));
-            height = Math.clamp(Wilds.ticks(this, "height-difference", 2), 0, 6);
-            maxFlowers = Math.clamp(Wilds.ticks(this, "max-flowers", 4), 1, 128);
+            double[] settings = { Wilds.number(this, "range", BloodTuning.Wilds_Reshape_Range), Wilds.number(this, "cell-stamina", BloodTuning.Wilds_Reshape_CellStamina) };
+            int[] limits = { Wilds.ticks(this, "blocks-per-tick", BloodTuning.Wilds_Reshape_BlocksPerTick), Wilds.ticks(this, "expansion-interval", BloodTuning.Wilds_Reshape_ExpansionInterval),
+                    Wilds.ticks(this, "height-difference", BloodTuning.Wilds_Reshape_HeightDifference), Wilds.ticks(this, "max-flowers", BloodTuning.Wilds_Reshape_MaxFlowers) };
+            if (!BloodRules.roots_settings(settings, limits)) throw new IllegalStateException("Missing cultivation limits");
+            reach = settings[0];
+            price = settings[1];
+            budget = limits[0];
+            interval = limits[1];
+            height = limits[2];
+            maxFlowers = limits[3];
             irrigation = new Irrigation(this);
             start(false);
             if (!CastChecks.active(this)) return;
-            if (!CastChecks.maintain(this, true) || !CastChecks.bound(this, slot)
-                    || MultiAbilityManager.hasMultiAbilityBound(player)) { remove(); return; }
+            var gate3026 = BloodGate.Reshape_Reshape_gate2.observe(CastChecks.maintain(this, true));
+            if (gate3026.probe == 2) gate3026 = gate3026.observe(CastChecks.bound(this, slot));
+            if (gate3026.probe == 3) gate3026 = gate3026.observe(MultiAbilityManager.hasMultiAbilityBound(player));
+            if (gate3026.accept()) { remove(); return; }
             MultiAbilityManager.bindMultiAbility(player, getName());
             if (!MultiAbilityManager.hasMultiAbilityBound(player, getName())) { remove(); return; }
             overlay = MultiAbilityManager.getSessionToken(player);
-            if (!active() || !Stamina.spend(this, false)) {
+            var gate3027 = BloodGate.Reshape_Reshape_gate3.observe(active());
+            if (gate3027.probe == 2) gate3027 = gate3027.observe(Stamina.spend(this, false));
+            if (gate3027.accept()) {
                 if (isRemoved()) closeOverlay();
                 else remove();
                 return;
@@ -144,10 +169,22 @@ public final class Reshape extends PlantAbility implements MultiAbility {
     }
 
     private boolean active() {
-        return overlay != null && MultiAbilityManager.getSessionToken(player) == overlay
-                && CastChecks.maintain(this, false) && CastChecks.bound(this, slot) && bPlayer.canPlantbend()
-                && !player.hasMetadata("NPC") && previous.getWorld() == player.getWorld()
-                && MultiAbilityManager.getSessionToken(player) == overlay && !isRemoved();
+        var policy = BloodGate.Reshape_active;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> overlay != null;
+                case 2 -> MultiAbilityManager.getSessionToken(player) == overlay;
+                case 3 -> CastChecks.maintain(this, false);
+                case 4 -> CastChecks.bound(this, slot);
+                case 5 -> bPlayer.canPlantbend();
+                case 6 -> player.hasMetadata("NPC");
+                case 7 -> previous.getWorld() == player.getWorld();
+                case 8 -> MultiAbilityManager.getSessionToken(player) == overlay;
+                case 9 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private Mode selected() {
@@ -156,44 +193,63 @@ public final class Reshape extends PlantAbility implements MultiAbility {
     }
 
     private boolean allowed(Mode option) {
-        if (option == null || option == Mode.EXIT || selected() != option || !bPlayer.canCurrentlyBendWithWeapons()
-                || !Wilds.flag(this, option.key() + "enabled", true)) return false;
+        var gate3028 = BloodGate.Reshape_allowed_gate1.observe(option == null);
+        if (gate3028.probe == 2) gate3028 = gate3028.observe(option.selectable);
+        if (gate3028.probe == 3) gate3028 = gate3028.observe(selected() != option);
+        if (gate3028.probe == 4) gate3028 = gate3028.observe(bPlayer.canCurrentlyBendWithWeapons());
+        if (gate3028.probe == 5) gate3028 = gate3028.observe(Wilds.flag(this, option.key() + "enabled", true));
+        if (gate3028.accept()) return false;
         String permission = "bending.ability.Reshape." + option.label;
-        return !player.isPermissionSet(permission) || player.hasPermission(permission);
+        var decision1435 = BloodGate.Reshape_allowed_decision1.observe(player.isPermissionSet(permission));
+        if (decision1435.probe == 2) decision1435 = decision1435.observe(player.hasPermission(permission));
+        return decision1435.accept();
     }
 
     void select(boolean spread) {
-        if (busy || !active()) return;
+        var gate3029 = BloodGate.Reshape_select_gate1.observe(busy);
+        if (gate3029.probe == 2) gate3029 = gate3029.observe(active());
+        if (gate3029.accept()) return;
         Mode option = selected();
-        if (option == Mode.EXIT) { remove(); return; }
-        if (mode != null || option == Mode.PATH || !allowed(option)
-                || bPlayer.isOnCooldown(option.recovery(spread))) return;
+        int gesture = BloodRules.grove_mode(option == null ? -1 : option.ordinal(), mode != null);
+        if (gesture < 0) { remove(); return; }
+        var gate3030 = BloodGate.Reshape_select_gate2.observe(gesture == 0);
+        if (gate3030.probe == 2) gate3030 = gate3030.observe(allowed(option));
+        if (gate3030.probe == 3) gate3030 = gate3030.observe(bPlayer.isOnCooldown(option.recovery(spread)));
+        if (gate3030.accept()) return;
         Block hit = BlockSource.aimed(player, reach);
-        if (hit == null || !PermanentTerrain.available(this, hit)) return;
+        var gate3031 = BloodGate.Reshape_select_gate3.observe(hit == null);
+        if (gate3031.probe == 2) gate3031 = gate3031.observe(PermanentTerrain.available(this, hit));
+        if (gate3031.accept()) return;
         if (hit.getBlockData() instanceof Bisected half && half.getHalf() == Bisected.Half.TOP) {
             if (hit.getY() <= hit.getWorld().getMinHeight()) return;
             Block bottom = hit.getRelative(BlockFace.DOWN);
             if (bottom.getType() != hit.getType()) return;
             hit = bottom;
         }
-        if (option == Mode.BLOOM && !FLOWERS.contains(hit.getType())) return;
-        boolean plant = option == Mode.BLOOM || option == Mode.PRUNE && PRUNABLE.contains(hit.getType())
-                || SOFT.contains(hit.getType()) || option == Mode.REGROW && FLOWERS.contains(hit.getType());
-        if (plant && hit.getY() <= hit.getWorld().getMinHeight()) return;
-        Site site = Site.capture(plant ? hit.getRelative(BlockFace.DOWN) : hit);
+        Material material = hit.getType();
+        int down = BloodRules.roots_target(option.ordinal(), FLOWERS.contains(material), PRUNABLE.contains(material),
+                SOFT.contains(material), hit.getY(), hit.getWorld().getMinHeight());
+        if (down < 0) return;
+        Site site = Site.capture(down == 0 ? hit : hit.getRelative(BlockFace.DOWN));
         if (!eligible(site, option, true)) return;
-        if (option.watered() && !irrigation.select(site.ground, option == Mode.BLOOM)) return;
-        if (!active() || !allowed(option)) return;
+        var gate3032 = BloodGate.Reshape_select_gate4.observe(gesture >= 2);
+        if (gate3032.probe == 2) gate3032 = gate3032.observe(!irrigation.select(site.ground, gesture == 3));
+        if (gate3032.accept()) return;
+        var gate3033 = BloodGate.Reshape_select_gate5.observe(active());
+        if (gate3033.probe == 2) gate3033 = gate3033.observe(allowed(option));
+        if (gate3033.accept()) return;
         mode = option;
         area = spread;
         center = site.ground;
-        flower = option == Mode.BLOOM ? site : null;
-        maximum = Math.clamp(option.watered() ? Wilds.ticks(this, "growth-radius", 3)
-                : Wilds.ticks(this, "radius", 5), 0, 10);
+        flower = option.donor ? site : null;
+        int configured = option.watered() ? Wilds.ticks(this, "growth-radius", BloodTuning.Wilds_Reshape_GrowthRadius)
+                : Wilds.ticks(this, "radius", BloodTuning.Wilds_Reshape_Radius);
         radius = successes = 0;
-        next = getRunningTicks() + interval;
-        if (option != Mode.BLOOM) pending.add(site);
-        else if (!area) {
+        int opening = BloodRules.reeds_start(option.ordinal(), area, configured, height, getRunningTicks(), interval, timing, scan);
+        if (opening < 0) throw new IllegalStateException("Invalid cultivation scan");
+        maximum = scan[0];
+        if (opening == 0) pending.add(site);
+        else if (opening == 2) {
             for (int ring = 1; ring <= maximum && pending.isEmpty(); ring++) ring(ring);
             while (pending.size() > 1) pending.removeLast();
             if (pending.isEmpty()) finish();
@@ -203,55 +259,71 @@ public final class Reshape extends PlantAbility implements MultiAbility {
     private boolean eligible(Site site, Mode option, boolean anchor) {
         if (site == null || !BlockSource.loaded(site.ground.getLocation())) return false;
         Material soil = site.soil.getMaterial(), cover = site.plant.getMaterial();
-        if (option != Mode.PRUNE && (!SOIL.contains(soil) || site.ground.getWorld().getHighestBlockYAt(
-                site.ground.getX(), site.ground.getZ(), HeightMap.MOTION_BLOCKING_NO_LEAVES) != site.ground.getY())) return false;
-        boolean soft = SOFT.contains(cover);
-        boolean valid = switch (option) {
-            case FERTILE -> (cover.isAir() || soft || site.plant instanceof Ageable)
-                    && (anchor || !(site.soil instanceof Farmland land) || land.getMoisture() < land.getMaximumMoisture());
-            case PATH -> soil != Material.DIRT_PATH && (cover.isAir() || soft);
-            case BOOST -> cover.isAir() || cover == Material.SHORT_GRASS && site.upper.getMaterial().isAir()
-                    || anchor && soft;
-            case REGROW -> (anchor || soil != Material.GRASS_BLOCK) && (cover.isAir() || soft || FLOWERS.contains(cover));
-            case PRUNE -> PRUNABLE.contains(cover);
-            case BLOOM -> anchor ? FLOWERS.contains(cover) : flower != null && cover.isAir()
-                    && (!flower.doublePlant() || site.upper.getMaterial().isAir());
-            case EXIT -> false;
-        };
-        if (!valid || !PermanentTerrain.available(this, site.ground)
-                || !PermanentTerrain.available(this, site.lower())) return false;
-        if (site.plant instanceof Bisected && !site.doublePlant()) return false;
-        if (option == Mode.BLOOM && !anchor && !flower.plant.isSupported(site.lower())) return false;
-        return !(site.doublePlant() || option == Mode.BOOST && cover == Material.SHORT_GRASS
-                || option == Mode.BLOOM && !anchor && flower.doublePlant()) || PermanentTerrain.available(this, site.top());
+        var gate3034 = BloodGate.Reshape_eligible_gate1.observe(option.soilRequired);
+        if (gate3034.probe == 2) gate3034 = gate3034.observe(SOIL.contains(soil));
+        if (gate3034.probe == 3) gate3034 = gate3034.observe(site.ground.getWorld().getHighestBlockYAt( site.ground.getX(), site.ground.getZ(), HeightMap.MOTION_BLOCKING_NO_LEAVES) != site.ground.getY());
+        if (gate3034.accept()) return false;
+        int check = BloodRules.grove_site(option.ordinal(), anchor, cover.isAir(), SOFT.contains(cover),
+                site.plant instanceof Ageable, site.soil instanceof Farmland land && land.getMoisture() >= land.getMaximumMoisture(),
+                soil == Material.DIRT_PATH, soil == Material.GRASS_BLOCK, cover == Material.SHORT_GRASS,
+                site.upper.getMaterial().isAir(), FLOWERS.contains(cover), PRUNABLE.contains(cover),
+                flower != null, flower != null && flower.doublePlant(), site.plant instanceof Bisected, site.doublePlant());
+        var gate3035 = BloodGate.Reshape_eligible_gate2.observe(check == 0);
+        if (gate3035.probe == 2) gate3035 = gate3035.observe(PermanentTerrain.available(this, site.ground));
+        if (gate3035.probe == 3) gate3035 = gate3035.observe(PermanentTerrain.available(this, site.lower()));
+        if (gate3035.probe == 4) gate3035 = gate3035.observe(check == 5);
+        if (gate3035.accept()) return false;
+        var gate3036 = BloodGate.Reshape_eligible_gate3.observe(check == 3);
+        if (gate3036.probe == 2) gate3036 = gate3036.observe(check == 4);
+        if (gate3036.probe == 3) gate3036 = gate3036.observe(flower.plant.isSupported(site.lower()));
+        if (gate3036.accept()) return false;
+        var decision1436 = BloodGate.Reshape_eligible_decision1.observe(check != 2);
+        if (decision1436.probe == 2) decision1436 = decision1436.observe(check != 4);
+        if (decision1436.probe == 3) decision1436 = decision1436.observe(PermanentTerrain.available(this, site.top()));
+        return decision1436.accept();
     }
 
     private boolean connected(Site site) {
         Location from = center.getLocation().add(.5, 1.12, .5), to = site.surface();
+        double[] route = new double[6];
+        if (!BloodRules.reeds_bridge(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), route))
+            return false;
         Location high = from.clone();
-        high.setY(Math.max(from.getY(), to.getY()));
+        high.setY(route[0]);
         Location across = to.clone();
-        across.setY(high.getY());
-        return CastChecks.permitted(this, from) && CastChecks.permitted(this, to)
-                && AirMovementRoute.clear(this, from, high.toVector().subtract(from.toVector()), .03)
-                && AirMovementRoute.clear(this, high, across.toVector().subtract(high.toVector()), .03)
-                && AirMovementRoute.clear(this, across, to.toVector().subtract(across.toVector()), .03);
+        across.setY(route[0]);
+        var decision1437 = BloodGate.Reshape_connected_decision1.observe(CastChecks.permitted(this, from));
+        if (decision1437.probe == 2) decision1437 = decision1437.observe(CastChecks.permitted(this, to));
+        if (decision1437.probe == 3) decision1437 = decision1437.observe(AirMovementRoute.clear(this, from, new Vector(0, route[1], 0), route[5]));
+        if (decision1437.probe == 4) decision1437 = decision1437.observe(AirMovementRoute.clear(this, high, new Vector(route[2], 0, route[3]), route[5]));
+        if (decision1437.probe == 5) decision1437 = decision1437.observe(AirMovementRoute.clear(this, across, new Vector(0, route[4], 0), route[5]));
+        return decision1437.accept();
     }
 
     private void ring(int outer) {
         Mode option = mode;
         long turn = generation;
-        int inner = (outer - 1) * (outer - 1);
-        for (int x = -outer; x <= outer; x++) for (int z = -outer; z <= outer; z++) {
-            if (mode == null || pending.size() >= 384 || isRemoved()) return;
-            int square = x * x + z * z;
-            if (square <= inner || square > outer * outer) continue;
-            for (int y = height; y >= -height; y--) {
+        int[] offsets = new int[scan[1]];
+        int used = BloodRules.vine_ring(outer, offsets);
+        if (used < 0) throw new IllegalStateException("Invalid growth ring");
+        for (int i = 0; i < used; i += 2) {
+            var gate3037 = BloodGate.Reshape_ring_gate1.observe(mode == null);
+            if (gate3037.probe == 2) gate3037 = gate3037.observe(pending.size() >= scan[2]);
+            if (gate3037.probe == 3) gate3037 = gate3037.observe(isRemoved());
+            if (gate3037.accept()) return;
+            int x = offsets[i], z = offsets[i+1];
+            for (int level = 0; level < scan[3]; level++) {
+                int y = scan[level+4];
                 Location at = center.getLocation().add(x, y, z);
                 if (!BlockSource.loaded(at)) continue;
                 Site site = Site.capture(at.getBlock());
-                if (eligible(site, option, false) && generation == turn && connected(site)
-                        && (!option.watered() || irrigation.canReach(site.ground)) && generation == turn) {
+                var gate3038 = BloodGate.Reshape_ring_gate2.observe(eligible(site, option, false));
+                if (gate3038.probe == 2) gate3038 = gate3038.observe(generation == turn);
+                if (gate3038.probe == 3) gate3038 = gate3038.observe(connected(site));
+                if (gate3038.probe == 4) gate3038 = gate3038.observe(option.watered());
+                if (gate3038.probe == 5) gate3038 = gate3038.observe(irrigation.canReach(site.ground));
+                if (gate3038.probe == 6) gate3038 = gate3038.observe(generation == turn);
+                if (gate3038.accept()) {
                     pending.add(site);
                     break;
                 }
@@ -264,54 +336,105 @@ public final class Reshape extends PlantAbility implements MultiAbility {
         Mode option = mode;
         Block anchor = center;
         long turn = generation;
-        if (option == null || !active() || !allowed(option) || area && !player.isSneaking()
-                || !PermanentTerrain.available(this, anchor) || generation != turn) return false;
-        double limit = reach + maximum + 1;
+        var gate3039 = BloodGate.Reshape_continuing_gate1.observe(option == null);
+        if (gate3039.probe == 2) gate3039 = gate3039.observe(active());
+        if (gate3039.probe == 3) gate3039 = gate3039.observe(allowed(option));
+        if (gate3039.probe == 4) gate3039 = gate3039.observe(area);
+        if (gate3039.probe == 5) gate3039 = gate3039.observe(player.isSneaking());
+        if (gate3039.probe == 6) gate3039 = gate3039.observe(PermanentTerrain.available(this, anchor));
+        if (gate3039.probe == 7) gate3039 = gate3039.observe(generation != turn);
+        if (gate3039.accept()) return false;
         Location eye = GeneralMethods.getBendingEye(player);
         Location surface = anchor.getLocation().add(.5, 1.12, .5);
-        Vector sight = surface.toVector().subtract(eye.toVector());
-        double d = sight.length();
-        if (d > limit || d > .001 && !BlockSource.clearAim(eye, sight.normalize(), d, null)) return false;
-        if (option.watered() && !irrigation.supplies(anchor)) return false;
-        return generation == turn && (option != Mode.BLOOM || flower != null
-                && flower.equals(Site.capture(anchor)) && eligible(flower, option, true)) && generation == turn;
+        double[] sight = {surface.getX()-eye.getX(), surface.getY()-eye.getY(), surface.getZ()-eye.getZ()};
+        double d = BloodRules.grove_sight(reach, maximum, sight);
+        var gate3040 = BloodGate.Reshape_continuing_gate2.observe(d < 0);
+        if (gate3040.probe == 2) gate3040 = gate3040.observe(d > 0);
+        if (gate3040.probe == 3) gate3040 = gate3040.observe(BlockSource.clearAim(eye, new Vector(sight[0], sight[1], sight[2]), d, null));
+        if (gate3040.accept()) return false;
+        var gate3041 = BloodGate.Reshape_continuing_gate3.observe(option.watered());
+        if (gate3041.probe == 2) gate3041 = gate3041.observe(irrigation.supplies(anchor));
+        if (gate3041.accept()) return false;
+        var decision1438 = BloodGate.Reshape_continuing_decision1.observe(generation == turn);
+        if (decision1438.probe == 2) decision1438 = decision1438.observe(option.donor);
+        if (decision1438.probe == 3) decision1438 = decision1438.observe(flower != null);
+        if (decision1438.probe == 4) decision1438 = decision1438.observe(flower.equals(Site.capture(anchor)));
+        if (decision1438.probe == 5) decision1438 = decision1438.observe(eligible(flower, option, true));
+        if (decision1438.probe == 6) decision1438 = decision1438.observe(generation == turn);
+        return decision1438.accept();
+    }
+
+    private int frame(int stage, boolean live) {
+        return BloodRules.growvine_frame(stage, mode == null ? -1 : mode.ordinal(), live, cultivated, getRunningTicks(),
+                area, radius, maximum, pending.size(), flowing != null, budget, interval, timing);
     }
 
     @Override public void progress() {
-        if (!active() || !cultivated && getRunningTicks() >= 2400) { remove(); return; }
-        irrigation.clearFrame();
-        Location at = player.getLocation();
-        if (mode != null && !continuing()) finish();
-        if (mode == null && allowed(Mode.PATH) && walking(at) && !bPlayer.isOnCooldown(Mode.PATH.recovery(false))) {
-            Block floor = at.clone().subtract(0, .1, 0).getBlock();
-            Site site = Site.capture(floor);
-            if (eligible(site, Mode.PATH, false)) apply(site, Mode.PATH);
-        }
-        previous = at;
-        if (mode != null) {
-            if (area && radius < maximum && getRunningTicks() >= next) {
-                ring(++radius);
-                next = getRunningTicks() + interval;
+        Location at = null;
+        int stage = 0;
+        for (;;) {
+            int command = frame(stage, stage != 0 || active());
+            int count = command >>> 4;
+            switch (command & 15) {
+                case BloodRules.GROWVINE_OP_CLOSE -> { remove(); return; }
+                case BloodRules.GROWVINE_OP_CLEAR -> {
+                    irrigation.clearFrame();
+                    at = player.getLocation();
+                    stage = 5;
+                }
+                case BloodRules.GROWVINE_OP_CONTINUE -> {
+                    if (!continuing()) finish();
+                    stage = 6;
+                }
+                case BloodRules.GROWVINE_OP_WALK, BloodRules.GROWVINE_OP_REMEMBER -> {
+                    var decision1439 = BloodGate.Reshape_progress_decision1.observe((command & 15) == BloodRules.GROWVINE_OP_WALK);
+                    if (decision1439.probe == 2) decision1439 = decision1439.observe(allowed(Mode.PATH));
+                    if (decision1439.probe == 3) decision1439 = decision1439.observe(walking(at));
+                    if (decision1439.probe == 4) decision1439 = decision1439.observe(bPlayer.isOnCooldown(Mode.PATH.recovery(false)));
+                    if (decision1439.accept()) {
+                        Block floor = at.clone().subtract(0, .1, 0).getBlock();
+                        Site site = Site.capture(floor);
+                        if (eligible(site, Mode.PATH, false)) apply(site, Mode.PATH);
+                    }
+                    previous = at;
+                    stage = 1;
+                }
+                case BloodRules.GROWVINE_OP_EXPAND -> {
+                    radius = count;
+                    ring(radius);
+                    stage = 4;
+                }
+                case BloodRules.GROWVINE_OP_METER -> stage = 2;
+                case BloodRules.GROWVINE_OP_WATER -> {
+                    irrigate(count);
+                    stage = 3;
+                }
+                case BloodRules.GROWVINE_OP_EDIT -> {
+                    while (count-- > 0 && mode != null && !pending.isEmpty()) {
+                        if (apply(pending.removeFirst(), mode)) changed = true;
+                    }
+                    stage = 3;
+                }
+                case BloodRules.GROWVINE_OP_FINISH, BloodRules.GROWVINE_OP_DISPLAY -> {
+                    if ((command & 15) == BloodRules.GROWVINE_OP_FINISH) finish();
+                    if (!isRemoved()) animate();
+                    return;
+                }
+                default -> throw new IllegalStateException("Unknown cultivation frame");
             }
-            int count = cadence.budget(budget, WaterPace.UTILITY);
-            if (mode != null && mode.watered()) irrigate(count);
-            else while (count-- > 0 && mode != null && !pending.isEmpty()) {
-                if (apply(pending.removeFirst(), mode)) changed = true;
-            }
-            if (flowing == null && pending.isEmpty() && (!area || radius >= maximum)) finish();
         }
-        if (!isRemoved()) animate();
     }
 
     private boolean walking(Location at) {
-        double dx = at.getX() - previous.getX(), dz = at.getZ() - previous.getZ();
-        return dx * dx + dz * dz > .000001 && at.distanceSquared(previous) < 4
-                && player.isOnGround() && !player.isFlying() && !player.isGliding() && !player.isInsideVehicle();
+        return BloodRules.roots_walking(at.getX() - previous.getX(), at.getY() - previous.getY(),
+                at.getZ() - previous.getZ(), player.isOnGround(), player.isFlying(), player.isGliding(), player.isInsideVehicle());
     }
 
     void teleported(Location destination) {
-        if (destination.getWorld() != previous.getWorld()) { remove(); return; }
-        if (destination.distanceSquared(previous) < .000001) return;
+        boolean same = destination.getWorld() == previous.getWorld();
+        int action = BloodRules.reeds_teleport(same, same ? destination.distanceSquared(previous) : 0);
+        if (action < 0) { remove(); return; }
+        if (action == 0) return;
         previous = destination.clone();
         finish();
     }
@@ -319,140 +442,205 @@ public final class Reshape extends PlantAbility implements MultiAbility {
     private void irrigate(int count) {
         while (flowing == null && count-- > 0 && !pending.isEmpty()) {
             Site site = pending.removeFirst();
-            if (site.equals(Site.capture(site.ground)) && eligible(site, mode, false)) flowing = site;
+            var effectGate572 = BloodGate.Reshape_irrigate_effect1.observe(site.equals(Site.capture(site.ground)));
+            if (effectGate572.probe == 2) effectGate572 = effectGate572.observe(eligible(site, mode, false));
+            if (effectGate572.accept()) flowing = site;
         }
         if (flowing == null) return;
         Site site = flowing;
         Irrigation.Result result = site.equals(Site.capture(site.ground)) && eligible(site, mode, false) && connected(site)
                 ? irrigation.advance(site.ground) : Irrigation.Result.BLOCKED;
-        if (result == Irrigation.Result.MOVING) return;
+        int action = BloodRules.reeds_flow(result.ordinal(), false, mode == null ? -1 : mode.ordinal(), area, successes, maxFlowers);
+        if (action == 0) return;
         irrigation.reset();
         flowing = null;
-        if (result == Irrigation.Result.ARRIVED && mode != null && apply(site, mode)) {
+        var gate3042 = BloodGate.Reshape_irrigate_gate1.observe(action == 2);
+        if (gate3042.probe == 2) gate3042 = gate3042.observe(mode != null);
+        if (gate3042.probe == 3) gate3042 = gate3042.observe(apply(site, mode));
+        if (gate3042.accept()) {
             changed = true;
-            if (mode == Mode.BLOOM && ++successes >= (area ? maxFlowers : 1)) finish();
+            int resultCount = BloodRules.reeds_flow(result.ordinal(), true, mode == null ? -1 : mode.ordinal(), area, successes, maxFlowers);
+            successes = Math.abs(resultCount);
+            if (resultCount < 0) finish();
         }
     }
 
     private boolean current(Site site, Mode option, long turn) {
-        if (generation != turn || !active() || !allowed(option) || !site.equals(Site.capture(site.ground))
-                || !eligible(site, option, false)) return false;
-        if (option == Mode.PATH) return walking(player.getLocation())
+        var gate3043 = BloodGate.Reshape_current_gate1.observe(generation != turn);
+        if (gate3043.probe == 2) gate3043 = gate3043.observe(active());
+        if (gate3043.probe == 3) gate3043 = gate3043.observe(allowed(option));
+        if (gate3043.probe == 4) gate3043 = gate3043.observe(site.equals(Site.capture(site.ground)));
+        if (gate3043.probe == 5) gate3043 = gate3043.observe(eligible(site, option, false));
+        if (gate3043.accept()) return false;
+        if (option.walking) return walking(player.getLocation())
                 && player.getLocation().subtract(0, .1, 0).getBlock().equals(site.ground);
-        return mode == option && continuing() && connected(site) && (!option.watered() || irrigation.canReach(site.ground))
-                && generation == turn;
+        var decision1440 = BloodGate.Reshape_current_decision1.observe(mode == option);
+        if (decision1440.probe == 2) decision1440 = decision1440.observe(continuing());
+        if (decision1440.probe == 3) decision1440 = decision1440.observe(connected(site));
+        if (decision1440.probe == 4) decision1440 = decision1440.observe(option.watered());
+        if (decision1440.probe == 5) decision1440 = decision1440.observe(irrigation.canReach(site.ground));
+        if (decision1440.probe == 6) decision1440 = decision1440.observe(generation == turn);
+        return decision1440.accept();
     }
 
     private boolean apply(Site site, Mode option) {
         long turn = generation;
-        if (busy || !current(site, option, turn)) return false;
+        var gate3044 = BloodGate.Reshape_apply_gate1.observe(busy);
+        if (gate3044.probe == 2) gate3044 = gate3044.observe(current(site, option, turn));
+        if (gate3044.accept()) return false;
         busy = true;
         try {
             var edits = plan(site, option);
-            if (edits.isEmpty() || !growthAllowed(edits, option)) return false;
+            var gate3045 = BloodGate.Reshape_apply_gate2.observe(edits.isEmpty());
+            if (gate3045.probe == 2) gate3045 = gate3045.observe(growthAllowed(edits, option));
+            if (gate3045.accept()) return false;
             if (!PermanentTerrain.commit(this, edits, () -> current(site, option, turn),
                     () -> Stamina.spendAmount(this, price))) return false;
             cultivated = true;
-            if (option == Mode.PATH) recovery(option, false);
-            if (growth.size() < 12) growth.addLast(new Growth(site.surface(), getRunningTicks()));
-            if (getRunningTicks() % 3 == 0) site.ground.getWorld().playSound(site.surface(),
-                    option.watered() ? Sound.ITEM_BONE_MEAL_USE : Sound.BLOCK_GRASS_STEP, .42f, 1.2f);
+            if (option.walking) recovery(option, false);
+            int cue = BloodRules.reeds_growth(option.ordinal(), growth.size(), getRunningTicks());
+            if ((cue & 1) != 0) growth.addLast(new Growth(site.surface(), getRunningTicks()));
+            if ((cue & 6) != 0) site.ground.getWorld().playSound(site.surface(),
+                    (cue & 4) != 0 ? Sound.ITEM_BONE_MEAL_USE : Sound.BLOCK_GRASS_STEP, .42f, 1.2f);
             return true;
         } finally { busy = false; }
     }
 
     private List<Cell> plan(Site site, Mode option) {
-        var edits = new ArrayList<Cell>(3);
-        if (option == Mode.PRUNE || (option == Mode.FERTILE || option == Mode.PATH)
-                && SOFT.contains(site.plant.getMaterial())) {
-            if (site.doublePlant()) edits.add(new Cell(site.top(), site.upper, Material.AIR.createBlockData()));
-            edits.add(new Cell(site.lower(), site.plant, Material.AIR.createBlockData()));
-        }
-        switch (option) {
-            case FERTILE -> {
-                Farmland tilled = (Farmland) Material.FARMLAND.createBlockData();
-                tilled.setMoisture(tilled.getMaximumMoisture());
-                edits.add(new Cell(site.ground, site.soil, tilled));
-            }
-            case PATH -> edits.add(new Cell(site.ground, site.soil, Material.DIRT_PATH.createBlockData()));
-            case REGROW -> edits.add(new Cell(site.ground, site.soil, Material.GRASS_BLOCK.createBlockData()));
-            case BOOST -> {
-                if (site.plant.getMaterial() == Material.SHORT_GRASS) {
+        int[] actions = new int[3];
+        int count = BloodRules.roots_edits(option.ordinal(), SOFT.contains(site.plant.getMaterial()), site.doublePlant(),
+                site.plant.getMaterial() == Material.SHORT_GRASS, flower != null && flower.doublePlant(), actions);
+        if (count < 0) throw new IllegalStateException("Incomplete cultivation plan");
+        var edits = new ArrayList<Cell>(count);
+        for (int i = 0; i < count; i++) {
+            edits.add(switch (actions[i]) {
+                case 1 -> new Cell(site.top(), site.upper, Material.AIR.createBlockData());
+                case 2 -> new Cell(site.lower(), site.plant, Material.AIR.createBlockData());
+                case 3 -> {
+                    Farmland tilled = (Farmland) Material.FARMLAND.createBlockData();
+                    tilled.setMoisture(tilled.getMaximumMoisture());
+                    yield new Cell(site.ground, site.soil, tilled);
+                }
+                case 4 -> new Cell(site.ground, site.soil, Material.DIRT_PATH.createBlockData());
+                case 5 -> new Cell(site.ground, site.soil, Material.GRASS_BLOCK.createBlockData());
+                case 6 -> new Cell(site.lower(), site.plant, Material.SHORT_GRASS.createBlockData());
+                case 7, 8 -> {
+                    boolean upper = actions[i] == 8;
                     Bisected grass = (Bisected) Material.TALL_GRASS.createBlockData();
-                    grass.setHalf(Bisected.Half.BOTTOM);
-                    edits.add(new Cell(site.lower(), site.plant, grass));
-                    grass.setHalf(Bisected.Half.TOP);
-                    edits.add(new Cell(site.top(), site.upper, grass));
-                } else edits.add(new Cell(site.lower(), site.plant, Material.SHORT_GRASS.createBlockData()));
-            }
-            case BLOOM -> {
-                edits.add(new Cell(site.lower(), site.plant, flower.plant));
-                if (flower.doublePlant()) edits.add(new Cell(site.top(), site.upper, flower.upper));
-            }
-            default -> { }
+                    grass.setHalf(upper ? Bisected.Half.TOP : Bisected.Half.BOTTOM);
+                    yield upper ? new Cell(site.top(), site.upper, grass) : new Cell(site.lower(), site.plant, grass);
+                }
+                case 9 -> new Cell(site.lower(), site.plant, flower.plant);
+                case 10 -> new Cell(site.top(), site.upper, flower.upper);
+                default -> throw new IllegalStateException("Unknown cultivation edit");
+            });
         }
         return edits;
     }
 
     // Let cultivation and protection plugins veto the entire change, including either half of a flower.
     private boolean growthAllowed(List<Cell> edits, Mode option) {
+        int plan = BloodRules.growvine_growth(option.donor, option.watered(), option.walking);
         for (Cell edit : edits) {
-            if (!CastChecks.active(this) || !PermanentTerrain.available(this, edit.block())
-                    || option == Mode.BLOOM && flower == null || !edit.before().equals(edit.block().getBlockData())) return false;
-            BlockData next = edit.after();
-            if (option.watered() && !(next instanceof Bisected half && half.getHalf() == Bisected.Half.TOP)
-                    && !next.isSupported(edit.block())) return false;
-            var proposed = edit.block().getState();
-            proposed.setBlockData(next.clone());
-            BlockGrowEvent event = option == Mode.BLOOM ? new BlockSpreadEvent(edit.block(), flower.lower(), proposed)
-                    : new BlockGrowEvent(edit.block(), proposed);
-            Bukkit.getPluginManager().callEvent(event);
-            if (isRemoved() || option != Mode.PATH && mode != option || event.isCancelled()
-                    || !next.equals(event.getNewState().getBlockData())) return false;
+            var gate3046 = BloodGate.Reshape_growthAllowed_gate1.observe(CastChecks.active(this));
+            if (gate3046.probe == 2) gate3046 = gate3046.observe(PermanentTerrain.available(this, edit.block()));
+            if (gate3046.accept()) return false;
+            BlockData next = null;
+            BlockGrowEvent event = null;
+            for (int steps = plan; steps != 0; steps >>>= 4) {
+                switch (steps & 15) {
+                    case BloodRules.GROWVINE_OP_DONOR -> { if (flower == null) return false; }
+                    case BloodRules.GROWVINE_OP_MATCHES -> {
+                        if (!edit.before().equals(edit.block().getBlockData())) return false;
+                        next = edit.after();
+                    }
+                    case BloodRules.GROWVINE_OP_SUPPORT -> {
+                        if (!(next instanceof Bisected half && half.getHalf() == Bisected.Half.TOP)
+                                && !next.isSupported(edit.block())) return false;
+                    }
+                    case BloodRules.GROWVINE_OP_SPREAD, BloodRules.GROWVINE_OP_GROW -> {
+                        var proposed = edit.block().getState();
+                        proposed.setBlockData(next.clone());
+                        event = (steps & 15) == BloodRules.GROWVINE_OP_SPREAD
+                                ? new BlockSpreadEvent(edit.block(), flower.lower(), proposed)
+                                : new BlockGrowEvent(edit.block(), proposed);
+                        Bukkit.getPluginManager().callEvent(event);
+                        if (isRemoved()) return false;
+                    }
+                    case BloodRules.GROWVINE_OP_MODE -> { if (mode != option) return false; }
+                    case BloodRules.GROWVINE_OP_ACCEPT -> {
+                        var gate3047 = BloodGate.Reshape_growthAllowed_gate2.observe(event.isCancelled());
+                        if (gate3047.probe == 2) gate3047 = gate3047.observe(next.equals(event.getNewState().getBlockData()));
+                        if (gate3047.accept()) return false;
+                    }
+                    default -> throw new IllegalStateException("Unknown cultivation proposal");
+                }
+            }
         }
         return true;
     }
 
     private void animate() {
         long now = getRunningTicks();
-        growth.removeIf(g -> now - g.born >= 10);
-        for (Growth item : List.copyOf(growth)) {
-            double t = (now - item.born + 1) / 11d;
-            if (!CastChecks.permitted(this, item.at)) continue;
-            for (int i = 0; i < 4; i++) {
-                double angle = i * Math.PI / 2 + t * .55;
-                var axis = new Vector(Math.cos(angle), 1.6 - t * 1.75, Math.sin(angle));
-                visuals.leaf(item.at, axis, .54 * Math.sin(Math.PI * t), .075, .35,
-                        i % 2 == 0 ? Material.AZALEA_LEAVES : Material.FLOWERING_AZALEA_LEAVES);
+        var visible = List.copyOf(growth);
+        double[] shape = new double[visible.size()*7];
+        var effectGate573 = BloodGate.Reshape_animate_effect1.observe(visible.isEmpty());
+        if (effectGate573.probe == 2) effectGate573 = effectGate573.observe(BloodRules.grove_petals(now, visible.stream().mapToLong(Growth::born).toArray(), Math.PI, shape));
+        if (effectGate573.accept())
+            throw new IllegalStateException("Missing growth frame");
+        for (int i = 0; i < visible.size(); i++) {
+            if (shape[7*i] == 0) growth.remove(visible.get(i));
+            else shape[7*i+6] = Math.sin(shape[7*i+6]);
+        }
+        double[] profile = new double[6];
+        int petals = visible.isEmpty() ? 0 : BloodRules.reeds_petals(shape, profile);
+        for (int j = 0; j < visible.size(); j++) {
+            Growth item = visible.get(j);
+            int k = j * 7;
+            var gate3048 = BloodGate.Reshape_animate_gate1.observe(shape[k] == 0);
+            if (gate3048.probe == 2) gate3048 = gate3048.observe(CastChecks.permitted(this, item.at));
+            if (gate3048.accept()) continue;
+            for (int i = 0; i < petals; i++) {
+                double angle = shape[k+1+i];
+                var axis = new Vector(Math.cos(angle), shape[k+5], Math.sin(angle));
+                visuals.leaf(item.at, axis, shape[k+6], profile[0], profile[1],
+                        profile[2+i] == 0 ? Material.AZALEA_LEAVES : Material.FLOWERING_AZALEA_LEAVES);
             }
-            if (now == item.born) item.at.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, item.at, 3, .24, .12, .24, 0);
+            if (shape[k] == 2) item.at.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, item.at, 3, .24, .12, .24, 0);
         }
         visuals.endFrame();
     }
 
-    void release() { if (area) finish(); }
+    void release() { finish(true); }
 
-    void finish() {
-        generation++;
+    void finish() { finish(false); }
+
+    private void finish(boolean release) {
+        long[] next = new long[1];
+        int action = BloodRules.reeds_finish(release, area, mode == null ? -1 : mode.ordinal(), changed, generation, next);
+        if (action < 0) return;
+        generation = next[0];
         Mode ended = mode;
-        boolean spent = changed, held = area;
         mode = null;
         pending.clear();
         flower = flowing = null;
         center = null;
         area = changed = false;
         if (irrigation != null) irrigation.reset();
-        if (spent && ended != null) recovery(ended, held);
+        if (action != 0) recovery(ended, action == 2);
     }
 
     private void recovery(Mode option, boolean held) {
         long ticks = Wilds.ticks(this, option.key() + (held ? "shift" : "click") + "-cooldown",
                 held ? option.hold : option.click);
-        if (ticks > 0) bPlayer.addCooldown(option.recovery(held), ticks * 50L);
+        long millis = BloodRules.reeds_recovery(ticks);
+        if (millis > 0) bPlayer.addCooldown(option.recovery(held), millis);
     }
 
     private void closeOverlay() {
-        if (overlay != null && MultiAbilityManager.getSessionToken(player) == overlay)
+        var effectGate574 = BloodGate.Reshape_closeOverlay_effect1.observe(overlay != null);
+        if (effectGate574.probe == 2) effectGate574 = effectGate574.observe(MultiAbilityManager.getSessionToken(player) == overlay);
+        if (effectGate574.accept())
             MultiAbilityManager.unbindMultiAbility(player);
         overlay = null;
     }
@@ -470,8 +658,8 @@ public final class Reshape extends PlantAbility implements MultiAbility {
 
     @Override public String getName() { return "Reshape"; }
     @Override public Location getLocation() { return center != null ? center.getLocation() : previous == null ? null : previous.clone(); }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 0); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.Reshape.getCooldown); }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.Reshape.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Reshape.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Reshape.isHarmlessAbility; }
 }

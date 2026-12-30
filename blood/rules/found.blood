@@ -1,0 +1,332 @@
+// Source acquisition. Low nibbles dispatch first. All world reads,
+// permission hooks and ability predicates stay lazy on the Bukkit thread.
+
+priv const found_op_feet: i32 = 1
+priv const found_op_patch: i32 = 2
+priv const found_op_original: i32 = 3
+
+// Scan the player's neighborhood, then the previous patch, then allow
+// reusing the draw itself. Keep one shared budget across all three areas.
+pub fn found_search(range: f64, budget: i32) -> i64 {
+    if !range.is_finite() || range <= 0.0 || budget <= 0 { return 0 }
+    let plan = players_first(found_op_patch, found_op_original.to_i64())
+    players_first(found_op_feet, plan)
+}
+
+priv const found_op_earth_type: i32 = 1
+priv const found_op_water_source: i32 = 2
+priv const found_op_visible_face: i32 = 3
+priv const found_op_exposed_ground: i32 = 4
+priv const found_op_protection: i32 = 5
+priv const found_op_eligibility: i32 = 6
+priv const found_op_alive: i32 = 7
+priv const found_op_draw: i32 = 8
+priv const found_op_armed: i32 = 9
+
+priv fn found_candidate_steps(earth: bool, wall: bool) -> i64 {
+    let plan: i64 = 0
+    if !wall {
+        plan = players_first(found_op_draw, found_op_armed.to_i64())
+        plan = players_first(found_op_alive, plan)
+    }
+    plan = players_first(found_op_eligibility, plan)
+    if !wall { plan = players_first(found_op_protection, plan) }
+    if earth {
+        plan = players_first(found_op_exposed_ground, plan)
+        if wall { plan = players_first(found_op_earth_type, plan) }
+        return plan
+    }
+    plan = players_first(found_op_visible_face, plan)
+    players_first(found_op_water_source, plan)
+}
+
+// The first nibble holds family + 1. Only a cell reaching the ability
+// predicate incurs a debit on the next non-air sample.
+pub fn found_probe(earth: bool, stone: bool, lava: bool, metal: bool, sand: bool, mud: bool, ice: bool, snow: bool, plant: bool, water: bool, previous: i32, mut attempts: [i32]) -> i64 {
+    let family = select_candidate(earth, stone, lava, metal, sand, mud, ice, snow, plant, water, previous, mut attempts)
+    if family < 0 { return 0 }
+    players_first(family + 1, found_candidate_steps(earth, false))
+}
+
+pub fn found_wall() -> i64 {
+    found_candidate_steps(true, true)
+}
+
+priv const found_op_online: i32 = 1
+priv const found_op_living: i32 = 2
+priv const found_op_same_slot: i32 = 3
+priv const found_op_same_bind: i32 = 4
+priv const found_op_profile: i32 = 5
+priv const found_op_armed_again: i32 = 6
+priv const found_op_weapons: i32 = 7
+
+// A restored WaterArms draw follows the old hotbar. An early follow-up
+// instead checks the active profile and live weapon restrictions.
+pub fn found_draw_gate(restoring: bool) -> i64 {
+    let plan = if restoring {
+        players_first(found_op_living, players_first(found_op_same_slot, found_op_same_bind.to_i64()))
+    } else {
+        players_first(found_op_profile, players_first(found_op_armed_again, found_op_weapons.to_i64()))
+    }
+    players_first(found_op_online, plan)
+}
+
+// Subtract the same clearance for face visibility and an open air ray.
+pub fn found_clearance(hit: f64) -> f64 {
+    std.f64.maximum(0.0, hit - 0.001)
+}
+
+pub fn found_current(owner: bool, profile: bool, slot: i32, current: i32, matches: bool) -> bool {
+    owner && profile && source_retain(false, slot, current, matches, false, true, true)
+}
+
+priv const found_op_water: i32 = 1
+priv const found_op_plant: i32 = 2
+priv const found_op_snow: i32 = 4
+priv const found_op_mud: i32 = 5
+priv const found_op_ice_access: i32 = 6
+priv const found_op_earth: i32 = 7
+priv const found_op_metal: i32 = 8
+priv const found_op_earth_access: i32 = 9
+priv const found_op_lava: i32 = 10
+priv const found_op_lava_access: i32 = 11
+priv const found_op_no_plant: i32 = 12
+priv const found_op_unfrozen: i32 = 13
+priv const found_op_uncovered: i32 = 14
+priv const found_op_unmixed: i32 = 15
+
+// Check the recorded family against the live block only after protection
+// hooks. Water excludes every specialized family. Plant and mud must
+// establish their material first, then qualify as a current water source.
+pub fn found_family(kind: i32) -> i64 {
+    if kind == 0 {
+        let plan = players_first(found_op_uncovered, found_op_unmixed.to_i64())
+        plan = players_first(found_op_unfrozen, plan)
+        plan = players_first(found_op_no_plant, plan)
+        return players_first(found_op_water, plan)
+    }
+    if kind == 1 { return found_op_ice_access.to_i64() }
+    if kind == 2 { return players_first(found_op_plant, found_op_water.to_i64()) }
+    if kind == 3 { return found_op_earth.to_i64() }
+    if kind == 4 { return players_first(found_op_metal, found_op_earth_access.to_i64()) }
+    if kind == 5 { return players_first(found_op_lava, found_op_lava_access.to_i64()) }
+    if kind == 6 { return found_op_snow.to_i64() }
+    if kind == 7 { return players_first(found_op_mud, found_op_water.to_i64()) }
+    0
+}
+
+priv const found_op_earth_binding: i32 = 1
+priv const found_op_aim: i32 = 2
+priv const found_op_validate: i32 = 3
+priv const found_op_recall: i32 = 4
+priv const found_op_prior: i32 = 5
+priv const found_op_revert: i32 = 6
+priv const found_op_position: i32 = 7
+priv const found_op_snow_cap: i32 = 8
+priv const found_op_nearby: i32 = 9
+priv const found_op_not_lava: i32 = 10
+priv const found_op_bendable: i32 = 11
+priv const found_op_layer: i32 = 12
+
+// A missed direct ray never reopens a saved mark. The nearby substitute
+// path requires the original mark to remain permitted, even when it is
+// no longer bendable. The candidate then goes through full validation.
+pub fn found_earth(range: f64, dynamic: bool, nearby: bool) -> i64 {
+    if !range.is_finite() || range <= 0.0 { return 0 }
+    if !dynamic {
+        let direct = players_first(found_op_aim, found_op_validate.to_i64())
+        return players_first(found_op_earth_binding, direct)
+    }
+    if !nearby { return found_op_recall.to_i64() }
+    let plan = players_first(found_op_snow_cap, found_op_nearby.to_i64())
+    plan = players_first(found_op_position, plan)
+    plan = players_first(found_op_revert, plan)
+    plan = players_first(found_op_prior, plan)
+    players_first(found_op_recall, plan)
+}
+
+pub fn found_earth_checks() -> i64 {
+    let plan = players_first(found_op_bendable, found_op_layer.to_i64())
+    plan = players_first(found_op_not_lava, plan)
+    plan = players_first(found_op_snow_cap, plan)
+    players_first(found_op_position, plan)
+}
+
+priv const found_op_water_layer: i32 = 1
+priv const found_op_earth_layer: i32 = 2
+priv const found_op_settled: i32 = 3
+priv const found_op_unrecovered: i32 = 4
+
+// Return the first qualifying exception to the temporary block ban.
+// Fallback soil cannot bypass recovery, even when no layer is visible.
+pub fn found_layers(earth: bool, soil: bool, temporary: bool) -> i64 {
+    if !temporary { return if soil { found_op_unrecovered.to_i64() } else { 0 } }
+    let plan: i64 = 0
+    if earth { plan = found_op_settled.to_i64() }
+    plan = players_first(found_op_earth_layer, plan)
+    if soil { return plan }
+    players_first(found_op_water_layer, plan)
+}
+
+priv const found_op_side: i32 = 1
+priv const found_op_cover: i32 = 2
+priv const found_op_same_type: i32 = 3
+priv const found_op_pair: i32 = 4
+priv const found_op_down: i32 = 5
+priv const found_op_soil_check: i32 = 6
+
+pub fn found_ground(range: f64, snow: bool, cover: bool) -> i64 {
+    if !range.is_finite() || range <= 0.0 { return 0 }
+    if !snow && !cover { return found_op_side.to_i64() }
+    let plan = players_first(found_op_position, found_op_soil_check.to_i64())
+    plan = players_first(found_op_down, plan)
+    plan = players_first(found_op_pair, plan)
+    plan = players_first(found_op_same_type, plan)
+    players_first(found_op_cover, plan)
+}
+
+// Both selectors accept exact range and differ only on NaN. Direct
+// soil needs a positive comparison, recorded marks reject only excess.
+pub fn found_within(distance_squared: f64, range: f64, soil: bool) -> bool {
+    if soil { return distance_squared <= range * range }
+    !(distance_squared > range * range)
+}
+
+// Family order is stable for two gestures with equal times. Lower
+// nibbles hold one-based BlockSourceType positions, not permission bits.
+pub fn found_water_order() -> i64 {
+    let plan: i64 = 8
+    plan = players_first(3, plan)
+    plan = players_first(7, plan)
+    plan = players_first(2, plan)
+    players_first(1, plan)
+}
+
+// Metal creates two independent marks, in ordinary-then-specialized
+// order. Their timestamps are assigned at construction in the adapter.
+pub fn found_mark(lava: bool, earth: bool, metal: bool) -> i64 {
+    let family = select_mark(lava, earth, metal)
+    if family < 0 { return 0 }
+    if family == 4 { return players_first(4, 5) }
+    (family + 1).to_i64()
+}
+
+priv const found_op_forget: i32 = 1
+priv const found_op_leading: i32 = 2
+priv const found_op_trailing: i32 = 3
+priv const found_op_verify_spawn: i32 = 4
+priv const found_op_install: i32 = 5
+priv const found_op_show: i32 = 6
+
+// A refresh keeps both phases and the next scheduled animation tick.
+// On replacement, verify each spawn before installing or revealing either
+// display. A listener creating another marker wins the race.
+pub fn found_focus(now: i64, ticks: i32, same_block: bool, material: bool, identical: bool, valid: bool, mut clock: [i64]) -> i64 {
+    if clock.len() < 4 { return 0 }
+    let renew = same_block && material && identical && valid
+    let until_tick = visual_focus(now, ticks, renew, mut clock)
+    if renew { return 0 }
+    clock[0] = until_tick
+    let plan = players_first(found_op_install, found_op_show.to_i64())
+    plan = players_first(found_op_verify_spawn, plan)
+    plan = players_first(found_op_trailing, plan)
+    plan = players_first(found_op_verify_spawn, plan)
+    plan = players_first(found_op_leading, plan)
+    players_first(found_op_forget, plan)
+}
+
+priv const found_op_world: i32 = 1
+priv const found_op_toggled: i32 = 2
+priv const found_op_global_gate: i32 = 3
+priv const found_op_living_caster: i32 = 4
+priv const found_op_mode: i32 = 5
+priv const found_op_bound: i32 = 6
+priv const found_op_built_in: i32 = 7
+priv const found_op_single: i32 = 8
+
+pub fn found_punch_access(profile: bool, hit: bool) -> i64 {
+    if !profile || !hit { return 0 }
+    let plan = players_first(found_op_built_in, found_op_single.to_i64())
+    plan = players_first(found_op_bound, plan)
+    plan = players_first(found_op_mode, plan)
+    plan = players_first(found_op_living_caster, plan)
+    plan = players_first(found_op_global_gate, plan)
+    plan = players_first(found_op_toggled, plan)
+    players_first(found_op_world, plan)
+}
+
+priv const found_op_enabled: i32 = 1
+priv const found_op_weapon: i32 = 2
+priv const found_op_spirit: i32 = 3
+priv const found_op_permitted: i32 = 4
+priv const found_op_soil_target: i32 = 5
+priv const found_op_water_target: i32 = 6
+priv const found_op_preview: i32 = 7
+priv const found_op_identity: i32 = 8
+priv const found_op_unchanged: i32 = 9
+
+// Moving EarthBlast steering needs neither a ground nor water query.
+// The bind preview may invoke a hook, so reread identity and bind last.
+pub fn found_punch(range: f64, water: bool, blast: bool, owner: bool, moving: bool, removed: bool, launched: bool) -> i64 {
+    let route = select_punch(range, water, blast, owner, moving, removed, launched)
+    if route == 0 { return 0 }
+    let plan = players_first(found_op_identity, found_op_unchanged.to_i64())
+    plan = players_first(found_op_preview, plan)
+    if route == 1 { plan = players_first(found_op_soil_target, plan) }
+    if route == 2 { plan = players_first(found_op_water_target, plan) }
+    plan = players_first(found_op_permitted, plan)
+    plan = players_first(found_op_spirit, plan)
+    plan = players_first(found_op_weapon, plan)
+    players_first(found_op_enabled, plan)
+}
+
+// Fire passes through liquid guards and pickup screens of any owner.
+// Aiming skips a moving shot as well, but only for its caster.
+pub fn found_liquid(guard: bool, screen: bool, shot: bool, fire: bool) -> bool {
+    guard || screen || (!fire && shot)
+}
+
+// Selection rays stop at plants. Projectile rays may pass dry, passable
+// cover. In all modes an explicit filter applies only to exposed layers.
+pub fn found_ray_cell(projectile: bool, cover: bool, passable: bool, wet: bool, filtered: bool) -> i32 {
+    if projectile && cover && passable && !wet { return 2 }
+    if filtered { return 1 }
+    0
+}
+
+// After a skipped outline, the original eye remains the ray anchor.
+// Compute the next origin and the remaining segment in a single call.
+pub fn found_advance(start: f64, reach: f64, x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, dx: f64, dy: f64, dz: f64, parallel: f64, mut ray: [f64]) -> f64 {
+    let next = moving_exit(start, x, y, z, bx, by, bz, dx, dy, dz, parallel)
+    if next < 0.0 || ray.len() < 4 { return -1.0 }
+    if next < reach {
+        ray[0] = x + dx * next
+        ray[1] = y + dy * next
+        ray[2] = z + dz * next
+        ray[3] = reach - next
+    }
+    next
+}
+
+// Location and rotation originate from Bukkit. Add the center of the
+// obstruction, a fraction of entity height, or the end of the open ray.
+pub fn found_aim(hit: bool, living: bool, dx: f64, dy: f64, dz: f64, reach: f64, mut delta: [f64]) -> bool {
+    if delta.len() < 3 { return false }
+    if hit {
+        delta[0] = 0.5
+        delta[1] = 0.5
+        delta[2] = 0.5
+    } else {
+        delta[0] = if living { 0.0 } else { dx * reach }
+        delta[1] = dy * reach
+        delta[2] = if living { 0.0 } else { dz * reach }
+    }
+    true
+}
+
+pub fn found_sight(distance: f64, reach: f64) -> i32 {
+    if reach < distance { return 0 }
+    if distance < 0.001 { return 1 }
+    2
+}
+

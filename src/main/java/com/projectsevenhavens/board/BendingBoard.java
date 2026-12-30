@@ -1,5 +1,8 @@
 package com.projectsevenhavens.board;
 
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.List;
@@ -139,16 +142,12 @@ public class BendingBoard {
 		// An unrelated personal scoreboard may own teams even without a sidebar.
 		// Wait for its owner to hand the player back to the main scoreboard.
 		Scoreboard main = Bukkit.getScoreboardManager().getMainScoreboard();
-		if (isVisible()) {
-			// A vanilla sidebar can also be enabled after PSH attached. Yield
-			// without changing the saved preference or an explicit hide.
-			if (previousBoard == main && main.getObjective(DisplaySlot.SIDEBAR) != null) {
-				player.setScoreboard(main);
-			} else {
-				refreshStatus();
-			}
-		} else if (player.getScoreboard() == main && main.getObjective(DisplaySlot.SIDEBAR) == null) {
-			show();
+		boolean attached = isVisible();
+		boolean mainOwned = attached ? previousBoard == main : player.getScoreboard() == main;
+		switch (BloodRules.chat_visibility(attached, mainOwned, mainOwned && main.getObjective(DisplaySlot.SIDEBAR) != null)) {
+			case 1 -> player.setScoreboard(main);
+			case 2 -> refreshStatus();
+			case 3 -> show();
 		}
 	}
 
@@ -370,43 +369,16 @@ public class BendingBoard {
     }
 
     private static BoardTimer boardTimer(String key, long remaining) {
-        String owner = switch (key) {
-            case "BlazeArc", "BlazeRing" -> "Blaze";
-            case "PhaseChangeFreeze", "PhaseChangeMelt" -> "PhaseChange";
-            case "IceSpikeBlast", "IceSpikePillar", "IceSpikePillarField", "IceSpikeField" -> "IceSpike";
-            case "RaiseEarthPillar", "RaiseEarthWall" -> "RaiseEarth";
-            case "CollapsePillar", "CollapseWall" -> "Collapse";
-            case "HeatControlExtinguish" -> "HeatControl";
-            case "SurgeWall", "SurgeWave" -> "Surge";
-            case "TorrentWave" -> "Torrent";
-            case "SpoutHop", "WaterSpoutWave" -> "WaterSpout";
-            case "OctopusAttack" -> "OctopusForm";
-            case "Dash", "Soar" -> "Agility";
-            case "Agility2Dash", "Agility2Soar" -> "Agility2";
-            case "DarkDash", "DarkSoar" -> "DarkAgility";
-            case "LightDash", "LightSoar" -> "LightAgility";
-            case "SelfScaleJump", "SelfScaleBreak", "SelfScaleRelease" -> "SelfScale";
-            case "LightFormFragment0", "LightFormFragment1", "LightFormFragment2", "LightFormFragment3" -> "LightForm";
-            case "FireSki" -> "FireJet";
-            default -> "";
-        };
-        String lane;
-        if (owner.isEmpty()) {
-            String[] parts = key.split("[: _.]", 2);
-            owner = parts[0];
-            lane = parts.length > 1 ? parts[1] : "";
+        int[] label = new int[32];
+        int length = BloodRules.chat_timer(key.chars().toArray(), label);
+        String owner, lane;
+        if (length > 0) {
+            owner = new String(label, 1, label[0]);
+            lane = new String(label, 1 + label[0], length - label[0]);
         } else {
-            lane = switch (key) {
-                case "SpoutHop" -> "Hop";
-                case "OctopusAttack" -> "Attack";
-                case "Dash", "LightDash", "DarkDash" -> "Dash";
-                case "Soar", "LightSoar", "DarkSoar" -> "Soar";
-                case "SelfScaleRelease" -> "EnergyRelease";
-                case "LightFormFragment0", "LightFormFragment1", "LightFormFragment2", "LightFormFragment3" ->
-                        "Fragment " + (key.charAt(key.length() - 1) - '0' + 1);
-                case "FireSki" -> "Ski";
-                default -> key.substring(owner.length());
-            };
+            int split = -length - 1;
+            owner = key.substring(0, split);
+            lane = split == key.length() ? "" : key.substring(split + 1);
         }
         CoreAbility ability = CoreAbility.getAbility(owner);
         if (ability == null) return new BoardTimer(key, key, "", remaining);
@@ -488,7 +460,7 @@ public class BendingBoard {
         }
         // A timer change alone does not require another call into third-party region hooks.
         regionLine = null;
-        if (ConfigManager.ownerSettings().getBoolean("Properties.BendingBoardShowRegion", true)) {
+        if (ConfigManager.ownerSettings().getBoolean("Properties.BendingBoardShowRegion", BloodTuning.Read_Properties_BendingBoardShowRegion)) {
             var language = ConfigManager.languageConfig.get();
             boolean protectedRegion = RegionProtection.isRegionProtected(player, player.getLocation());
             String region = language.getString(protectedRegion ? "Board.RegionProtected" : "Board.RegionOpen",
@@ -520,30 +492,28 @@ public class BendingBoard {
             unique.merge(timer.label(), timer, (first, second) -> first.remaining() >= second.remaining() ? first : second);
         }
         var cooldowns = new java.util.ArrayList<>(unique.values());
-        int row = 0;
-        // Keep the link visible across timer pages, even if the partner is offline.
         var id = player.getUniqueId();
         var partner = TeamLinks.partner(id);
-        if (partner != null && !partner.equals(id)) {
-            status[row++].update("", TEAM_COMBOS);
-        } else if (partner != null && TeamLinks.solo(player)) {
-            status[row++].update("", SOLO_COMBOS);
-        }
-        if (!cooldowns.isEmpty()) {
-            status[row++].update("", miscSeparator);
-        }
-        if (regionLine != null) status[row++].update("", regionLine);
-        int capacity = status.length - row;
-        int pages = Math.max(1, (cooldowns.size() + capacity - 1) / capacity);
-        // Hold each page for six scheduled sidebar frames, including during lag.
-        int start = Math.floorMod(CoreAbility.getCurrentTick() / 60L, pages) * capacity;
-        for (int i = start; i < cooldowns.size() && row < status.length; i++) {
-            BoardTimer timer = cooldowns.get(i);
-            CoreAbility ability = CoreAbility.getAbility(timer.owner());
-            ChatColor color = extraColors.getOrDefault(timer.key(), BendingBoardManager.cooldownColor(timer.key(),
-                    ability == null ? UiColors.TEXT : ability.getElement().getColor()));
-            status[row++].update("", color + timer.label() + UiColors.DOT + UiColors.WARNING
-                    + remainingTime(timer.remaining()));
+        boolean self = id.equals(partner);
+        int[] rows = new int[status.length];
+        int used = BloodRules.menu_board(CoreAbility.getCurrentTick(), cooldowns.size(),
+                partner != null && !self, self && TeamLinks.solo(player), regionLine != null, rows);
+        int row = 0;
+        for (; row < used; row++) {
+            String label = switch (rows[row]) {
+                case -1 -> TEAM_COMBOS;
+                case -2 -> SOLO_COMBOS;
+                case -3 -> miscSeparator;
+                case -4 -> regionLine;
+                default -> {
+                    BoardTimer timer = cooldowns.get(rows[row]);
+                    CoreAbility ability = CoreAbility.getAbility(timer.owner());
+                    ChatColor color = extraColors.getOrDefault(timer.key(), BendingBoardManager.cooldownColor(timer.key(),
+                            ability == null ? UiColors.TEXT : ability.getElement().getColor()));
+                    yield color + timer.label() + UiColors.DOT + UiColors.WARNING + remainingTime(timer.remaining());
+                }
+            };
+            status[row].update("", label);
         }
         while (row < status.length) {
             String entry = status[row++].entry;
@@ -560,10 +530,14 @@ public class BendingBoard {
     }
 
     public static String remainingTime(long millis) {
-        long seconds = millis <= 0 ? 0 : 1 + (millis - 1) / 1000;
-        if (seconds >= 86400) return seconds / 86400 + (seconds % 86400 == 0 ? "d" : "d+");
-        if (seconds >= 3600) return seconds / 3600 + "h" + (seconds % 3600 < 60 ? "" : seconds % 3600 / 60 + "m");
-        if (seconds >= 60) return seconds / 60 + "m" + (seconds % 60 == 0 ? "" : seconds % 60 + "s");
-        return seconds + "s";
+        long packed = BloodRules.chat_clock(millis);
+        long major = packed / 1000, minor = packed / 10 % 100;
+        return switch ((int) (packed % 10)) {
+            case 4 -> major + "d+";
+            case 3 -> major + "d";
+            case 2 -> major + "h" + (minor == 0 ? "" : minor + "m");
+            case 1 -> major + "m" + (minor == 0 ? "" : minor + "s");
+            default -> major + "s";
+        };
     }
 }

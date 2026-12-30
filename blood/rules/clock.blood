@@ -1,0 +1,68 @@
+// Cast lifetime and server clock. Bukkit exposes the checks, events and
+// effects. Choose their order here, before any cast can call another one.
+// Each plan is a value so nested callbacks cannot modify the outer plan.
+priv const clock_op_present: i32 = 1
+priv const clock_op_unlocked: i32 = 2
+priv const clock_op_allowed: i32 = 3
+priv const clock_op_progressable: i32 = 4
+priv const clock_op_online: i32 = 5
+priv const clock_op_alive: i32 = 6
+priv const clock_op_fresh: i32 = 7
+priv const clock_op_intake: i32 = 8
+priv const clock_op_sustain: i32 = 9
+priv const clock_op_advance: i32 = 10
+priv const clock_op_notify: i32 = 11
+priv const clock_op_callbacks: i32 = 12
+
+// Five bits per instruction. The fifth bit ends the cast when a live check
+// fails. Otherwise failure just skips the remainder of this tick.
+priv fn clock_require(check: i32, tail: i64) -> i64 {
+    check.to_i64() + 16 + 32 * tail
+}
+priv fn clock_if(check: i32, tail: i64) -> i64 {
+    check.to_i64() + 32 * tail
+}
+
+// Shared immutable sequences. A dead online passive waits for respawn. An
+// offline passive must be retired, even if its player also reports as dead.
+// A drying plant suspends the user's active cast before any ongoing debit.
+pub fn clock_cast(passive: bool) -> i64 {
+    let run = clock_if(clock_op_advance, clock_op_notify.to_i64())
+    let gates: i64 = 0
+    if passive {
+        let callbacks = clock_if(clock_op_callbacks, run)
+        let awake = clock_if(clock_op_alive, callbacks)
+        gates = clock_if(clock_op_progressable, clock_require(clock_op_online, awake))
+    } else {
+        let paid = clock_require(clock_op_sustain, run)
+        let intake = clock_if(clock_op_intake, paid)
+        let stamina = clock_require(clock_op_fresh, intake)
+        let callbacks = clock_if(clock_op_callbacks, stamina)
+        gates = clock_require(clock_op_alive, clock_require(clock_op_online, callbacks))
+    }
+    let permitted = clock_require(clock_op_unlocked, clock_require(clock_op_allowed, gates))
+    clock_if(clock_op_present, permitted)
+}
+
+// Frame phases surrounding the live cast traversal. Keeping the two
+// schedules separate lets nested calls advance the clock before the board
+// refresh cadence is sampled, exactly as with a regular synchronous tick.
+priv const clock_op_debris: i32 = 1
+priv const clock_op_actions: i32 = 2
+priv const clock_op_stamina: i32 = 3
+priv const clock_op_landings: i32 = 4
+priv const clock_op_detonations: i32 = 5
+priv const clock_op_light: i32 = 6
+
+pub fn clock_open() -> i64 {
+    let combat = intent_four(clock_op_debris.to_i64(), clock_op_actions.to_i64(), clock_op_stamina.to_i64(), clock_op_landings.to_i64())
+    combat + 65536 * (clock_op_detonations.to_i64() + 16 * clock_op_light.to_i64())
+}
+
+priv const clock_op_water: i32 = 1
+priv const clock_op_focus: i32 = 2
+priv const clock_op_beams: i32 = 3
+
+pub fn clock_flush() -> i64 {
+    intent_four(clock_op_water.to_i64(), clock_op_focus.to_i64(), clock_op_beams.to_i64(), 0)
+}

@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -72,106 +75,80 @@ public class ToggleCommand extends BendingCommand {
 	public void execute(final CommandSender sender, final List<String> args) {
 		if (!this.correctLength(sender, args.size(), 0, 2)) {
 			return;
-		} else if (args.size() == 0) { // bending toggle,
-			if (!this.hasPermission(sender) || !this.isPlayer(sender)) {
-				return;
-			}
-			if (Commands.isToggledForAll) {
-				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggledOffForAll);
-				return;
-			}
-			BendingPlayer bPlayer = loaded((Player) sender, sender);
-			if (bPlayer == null) return;
-
-			if (bPlayer.isToggled()) {
-				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggleOffSelf);
-				bPlayer.toggleBending();
-			} else {
-				ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.toggleOnSelf);
-				bPlayer.toggleBending();
-			}
-		} else if (args.size() == 2 && args.get(0).equalsIgnoreCase("passives") && sender instanceof Player) {
-            if (!this.hasPermission(sender)) return;
+		}
+		boolean playerSender = sender instanceof Player;
+		var liveBranch264 = BloodGate.ToggleCommand_execute_branch1.observe(args.isEmpty());
+		if (liveBranch264.probe == 2) liveBranch264 = liveBranch264.observe(hasPermission(sender));
+		if (liveBranch264.probe == 3) liveBranch264 = liveBranch264.observe(isPlayer(sender));
+		if (liveBranch264.accept()) return;
+		var liveBranch265 = BloodGate.ToggleCommand_execute_branch2.observe(args.size() == 1);
+		if (liveBranch265.probe == 2) liveBranch265 = liveBranch265.observe(args.getFirst().equalsIgnoreCase("all"));
+		if (liveBranch265.probe == 3) liveBranch265 = liveBranch265.observe(hasPermission(sender));
+		if (liveBranch265.accept()) return;
+		String token = args.isEmpty() ? "" : args.getFirst().toLowerCase(Locale.ROOT);
+		boolean pair = args.size() == 2 && args.getFirst().equalsIgnoreCase("passives");
+		Element adminElement = args.size() == 2 && playerSender && !pair ? Element.fromString(args.getFirst()) : null;
+		boolean authorized = args.size() == 1 && token.equals("all") && canToggleAll(sender);
+		int[] plan = new int[5];
+		int route = BloodRules.latch_toggle(args.size(), playerSender, token.chars().toArray(), pair,
+				adminElement != null && !(adminElement instanceof SubElement), authorized, Commands.isToggledForAll, plan);
+		if (route == -3) {
+			ChatUtil.sendBrandingMessage(sender, this.noPermissionMessage);
+		} else if (route == -2) {
+			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggledOffForAll);
+		} else if (route == 0) {
+			BendingPlayer profile = loaded((Player) sender, sender);
+			if (profile == null) return;
+			boolean passive = plan[0] != 0;
+			boolean on = passive ? !profile.isToggledPassives() : !profile.isToggled();
+			String message = passive ? (on ? toggleAllPassivesOnSelf : toggleAllPassivesOffSelf)
+					: (on ? toggleOnSelf : toggleOffSelf);
+			ChatUtil.sendBrandingMessage(sender, UiColors.state(on) + message);
+			if (passive) profile.toggleAllPassives();
+			else profile.toggleBending();
+		} else if (route == 1) {
+			if (!hasPermission(sender)) return;
 			Element element = toggleElement(args.get(1));
+			if (element == null) help(sender, false);
+			else execute(sender, List.of(element.getName() + "passives"));
+		} else if (route == 3) {
+			boolean on = plan[2] != 0;
+			Commands.isToggledForAll = !on;
+			if (plan[3] != 0) com.projectsevenhavens.ability.util.ComboManager.cleanupOldCombos();
+			String message = UiColors.state(on) + (on ? toggleOnAll : toggleOffAll);
+			for (Player player : Bukkit.getOnlinePlayers()) ChatUtil.sendBrandingMessage(player, message);
+			if (plan[4] != 0) ChatUtil.sendBrandingMessage(sender, message);
+		} else if (route == 6) {
+			boolean passive = plan[0] != 0;
+			Element element = toggleElement(token.substring(0, plan[1]));
 			if (element == null) {
 				help(sender, false);
 				return;
 			}
-			execute(sender, java.util.List.of(element.getName() + "passives"));
-		} else if (args.size() == 1) {
-            if (!args.getFirst().equalsIgnoreCase("all") && !this.hasPermission(sender)) return;
-			String toggleableParam = args.get(0).toLowerCase(Locale.ROOT);
-			if (toggleableParam.equals("all")) { // bending toggle all.
-				if (!canToggleAll(sender)) {
-					ChatUtil.sendBrandingMessage(sender, this.noPermissionMessage);
-					return;
-				}
-				if (Commands.isToggledForAll) { // Bending is toggled off for all players.
-					Commands.isToggledForAll = false;
-					for (final Player player : Bukkit.getOnlinePlayers()) {
-						ChatUtil.sendBrandingMessage(player, UiColors.POSITIVE + this.toggleOnAll);
-					}
-					if (!(sender instanceof Player)) {
-						ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.toggleOnAll);
-					}
-
-				} else {
-					Commands.isToggledForAll = true;
-					com.projectsevenhavens.ability.util.ComboManager.cleanupOldCombos();
-					for (final Player player : Bukkit.getOnlinePlayers()) {
-						ChatUtil.sendBrandingMessage(player, UiColors.NEGATIVE + this.toggleOffAll);
-					}
-					if (!(sender instanceof Player)) {
-						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggleOffAll);
-					}
-				}
-			} else if (sender instanceof Player player && !toggleableParam.equals("passives")) {
-				boolean passives = toggleableParam.endsWith("passives");
-				Element e = toggleElement(passives ? toggleableParam.substring(0, toggleableParam.length() - 8) : toggleableParam);
-				if (e == null) {
-					help(sender, false);
-					return;
-				}
-				BendingPlayer bPlayer = loaded(player, sender);
-				if (bPlayer == null) return;
-				if (!bPlayer.hasElement(e)) {
-					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongElement);
-					return;
-				}
-				String message;
-				boolean on;
-				if (passives) {
-					bPlayer.togglePassive(e);
-					on = bPlayer.isToggledPassives() && bPlayer.isPassiveToggled(e);
-					message = on
-							? this.toggledOnSingleElementPassive : this.toggledOffSingleElementPassive;
-				} else {
-					bPlayer.toggleElement(e);
-					on = bPlayer.isElementToggled(e);
-					message = on ? this.toggledOnSingleElement : this.toggledOffSingleElement;
-				}
-				ChatUtil.sendBrandingMessage(sender, UiColors.state(on) + message.replace("{element}", e + e.getType().getBending() + UiColors.state(on)));
-			} else if (sender instanceof Player player) {
-				BendingPlayer bPlayer = loaded(player, sender);
-				if (bPlayer == null) return;
-
-				if (bPlayer.isToggledPassives()) {
-					ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.toggleAllPassivesOffSelf);
-				} else {
-					ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + this.toggleAllPassivesOnSelf);
-				}
-				bPlayer.toggleAllPassives();
-			} else {
-				this.help(sender, false);
+			BendingPlayer profile = loaded((Player) sender, sender);
+			if (profile == null) return;
+			if (!profile.hasElement(element)) {
+				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.wrongElement);
+				return;
 			}
-
-		} else if (sender instanceof Player && args.size() == 2 && Element.fromString(args.get(0)) != null && !(Element.fromString(args.get(0)) instanceof SubElement)) {
-			Element e = Element.fromString(args.get(0));
+			if (passive) profile.togglePassive(element);
+			else profile.toggleElement(element);
+			boolean on = passive ? profile.isToggledPassives() && profile.isPassiveToggled(element)
+					: profile.isElementToggled(element);
+			String message = passive ? (on ? toggledOnSingleElementPassive : toggledOffSingleElementPassive)
+					: (on ? toggledOnSingleElement : toggledOffSingleElement);
+			ChatUtil.sendBrandingMessage(sender, UiColors.state(on) + message.replace("{element}",
+					element + element.getType().getBending() + UiColors.state(on)));
+		} else if (route == 2) {
+			Element e = adminElement;
 			final Player target = Bukkit.getPlayerExact(args.get(1));
 			if (!this.hasAdminPermission(sender)) {
 				return;
 			}
-			if (target == null || target.hasMetadata("NPC") || !((Player) sender).canSee(target)) {
+			var liveBranch266 = BloodGate.ToggleCommand_execute_branch3.observe(target == null);
+			if (liveBranch266.probe == 2) liveBranch266 = liveBranch266.observe(target.hasMetadata("NPC"));
+			if (liveBranch266.probe == 3) liveBranch266 = liveBranch266.observe(((Player) sender).canSee(target));
+			if (liveBranch266.accept()) {
 				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.notFound);
 				return;
 			}
@@ -204,19 +181,25 @@ public class ToggleCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 2 || !sender.hasPermission("bending.command.toggle")) {
+		var liveBranch267 = BloodGate.ToggleCommand_getTabCompletion_branch1.observe(args.size() >= 2);
+		if (liveBranch267.probe == 2) liveBranch267 = liveBranch267.observe(sender.hasPermission("bending.command.toggle"));
+		if (liveBranch267.accept()) {
 			return new ArrayList<String>();
 		}
 		final List<String> l = new ArrayList<String>();
-		if (args.isEmpty() || args.getFirst().equalsIgnoreCase("passives")) {
+		boolean passive = !args.isEmpty() && args.getFirst().equalsIgnoreCase("passives");
+		int tab = BloodRules.choices_tab(5, args.size(), sender instanceof Player,
+				!args.isEmpty() && !passive && sender.hasPermission("bending.admin.toggle"),
+				passive, !args.isEmpty() && args.getFirst().equalsIgnoreCase("all"));
+		if (tab == 6 || tab == 7) {
 			var elements = Stream.concat(Stream.of(Element.getAllElements()), Stream.of(Element.getAllSubElements()))
 					.map(Element::getName).sorted(String.CASE_INSENSITIVE_ORDER).toList();
-			if (!args.isEmpty()) return elements;
+			if (tab == 6) return elements;
 			if (canToggleAll(sender)) l.add("All");
 			l.add("Passives");
 			l.addAll(elements);
 			elements.forEach(name -> l.add(name + "Passives"));
-		} else if (sender.hasPermission("bending.admin.toggle") && !args.getFirst().equalsIgnoreCase("all")) {
+		} else if (tab == 2) {
 			for (final Player p : getOnlinePlayers(sender)) {
 				if (p.hasMetadata("NPC")) continue;
 				l.add(p.getName());

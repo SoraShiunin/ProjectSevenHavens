@@ -1,5 +1,7 @@
 package com.projectsevenhavens.interaction;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
@@ -9,11 +11,11 @@ public final class DisplayOrigin {
 
     /** Inside the torso, below the camera even when crouching or swimming. */
     public static Location body(Player player) {
-        return player.getLocation().add(0, Math.min(1, player.getHeight() * .6), 0);
+        return player.getLocation().add(0, BloodRules.impact_origin(player.getHeight(), false), 0);
     }
 
     /** Combustion starts inside the head and peels away from the forehead. */
     public static Location forehead(Player player) {
-        return player.getLocation().add(0, player.getHeight() * .88, 0);
+        return player.getLocation().add(0, BloodRules.impact_origin(player.getHeight(), true), 0);
     }
 }

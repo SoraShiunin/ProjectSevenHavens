@@ -1,5 +1,7 @@
 package com.projectsevenhavens.ability.util;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.function.Consumer;
 import org.bukkit.Location;
 
@@ -8,19 +10,17 @@ public final class ChargeParticles {
     private ChargeParticles() {}
 
     public static double progress(long elapsed, long duration) {
-        return duration <= 0 ? 1 : Math.clamp((double) elapsed / duration, 0, 1);
+        return BloodRules.combo_progress(elapsed, duration);
     }
 
     /** A gathering spiral closes into a small ring on the first ready tick, then pulses slowly. */
     public static void gather(Location center, long age, long duration, boolean ready, int limit,
                               Consumer<Location> particle) {
-        if (limit <= 0 || (ready ? (age - Math.max(1, duration)) % 5 != 0 : age % 2 != 0)) return;
-        double fraction = progress(age, duration);
-        int points = Math.min(limit, ready ? 6 : 1 + (int) (fraction * 3));
-        double radius = ready ? .42 : .64 - .34 * fraction;
-        double height = ready ? 0 : -.24 * (1 - fraction);
+        double[] frame = new double[8];
+        int points = BloodRules.combo_gather(age, duration, ready, limit, frame);
+        double radius = frame[0], height = frame[1];
         for (int i = 0; i < points; i++) {
-            double angle = age * .28 + i * Math.PI * 2 / points;
+            double angle = frame[i + 2];
             Location point = center.clone().add(radius * Math.cos(angle), height, radius * Math.sin(angle));
             if (point.getY() >= point.getWorld().getMinHeight() && point.getY() < point.getWorld().getMaxHeight()
                     && point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)) {

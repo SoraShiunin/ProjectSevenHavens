@@ -47,7 +47,8 @@ public class TempFallingBlock {
     public static void manage() {
         long tick = CoreAbility.getCurrentTick();
         for (TempFallingBlock tfb : instances.values()) {
-            if (!tfb.fallingblock.isValid() || tick - tfb.creationTick >= (tfb.canExpire() ? 100L : 2400L)) {
+            if (BloodRules.vest_falling(false, tick, tfb.creationTick, tfb.fallingblock.isValid(),
+                    tfb.canExpire(), true, false) == 1) {
                 tfb.remove();
             }
         }
@@ -82,8 +83,8 @@ public class TempFallingBlock {
     public static void removeAllInChunk(Chunk chunk) {
         for (TempFallingBlock tracked : List.copyOf(instances.values())) {
             Location at = tracked.getLocation();
-            if (at.getWorld() == chunk.getWorld() && (at.getBlockX() >> 4) == chunk.getX()
-                    && (at.getBlockZ() >> 4) == chunk.getZ()) tracked.remove();
+            if (at.getWorld() != chunk.getWorld()) continue;
+            if (BloodRules.vest_chunk(at.getBlockX(), chunk.getX(), at.getBlockZ(), chunk.getZ())) tracked.remove();
         }
     }
 
@@ -137,7 +138,12 @@ public class TempFallingBlock {
     }
 
     public void tryPlace() {
-        if (onPlace == null || instances.get(fallingblock) != this || !fallingblock.isValid()) return;
+        boolean pending = onPlace != null;
+        var decision1145 = BloodGate.TempFallingBlock_tryPlace_decision1.observe(pending);
+        if (decision1145.probe == 2) decision1145 = decision1145.observe(instances.get(fallingblock) == this);
+        boolean registered = decision1145.accept();
+        if (BloodRules.vest_falling(true, 0, creationTick, registered && fallingblock.isValid(),
+                expire, registered, pending) != 2) return;
         Consumer<TempFallingBlock> callback = onPlace;
         onPlace = null;
         callback.accept(this);

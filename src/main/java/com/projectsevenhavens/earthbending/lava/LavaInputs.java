@@ -1,8 +1,9 @@
 package com.projectsevenhavens.earthbending.lava;
 
+import com.projectsevenhavens.util.BloodGate;
+
 import java.util.List;
 
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
@@ -23,6 +24,7 @@ import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.util.TempBlock;
 import com.projectsevenhavens.wilds.WildsInput;
+import com.projectsevenhavens.util.BloodRules;
 
 /** Player controls and native-world heat safeguards for the four temporary lava techniques. */
 public final class LavaInputs implements WildsInput {
@@ -34,33 +36,26 @@ public final class LavaInputs implements WildsInput {
     }
 
     @Override public boolean handle(Player player, String name, Action action, Entity target, Block block) {
-        switch (name) {
-            case "Fissure" -> {
-                if (action == Action.PUNCH) { new Fissure(player); return true; }
-                Fissure cast = CoreAbility.getAbility(player, Fissure.class);
-                if (action == Action.SNEAK_DOWN && cast != null) { cast.tap(); return true; }
-            }
-            case "LavaFlux" -> {
-                if (action == Action.PUNCH) { new LavaFlux(player); return true; }
-            }
-            case "LavaDisc" -> {
-                LavaDisc cast = CoreAbility.getAbility(player, LavaDisc.class);
-                if (action == Action.SNEAK_DOWN) {
-                    if (cast == null) new LavaDisc(player);
-                    else cast.recall();
-                    return true;
-                }
-                if (action == Action.SNEAK_UP && cast != null) { cast.release(); return true; }
-            }
-            case "LavaThrow" -> {
-                if (action != Action.PUNCH) return false;
-                LavaThrow cast = CoreAbility.getAbility(player, LavaThrow.class);
-                if (cast == null) new LavaThrow(player);
-                else cast.punch();
-                return true;
-            }
+        long plan = BloodRules.hotstone_input(name.chars().toArray(), action == Action.PUNCH,
+                action == Action.SNEAK_DOWN, action == Action.SNEAK_UP);
+        LavaCast active = switch ((int) (plan & 15)) {
+            case BloodRules.HOTSTONE_OP_FISSURE -> CoreAbility.getAbility(player, Fissure.class);
+            case BloodRules.HOTSTONE_OP_DISC -> CoreAbility.getAbility(player, LavaDisc.class);
+            case BloodRules.HOTSTONE_OP_THROW -> CoreAbility.getAbility(player, LavaThrow.class);
+            default -> null;
+        };
+        switch ((int) ((plan >>> (active == null ? 4 : 8)) & 15)) {
+            case BloodRules.HOTSTONE_OP_FISSURE -> new Fissure(player);
+            case BloodRules.HOTSTONE_OP_FLUX -> new LavaFlux(player);
+            case BloodRules.HOTSTONE_OP_DISC -> new LavaDisc(player);
+            case BloodRules.HOTSTONE_OP_THROW -> new LavaThrow(player);
+            case BloodRules.HOTSTONE_OP_TAP -> ((Fissure) active).tap();
+            case BloodRules.HOTSTONE_OP_RECALL -> ((LavaDisc) active).recall();
+            case BloodRules.HOTSTONE_OP_RELEASE -> ((LavaDisc) active).release();
+            case BloodRules.HOTSTONE_OP_STRIKE -> ((LavaThrow) active).punch();
+            default -> { return false; }
         }
-        return false;
+        return true;
     }
 
     private static TempBlock owned(Block cell, Material material) {
@@ -73,13 +68,15 @@ public final class LavaInputs implements WildsInput {
     /** Vanilla lava contact can omit the damager block. Restrict fallback to the actual body. */
     private static TempBlock touching(Entity entity, Material material) {
         var box = entity.getBoundingBox();
-        if (box.getWidthX() > 8 || box.getWidthZ() > 8 || box.getHeight() > 16) return null;
         var world = entity.getWorld();
-        int bottom = Location.locToBlock(box.getMinY() - (material == Material.MAGMA_BLOCK ? .01 : 0));
-        for (int x = Location.locToBlock(box.getMinX()); x < box.getMaxX(); x++) {
-            for (int z = Location.locToBlock(box.getMinZ()); z < box.getMaxZ(); z++) {
+        int[] bounds = new int[6];
+        if (!com.projectsevenhavens.util.BloodRules.shell_heat(box.getMinX(), box.getMinY(), box.getMinZ(),
+                box.getMaxX(), box.getMaxY(), box.getMaxZ(), world.getMinHeight(), world.getMaxHeight(),
+                material == Material.MAGMA_BLOCK, bounds)) return null;
+        for (int x = bounds[0]; x < bounds[3]; x++) {
+            for (int z = bounds[2]; z < bounds[5]; z++) {
                 if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                for (int y = Math.max(bottom, world.getMinHeight()); y < Math.min(world.getMaxHeight(), box.getMaxY()); y++) {
+                for (int y = bounds[1]; y < bounds[4]; y++) {
                     TempBlock layer = owned(world.getBlockAt(x, y, z), material);
                     if (layer != null) return layer;
                 }
@@ -90,19 +87,31 @@ public final class LavaInputs implements WildsInput {
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void heat(EntityDamageEvent event) {
-        Material material = switch (event.getCause()) {
-            case LAVA -> Material.LAVA;
-            case HOT_FLOOR -> Material.MAGMA_BLOCK;
-            default -> null;
-        };
-        if (material == null) return;
-        Block block = event instanceof EntityDamageByBlockEvent contact ? contact.getDamager() : null;
-        TempBlock layer = block == null ? touching(event.getEntity(), material) : owned(block, material);
-        if (layer == null || GeneralMethods.isFakeEvent(event)) return;
-        event.setCancelled(true);
-        if (layer.isExposed() && event.getEntity() instanceof LivingEntity victim
-                && layer.getAbility().orElse(null) instanceof LavaCast cast)
-            cast.contact(victim, cast.contactDamage(layer.getBlock()));
+        var cause = event.getCause();
+        long plan = BloodRules.hotstone_heat(cause == EntityDamageEvent.DamageCause.LAVA,
+                cause == EntityDamageEvent.DamageCause.HOT_FLOOR);
+        Material material = null;
+        TempBlock layer = null;
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.HOTSTONE_OP_LAVA -> material = Material.LAVA;
+                case BloodRules.HOTSTONE_OP_MAGMA -> material = Material.MAGMA_BLOCK;
+                case BloodRules.HOTSTONE_OP_OWNER -> {
+                    Block block = event instanceof EntityDamageByBlockEvent contact ? contact.getDamager() : null;
+                    layer = block == null ? touching(event.getEntity(), material) : owned(block, material);
+                    var liveBranch334 = BloodGate.LavaInputs_heat_branch1.observe(layer == null);
+                    if (liveBranch334.probe == 2) liveBranch334 = liveBranch334.observe(GeneralMethods.isFakeEvent(event));
+                    if (liveBranch334.accept()) return;
+                }
+                case BloodRules.HOTSTONE_OP_CANCEL -> event.setCancelled(true);
+                case BloodRules.HOTSTONE_OP_CONTACT -> {
+                    if (layer.isExposed() && event.getEntity() instanceof LivingEntity victim
+                            && layer.getAbility().orElse(null) instanceof LavaCast cast)
+                        cast.contact(victim, cast.contactDamage(layer.getBlock()));
+                }
+                default -> throw new IllegalStateException("Unknown heat operation");
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -113,8 +122,9 @@ public final class LavaInputs implements WildsInput {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void ignition(BlockIgniteEvent event) {
-        if (event.getCause() == BlockIgniteEvent.IgniteCause.LAVA
-                && owned(event.getIgnitingBlock(), Material.LAVA) != null) event.setCancelled(true);
+        var effectGate179 = BloodGate.LavaInputs_ignition_effect1.observe(event.getCause() == BlockIgniteEvent.IgniteCause.LAVA);
+        if (effectGate179.probe == 2) effectGate179 = effectGate179.observe(owned(event.getIgnitingBlock(), Material.LAVA) != null);
+        if (effectGate179.accept()) event.setCancelled(true);
     }
 
     /** A later natural flow meets lava through the same cooling rule as a bent water shot. */
@@ -132,10 +142,11 @@ public final class LavaInputs implements WildsInput {
     /** TempBlock already vetoes bucket and dispenser draws. A dripstone must not mint a bucket either. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void drip(CauldronLevelChangeEvent event) {
-        if (event.getReason() != CauldronLevelChangeEvent.ChangeReason.NATURAL_FILL
-                || event.getNewState().getType() != Material.LAVA_CAULDRON) return;
-        for (int y = 1; y <= 24; y++) {
-            Block cell = LavaCast.offset(event.getBlock(), 0, y, 0);
+        boolean natural = event.getReason() == CauldronLevelChangeEvent.ChangeReason.NATURAL_FILL;
+        int[] offsets = new int[24];
+        int count = BloodRules.hotstone_drip(natural, natural && event.getNewState().getType() == Material.LAVA_CAULDRON, offsets);
+        for (int i = 0; i < count; i++) {
+            Block cell = LavaCast.offset(event.getBlock(), 0, offsets[i], 0);
             if (cell == null) return;
             if (cell.getType() == Material.LAVA) {
                 if (owned(cell, Material.LAVA) != null) event.setCancelled(true);

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.passive;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.block.Block;
 
 import com.projectsevenhavens.earthbending.lava.LavaSurgeWall;
@@ -7,29 +9,30 @@ import com.projectsevenhavens.earthbending.lava.LavaSurgeWave;
 import com.projectsevenhavens.util.TempBlock;
 
 public class EarthPassive {
-	public static boolean canPhysicsChange(final Block block) {
-		if (LavaSurgeWall.getAffectedBlocks().containsKey(block)) {
-			return false;
-		} else if (LavaSurgeWall.getWallBlocks().containsKey(block)) {
-			return false;
-		} else if (LavaSurgeWave.isBlockWave(block)) {
-			return false;
-		} else if (TempBlock.isTempBlock(block)) {
-			return false;
-		}
-
-		return true;
-	}
+	private static final long FLOW_PROBES = BloodRules.physics_flow(false, true);
+	private static final long UPDATE_PROBES = BloodRules.physics_flow(false, false);
 
 	public static boolean canFlowFromTo(final Block from, final Block to) {
-		if (LavaSurgeWall.getAffectedBlocks().containsKey(to) || LavaSurgeWall.getAffectedBlocks().containsKey(from)) {
-			return false;
-		} else if (LavaSurgeWall.getWallBlocks().containsKey(to) || LavaSurgeWall.getWallBlocks().containsKey(from)) {
-			return false;
-		} else if (LavaSurgeWave.isBlockWave(to) || LavaSurgeWave.isBlockWave(from)) {
-			return false;
-		}
+		return allowsChange(FLOW_PROBES, from, to);
+	}
 
+	public static boolean canPhysicsChange(final Block block) {
+		return allowsChange(UPDATE_PROBES, block, block);
+	}
+
+	private static boolean allowsChange(long probes, Block from, Block to) {
+		for (; probes != 0; probes >>>= 4) {
+			Block cell = (probes & BloodRules.PHYSICS_OP_ORIGIN) != 0 ? from : to;
+			boolean blocked = switch ((int) (probes & 7)) {
+				case BloodRules.PHYSICS_OP_AFFECTED -> LavaSurgeWall.getAffectedBlocks().containsKey(cell);
+				case BloodRules.PHYSICS_OP_WALL -> LavaSurgeWall.getWallBlocks().containsKey(cell);
+				case BloodRules.PHYSICS_OP_WAVE -> LavaSurgeWave.isBlockWave(cell);
+				case BloodRules.PHYSICS_OP_TEMPORARY -> TempBlock.isTempBlock(cell);
+				default -> throw new IllegalStateException("Unknown terrain probe");
+			};
+			if (blocked) return false;
+		}
 		return true;
 	}
+
 }

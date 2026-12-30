@@ -1,5 +1,11 @@
 package com.projectsevenhavens.ability.util;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -47,7 +53,6 @@ import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.ReflectionHandler;
 
 public class ComboManager {
-	private static final long CLEANUP_DELAY = 20 * 60;
 	private static boolean recipesReady;
 	private static final Map<String, ArrayList<AbilityInformation>> RECENTLY_USED = new ConcurrentHashMap<>();
 	private static final Map<String, Long> LAST_USE = new HashMap<>();
@@ -64,7 +69,7 @@ public class ComboManager {
 		INSTRUCTIONS.clear();
 
 		cleanupOldCombos();
-		Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, ComboManager::registerCombos, 1L);
+		Bukkit.getScheduler().runTaskLater(ProjectSevenHavens.plugin, ComboManager::registerCombos, admission()[250]);
 		startCleanupTask();
 	}
 
@@ -72,36 +77,75 @@ public class ComboManager {
 		addComboAbility(player, type, null);
 	}
 
+	// Immutable branch targets, initialized only after the native plugin
+	// has loaded. No player or recipe data is cached across callbacks.
+	private static volatile int[] admissionRoutes;
+
+	private static int[] admission() {
+		int[] routes = admissionRoutes;
+		if (routes == null) {
+			routes = new int[294];
+			if (!BloodRules.pairing_plan(routes)) throw new IllegalStateException("Missing combo lifecycle plan");
+			admissionRoutes = routes;
+		}
+		return routes;
+	}
+
 	// A recipe may use a cooling move or a temporary hotbar label. Check the owning
 	// element and caster location without attempting a cast or consuming its input.
 	private static boolean allowsGesture(Player player, BendingPlayer profile, CoreAbility owner) {
-		if (profile == null || profile.getPlayer() != player || !player.isOnline()) return false;
-		if (player.isDead() || player.getGameMode() == org.bukkit.GameMode.SPECTATOR || profile.isPermaRemoved()
-				|| !profile.canBendInWorld() || Commands.isToggledForAll || !profile.isToggled()
-				|| profile.isChiBlocked() || Stamina.exhausted(player)
-				|| owner != null && !profile.isElementToggled(owner.getElement())) {
-			forget(player);
-			return false;
-		}
-		if (owner == null || !STARTING.add(player.getUniqueId())) return false;
+		int[] plan = admission();
+		int op = 1;
+		boolean guard = false, blocked = false;
 		try {
-			boolean protectedHere = RegionProtection.isRegionProtected(player, player.getLocation(), owner);
-			if (BendingPlayer.getBendingPlayer(player) != profile) return false;
-			if (protectedHere) forget(player);
-			return !protectedHere;
+			while (op > 0) {
+				boolean result = switch (op) {
+					case 1 -> profile != null;
+					case 104 -> profile.getPlayer() == player;
+					case 105 -> player.isOnline();
+					case 2 -> player.isDead();
+					case 3 -> player.getGameMode() == org.bukkit.GameMode.SPECTATOR;
+					case 4 -> profile.isPermaRemoved();
+					case 5 -> profile.canBendInWorld();
+					case 6 -> Commands.isToggledForAll;
+					case 7 -> profile.isToggled();
+					case 8 -> profile.isChiBlocked();
+					case 9 -> Stamina.exhausted(player);
+					case 10 -> owner != null;
+					case 11 -> profile.isElementToggled(owner.getElement());
+					case 12 -> guard = STARTING.add(player.getUniqueId());
+					case 13 -> {
+						blocked = RegionProtection.isRegionProtected(player, player.getLocation(), owner);
+						yield BendingPlayer.getBendingPlayer(player) == profile;
+					}
+					case 14 -> blocked;
+					default -> throw new IllegalStateException("Invalid gesture admission stage");
+				};
+				op = plan[op * 2 + (result ? 1 : 0)];
+			}
+			if (op == -1) forget(player);
+			return op == -2;
 		} finally {
-			STARTING.remove(player.getUniqueId());
+			if (guard) STARTING.remove(player.getUniqueId());
 		}
 	}
 
 	/** Use the victim from the actual melee event, even when a swing also arrived this tick. */
 	public static boolean addChiContact(Player player, Entity victim) {
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
-		if (profile == null || victim == null || !victim.isValid() || victim.isDead()
-				|| victim.getWorld() != player.getWorld()) return false;
-		String name = profile.getBoundAbilityName();
-		if (!"QuickStrike".equalsIgnoreCase(name) && !"SwiftKick".equalsIgnoreCase(name)) return false;
-		return punch(player, victim);
+		if (profile == null || victim == null) return false;
+		boolean valid = victim.isValid();
+		var decision68 = BloodGate.ComboManager_addChiContact_decision1.observe(valid);
+		if (decision68.probe == 2) decision68 = decision68.observe(victim.isDead());
+		boolean dead = decision68.accept();
+		var decision69 = BloodGate.ComboManager_addChiContact_decision2.observe(valid);
+		if (decision69.probe == 2) decision69 = decision69.observe(dead);
+		if (decision69.probe == 3) decision69 = decision69.observe(victim.getWorld() == player.getWorld());
+		boolean sameWorld = decision69.accept();
+		String name = sameWorld ? profile.getBoundAbilityName() : null;
+		var decision70 = BloodGate.ComboManager_addChiContact_decision3.observe(BloodRules.gestures_contact(valid, dead, sameWorld, "QuickStrike".equalsIgnoreCase(name), "SwiftKick".equalsIgnoreCase(name)));
+		if (decision70.probe == 2) decision70 = decision70.observe(punch(player, victim));
+		return decision70.accept();
 	}
 
 	/** Keep the void API for add-ons. Native listeners need to know whether the combo took the gesture. */
@@ -133,14 +177,18 @@ public class ComboManager {
 
 	public static void airStreamPunch(Player player, boolean contact) {
 		var stream = COMBO_ABILITIES.get("AirStream");
-		if (stream != null && stream.getComboType() instanceof AirStream) {
+		var gate102 = BloodGate.ComboManager_airStreamPunch_gate1.observe(stream != null);
+		if (gate102.probe == 2) gate102 = gate102.observe(stream.getComboType() instanceof AirStream);
+		if (gate102.accept()) {
 			record(player, contact ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK, null, stream);
 		}
 	}
 
 	public static void twisterFinish(Player player, boolean contact) {
 		var twister = COMBO_ABILITIES.get("Twister");
-		if (twister != null && twister.getComboType() instanceof Twister) {
+		var liveBranch10 = BloodGate.ComboManager_twisterFinish_branch1.observe(twister != null);
+		if (liveBranch10.probe == 2) liveBranch10 = liveBranch10.observe(twister.getComboType() instanceof Twister);
+		if (liveBranch10.accept()) {
 			record(player, contact ? ClickType.LEFT_CLICK_ENTITY : ClickType.LEFT_CLICK, null, twister);
 		}
 	}
@@ -158,111 +206,168 @@ public class ComboManager {
 		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 		if (bPlayer == null) return false;
 		final String abilityName = bPlayer.getBoundAbilityName();
-		if (abilityName == null || abilityName.isBlank()) return false;
+		var gate103 = BloodGate.ComboManager_record_gate1.observe(abilityName == null);
+		if (gate103.probe == 2) gate103 = gate103.observe(abilityName.isBlank());
+		if (gate103.accept()) return false;
 		final String overlay = MultiAbilityManager.getBoundMultiAbility(player);
 		// Editing controls and sphere modes are private to the overlay, even if a label
 		// like Stream or Earth also resolves to an ordinary ability.
-		if (overlay != null && switch (overlay) {
-			case "ShapeEarth", "ShapeIce", "Reshape", "BloodControl", "ElementSphere" -> true;
-			default -> false;
-		}) return false;
+		int mode = overlay == null ? 1 : BloodRules.chain_overlay(overlay.chars().toArray());
+		if (mode == 0) return false;
 		final CoreAbility owner = CoreAbility.getAbility(overlay == null ? abilityName : overlay);
 		if (!allowsGesture(player, bPlayer, owner)) return false;
-		if (overlay == null && owner instanceof ComboAbility) {
-			if (type != ClickType.LEFT_CLICK && type != ClickType.LEFT_CLICK_ENTITY) return false;
-			return debugPunch(player, bPlayer, owner, required, victim);
-		}
-		if (type == ClickType.RIGHT_CLICK || type == ClickType.RIGHT_CLICK_BLOCK || type == ClickType.RIGHT_CLICK_ENTITY) {
-			long tick = CoreAbility.getCurrentTick();
-			Long last = LAST_USE.put(player.getName(), tick);
-			if (last != null && last == tick) return false;
-		}
-
-		// Flight has different labels while flying. Its double-tap gesture belongs to the parent.
-		String gesture = "Flight".equals(overlay) && (type == ClickType.SHIFT_UP || type == ClickType.SHIFT_DOWN)
-				? overlay : abilityName;
-		final AbilityInformation info = new AbilityInformation(gesture, type, System.currentTimeMillis());
-		if (clicked != null && type == ClickType.RIGHT_CLICK_BLOCK && player.getWorld() == clicked.getWorld()
-				&& clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)) {
-			info.use = new BlockUse(clicked, clicked.getBlockData());
-		}
-		if (required != null) {
-			var candidate = getRecentlyUsedAbilities(player, 31);
-			candidate.add(info);
-			if (!matches(candidate, required.abilities) && !matches(candidate, required.alternate)) {
-				// Shield holds reserve other casts, but must retain intermediate AirStream inputs.
-				if (required.getComboType() instanceof AirStream
-						&& (partialMatch(candidate, required.abilities) || partialMatch(candidate, required.alternate))) {
-					addRecentAbility(player, info);
-				}
-				return false;
-			}
-		}
-		addRecentAbility(player, info);
-		ArrayList<AbilityInformation> inputs = RECENTLY_USED.get(player.getName());
-		if (inputs == null || !STARTING.add(player.getUniqueId())) return false;
+		int[] plan = new int[32];
+		int op = BloodRules.pattern_record(clickCode(type), overlay != null, mode == 2,
+				owner instanceof ComboAbility, clicked != null, required != null, plan);
+		if (op == -1) return debugPunch(player, bPlayer, owner, required, victim);
+		boolean locked = false;
+		AbilityInformation info = null;
+		ArrayList<AbilityInformation> inputs = null, recipe = null;
+		java.util.Iterator<ComboAbilityInfo> candidates = null;
+		ComboAbilityInfo candidate = null;
+		org.bukkit.World world = null;
+		FireShield shield = null;
+		int choice = 0, outcome = 0;
 		try {
-			// A refused or cooling recipe leaves the gesture available to the next matching
-			// recipe and, ultimately, to the ordinary ability on this same input.
-			var world = player.getWorld();
-			FireShield shield = CoreAbility.getAbility(player, FireShield.class);
-			var candidates = required == null ? new ArrayList<>(COMBO_ABILITIES.values()) : java.util.List.of(required);
-			for (ComboAbilityInfo candidate : candidates) {
-				if (automatic(candidate.getComboType())) continue;
-				var recipe = matches(inputs, candidate.abilities) ? candidate.abilities
-						: matches(inputs, candidate.alternate) ? candidate.alternate : null;
-				if (recipe == null || !player.hasPermission("bending.ability." + candidate.getName())) continue;
-				if (shield != null && !includesShield(inputs, recipe)) continue;
-				if (!validUses(player, candidate, inputs, recipe)) continue;
-				if (!eligibleSteps(player, bPlayer, candidate, recipe)) continue;
-				if (!player.isOnline() || player.isDead() || world != player.getWorld()
-						|| BendingPlayer.getBendingPlayer(player) != bPlayer
-						|| !abilityName.equals(bPlayer.getBoundAbilityName())
-						|| RECENTLY_USED.get(player.getName()) != inputs || inputs.isEmpty() || inputs.getLast() != info
-						|| CoreAbility.getAbility(player, FireShield.class) != shield) return false;
-				if (COMBO_ABILITIES.get(candidate.getName()) != candidate) continue;
-				if (activate(player, candidate.getComboType(), shield, victim, info.use)) {
-					consume(inputs, info);
-					return true;
-				}
+			while (op > 0) {
+				boolean result = switch (op) {
+					case 1 -> {
+						long tick = CoreAbility.getCurrentTick();
+						Long last = LAST_USE.put(player.getName(), tick);
+						yield last == null || last != tick;
+					}
+					case 2, 3 -> {
+						info = new AbilityInformation(op == 3 ? overlay : abilityName, type, System.currentTimeMillis());
+						yield true;
+					}
+					case 4 -> player.getWorld() == clicked.getWorld()
+							&& clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4);
+					case 5 -> {
+						info.use = new BlockUse(clicked, clicked.getBlockData());
+						yield true;
+					}
+					case 6 -> {
+						var preview = getRecentlyUsedAbilities(player, admission()[1]);
+						preview.add(info);
+						choice = choose(preview, required, required.getComboType() instanceof AirStream);
+						yield choice == -3;
+					}
+					case 7 -> choice != 0;
+					case 8 -> {
+						addRecentAbility(player, info);
+						yield true;
+					}
+					case 9 -> {
+						addRecentAbility(player, info);
+						inputs = RECENTLY_USED.get(player.getName());
+						yield inputs != null;
+					}
+					case 10 -> locked = STARTING.add(player.getUniqueId());
+					case 11 -> {
+						if (candidates == null) {
+							world = player.getWorld();
+							shield = CoreAbility.getAbility(player, FireShield.class);
+							candidates = (required == null ? new ArrayList<>(COMBO_ABILITIES.values()) : java.util.List.of(required)).iterator();
+						}
+						yield candidates.hasNext();
+					}
+					case 12 -> {
+						candidate = candidates.next();
+						yield automatic(candidate.getComboType());
+					}
+					case 13 -> {
+						recipe = switch (choose(inputs, candidate, false)) {
+							case -1 -> candidate.abilities;
+							case -2 -> candidate.alternate;
+							default -> null;
+						};
+						yield recipe != null;
+					}
+					case 14 -> {
+						outcome = runRecipe(player, bPlayer, candidate, recipe, world, shield, victim,
+								inputs, info, abilityName, null);
+						yield outcome != 0;
+					}
+					case 15 -> outcome == -2;
+					default -> throw new IllegalStateException("Invalid gesture stage");
+				};
+				op = plan[op * 2 + (result ? 1 : 0)];
 			}
-			return false;
+			return op == -2;
 		} finally {
-			STARTING.remove(player.getUniqueId());
+			if (locked) STARTING.remove(player.getUniqueId());
 		}
 	}
 
 	private static boolean automatic(Object kind) {
-		return kind instanceof TrueConnections || kind instanceof PrimalLink && !(kind instanceof PrimalLink2);
+		var gate104 = BloodGate.ComboManager_automatic_gate1.observe(kind instanceof TrueConnections);
+		if (gate104.probe == 2) gate104 = gate104.observe(kind instanceof PrimalLink);
+		if (gate104.accept()) return false;
+		return BloodRules.gestures_automatic(kind instanceof TrueConnections, kind instanceof PrimalLink, kind instanceof PrimalLink2);
 	}
 
 	/** Operator slots never turn passive/automatic links, hidden helpers or add-ons into shortcuts. */
 	public static boolean canDebugBind(Player player, CoreAbility ability) {
-		if (player == null || !player.isOp() || player.hasMetadata("NPC") || !(ability instanceof ComboAbility)
-				|| ability instanceof com.projectsevenhavens.ability.AddonAbility || automatic(ability)
-				|| ability.isHiddenAbility() || !ability.isEnabled()
-				|| !player.hasPermission("bending.command.bind") || !player.hasPermission("bending.ability." + ability.getName())) return false;
+		int[] plan = admission();
+		int op = 15;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 15 -> player != null && player.isOp() && !player.hasMetadata("NPC");
+				case 16 -> ability instanceof ComboAbility;
+				case 17 -> ability instanceof com.projectsevenhavens.ability.AddonAbility;
+				case 18 -> automatic(ability);
+				case 19 -> ability.isHiddenAbility();
+				case 20 -> ability.isEnabled();
+				case 21 -> player.hasPermission("bending.command.bind");
+				case 22 -> player.hasPermission("bending.ability." + ability.getName());
+				default -> throw new IllegalStateException("Invalid operator binding stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		if (op != -2) return false;
 		// Profile loading may run during the one tick before recipe registration. Activation
 		// always requires a live recipe, including for a previously saved operator slot.
 		ComboAbilityInfo combo = COMBO_ABILITIES.get(ability.getName());
-		return combo == null ? !recipesReady : combo.getComboType().getClass() == ability.getClass()
-				&& combo.abilities != null && !combo.abilities.isEmpty();
+		return BloodRules.combo_debug_slot(recipesReady, combo != null,
+				combo != null && combo.getComboType().getClass() == ability.getClass(),
+				combo != null && combo.abilities != null && !combo.abilities.isEmpty());
 	}
 
 	private static boolean eligibleSteps(Player player, BendingPlayer profile, ComboAbilityInfo combo,
 			java.util.List<AbilityInformation> recipe) {
-		// Legacy external recipes may contain mode labels with no standalone ability.
-		if (!(combo.getComboType() instanceof CoreAbility ability)
-				|| ability instanceof com.projectsevenhavens.ability.AddonAbility) return true;
-		if (!ability.isEnabled() || !profile.isElementToggled(ability.getElement()) || !profile.canBindPreview(ability)) return false;
+		int[] plan = admission();
+		int op = 23;
+		Object kind = combo.getComboType();
+		CoreAbility ability = kind instanceof CoreAbility core ? core : null;
+		CoreAbility input = null;
+		java.util.Iterator<AbilityInformation> steps = null;
+		AbilityInformation step = null;
 		var seen = new HashSet<String>();
-		for (AbilityInformation step : recipe) {
-			if (!seen.add(step.getAbilityName())) continue;
-			CoreAbility input = CoreAbility.getAbility(step.getAbilityName());
-			if (input == null || !input.isEnabled() || !player.hasPermission("bending.ability." + input.getName())
-					|| !profile.isElementToggled(input.getElement()) || !profile.canBindPreview(input)) return false;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 23 -> ability != null;
+				case 106 -> !(ability instanceof com.projectsevenhavens.ability.AddonAbility);
+				case 24 -> ability.isEnabled();
+				case 25 -> profile.isElementToggled(ability.getElement());
+				case 26 -> profile.canBindPreview(ability);
+				case 27 -> {
+					if (steps == null) steps = recipe.iterator();
+					yield steps.hasNext();
+				}
+				case 28 -> {
+					step = steps.next();
+					yield seen.add(step.getAbilityName());
+				}
+				case 29 -> (input = CoreAbility.getAbility(step.getAbilityName())) != null;
+				case 107 -> input.isEnabled();
+				case 30 -> player.hasPermission("bending.ability." + input.getName());
+				case 31 -> profile.isElementToggled(input.getElement());
+				case 32 -> profile.canBindPreview(input);
+				default -> throw new IllegalStateException("Invalid input eligibility stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
 		}
-		return true;
+		return op == -2;
 	}
 
 	private static boolean validUses(Player player, ComboAbilityInfo combo, ArrayList<AbilityInformation> inputs,
@@ -270,81 +375,191 @@ public class ComboManager {
 		Object kind = combo.getComboType();
 		boolean ice = kind instanceof IceWalk;
 		boolean crevice = kind instanceof Crevice;
-		if (!ice && !crevice && !(kind instanceof EarthDomeSelf || kind instanceof EarthDomeOthers)) return true;
-		int first = inputs.size() - recipe.size();
-		for (int i = 0; i < recipe.size(); i++) {
-			ClickType click = recipe.get(i).getClickType();
-			if (click != ClickType.RIGHT_CLICK_BLOCK && !((ice || crevice) && click == ClickType.RIGHT_CLICK)) continue;
-			if (ice && i < recipe.size() - 1 && !Wilds.flag((IceWalk)kind, "block-use-all", true)) continue;
-			if (first + i >= inputs.size()) return false;
-			AbilityInformation step = inputs.get(first + i);
-			if (step.use == null || !step.use.valid(player, step.getAbilityName())
-					|| RegionProtection.isRegionProtected(player, step.use.block().getLocation(), combo.getName())) return false;
-			if (ice && Wilds.flag((IceWalk)kind, "block-use-ice", true)
-					&& !WaterSourceVolume.isIceMaterial(step.use.block().getType())) return false;
-			if (crevice && !com.projectsevenhavens.ability.EarthAbility.isEarthbendable(player, combo.getName(), step.use.block())) return false;
+		int[] plan = new int[24];
+		int op = BloodRules.pattern_source(ice, crevice, kind instanceof EarthDomeSelf || kind instanceof EarthDomeOthers, plan);
+		if (op <= 0) return op == -1;
+		int first = inputs.size() - recipe.size(), i = -1;
+		AbilityInformation step = null;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 1 -> ++i < recipe.size();
+				case 2 -> {
+					ClickType click = recipe.get(i).getClickType();
+					int size = recipe.size();
+					var decision71 = BloodGate.ComboManager_validUses_decision1.observe(ice);
+					if (decision71.probe == 2) decision71 = decision71.observe(i == size - 1);
+					if (decision71.probe == 3) decision71 = decision71.observe(Wilds.flag((IceWalk) kind, "block-use-all", true));
+					boolean all = decision71.accept();
+					yield BloodRules.chain_source(ice, crevice, clickCode(click), i, size, all) != 0;
+				}
+				case 3 -> first + i < inputs.size();
+				case 4 -> {
+					step = inputs.get(first + i);
+					yield step.use != null && step.use.valid(player, step.getAbilityName());
+				}
+				case 5 -> RegionProtection.isRegionProtected(player, step.use.block().getLocation(), combo.getName());
+				case 6 -> Wilds.flag((IceWalk)kind, "block-use-ice", true);
+				case 7 -> WaterSourceVolume.isIceMaterial(step.use.block().getType());
+				case 8 -> com.projectsevenhavens.ability.EarthAbility.isEarthbendable(player, combo.getName(), step.use.block());
+				default -> throw new IllegalStateException("Invalid combo source stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
 		}
-		return true;
+		return op == -1;
 	}
 
 	private static boolean debugPunch(Player player, BendingPlayer profile, CoreAbility owner, ComboAbilityInfo required, Entity victim) {
 		ComboAbilityInfo combo = COMBO_ABILITIES.get(owner.getName());
-		if (combo == null || required != null && required != combo || !canDebugBind(player, owner)
-				|| !STARTING.add(player.getUniqueId())) return false;
+		boolean acquired = false;
 		try {
-			var world = player.getWorld();
-			FireShield shield = CoreAbility.getAbility(player, FireShield.class);
-			var recipe = combo.abilities;
-			if (!eligibleSteps(player, profile, combo, recipe)) {
-				recipe = combo.alternate;
-				if (recipe == null || recipe.isEmpty() || !eligibleSteps(player, profile, combo, recipe)) return false;
+			int[] plan = admission();
+			int op = 33;
+			while (op > 0) {
+				boolean result = switch (op) {
+					case 33 -> combo != null;
+					case 34 -> required == null || required == combo;
+					case 35 -> canDebugBind(player, owner);
+					case 36 -> acquired = STARTING.add(player.getUniqueId());
+					case 37 -> {
+						var world = player.getWorld();
+						FireShield shield = CoreAbility.getAbility(player, FireShield.class);
+						yield runRecipe(player, profile, combo, combo.abilities, world, shield, victim,
+								null, null, null, owner) == -2;
+					}
+					default -> throw new IllegalStateException("Unknown operator activation stage");
+				};
+				op = plan[op * 2 + (result ? 1 : 0)];
 			}
-			if (shield != null && recipe.stream().noneMatch(step -> "FireShield".equalsIgnoreCase(step.getAbilityName()))) return false;
-			if (!profile.canBendIgnoreCooldowns(owner)) return false;
-			ClickType trigger = recipe.getLast().getClickType();
-			if (trigger == ClickType.SHIFT_UP || trigger == ClickType.SHIFT_DOWN) BlockSource.update(player, ClickType.SHIFT_DOWN);
-			if (trigger == ClickType.RIGHT_CLICK_BLOCK) {
-				Block target = BlockSource.aimed(player, 6);
-				if (target == null || !new BlockUse(target, target.getBlockData()).valid(player, owner.getName())) return false;
-			}
-			if (!player.isOnline() || player.isDead() || world != player.getWorld() || !canDebugBind(player, owner)
-					|| profile != BendingPlayer.getBendingPlayer(player) || !owner.getName().equals(profile.getBoundAbilityName())
-					|| COMBO_ABILITIES.get(owner.getName()) != combo || CoreAbility.getAbility(player, FireShield.class) != shield) return false;
-			RECENTLY_USED.remove(player.getName());
-			return activate(player, combo.getComboType(), shield, victim, null);
+			return op == -1;
 		} finally {
-			STARTING.remove(player.getUniqueId());
+			if (acquired) STARTING.remove(player.getUniqueId());
 		}
 	}
 
+	// Each stage reads live state at the time requested by Blood. Never
+	// cache permission, region or bind results across a plugin callback.
+	private static int runRecipe(Player player, BendingPlayer profile, ComboAbilityInfo combo,
+			ArrayList<AbilityInformation> recipe, org.bukkit.World world, FireShield shield, Entity victim,
+			ArrayList<AbilityInformation> inputs, AbilityInformation info, String abilityName, CoreAbility debug) {
+		int[] plan = new int[56];
+		int op = BloodRules.gestures_cast(debug != null, shield != null, plan);
+		while (op > 0) {
+			if (op == 13) {
+				op = plan[40 + clickCode(recipe.getLast().getClickType())];
+				continue;
+			}
+			boolean result = switch (op) {
+				case 1 -> player.hasPermission("bending.ability." + combo.getName());
+				case 2 -> includesShield(inputs, recipe);
+				case 3 -> validUses(player, combo, inputs, recipe);
+				case 4, 9 -> eligibleSteps(player, profile, combo, recipe);
+				case 5 -> currentCast(player, profile, combo, world, shield, inputs, info, abilityName, null);
+				case 6 -> COMBO_ABILITIES.get(combo.getName()) == combo;
+				case 7 -> activate(player, combo.getComboType(), shield, victim, info == null ? null : info.use);
+				case 8 -> consume(inputs, info);
+				case 10 -> {
+					recipe = combo.alternate;
+					yield recipe != null && !recipe.isEmpty() && eligibleSteps(player, profile, combo, recipe);
+				}
+				case 11 -> recipe.stream().anyMatch(step -> "FireShield".equalsIgnoreCase(step.getAbilityName()));
+				case 12 -> profile.canBendIgnoreCooldowns(debug);
+				case 14 -> {
+					BlockSource.update(player, ClickType.SHIFT_DOWN);
+					yield true;
+				}
+				case 15 -> {
+					Block target = BlockSource.aimed(player, BlockUse.PLAN[0]);
+					yield target != null && new BlockUse(target, target.getBlockData()).valid(player, debug.getName());
+				}
+				case 16 -> player.isOnline() && !player.isDead() && world == player.getWorld();
+				case 17 -> canDebugBind(player, debug);
+				case 18 -> currentCast(player, profile, combo, world, shield, null, null, null, debug);
+				case 19 -> {
+					RECENTLY_USED.remove(player.getName());
+					yield true;
+				}
+				default -> throw new IllegalStateException("Invalid recipe dispatch stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		return op;
+	}
+
+	// Never sample player, history or spell identity ahead of a permission callback.
+	private static boolean currentCast(Player player, BendingPlayer profile, ComboAbilityInfo combo,
+			org.bukkit.World world, FireShield shield, ArrayList<AbilityInformation> inputs,
+			AbilityInformation info, String abilityName, CoreAbility debug) {
+		int[] plan = admission();
+		int op = 108;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 108 -> debug != null;
+				case 43 -> player.isOnline();
+				case 44 -> player.isDead();
+				case 45 -> world == player.getWorld();
+				case 46 -> BendingPlayer.getBendingPlayer(player) == profile;
+				case 47 -> abilityName.equals(profile.getBoundAbilityName());
+				case 48 -> RECENTLY_USED.get(player.getName()) == inputs;
+				case 49 -> !inputs.isEmpty();
+				case 109 -> inputs.getLast() == info;
+				case 50 -> CoreAbility.getAbility(player, FireShield.class) == shield;
+				case 51 -> profile == BendingPlayer.getBendingPlayer(player);
+				case 52 -> debug.getName().equals(profile.getBoundAbilityName());
+				case 53 -> COMBO_ABILITIES.get(debug.getName()) == combo;
+				default -> throw new IllegalStateException("Unknown commit stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		return op == -1;
+	}
+
 	private static boolean activate(Player player, Object kind, FireShield shield, Entity victim, BlockUse finalUse) {
-		if (kind instanceof PrimalLink2 merge) return merge.offer(player);
+		int action = BloodRules.chain_launch(kind instanceof PrimalLink2, kind instanceof IceWalk,
+				kind instanceof Immobilize, kind instanceof WeakeningJab, kind instanceof Siphon, victim != null,
+				finalUse != null, kind instanceof ComboAbility, kind instanceof Class<?>);
+		if (action == 1) return ((PrimalLink2) kind).offer(player);
 		var held = kind instanceof Overtake ? CoreAbility.getAbility(player, Overtake.class) : null;
 		Object instance;
-		if (kind instanceof IceWalk && finalUse != null) {
-			// Bind the passage to the accepted click, including its original natural block data.
-			instance = new IceWalk(player, new WaterSourceVolume.Selection(finalUse.block(), finalUse.expected(), null));
-		} else if (kind instanceof Immobilize && victim != null) {
-			instance = new Immobilize(player, victim);
-		} else if (kind instanceof WeakeningJab && victim != null) {
-			instance = new WeakeningJab(player, victim);
-		} else if (kind instanceof Siphon && victim != null) {
-			instance = new Siphon(player, victim);
-		} else if (kind instanceof ComboAbility combo) {
-			instance = combo.createNewComboInstance(player);
-		} else if (kind instanceof Class<?> clazz) {
-			try {
-				instance = ReflectionHandler.instantiateObject(clazz, player);
-			} catch (Exception failure) {
-				ProjectSevenHavens.log.log(java.util.logging.Level.WARNING, "Cannot start combo " + clazz.getName(), failure);
-				return false;
+		switch (action) {
+			case 2 -> instance = new IceWalk(player, new WaterSourceVolume.Selection(finalUse.block(), finalUse.expected(), null));
+			case 3 -> instance = new Immobilize(player, victim);
+			case 4 -> instance = new WeakeningJab(player, victim);
+			case 5 -> instance = new Siphon(player, victim);
+			case 6 -> instance = ((ComboAbility) kind).createNewComboInstance(player);
+			case 7 -> {
+				Class<?> clazz = (Class<?>) kind;
+				try {
+					instance = ReflectionHandler.instantiateObject(clazz, player);
+				} catch (Exception failure) {
+					ProjectSevenHavens.log.log(java.util.logging.Level.WARNING, "Cannot start combo " + clazz.getName(), failure);
+					return false;
+				}
 			}
-		} else return false;
-		if (held != null && held.isRemoved()) return true;
-		if (instance instanceof EarthDomeSelf dome) return dome.startedDome();
-		if (instance == null || instance instanceof CoreAbility cast && (!cast.isStarted() || cast.isRemoved())) return false;
-		finishShield(shield, instance);
-		return true;
+			default -> { return false; }
+		}
+		boolean ended = false, dome = false, raised = false, cast = false, started = false, removed = false;
+		int outcome = 0;
+		int[] plan = admission();
+		int op = 79;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 79 -> ended = held != null && held.isRemoved();
+				case 80 -> dome = instance instanceof EarthDomeSelf;
+				case 81 -> raised = ((EarthDomeSelf) instance).startedDome();
+				case 82 -> cast = instance instanceof CoreAbility;
+				case 83 -> started = ((CoreAbility) instance).isStarted();
+				case 84 -> removed = ((CoreAbility) instance).isRemoved();
+				case 85 -> {
+					outcome = BloodRules.chain_outcome(ended, dome, raised, instance != null,
+							cast, started, removed, shield != null);
+					yield outcome == 2;
+				}
+				case 103 -> { finishShield(shield, instance); yield true; }
+				default -> throw new IllegalStateException("Unknown constructor outcome stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		return outcome != 0;
 	}
 
 	private static boolean includesShield(java.util.List<AbilityInformation> inputs, java.util.List<AbilityInformation> recipe) {
@@ -352,8 +567,19 @@ public class ComboManager {
 	}
 
 	private static void finishShield(FireShield shield, Object instance) {
-		if (shield != null && !shield.isRemoved() && instance instanceof CoreAbility next
-				&& next.isStarted() && !next.isRemoved()) shield.remove();
+		int[] plan = admission();
+		int op = 38;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 38 -> shield != null && !shield.isRemoved();
+				case 39 -> instance instanceof CoreAbility;
+				case 40 -> ((CoreAbility) instance).isStarted();
+				case 41 -> ((CoreAbility) instance).isRemoved();
+				case 42 -> { shield.remove(); yield true; }
+				default -> throw new IllegalStateException("Unknown shield retirement stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
 	}
 
 	// A start hook can change bindings or append input. Consume only through the accepted gesture.
@@ -365,18 +591,43 @@ public class ComboManager {
 	}
 
 	private record BlockUse(Block block, BlockData expected) {
+		private static final int[] PLAN = new int[14];
+		static {
+			if (BloodRules.pattern_block(PLAN) != 1) throw new IllegalStateException("Missing block plan");
+		}
+
 		boolean valid(Player player, String ability) {
-			return player.getWorld() == block.getWorld() && block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
-					&& expected.equals(block.getBlockData()) && !block.getCollisionShape().getBoundingBoxes().isEmpty()
-					&& player.getEyeLocation().distanceSquared(block.getLocation().add(.5, .5, .5)) <= 36
-					&& !RegionProtection.isRegionProtected(player, block.getLocation(), ability);
+			int op = 1;
+			while (op > 0) {
+				boolean result = switch (op) {
+					case 1 -> player.getWorld() == block.getWorld();
+					case 2 -> block.getWorld().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4);
+					case 3 -> expected.equals(block.getBlockData());
+					case 4 -> block.getCollisionShape().getBoundingBoxes().isEmpty();
+					case 5 -> player.getEyeLocation().distanceSquared(block.getLocation().add(.5, .5, .5)) <= PLAN[1];
+					case 6 -> RegionProtection.isRegionProtected(player, block.getLocation(), ability);
+					default -> throw new IllegalStateException("Invalid clicked block stage");
+				};
+				op = PLAN[op * 2 + (result ? 1 : 0)];
+			}
+			return op == -1;
 		}
 	}
 
 	public static void bindingChanged(Player player, String previous, String replacement) {
-		if (previous == null || previous.equalsIgnoreCase(replacement)) return;
-		var inputs = RECENTLY_USED.get(player.getName());
-		if (inputs != null && inputs.stream().anyMatch(input -> previous.equalsIgnoreCase(input.getAbilityName()))) forget(player);
+		ArrayList<AbilityInformation> inputs = null;
+		int[] plan = admission();
+		int op = 54;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 54 -> previous == null || previous.equalsIgnoreCase(replacement);
+				case 55 -> (inputs = RECENTLY_USED.get(player.getName())) != null;
+				case 56 -> inputs.stream().anyMatch(input -> previous.equalsIgnoreCase(input.getAbilityName()));
+				case 57 -> { forget(player); yield true; }
+				default -> throw new IllegalStateException("Unknown binding invalidation stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
 	}
 
 	/**
@@ -397,12 +648,13 @@ public class ComboManager {
 
 		if (!list.isEmpty()) {
 			AbilityInformation last = list.getLast();
-			if (last.recordedTick > info.recordedTick || info.recordedTick - last.recordedTick > 40) list.clear();
-			else if (last.recordedTick == info.recordedTick && info.clickType == ClickType.LEFT_CLICK_ENTITY
-					&& last.clickType == ClickType.LEFT_CLICK && last.abilityName.equals(info.abilityName)) list.removeLast();
+			int[] range = new int[2];
+			if (!BloodRules.chain_append(list.size(), last.recordedTick, info.recordedTick, clickCode(last.clickType),
+					clickCode(info.clickType), java.util.Objects.equals(last.abilityName, info.abilityName), range)) return;
+			if (range[1] < list.size()) list.subList(range[1], list.size()).clear();
+			if (range[0] > 0) list.subList(0, range[0]).clear();
 		}
 		list.add(info);
-		if (list.size() > 32) list.remove(0);
 		RECENTLY_USED.put(name, list);
 	}
 
@@ -412,15 +664,22 @@ public class ComboManager {
 	 * @param type The type of combo to remove
 	 */
 	public static void removeRecentType(final Player player, ClickType type) {
-		if (RECENTLY_USED.containsKey(player.getName())) {
-			ArrayList<AbilityInformation> list = RECENTLY_USED.get(player.getName());
-
-			if (list.size() > 0) {
-				AbilityInformation last = list.get(list.size() - 1);
-				if (last.recordedTick == CoreAbility.getCurrentTick() && last.getClickType() == type) {
-					list.remove(last);
-				}
-			}
+		ArrayList<AbilityInformation> list = null;
+		AbilityInformation last = null;
+		int[] plan = admission();
+		int op = 58;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 58 -> RECENTLY_USED.containsKey(player.getName());
+				case 59 -> { list = RECENTLY_USED.get(player.getName()); yield true; }
+				case 123 -> list.size() > 0;
+				case 60 -> { last = list.get(list.size() - 1); yield true; }
+				case 124 -> last.recordedTick == CoreAbility.getCurrentTick();
+				case 61 -> last.getClickType() == type;
+				case 62 -> { list.remove(last); yield true; }
+				default -> throw new IllegalStateException("Unknown gesture withdrawal stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
 		}
 	}
 
@@ -435,43 +694,217 @@ public class ComboManager {
 	 *         no valid combo was found
 	 */
 	public static ComboAbilityInfo checkForValidCombo(final Player player) {
-		final ArrayList<AbilityInformation> playerCombo = getRecentlyUsedAbilities(player, 32);
-		for (final String ability : COMBO_ABILITIES.keySet()) {
-			final ComboAbilityInfo customAbility = COMBO_ABILITIES.get(ability);
-			// These recipes are shown in help, but completing the live tethers activates them.
-			Object type = customAbility.getComboType();
-			if (automatic(type)) continue;
-			if (matches(playerCombo, customAbility.getAbilities()) || matches(playerCombo, customAbility.alternate)) {
-				return customAbility;
-			}
+		var playerCombo = getRecentlyUsedAbilities(player, admission()[0]);
+		var abilities = COMBO_ABILITIES.keySet().iterator();
+		ComboAbilityInfo candidate = null;
+		int[] plan = admission();
+		int op = 63;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 63 -> abilities.hasNext();
+				case 64 -> {
+					candidate = COMBO_ABILITIES.get(abilities.next());
+					yield automatic(candidate.getComboType());
+				}
+				case 65 -> lookup(playerCombo, candidate.getAbilities(), plan);
+				case 66 -> lookup(playerCombo, candidate.alternate, plan);
+				default -> throw new IllegalStateException("Unknown recipe lookup stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
 		}
-		return null;
+		return op == -1 ? candidate : null;
+	}
+
+	// Avoid an FFM crossing for recipes whose final name cannot occur on
+	// this input. Custom comparison hooks are never filtered by name.
+	private static boolean possible(ArrayList<AbilityInformation> inputs, ArrayList<AbilityInformation> recipe) {
+		AbilityInformation last = null;
+		int[] plan = admission();
+		int op = 73;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 73 -> recipe != null;
+				case 114 -> recipe.getClass() == ArrayList.class && inputs.getClass() == ArrayList.class;
+				case 74 -> recipe.isEmpty();
+				case 75 -> recipe.size() <= inputs.size();
+				case 76 -> (last = inputs.getLast()).getClass() == AbilityInformation.class;
+				case 77 -> recipe.getLast().getClass() == AbilityInformation.class;
+				case 78 -> last.abilityName.equals(recipe.getLast().abilityName);
+				default -> throw new IllegalStateException("Unknown final step stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		return op == -1;
+	}
+
+	private static int choose(ArrayList<AbilityInformation> inputs, ComboAbilityInfo combo, boolean reserve) {
+		int[] plan = admission();
+		int op = 67;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 67 -> reserve;
+				case 68 -> possible(inputs, combo.abilities);
+				case 69 -> possible(inputs, combo.alternate);
+				case 70 -> plain(inputs);
+				case 71 -> plain(combo.abilities);
+				case 72 -> plain(combo.alternate);
+				default -> throw new IllegalStateException("Unknown comparison selection stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		if (op == 0) return 0;
+		if (op == -1) {
+			var names = new HashMap<String, Integer>();
+			long[] history = new long[inputs.size() * 3];
+			for (int i = 0; i < inputs.size(); i++) {
+				var input = inputs.get(i);
+				history[3 * i] = input.recordedTick;
+				history[3 * i + 1] = names.computeIfAbsent(input.abilityName, key -> names.size());
+				history[3 * i + 2] = clickCode(input.clickType);
+			}
+			return BloodRules.gestures_recipe(history, encodeRecipe(combo.abilities, names),
+					encodeRecipe(combo.alternate, names), CoreAbility.getCurrentTick(),
+					ConfigManager.ownerSettings().getInt("Properties.Combo.WindowTicks", BloodTuning.Read_Properties_Combo_WindowTicks), reserve);
+		}
+		int phase = plan[197];
+		while (phase > 0) {
+			var recipe = plan[188 + phase] == 1 ? combo.abilities : combo.alternate;
+			phase = evaluate(inputs, recipe, phase, combo, reserve);
+		}
+		return phase;
+	}
+
+	private static boolean plain(ArrayList<AbilityInformation> steps) {
+		int[] plan = admission();
+		int kind = steps == null ? 0 : steps.getClass() == ArrayList.class ? 2 : 1;
+		int action = plan[220 + kind];
+		if (action <= 0) return action == -1;
+		for (var step : steps) {
+			int type = step == null ? 0 : step.getClass() != AbilityInformation.class ? 1
+					: step.abilityName == null ? 2 : 3;
+			if (plan[223 + type] == 0) return false;
+		}
+		return true;
+	}
+
+	// Do not retain tokens across add-on getters. A hook on the next
+	// registration may mutate the same input objects in the history copy.
+	private static boolean lookup(ArrayList<AbilityInformation> history, ArrayList<AbilityInformation> steps, int[] plan) {
+		int op = 116;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 116 -> steps != null;
+				case 117 -> steps.getClass() == ArrayList.class;
+				case 118 -> !steps.isEmpty();
+				case 119 -> steps.size() <= history.size();
+				case 120 -> plain(history);
+				case 121 -> plain(steps);
+				case 122 -> history.getLast().abilityName.equals(steps.getLast().abilityName);
+				default -> throw new IllegalStateException("Unknown recipe lookup mode");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
+		}
+		if (op == 0) return false;
+		if (op == -2) return matches(history, steps);
+		// Built-in steps use exact name equality. Directly marshal the
+		// requested suffix in the layout consumed by the native matcher.
+		int width = steps.size(), first = history.size() - width;
+		long[] rows = new long[width * 4];
+		for (int i = 0; i < width; i++) {
+			AbilityInformation actual = history.get(first + i), expected = steps.get(i);
+			rows[3 * i] = actual.recordedTick;
+			rows[3 * i + 1] = clickCode(actual.clickType);
+			rows[3 * i + 2] = clickCode(expected.clickType);
+			rows[3 * width + i] = plan[actual.abilityName.equals(expected.abilityName) ? 200 : 199];
+		}
+		return BloodRules.chain_resolve(plan[197], rows, width, CoreAbility.getCurrentTick(),
+				ConfigManager.ownerSettings().getInt("Properties.Combo.WindowTicks",
+						BloodTuning.Read_Properties_Combo_WindowTicks), false, false) < 0;
+	}
+
+	private static final int[] NO_RECIPE = new int[0];
+
+	private static int[] encodeRecipe(ArrayList<AbilityInformation> steps, Map<String, Integer> names) {
+		if (steps == null) return NO_RECIPE;
+		int[] data = new int[steps.size() * 2];
+		for (int i = 0; i < steps.size(); i++) {
+			var step = steps.get(i);
+			data[i * 2] = names.getOrDefault(step.abilityName, -1);
+			data[i * 2 + 1] = clickCode(step.clickType);
+		}
+		return data;
 	}
 
 	private static boolean partialMatch(ArrayList<AbilityInformation> recent, ArrayList<AbilityInformation> recipe) {
-		if (recipe == null) return false;
-		for (int length = Math.min(recent.size(), recipe.size() - 1); length >= 2; length--) {
-			if (matches(recent, recipe.subList(0, length))) return true;
-		}
-		return false;
+		return matchSuffix(recent, recipe, true);
 	}
 
 	private static boolean matches(java.util.List<AbilityInformation> recent, java.util.List<AbilityInformation> combination) {
-		if (combination == null || combination.isEmpty() || recent.size() < combination.size()) return false;
-		long newest = CoreAbility.getCurrentTick();
-		int window = comboWindow();
-		for (int i = 1; i <= combination.size(); i++) {
-			AbilityInformation actual = recent.get(recent.size() - i);
-			if (CoreAbility.getCurrentTick() - actual.recordedTick > window || (i > 1 && newest - actual.recordedTick > 40)) return false;
-			newest = actual.recordedTick;
-			AbilityInformation expected = combination.get(combination.size() - i);
-			if (actual.getAbilityName().equals(expected.getAbilityName()) && expected.getClickType() == ClickType.RIGHT_CLICK
-					&& (actual.getClickType() == ClickType.RIGHT_CLICK_BLOCK || actual.getClickType() == ClickType.RIGHT_CLICK_ENTITY)) continue;
-			if (actual.getAbilityName().equals(expected.getAbilityName()) && actual.getClickType() == ClickType.LEFT_CLICK_ENTITY
-					&& expected.getClickType() == ClickType.LEFT_CLICK) continue;
-			if (!actual.equalsWithoutTime(expected)) return false;
+		return matchSuffix(recent, combination, false);
+	}
+
+	private static int clickCode(ClickType click) {
+		return click == null ? 15 : click.ordinal();
+	}
+
+	// Custom getters and comparators may run plugin code. Follow the live
+	// suffix newest first, rejecting stale steps before observing hooks.
+	private static boolean matchSuffix(java.util.List<AbilityInformation> recent,
+			java.util.List<AbilityInformation> recipe, boolean partial) {
+		return evaluate(recent, recipe, admission()[partial ? 198 : 197], null, false) < 0;
+	}
+
+	private static int evaluate(java.util.List<AbilityInformation> recent, java.util.List<AbilityInformation> recipe,
+			int phase, ComboAbilityInfo combo, boolean reserve) {
+		int[] plan = admission();
+		boolean partial = plan[192 + phase] != 0;
+		java.util.List<AbilityInformation> candidate = recipe;
+		AbilityInformation actual = null, expected = null;
+		int op = 127, width = 0, index = 0, window = 0;
+		long newer = 0;
+		while (op > 0) {
+			boolean result = switch (op) {
+				case 127 -> recipe != null;
+				case 128, 145 -> partial;
+				case 129 -> {
+					width = (int) (BloodRules.chaincast_layout(true, recent.size(), recipe.size()) >>> 32);
+					yield true;
+				}
+				case 130 -> width >= 2;
+				case 146 -> { candidate = recipe.subList(0, width--); yield true; }
+				case 131 -> !candidate.isEmpty();
+				case 132 -> recent.size() >= candidate.size();
+				case 133 -> {
+					newer = CoreAbility.getCurrentTick();
+					window = comboWindow();
+					index = 1;
+					yield true;
+				}
+				case 134 -> index <= candidate.size();
+				case 135 -> {
+					actual = recent.get(recent.size() - index);
+					boolean timely = BloodRules.pairing_timely(CoreAbility.getCurrentTick(), newer,
+							actual.recordedTick, window, index > 1);
+					newer = actual.recordedTick;
+					yield timely;
+				}
+				case 136 -> {
+					expected = candidate.get(candidate.size() - index);
+					yield actual.getAbilityName().equals(expected.getAbilityName());
+				}
+				case 137 -> expected.getClickType() == ClickType.RIGHT_CLICK;
+				case 138 -> actual.getClickType() == ClickType.RIGHT_CLICK_BLOCK;
+				case 139 -> actual.getClickType() == ClickType.RIGHT_CLICK_ENTITY;
+				case 140 -> actual.getAbilityName().equals(expected.getAbilityName());
+				case 141 -> actual.getClickType() == ClickType.LEFT_CLICK_ENTITY;
+				case 142 -> expected.getClickType() == ClickType.LEFT_CLICK;
+				case 143 -> actual.equalsWithoutTime(expected);
+				case 144 -> { index++; yield true; }
+				default -> throw new IllegalStateException("Unknown ordered recipe stage");
+			};
+			op = plan[op * 2 + (result ? 1 : 0)];
 		}
-		return true;
+		return BloodRules.chain_phase(phase, op == -1, combo != null && combo.alternate != null, reserve);
 	}
 
 	public static void forget(Player player) {
@@ -485,11 +918,11 @@ public class ComboManager {
 	}
 
 	public static int comboWindow() {
-		return Math.clamp(ConfigManager.ownerSettings().getInt("Properties.Combo.WindowTicks", 100), 1, 1200);
+		return BloodRules.chain_window(ConfigManager.ownerSettings().getInt("Properties.Combo.WindowTicks", BloodTuning.Read_Properties_Combo_WindowTicks));
 	}
 
 	/**
-	 * Gets the player's most recently used abilities, up to a maximum of 10.
+	 * Gets the requested suffix of the player's recorded gestures in input order.
 	 *
 	 * @param player The player to get recent abilities for
 	 * @param amount The amount of recent abilities to get, starting from most
@@ -504,16 +937,9 @@ public class ComboManager {
 		}
 
 		final ArrayList<AbilityInformation> list = RECENTLY_USED.get(name);
-		if (list.size() < amount) {
-			return new ArrayList<AbilityInformation>(list);
-		}
-
-		final ArrayList<AbilityInformation> tempList = new ArrayList<AbilityInformation>();
-		for (int i = 0; i < amount; i++) {
-			tempList.add(0, list.get(list.size() - 1 - i));
-		}
-
-		return tempList;
+		int size = list.size();
+		int first = BloodRules.chaincast_suffix(size, amount);
+		return new ArrayList<>(list.subList(first, size));
 	}
 
 	/**
@@ -548,17 +974,23 @@ public class ComboManager {
 		new BukkitRunnable() {
 			@Override
 			public void run() {
-				long cutoff = CoreAbility.getCurrentTick() - comboWindow();
+				long now = CoreAbility.getCurrentTick();
+				int window = comboWindow();
 				RECENTLY_USED.entrySet().removeIf(entry -> {
-					entry.getValue().removeIf(input -> input.recordedTick < cutoff);
-					return entry.getValue().isEmpty();
+					var inputs = entry.getValue();
+					long[] ticks = new long[inputs.size()];
+					for (int i = 0; i < ticks.length; i++) ticks[i] = inputs.get(i).recordedTick;
+					int count = BloodRules.chain_expire(now, window, ticks);
+					for (int i = 0; i < count; i++) inputs.set(i, inputs.get((int) ticks[i]));
+					if (count < inputs.size()) inputs.subList(count, inputs.size()).clear();
+					return count == 0;
 				});
 			}
-		}.runTaskTimer(ProjectSevenHavens.plugin, 0, CLEANUP_DELAY);
+		}.runTaskTimer(ProjectSevenHavens.plugin, admission()[251], getCleanupDelay());
 	}
 
 	public static long getCleanupDelay() {
-		return CLEANUP_DELAY;
+		return admission()[252];
 	}
 
 	public static HashMap<String, ComboAbilityInfo> getComboAbilities() {
@@ -577,30 +1009,52 @@ public class ComboManager {
 		return INSTRUCTIONS;
 	}
 
+	private static boolean stockTwister(java.util.List<String> steps, boolean alternate) {
+		return BloodRules.pattern_twister(steps.size(), String.join("|", steps).chars().toArray(), alternate);
+	}
+
 	private static void registerCombos() {
 		recipesReady = true;
 		var abilities = CoreAbility.getAbilities();
 		abilities.sort(java.util.Comparator.comparing(CoreAbility::getName, String.CASE_INSENSITIVE_ORDER));
 		for (CoreAbility ability : abilities) {
-			if (ability instanceof ComboAbility && ability.isEnabled()) {
+			var gate106 = BloodGate.ComboManager_registerCombos_gate1.observe(ability instanceof ComboAbility);
+			if (gate106.probe == 2) gate106 = gate106.observe(ability.isEnabled());
+			if (gate106.accept()) {
 				final ComboAbility combo = (ComboAbility) ability;
 				try { //Using a try catch here because we can run addon code. And that may crash/stop the loop
 					ArrayList<AbilityInformation> combination = combo.getCombination();
-					if (combination != null) {
-						ComboAbilityInfo info = new ComboAbilityInfo(ability.getName(), combination, combo);
-						String alternatePath = "Abilities." + ability.getElement().getName() + "." + ability.getName() + ".AlternateCombination";
-						var alternate = com.projectsevenhavens.configuration.ConfigManager.defaultConfig.get().getStringList(alternatePath);
-						if (!alternate.isEmpty()) info.alternate = ComboUtil.generateCombinationFromList(combo, alternate);
-						// Prefer the one-slot finish in help, retaining owner-defined combinations.
-						if (combo instanceof Twister && alternate.equals(java.util.List.of("AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "Tornado:LEFT_CLICK"))
-								&& ConfigManager.defaultConfig.get().getStringList("Abilities.Air.Twister.Combination").equals(java.util.List.of(
-								"AirShield:SNEAK_DOWN", "AirShield:SNEAK_UP", "Tornado:SNEAK_DOWN", "AirBlast:LEFT_CLICK"))) {
-							info.abilities = info.alternate;
-							info.alternate = combination;
-						}
-						ComboManager.getComboAbilities().put(ability.getName(), info);
-						ComboManager.getDescriptions().put(ability.getName(), ability.getDescription());
-						ComboManager.getInstructions().put(ability.getName(), ability.getInstructions());
+					ComboAbilityInfo info = null;
+					java.util.List<String> alternate = null;
+					int[] plan = admission();
+					int op = 86;
+					while (op > 0) {
+						boolean result = switch (op) {
+							case 86 -> combination != null;
+							case 87 -> {
+								info = new ComboAbilityInfo(ability.getName(), combination, combo);
+								String path = "Abilities." + ability.getElement().getName() + "." + ability.getName() + ".AlternateCombination";
+								alternate = ConfigManager.defaultConfig.get().getStringList(path);
+								yield alternate.isEmpty();
+							}
+							case 88 -> { info.alternate = ComboUtil.generateCombinationFromList(combo, alternate); yield true; }
+							case 89 -> combo instanceof Twister;
+							case 90 -> stockTwister(alternate, true);
+							case 91 -> stockTwister(ConfigManager.defaultConfig.get().getStringList("Abilities.Air.Twister.Combination"), false);
+							case 92 -> {
+								info.abilities = info.alternate;
+								info.alternate = combination;
+								yield true;
+							}
+							case 93 -> {
+								ComboManager.getComboAbilities().put(ability.getName(), info);
+								ComboManager.getDescriptions().put(ability.getName(), ability.getDescription());
+								ComboManager.getInstructions().put(ability.getName(), ability.getInstructions());
+								yield true;
+							}
+							default -> throw new IllegalStateException("Unknown registration stage");
+						};
+						op = plan[op * 2 + (result ? 1 : 0)];
 					}
 				} catch (Error | Exception e) {
 					e.printStackTrace();
@@ -640,7 +1094,15 @@ public class ComboManager {
 		 * @return True if they are equal without respect to time
 		 */
 		public boolean equalsWithoutTime(final AbilityInformation info) {
-			return this.getAbilityName().equals(info.getAbilityName()) && this.getClickType().equals(info.getClickType());
+			var policy = BloodGate.ComboManager_equalsWithoutTime;
+			while (policy.probe > 0) {
+			    policy = policy.observe(switch (policy.probe) {
+			        case 1 -> this.getAbilityName().equals(info.getAbilityName());
+			        case 2 -> this.getClickType().equals(info.getClickType());
+			        default -> throw new IllegalStateException("Unknown cast observation");
+			    });
+			}
+			return policy.accept();
 		}
 
 		/**

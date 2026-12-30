@@ -1,0 +1,69 @@
+// WaterManipulation punch and interception. Native routes run against live
+// Bukkit state. A permission, protection or aim callback can change later
+// checks, so only the ordering is cached, never the results of those checks.
+priv const flowguard_op_live: i32 = 1
+priv const flowguard_op_loaded: i32 = 2
+priv const flowguard_op_allowed: i32 = 3
+priv const flowguard_op_clear: i32 = 4
+priv const flowguard_op_present: i32 = 5
+priv const flowguard_op_world: i32 = 6
+
+// A rising head counts as flight even though it cannot yet be redirected.
+// A blocked shot likewise suppresses an idle draw. Only a new held draw
+// supersedes the previous candidate. Finish the scan before releasing it.
+priv const flowguard_op_hold: i32 = 7
+priv const flowguard_op_count: i32 = 8
+priv const flowguard_op_aim: i32 = 9
+priv const flowguard_op_steer: i32 = 10
+
+pub fn flowguard_stream(prepared: bool, flying: bool, falling: bool, rising: bool, present: bool, held: bool, newest: i32, id: i32) -> i64 {
+    let pick = draw_input(prepared, flying, falling, rising, present, held, newest, id)
+    if pick == 0 { return 0 }
+    if pick == 1 { return flowguard_op_hold.to_i64() }
+    if pick == 2 { return flowguard_op_count.to_i64() }
+    let turn = players_first(flowguard_op_world, flowguard_op_steer.to_i64())
+    turn = players_first(flowguard_op_present, players_first(flowguard_op_live, turn))
+    turn = players_first(flowguard_op_live, players_first(flowguard_op_aim, turn))
+    turn = players_first(flowguard_op_allowed, players_first(flowguard_op_clear, turn))
+    players_first(flowguard_op_count, players_first(flowguard_op_loaded, turn))
+}
+
+// Only an invalid or unauthorized draw is retired here. A missing block
+// after either hook clears preparation without launching or paying.
+// The existing launch rule owns cross-world cooldown and source payment.
+priv const flowguard_op_remove: i32 = 7
+priv const flowguard_op_unmark: i32 = 8
+priv const flowguard_op_launch: i32 = 9
+
+pub fn flowguard_release(valid: bool, authorized: bool, present: bool) -> i32 {
+    if !valid || !authorized { return flowguard_op_remove }
+    if !present { return flowguard_op_unmark }
+    fatigue_then(flowguard_op_unmark, flowguard_op_launch)
+}
+
+// Read both worlds and the attacker's eligibility before either protection
+// hook. Reuse this route for blocking and for both passes of interception.
+priv const flowguard_op_intercept: i32 = 7
+priv const flowguard_op_owner: i32 = 8
+priv const flowguard_op_opponent: i32 = 9
+priv const flowguard_op_caster: i32 = 10
+priv const flowguard_op_sight: i32 = 11
+
+pub fn flowguard_interception() -> i64 {
+    let probe = players_first(flowguard_op_clear, flowguard_op_sight.to_i64())
+    probe = players_first(flowguard_op_opponent, players_first(flowguard_op_caster, probe))
+    probe = players_first(flowguard_op_world, players_first(flowguard_op_owner, probe))
+    probe = players_first(flowguard_op_present, players_first(flowguard_op_loaded, probe))
+    players_first(flowguard_op_live, players_first(flowguard_op_intercept, probe))
+}
+
+// Only a carried draw can be reclaimed. The recovery service may ask
+// for the return right after another callback has already consumed it.
+priv const flowguard_op_carried: i32 = 7
+priv const flowguard_op_recover: i32 = 8
+
+pub fn flowguard_recovery() -> i64 {
+    let claim = players_first(flowguard_op_clear, flowguard_op_recover.to_i64())
+    claim = players_first(flowguard_op_world, players_first(flowguard_op_loaded, claim))
+    players_first(flowguard_op_carried, players_first(flowguard_op_present, claim))
+}

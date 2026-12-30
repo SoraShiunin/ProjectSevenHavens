@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
@@ -49,6 +53,7 @@ public class SpiritBlast extends SpiritAbility {
     private boolean redirected;
     private Location location;
     private Vector direction;
+    private final double[] ray = new double[50];
     private static final class Volley {
         final long opened = getCurrentTick();
         int count;
@@ -61,13 +66,21 @@ public class SpiritBlast extends SpiritAbility {
     public SpiritBlast(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBend(this)) return;
+        var gate2035 = BloodGate.SpiritBlast_SpiritBlast_gate1.observe(bPlayer == null);
+        if (gate2035.probe == 2) gate2035 = gate2035.observe(bPlayer.canBend(this));
+        if (gate2035.accept()) return;
         setFields();
-        if (maxBlasts < 1 || !validFlight() || !AirMovementRoute.permitted(this, location, new Vector())) return;
+        var gate2036 = BloodGate.SpiritBlast_SpiritBlast_gate2.observe(maxBlasts < 1);
+        if (gate2036.probe == 2) gate2036 = gate2036.observe(validFlight());
+        if (gate2036.probe == 3) gate2036 = gate2036.observe(AirMovementRoute.permitted(this, location, new Vector()));
+        if (gate2036.accept()) return;
         for (SpiritBlast blast : CoreAbility.getAbilities(player, SpiritBlast.class)) {
-            if (blast.isRemoved() || blast.location.getWorld() != player.getWorld() || blast.volley == null
-                    || blast.volley.recovered) continue;
-            if (blast.volley.count >= blast.maxBlasts || blast.expired()) {
+            var gate2037 = BloodGate.SpiritBlast_SpiritBlast_gate3.observe(blast.isRemoved());
+            if (gate2037.probe == 2) gate2037 = gate2037.observe(blast.location.getWorld() != player.getWorld());
+            if (gate2037.probe == 3) gate2037 = gate2037.observe(blast.volley == null);
+            if (gate2037.probe == 4) gate2037 = gate2037.observe(blast.volley.recovered);
+            if (gate2037.accept()) continue;
+            if (BloodRules.spirit_volley(getCurrentTick(), blast.volley.opened, blast.duration, blast.volley.count, blast.maxBlasts)) {
                 blast.recover();
                 return;
             }
@@ -77,17 +90,18 @@ public class SpiritBlast extends SpiritAbility {
         if (volley == null) volley = new Volley();
         setTarget();
         start();
-        if (!isStarted() || isRemoved()) return;
-        if (volley.recovered || volley.count >= maxBlasts || player.getWorld() != location.getWorld()) {
-            remove();
-            return;
-        }
-        if (++volley.count >= maxBlasts) recover();
+        var gate2038 = BloodGate.SpiritBlast_SpiritBlast_gate4.observe(isStarted());
+        if (gate2038.probe == 2) gate2038 = gate2038.observe(isRemoved());
+        if (gate2038.accept()) return;
+        int admission = BloodRules.ghosts_volley(volley.count, maxBlasts, volley.recovered,
+                player.getWorld() == location.getWorld());
+        if (admission == 0) { remove(); return; }
+        volley.count++;
+        if (admission == 2) recover();
     }
 
     private boolean validFlight() {
-        return Double.isFinite(speed) && speed > 0 && Double.isFinite(range) && range > 0
-                && Double.isFinite(radius) && radius >= 0;
+        return BloodRules.ghosts_flight(speed, range, radius, false);
     }
 
     private boolean expired() {
@@ -117,11 +131,12 @@ public class SpiritBlast extends SpiritAbility {
     }
 
     private void setTarget() {
+        int segments = BloodRules.ghosts_ray(range, ray);
         Location cursor = GeneralMethods.getBendingEye(player);
         Vector look = cursor.getDirection();
         Location target = cursor.clone().add(look.clone().multiply(range));
-        for (double d = 0; d < Math.min(50, range); d += 1) {
-            double length = Math.min(1, Math.min(50, range) - d);
+        for (int i = 0; i < segments; i++) {
+            double length = ray[i];
             Vector motion = look.clone().multiply(length);
             if (!AirMovementRoute.permitted(this, cursor, motion)) {
                 target = cursor;
@@ -153,15 +168,19 @@ public class SpiritBlast extends SpiritAbility {
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || player.getWorld() != location.getWorld() || !validFlight()
-                || !bPlayer.canBendIgnoreCooldowns(this)) {
+        var gate2039 = BloodGate.SpiritBlast_progress_gate1.observe(player.isOnline());
+        if (gate2039.probe == 2) gate2039 = gate2039.observe(player.isDead());
+        if (gate2039.probe == 3) gate2039 = gate2039.observe(player.getWorld() != location.getWorld());
+        if (gate2039.probe == 4) gate2039 = gate2039.observe(validFlight());
+        if (gate2039.probe == 5) gate2039 = gate2039.observe(bPlayer.canBendIgnoreCooldowns(this));
+        if (gate2039.accept()) {
             remove();
             return;
         }
         if (expired()) recover();
-
-        //If the beam should redirect
-        if (player.isSneaking() && ((canRedirect && !redirected) || canRedirectAllTheTime)) {
+        // The permission and cooldown callbacks can end this flight synchronously.
+        if (isRemoved()) return;
+        if (BloodRules.ghosts_steer(player.isSneaking(), canRedirect, canRedirectAllTheTime, redirected)) {
             setTarget();
             redirected = true;
         }
@@ -173,22 +192,25 @@ public class SpiritBlast extends SpiritAbility {
     private void advanceLocation() {
         var world = location.getWorld();
         Particle trail = SpiritPalette.particleFor(spiritElement);
-        double distance = Math.min(64, speed);
-        int steps = Math.max(1, (int) Math.ceil(distance / .2));
-        double length = distance / steps;
-        Vector motion = direction.clone().multiply(length);
+        double[] stepMotion = {direction.getX(), direction.getY(), direction.getZ(), 0};
+        int steps = BloodRules.spirit_blast(speed, stepMotion);
+        double length = stepMotion[3];
+        Vector motion = new Vector(stepMotion[0], stepMotion[1], stepMotion[2]);
         for (int step = 0; step < steps; step++) {
             Location next = location.clone().add(motion);
-            if (!AirMovementRoute.permitted(this, location, motion)
-                    || next.distanceSquared(player.getLocation()) > range * range
-                    || AirShield.blocksAttack(this, location, next)) { remove(); return; }
+            var gate2040 = BloodGate.SpiritBlast_advanceLocation_gate1.observe(AirMovementRoute.permitted(this, location, motion));
+            if (isRemoved()) return;
+            if (gate2040.probe == 2) gate2040 = gate2040.observe(player.getWorld() != world || next.distanceSquared(player.getLocation()) > range * range);
+            if (gate2040.probe == 3) gate2040 = gate2040.observe(AirShield.blocksAttack(this, location, next));
+            if (gate2040.accept()) { remove(); return; }
             var hit = world.rayTrace(location, direction, length, FluidCollisionMode.NEVER, true, Math.min(radius, 8),
                     e -> e instanceof LivingEntity living && opponent(living));
             if (hit != null) {
                 location = hit.getHitPosition().toLocation(world);
                 if (hit.getHitEntity() instanceof LivingEntity entity && opponent(entity)) {
                     Vector center = entity.getBoundingBox().getCenter();
-                    if (AirMovementRoute.clear(this, location, center.subtract(location.toVector()), .04))
+                    if (AirMovementRoute.clear(this, location, center.subtract(location.toVector()), .04)
+                            && !isRemoved() && player.getWorld() == world && entity.getWorld() == world)
                         DamageHandler.damageEntity(entity, player, damage, this);
                 } else if (hit.getHitBlock() != null) {
                     world.playSound(location, Sound.ENTITY_ELDER_GUARDIAN_HURT, 1F, 1.5F);
@@ -222,22 +244,22 @@ public class SpiritBlast extends SpiritAbility {
 
     @Override
     public boolean isSneakAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritBlast.isSneakAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritBlast.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritBlast.isIgniteAbility;
     }
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritBlast.isExplosiveAbility;
     }
 
     @Override
@@ -268,6 +290,6 @@ public class SpiritBlast extends SpiritAbility {
 
     @Override
     public boolean isHiddenAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritBlast.isHiddenAbility;
     }
 }

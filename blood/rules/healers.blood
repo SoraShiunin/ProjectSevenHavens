@@ -1,0 +1,314 @@
+// Wish. Both variants share capacity and the release queue, but only
+// Wish2 accepts release on the precise charge boundary.
+pub fn healers_capacity(local: bool, pending: bool, count: i32, opening: i32) -> bool {
+    if local { return count < 32 }
+    let slots = if pending { count } else { count.wrapping_add(opening) }
+    slots < 256
+}
+
+// Effects are ordered commands. A zero-delay release still pays, starts
+// cooldown and draws the pillars before the reward is allowed to run.
+pub fn healers_wish(age: i64, release: i64, held: bool, second: bool, charge: i64, wait_ms: i64, mut progress: [f64], mut actions: [i32]) -> i32 {
+    if actions.len() < 9 || progress.len() < 2 { return 0 }
+    let state = light_wish(age, release, held, second, charge, wait_ms, mut progress)
+    progress[1] = 0.7
+    if state < 0 {
+        actions[0] = 9
+        return 1
+    }
+    if state == 1 || state == 2 {
+        actions[0] = 1
+        actions[1] = 2
+        return state
+    }
+    let n: u64 = 0
+    if (state & 4) != 0 {
+        actions[0] = 3
+        actions[1] = 4
+        actions[2] = 5
+        actions[3] = 6
+        n = 4
+    }
+    if (state & 8) != 0 {
+        actions[n] = 7
+        n += 1
+    }
+    if (state & 16) != 0 {
+        actions[n] = 8
+        actions[n+1] = 9
+        n += 2
+    }
+    n.to_i32()
+}
+
+// Preserve Math.sin/cos and the multiply order of the oscillation on
+// the host. Mode 0 tracks the caster, 1 raises pillars, 2 disperses them.
+pub fn healers_fragments(mode: i32, age: i64, progress: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 14 { return 0 }
+    let turn = if mode == 0 { age.to_f64() * 0.045 } else { 0.0 }
+    for i in 0..8 { frame[i] = i.to_f64() * 3.141592653589793 / 4.0 + turn }
+    frame[8] = if mode == 0 { 1.15 - 0.87 * progress } else { 0.5 }
+    frame[9] = if mode == 2 { 2.4 } else { 3.0 }
+    frame[10] = 0.22
+    frame[11] = 1.0 - progress
+    frame[12] = if mode == 0 { 0.12 } else { 0.065 }
+    frame[13] = if mode == 0 { 0.12 } else { 6.0 }
+    8
+}
+
+// Wish2 heals before applying the maximum-health buff, then calculates
+// the unrounded absorption against the new maximum. Cancelled or invalid
+// regain amounts do not suppress the rest of the boon.
+pub fn healers_regain(stage: i32, amount: f64, maximum: f64, current: f64) -> f64 {
+    if stage == 2 { return maximum * amount }
+    if !amount.is_finite() || amount <= 0.0 { return -1.0 }
+    if stage == 0 { return amount }
+    std.f64.minimum(maximum, current + amount)
+}
+
+
+pub fn healers_radius(value: f64, awakening: bool) -> f64 {
+    if awakening { return light_bound(value, 0.1, 12.0) }
+    if value == 0.0 { return 0.0 }
+    light_bound(value, 0.0, 24.0)
+}
+
+// Convert the already Java-rounded timings before the first admission.
+// The clamp permits infinite configuration limits but rejects NaN.
+pub fn healers_barrier(lifetime: i64, resistance: i64, power: i32, damage: f64, mut setup: [f64]) -> bool {
+    if setup.len() < 5 { return false }
+    setup[0] = healers_radius(setup[0], false)
+    setup[1] = light_bound(setup[1], 0.0, 3.0)
+    setup[2] = std.num.clamp(lifetime, 0, 1200).to_f64()
+    setup[3] = std.num.clamp(resistance, 1, 12000).to_f64()
+    setup[4] = std.num.clamp(power, 0, 10).to_f64()
+    setup[0].is_finite() && setup[1].is_finite() && damage.is_finite()
+}
+
+// Emit the four ground markers, then the three-high contact spokes.
+// The two angle grids intentionally use different degree conversions.
+// The wave resets only on the tick *after* reaching the outer radius.
+pub fn healers_sanctuary(age: i64, lifetime: i64, size: f64, radius: f64, turn: i32, mut wave: [f64]) -> i32 {
+    if wave.len() < 32 { return -1 }
+    let next = light_sanctuary(age, lifetime, size, radius)
+    if next == -2.0 { return -1 }
+    let rotation = turn.wrapping_add(1).to_f64()
+    wave[0] = rotation
+    wave[1] = if next == -1.0 { 0.0 } else { next }
+    wave[2] = 2.0
+    if next == -1.0 { return 0 }
+    for i in 0..4 {
+        wave[3+i] = (i.to_f64()*90.0 - 180.0) * 3.141592653589793 / 180.0 + rotation
+    }
+    for i in 0..18 {
+        wave[7+i] = (i.to_f64()*20.0 - 180.0) * 0.017453292519943295 + rotation
+    }
+    wave[25] = 3.0
+    wave[26] = 2.0
+    wave[27] = 3.5
+    wave[28] = 128.0
+    wave[29] = 0.05
+    wave[30] = 4.0
+    wave[31] = 18.0
+    1
+}
+
+// Light wins on dual-element recipients. Neutral players may still be
+// repelled, while a non-hostile creature never enters the movement hook.
+pub fn healers_wave(player: bool, monster: bool, light: bool, dark: bool, damage: f64) -> i32 {
+    if player && light { return 1 }
+    if !player && !monster { return 0 }
+    let harmful = if player { dark } else { monster }
+    if harmful && damage > 0.0 { return 3 }
+    2
+}
+
+// Ring activation snapshots the random interval. Draw once from the host
+// RNG per eligible body, only after the actual within-field check.
+pub fn healers_field(radius: f64, interval: i32, mut setup: [f64]) -> bool {
+    if setup.len() < 2 { return false }
+    setup[0] = healers_radius(radius, false)
+    setup[1] = std.num.clamp(interval, 1, 1000).to_f64()
+    setup[0].is_finite()
+}
+
+// -1 expire, 0 idle, 1 affect nearby targets, 2 include the caster first.
+// RadiantCorruption expands its reach only after drawing the current radius.
+pub fn healers_ring(age: i64, duration: i64, radius: f64, corrupt: bool, mut radii: [f64]) -> i32 {
+    if !light_ring(age, duration, radius, corrupt, mut radii) { return -1 }
+    if radii[0] <= 0.0 { return 0 }
+    if corrupt { 1 } else { 2 }
+}
+
+// A corrupt pulse drains player saturation even for non-finite damage.
+// Flags 1 drain, 2 hunger, 4 live conversion check, 8 confirm damage.
+pub fn healers_corrupt(player: bool, saturation: f32, base: f64, mob: f64, mut hit: [f64]) -> i32 {
+    if hit.len() < 3 { return 0 }
+    let actions: i32 = 0
+    if player {
+        if !halo_hunger(saturation, base, mut hit) { return 0 }
+        actions = if hit[0] > 0.0 { 3 } else { 1 }
+    } else {
+        hit[2] = mob
+    }
+    if !hit[2].is_finite() { return actions }
+    if hit[2] > 0.0 { return actions + 12 }
+    actions + 4
+}
+
+// PrimalLink. Admission is split by beginSelection, which is cancellable
+// and may alter the duration, target set, offers, or the caster profile.
+// Gates 10..12 commit, retire the source tethers and verify ownership.
+// The abort flag only requests removal during the intermediate paid pass.
+pub fn healers_bond(selected: bool, configured: i32, mut gates: [i32]) -> i32 {
+    if gates.len() < 15 { return 0 }
+    let count = size_link(selected, configured, mut gates)
+    gates[14] = count
+    if !selected { return count }
+    gates[13] = gates[10]
+    gates[10] = 10
+    gates[11] = 11
+    gates[12] = 12
+    13
+}
+
+// Consent has three live boundaries: readiness, right-click capture,
+// and deferred settlement. The offer is closed before checking whether
+// another plugin reclaimed the original click.
+priv const healers_world: i32 = 0
+priv const healers_available: i32 = 1
+priv const healers_profile: i32 = 2
+priv const healers_authorized: i32 = 3
+priv const healers_bend: i32 = 4
+priv const healers_triple: i32 = 5
+priv const healers_permitted: i32 = 6
+priv const healers_caster_up: i32 = 7
+priv const healers_target_up: i32 = 8
+priv const healers_ready: i32 = 9
+priv const healers_sight: i32 = 10
+priv const healers_pair: i32 = 11
+priv const healers_capture: i32 = 12
+priv const healers_drop: i32 = 13
+priv const healers_cancelled: i32 = 14
+priv const healers_enter: i32 = 15
+
+pub fn healers_offer(stage: i32, now: i64, expiry: i64, queued: i64, ready: bool, mut gates: [i32]) -> i32 {
+    if gates.len() < 7 { return 0 }
+    if stage == 0 {
+        if now >= expiry { return 0 }
+        gates[0] = healers_world
+        gates[1] = healers_available
+        gates[2] = healers_profile
+        gates[3] = healers_authorized
+        gates[4] = healers_bend
+        gates[5] = healers_triple
+        gates[6] = healers_permitted
+        return 7
+    }
+    if stage == 1 {
+        if queued != 9223372036854775807 { return 0 }
+        gates[0] = healers_caster_up
+        gates[1] = healers_target_up
+        gates[2] = healers_ready
+        gates[3] = healers_sight
+        gates[4] = healers_pair
+        gates[5] = healers_capture
+        return 6
+    }
+    let state = spirit_consent(now, queued, ready)
+    if state == 0 { return 0 }
+    gates[0] = healers_drop
+    if state < 0 { return 1 }
+    gates[1] = healers_cancelled
+    gates[2] = healers_caster_up
+    gates[3] = healers_target_up
+    gates[4] = healers_sight
+    gates[5] = healers_enter
+    6
+}
+
+pub fn healers_deadline(now: i64, ticks: i32, consent: bool) -> i64 {
+    if consent { return now.wrapping_add(ticks.to_i64()) }
+    now.wrapping_add(1)
+}
+
+pub fn healers_link_limit(cooldown: i64) -> i64 {
+    std.num.clamp(cooldown, 0, 120000)
+}
+
+// Awakening's active field and its projectiles have separate lifetimes.
+// Each active tick scans plants before spawning, then purges invalid
+// spirits before selecting a shooter. Expiration leaves beams in flight.
+pub fn healers_awaken(age: i64, duration: i64, particles: bool, radius: f64, interval: i32, sample: i32, due: i64, mut frame: [f64], mut cells: [i32], mut work: [i32]) -> i32 {
+    if work.len() < 5 || frame.len() < 13 { return -1 }
+    let schedule = shadow_awakening(age, duration, particles, radius, interval, sample, due, mut frame, mut cells)
+    if schedule < 0 { return -1 }
+    frame[7] = frame[4] - 2.0
+    frame[8] = 1.6
+    frame[9] = 0.000001
+    frame[10] = 0.6
+    frame[11] = 0.2
+    frame[12] = 0.05
+    work[0] = 1
+    let n: u64 = 1
+    if (schedule & 1) != 0 {
+        work[n] = 2
+        n += 1
+    }
+    if (schedule & 2) != 0 {
+        work[n] = 3
+        n += 1
+    }
+    work[n] = 4
+    n += 1
+    if (schedule & 4) != 0 {
+        work[n] = 5
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Four allays per nine attempts. Blocked attempts advance the same cycle.
+pub fn healers_form(maximum: i32, alive: i32, attempts: i32) -> i32 {
+    let pick = halo_summon(maximum, alive, attempts, 9)
+    if pick < 0 { return -1 }
+    if pick == 2 { return 1 }
+    if pick == 4 { return 2 }
+    if pick == 5 { return 3 }
+    if pick == 7 { return 4 }
+    if pick == 8 { return 5 }
+    0
+}
+
+// The attempt is consumed even when the golden-angle position is blocked.
+// Keep Java's exact sine and cosine and multiply them by radius before 0.55.
+pub fn healers_spiral(attempt: i32, radius: f64, mut point: [f64]) -> bool {
+    if point.len() < 4 { return false }
+    point[0] = attempt.to_f64() * 2.3999632297
+    point[1] = radius
+    point[2] = 0.55
+    point[3] = 1.0
+    true
+}
+
+// Prepare the complete flight sweep plus the ray and contact widths.
+// The last sample may still hit but cannot spawn a replacement segment.
+pub fn healers_beam(left: f64, dx: f64, dy: f64, dz: f64, mut flight: [f64]) -> i32 {
+    if flight.len() < 33 { return 0 }
+    let probes = shadow_beam(left, dx, dy, dz, mut flight)
+    flight[30] = 0.18
+    flight[31] = 3.0
+    flight[32] = 0.05
+    probes
+}
+
+// A shield or terrain veto consumes the beam without a ray query. A live
+// body or block collision consumes it before any damage or healing hook.
+// -1 stop iteration, 0 retire, 1 resolve hit, 2 continue, 3 show motes.
+pub fn healers_flight(closing: bool, blocked: bool, contact: bool, particles: bool, flight: [f64]) -> i32 {
+    if closing { return -1 }
+    if blocked || flight.len() < 33 { return 0 }
+    if contact { return 1 }
+    if flight[8] < 0.0 { return 0 }
+    if particles { 3 } else { 2 }
+}

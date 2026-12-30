@@ -1,0 +1,286 @@
+// Primal spectator and passenger routes. Return the valid prefix so that
+// protection callbacks preceding a height violation still run in order.
+pub fn size_route(steps: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, low: i32, high: i32, body: [f64], mut points: [f64], mut cells: [i32]) -> i32 {
+    if steps < 0 || steps > 240 || body.len() < 6 || cells.len() < (steps.to_u64()+1)*7 { return 0 }
+    if !spirits_link_path(steps, x, y, z, dx, dy, dz, mut points) { return 0 }
+    for i in 0..=steps.to_u64() {
+        let px = points[i*3]
+        let py = points[i*3+1]
+        let pz = points[i*3+2]
+        let bottom = body[1]+py
+        let top = body[4]+py
+        if bottom < low.to_f64() || top > high.to_f64() { return i.to_i32() }
+        let feet = soil_floor(bottom)
+        let j = i*7
+        cells[j] = soil_floor(body[0]+px)
+        cells[j+1] = rock_ceil(body[3]+px)
+        cells[j+2] = soil_floor(body[2]+pz)
+        cells[j+3] = rock_ceil(body[5]+pz)
+        cells[j+4] = if feet > low { feet-1 } else { low }
+        cells[j+5] = rock_ceil(top)
+        cells[j+6] = feet
+    }
+    steps + 1
+}
+
+// LeaseStep order is shared with PrimalConnectionLease. Each operation can
+// veto the rest. Recheck all ride conditions AFTER the route protection hooks.
+priv const size_permitted: i32 = 0
+priv const size_unmounted: i32 = 1
+priv const size_standing: i32 = 2
+priv const size_visible: i32 = 3
+priv const size_seat_route: i32 = 4
+priv const size_mount: i32 = 5
+priv const size_tick: i32 = 6
+priv const size_follow_route: i32 = 7
+priv const size_valid: i32 = 8
+priv const size_capture: i32 = 9
+priv const size_enter: i32 = 10
+priv const size_grant: i32 = 11
+priv const size_announce: i32 = 12
+priv const size_can_capture: i32 = 13
+
+pub fn size_lease(passenger: bool, activating: bool, mut sequence: [i32]) -> i32 {
+    if sequence.len() < 12 { return 0 }
+    if activating {
+        sequence[0] = size_valid
+        let pos: u64 = 1
+        if !passenger {
+            sequence[1] = size_capture
+            sequence[2] = size_enter
+            sequence[3] = size_tick
+            pos = 4
+        }
+        sequence[pos] = size_grant
+        sequence[pos+1] = size_announce
+        return pos.to_i32()+2
+    }
+    sequence[0] = size_permitted
+    sequence[1] = size_unmounted
+    if !passenger {
+        sequence[2] = size_follow_route
+        sequence[3] = size_valid
+        sequence[4] = size_can_capture
+        return 5
+    }
+    sequence[2] = size_standing
+    sequence[3] = size_visible
+    sequence[4] = size_seat_route
+    sequence[5] = size_permitted
+    sequence[6] = size_standing
+    sequence[7] = size_unmounted
+    sequence[8] = size_visible
+    sequence[9] = size_mount
+    sequence[10] = size_tick
+    11
+}
+
+// During mode change, defer all restoration until the callback unwinds.
+// A mount still being attached may be detached only by the next close.
+pub fn size_close(entering: bool, following: bool, active: bool, passenger: bool, mounting: bool, owned: bool, mut actions: [i32]) -> bool {
+    if entering || actions.len() < 3 { return false }
+    actions[0] = if following { 1 } else { 0 }
+    actions[1] = if active && passenger { 1 } else { 0 }
+    actions[2] = if !mounting && owned { 1 } else { 0 }
+    true
+}
+
+// Payment comes after opening the lease, but before granting it. Do not
+// retire the source tethers until the paid lease is successfully attached.
+priv const size_authorized: i32 = 0
+priv const size_can_bend: i32 = 1
+priv const size_no_offers: i32 = 2
+priv const size_available: i32 = 3
+priv const size_triple: i32 = 4
+priv const size_select: i32 = 5
+priv const size_live: i32 = 6
+priv const size_open: i32 = 7
+priv const size_pay: i32 = 8
+priv const size_activate: i32 = 9
+
+pub fn size_link(selected: bool, configured: i32, mut gates: [i32]) -> i32 {
+    if gates.len() < 11 { return 0 }
+    gates[0] = size_authorized
+    gates[1] = size_can_bend
+    gates[2] = size_no_offers
+    if !selected {
+        gates[3] = size_available
+        gates[4] = size_triple
+        gates[5] = size_select
+        return 6
+    }
+    gates[3] = size_triple
+    gates[4] = size_live
+    gates[5] = size_open
+    gates[6] = size_live
+    gates[7] = size_pay
+    gates[8] = size_activate
+    gates[9] = size_live
+    gates[10] = std.num.clamp(configured, 1, 18000)
+    10
+}
+
+// Projection reserves slot zero for the full travel veto. Each subsequent
+// entry carries its own direction-scaled displacement and cumulative length.
+pub fn size_projection(speed: f64, reach: f64, traveled: f64, x: f64, y: f64, z: f64, mut path: [f64]) -> i32 {
+    if path.len() < 60 { return 0 }
+    let count = primal_projection(speed, reach, traveled, mut path)
+    if count <= 0 { return 0 }
+    let distance = traveled
+    for i in 0..=count.to_u64() {
+        let length = path[i]
+        path[12+i*3] = x*length
+        path[13+i*3] = y*length
+        path[14+i*3] = z*length
+        if i > 0 {
+            distance += length
+            path[48+i] = distance
+        }
+    }
+    path[48] = size_reach(reach, false)
+    count
+}
+
+// The durability bar fills from the right, with four remaining-life tiers.
+pub fn size_bar(wear: i32, capacity: i32, mut segments: [i32]) -> i32 {
+    let count = std.num.max(capacity, 0)
+    segments[1] = std.num.clamp(wear, 0, count)
+    segments[0] = count - segments[1]
+    primal_durability(wear, capacity)
+}
+
+// Victim effects, then caster effects. The absorption tier must be sampled
+// after damage and each preceding potion callback, never from pre-hit health.
+pub fn size_blow(age: i64, duration: i64, low: f64, high: f64, mut effects: [i32]) -> f64 {
+    effects[0] = 30
+    effects[1] = 0
+    effects[2] = 60
+    effects[3] = 4
+    effects[4] = 40
+    effects[5] = 1
+    effects[6] = 40
+    effects[7] = 0
+    effects[8] = 60
+    effects[9] = 40
+    primal_final_blow(age, duration, low, high)
+}
+
+// Capture and sustain. Expiration takes precedence over sneak cancellation.
+pub fn size_hold(tick: i64, started: i64, duration: i64, held: bool, mut effects: [i32]) -> i32 {
+    let action = ghosts_possession(tick-started, duration, held, tick)
+    if action <= 0 { return action }
+    effects[0] = 20
+    effects[1] = 1
+    effects[2] = 20
+    effects[3] = 1
+    action
+}
+
+// Release and sneak-down are separate inputs. Only the former pays for
+// launch and only a possessing sneak-down can request an early final blow.
+pub fn size_input(state: i32, released: bool, busy: bool, age: i64, charge: i64) -> i32 {
+    if !released {
+        if state == 0 { return 0 }
+        if state == 2 { return 3 }
+        return 2
+    }
+    if busy || state != 0 { return 0 }
+    if primal_charge(age, charge, true, false) != 1 { return 2 }
+    1
+}
+
+// SelfScale cutoffs use squared horizontal distance. A vertical view gives
+// a zero horizontal vector even for a jump or the tip of a breaking cone.
+priv fn size_flat_length(x: f64, z: f64) -> f64 {
+    let square = x*x + z*z
+    if square < 1e-6 { return 0.0 }
+    std.f64.sqrt(square)
+}
+
+pub fn size_jump_impulse(x: f64, z: f64, velocity: f64, mut impulse: [f64]) -> bool {
+    let length = size_flat_length(x,z)
+    impulse[0] = if length == 0.0 { 0.0 } else { x/length*0.4 }
+    impulse[1] = velocity
+    impulse[2] = if length == 0.0 { 0.0 } else { z/length*0.4 }
+    length != 0.0
+}
+
+pub fn size_contact(front: bool, ax: f64, az: f64, radius: f64, mut vector: [f64]) -> bool {
+    let dot: f64 = 0.0
+    if front {
+        let length = size_flat_length(vector[0], vector[2])
+        if length != 0.0 { dot = vector[0]/length*ax + vector[2]/length*az }
+    }
+    ghosts_impact(front, dot, radius, mut vector)
+}
+
+// Precomputed unit pairs preserve Java's angle order and exact trig values.
+pub fn size_ring(front: bool, ax: f64, az: f64, radius: f64, circle: [f64], mut offsets: [f64]) -> i32 {
+    if circle.len() < 48 || offsets.len() < 48 { return 0 }
+    let count: u64 = 0
+    for i in 0..24 {
+        let dx = circle[i*2]
+        let dz = circle[i*2+1]
+        if !front || dx*ax + dz*az > 0.4 {
+            offsets[count] = dx * radius
+            offsets[count+1] = dz * radius
+            count += 2
+        }
+    }
+    count.to_i32()
+}
+
+// Convert the sampled beam radii into relative offsets, backwards to reuse
+// the frame. Bukkit checks each segment before rendering or extending it.
+pub fn size_beam(x: f64, y: f64, z: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 74 { return 0 }
+    let i: u64 = 24
+    while i > 0 {
+        i -= 1
+        let radius = frame[i+2]
+        frame[2+i*3] = x * radius
+        frame[3+i*3] = y * radius
+        frame[4+i*3] = z * radius
+    }
+    74
+}
+
+// Positive output is the melee multiplier, negative cancels every attack
+// including projectiles, and zero leaves the event alone.
+pub fn size_melee(factor: f64, direct: bool, strike: bool) -> i32 {
+    if factor <= 1.0 / 7.0 + 1e-6 { return -1 }
+    if factor >= 7.0 - 1e-6 && direct && strike { return 3 }
+    0
+}
+
+// Windup timer is sampled after the landing, including its damage callbacks.
+pub fn size_strike(tick: i64, started: i64, delay: i32, mut center: [f64]) -> bool {
+    if started < 0 || tick-started < std.num.clamp(delay,1,120).to_i64() { return false }
+    center[0] = 0.0
+    center[1] = 1.0
+    center[2] = 0.0
+    true
+}
+
+pub fn size_charge(tick: i64, started: i64, mode: i32, held: bool, scale: f64, ticks: i32, mut frame: [f64], mut controls: [i32]) -> i64 {
+    let charge = ghosts_charge(tick, started, mode, held, scale, ticks, mut frame)
+    controls[0] = if charge >= 0 && frame[1] >= 1.0 { 1 } else { 0 }
+    controls[1] = if tick % 20 == 0 { 1 } else { 0 }
+    charge
+}
+
+// Only a rider follows a swept physical path. Post-move concealment and
+// cleanup stay conditional on the result of live collision callbacks.
+pub fn size_motion(passenger: bool, permitted: bool, mounted: bool) -> i32 {
+    if !permitted || !mounted { return 0 }
+    if passenger { return 2 }
+    1
+}
+
+// A victim's center has one block of tolerance. The flying projection does
+// not. Refresh the flight bound if a live callback modifies the attribute.
+pub fn size_reach(reach: f64, victim: bool) -> f64 {
+    let radius = std.f64.minimum(reach, 32.0)
+    if victim { radius += 1.0 }
+    radius*radius
+}

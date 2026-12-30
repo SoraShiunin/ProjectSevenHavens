@@ -1,0 +1,243 @@
+// Player access and ability lifecycle. Return plans to the Bukkit adapter so
+// hooks, permission checks, stamina debits and grant notifications stay lazy.
+
+// Resolve active and passive checks once per request. A plan is an ordered
+// list of four-bit operations. It fits in one i64 and lives on the stack
+// across any nested hook call. Zero is rejection. A positive plan succeeds
+// only after every requested gate accepts. The generated bridge derives its
+// operation names and values from these declarations.
+priv const players_op_access: i32 = 1
+priv const players_op_free: i32 = 2
+priv const players_op_maintain: i32 = 3
+priv const players_op_hooks: i32 = 4
+priv const players_op_living: i32 = 5
+priv const players_op_follow: i32 = 6
+priv const players_op_enabled: i32 = 7
+priv const players_op_bind: i32 = 8
+priv const players_op_world: i32 = 9
+priv const players_op_ready: i32 = 10
+priv const players_op_slot: i32 = 11
+priv const players_op_world_access: i32 = 12
+priv const players_op_global: i32 = 13
+priv const players_op_motion: i32 = 14
+priv const players_op_protection: i32 = 15
+
+priv fn players_first(operation: i32, tail: i64) -> i64 {
+    tail * 16 + operation.to_i64()
+}
+
+// Only maintenance can follow a Primal link. Access is checked before
+// offering a cast to add-ons. A hook can override every subsequent check.
+// The global cooldown must be retired only after the world check succeeds.
+pub fn players_cast_policy(known: bool, revoked: bool, ignore_binds: bool, ignore_cooldowns: bool) -> i64 {
+    if !known || revoked { return 0 }
+    let maintenance = ignore_binds && ignore_cooldowns
+    let chain = players_first(players_op_motion, players_op_protection.to_i64())
+    if !ignore_cooldowns { chain = players_first(players_op_global, chain) }
+    chain = players_first(players_op_world_access, chain)
+    if !ignore_binds { chain = players_first(players_op_slot, chain) }
+    if !ignore_cooldowns { chain = players_first(players_op_ready, chain) }
+    chain = players_first(players_op_world, chain)
+    chain = players_first(players_op_bind, chain)
+    chain = players_first(players_op_enabled, chain)
+    chain = players_first(if maintenance { players_op_follow } else { players_op_living }, chain)
+    chain = players_first(players_op_hooks, chain)
+    chain = players_first(if maintenance { players_op_maintain } else { players_op_free }, chain)
+    players_first(players_op_access, chain)
+}
+
+// A controlled player may still invoke AvatarState while bloodbent. The
+// stronger movement locks block every cast, even a maintained one.
+pub fn players_control(chi: bool, paralyzed: bool, bloodbent: bool, avatar: bool) -> bool {
+    !chi && !paralyzed && (!bloodbent || avatar)
+}
+
+// An unowned element first gets the optional Avatar exemption, then the
+// host may consult the two lenders, one at a time.
+pub fn players_needs_loan(owns: bool, avatar_move: bool, requires_avatar: bool) -> bool {
+    !owns && (!avatar_move || requires_avatar)
+}
+
+// A settings query ignores the individual preference, validates both
+// permissions and checks the primary element. A live use instead checks
+// control, cooldown, preference and the region. FieryRage is exhaustion-safe.
+priv const players_op_energy: i32 = 1
+priv const players_op_held: i32 = 2
+priv const players_op_lease: i32 = 3
+priv const players_op_rest: i32 = 4
+priv const players_op_preference: i32 = 5
+priv const players_op_passive_enabled: i32 = 6
+priv const players_op_element: i32 = 7
+priv const players_op_passive_toggle: i32 = 8
+priv const players_op_element_toggle: i32 = 9
+priv const players_op_all_toggle: i32 = 10
+priv const players_op_permission: i32 = 11
+priv const players_op_ownership: i32 = 12
+priv const players_op_present: i32 = 13
+priv const players_op_passive_control: i32 = 14
+
+pub fn players_passive_policy(revoked: bool, passive: bool, rage: bool, live: bool) -> i64 {
+    if revoked { return 0 }
+    let chain: i64 = 0
+    if live {
+        chain = players_first(players_op_passive_control, chain)
+        chain = players_first(players_op_passive_toggle, chain)
+        chain = players_first(players_op_element_toggle, chain)
+        chain = players_first(players_op_all_toggle, chain)
+        chain = players_first(players_op_element, chain)
+        chain = players_first(players_op_passive_enabled, chain)
+        chain = players_first(players_op_preference, chain)
+    } else {
+        chain = players_first(players_op_present, chain)
+        chain = players_first(players_op_ownership, chain)
+        chain = players_first(players_op_permission, chain)
+        chain = players_first(players_op_all_toggle, chain)
+        chain = players_first(players_op_element_toggle, chain)
+        chain = players_first(players_op_element, chain)
+        chain = players_first(players_op_passive_toggle, chain)
+    }
+    if passive && !rage { chain = players_first(players_op_rest, chain) }
+    chain = players_first(if live { players_op_held } else { players_op_lease }, chain)
+    players_first(players_op_energy, chain)
+}
+
+// Resolve element membership without speculatively looking up permissions
+// or recursing through a parent. Global is unconditional. Avatar and Energy
+// are gated by live permissions. Sound and Daggers also require the parent.
+pub fn players_membership(global_group: bool, avatar: bool, energy: bool, sound: bool, daggers: bool, child: bool) -> i32 {
+    if global_group { return 1 }
+    if avatar { return 2 }
+    if energy { return 3 }
+    if sound || daggers { return 4 }
+    if child { return 5 }
+    6
+}
+
+// Refuse reentry or an old stance reference. Re-setting an unpaid stance
+// is idempotent, but the same paid activation cannot be charged twice.
+pub fn players_stance(busy: bool, current: bool, unchanged: bool, paid_entry: bool) -> i32 {
+    if busy || !current { return 0 }
+    if !unchanged { return 2 }
+    if paid_entry { return 0 }
+    1
+}
+
+// The initial access guard runs before the cancellable start event.
+pub fn players_may_start(has_player: bool, starting: bool, removed: bool) -> bool {
+    has_player && !starting && !removed
+}
+
+// Resolve the second guard after the event. The host samples only up to the
+// first failed live check. Bit 1 checks exhaustion, 2 charges activation,
+// 4 emits the first cast notice and 8 allows the instance to be registered.
+pub fn players_activation(veto: bool, online: bool, revoked: bool, dead: bool, afterglow: bool, same_world: bool, current: bool, removed_access: bool, started: bool, passive: bool, charge: bool) -> i32 {
+    if veto || !online || revoked || (dead && !afterglow) { return 0 }
+    if !same_world || !current || removed_access { return 0 }
+    if started { return 8 }
+    if passive { return if charge { 10 } else { 8 } }
+    if charge { return 15 }
+    9
+}
+
+// Return the indexes that expire in this frame, in their original order.
+// Use the same time sample for every entry, including simultaneous expiries.
+pub fn players_expirations(now: i64, size: i32, mut times: [i64]) -> i32 {
+    if size < 0 || size.to_u64() > times.len() { return -1 }
+    let out: u64 = 0
+    for i in 0..size.to_u64() {
+        if !players_cooling(times[i], now) {
+            times[out] = i.to_i64()
+            out += 1
+        }
+    }
+    out.to_i32()
+}
+
+// Each contact probe ends at most a quarter block from the last probe.
+// Keep one sample even for a stationary field, reject unreasonable sweeps.
+pub fn players_contact_count(length: f64) -> i32 {
+    if !length.is_finite() || length > 128.0 { return 0 }
+    if length <= 0.25 { return 1 }
+    let quarters = length / 0.25
+    let whole = quarters.to_i32()
+    if whole.to_f64() < quarters { whole + 1 } else { whole }
+}
+
+// Absolute wall clocks stay signed 64-bit. A duration is clipped before
+// addition, while elapsed-time differences use Java long semantics.
+pub fn players_deadline(base_time: i64, duration: i64) -> i64 {
+    base_time.wrapping_add(std.num.min(duration, std.i64.MAX.wrapping_sub(base_time)))
+}
+
+pub fn players_global_lock(now: i64, deadline: i64, grace: i64) -> bool {
+    now.wrapping_sub(deadline) <= grace
+}
+
+pub fn players_cooling(deadline: i64, now: i64) -> bool {
+    now < deadline
+}
+
+// Derive the cache delay in ticks. Less than half a second expires now.
+pub fn players_cache_delay(last_access: i64, lifetime: i64, now: i64) -> i64 {
+    let remaining = last_access.wrapping_add(lifetime).wrapping_sub(now)
+    if remaining < 500 { return 0 }
+    remaining / 50
+}
+
+// -1 is an inherited grant only for children. An ordinary grant becomes due
+// exactly on its deadline, before parent-linked cleanup is attempted.
+pub fn players_grant_due(expiry: i64, now: i64, child: bool) -> bool {
+    !(child && expiry == -1) && now >= expiry
+}
+
+pub fn players_next_grant(now: i64, deadlines: [i64]) -> i64 {
+    let soonest = std.i64.MAX
+    for i in 0..deadlines.len() {
+        let value = deadlines[i]
+        if value > now && value < soonest { soonest = value }
+    }
+    soonest
+}
+
+// Children inherit the longest eligible parent duration, including a
+// temporary Avatar grant covering their primary parent.
+pub fn players_remaining(expiry: i64, now: i64, parents: [i64]) -> i64 {
+    let end_time = expiry
+    if expiry == -1 {
+        end_time = 0
+        for i in 0..parents.len() { end_time = std.num.max(parents[i], end_time) }
+    }
+    // Reject expired grants before subtraction can wrap a corrupt timestamp into a future duration.
+    if end_time <= now { return 0 }
+    end_time.wrapping_sub(now)
+}
+
+pub fn players_shorten(remaining: i64, adjustment: i64) -> i64 {
+    std.num.max(0, remaining.wrapping_add(adjustment))
+}
+
+// -1 rejects a change to an expired grant, 0 requests the removal event.
+pub fn players_adjust_grant(before: i64, now: i64, delta: i64) -> i64 {
+    if before <= now { return -1 }
+    let expiry = players_deadline(before, delta)
+    if expiry <= now { return 0 }
+    expiry
+}
+
+// First cast replaces the current Spirit. The opposite cast restores the
+// original profile instead of capturing the temporary hotbar again.
+// 0 rejects, 1 restores, 2 purifies, 3 corrupts.
+pub fn players_spirit_action(owns_source: bool, active: bool, light: bool) -> i32 {
+    if !owns_source { return 0 }
+    if active { return 1 }
+    if light { return 2 }
+    3
+}
+
+// Resume an intentionally cleared bar as empty. A missing or now unusable
+// preset may fall back once. Do not commit an empty fallback.
+pub fn players_spirit_loadout(cleared: bool, empty: bool, tried_default: bool) -> i32 {
+    if cleared || !empty { return 1 }
+    if tried_default { return 0 }
+    2
+}

@@ -1,0 +1,144 @@
+namespace havens
+
+// Batched geometry. Neither buffer escapes the call. The build combines
+// these routines with the typed gameplay modules under rules/.
+priv const UNSUPPORTED: i32 = -2
+
+// Grid bounds are computed with Bukkit floor semantics. AirBlast tests centers
+// (+0.5) and the general block query tests corners (+0). Emit in x/y/z order.
+priv fn sphere(d: [f64], mut cells: [i32]) -> i32 {
+    if cells.len() < 6 || d.len() < 5 { return UNSUPPORTED }
+    let ox = cells[0]
+    let oy = cells[1]
+    let oz = cells[2]
+    let nx = cells[3]
+    let ny = cells[4]
+    let nz = cells[5]
+    if nx < 1 || ny < 1 || nz < 1 { return UNSUPPORTED }
+    if cells.len() / 3 / nx.to_u64() / ny.to_u64() < nz.to_u64() { return UNSUPPORTED }
+    let limit = d[3]
+    let shift = d[4]
+    let n: u64 = 0
+    for ix in 0..nx.to_u64() {
+        let x = ox + ix.to_i32()
+        let dx = x.to_f64() + shift - d[0]
+        if dx*dx > limit { continue }
+        for iy in 0..ny.to_u64() {
+            let y = oy + iy.to_i32()
+            let dy = y.to_f64() + shift - d[1]
+            let xy = dx*dx + dy*dy
+            if xy > limit { continue }
+            for iz in 0..nz.to_u64() {
+                let z = oz + iz.to_i32()
+                let dz = z.to_f64() + shift - d[2]
+                if xy + dz*dz <= limit {
+                    cells[n] = x
+                    cells[n+1] = y
+                    cells[n+2] = z
+                    n += 3
+                }
+            }
+        }
+    }
+    n.to_i32()
+}
+
+// Inclusive radius, strictly improving distance. Keep both indexes separate
+// so large lists cannot overflow a flattened index. No hit is a valid result.
+priv fn nearest(mut d: [f64], mut pair: [i32], left: u64, right: u64) -> i32 {
+    if pair.len() < 2 || 2 + (left+right)*3 > d.len() { return UNSUPPORTED }
+    let limit = d[0]
+    let best = d[1]
+    let hit: i32 = 0
+    let base = 2 + left*3
+    for i in 0..left {
+        let a = 2 + i*3
+        let x = d[a]
+        let y = d[a+1]
+        let z = d[a+2]
+        for j in 0..right {
+            let b = base + j*3
+            let dx = x - d[b]
+            let xx = dx*dx
+            if xx > limit || xx >= best { continue }
+            let dy = y - d[b+1]
+            let xy = xx + dy*dy
+            if xy > limit || xy >= best { continue }
+            let dz = z - d[b+2]
+            let dist = xy + dz*dz
+            if dist <= limit && dist < best {
+                best = dist
+                d[1] = dist
+                pair[0] = i.to_i32()
+                pair[1] = j.to_i32()
+                hit = 1
+                if best == 0.0 { return hit }
+            }
+        }
+    }
+    hit
+}
+
+// Use Java's exact sin/cos table. A separate pair of scaled basis vectors
+// per ring preserves normalization rounding at block faces.
+priv fn disk(mut d: [f64], count: u64) -> i32 {
+    let start = 72 + count*6
+    if start + count*108 > d.len() { return UNSUPPORTED }
+    for i in 0..count {
+        let b = 72 + i*6
+        for a in 0..36 {
+            let c = d[a*2]
+            let s = d[a*2+1]
+            let p = start + i*108 + a*3
+            d[p] = d[b]*c + d[b+3]*s
+            d[p+1] = d[b+1]*c + d[b+4]*s
+            d[p+2] = d[b+2]*c + d[b+5]*s
+        }
+    }
+    (count*108).to_i32()
+}
+
+// Filter each secondary-source search. The host keeps the
+// nearest-first offset list. Compact its indexes in place, never reorder it.
+// d = grid origin, player block, feet X/Z, horizontal gaze X/Z, eye, range².
+priv fn sources(d: [f64], mut offsets: [i32], n: u64, flags: i32) -> i32 {
+    if d.len() < 14 || n*3 > offsets.len() { return UNSUPPORTED }
+    let patch = flags >= 2
+    let earth = flags == 1 || flags == 3
+    let used: u64 = 0
+    for i in 0..n {
+        let x = d[0] + offsets[i*3].to_f64()
+        let y = d[1] + offsets[i*3+1].to_f64()
+        let z = d[2] + offsets[i*3+2].to_f64()
+        if patch {
+            let dx = x-d[3]
+            let dy = y-d[4]
+            let dz = z-d[5]
+            if dy >= -3.0 && dy <= 3.0 && dx*dx + dy*dy + dz*dz <= 36.0 { continue }
+        }
+        if earth {
+            if x == d[3] && z == d[5] { continue }
+            if (x + 0.5 - d[6])*d[8] + (z + 0.5 - d[7])*d[9] < -0.01 { continue }
+        }
+        let dx = d[10] - (x + 0.5)
+        let dy = d[11] - (y + 0.5)
+        let dz = d[12] - (z + 0.5)
+        if dx*dx + dy*dy + dz*dz > d[13] { continue }
+        offsets[used] = i.to_i32()
+        used += 1
+    }
+    used.to_i32()
+}
+
+@export("hb_batch")
+pub fn batch(mut values: [f64], mut indexes: [i32], op: i32, a: i32, b: i32) -> i32 {
+    if a < 0 || b < 0 { return UNSUPPORTED }
+    match op {
+        0 => 5001,
+        1 => sphere(values, mut indexes),
+        2 => nearest(mut values, mut indexes, a.to_u64(), b.to_u64()),
+        3 => disk(mut values, a.to_u64()),
+        4 => sources(values, mut indexes, a.to_u64(), b),
+        _ => UNSUPPORTED
+    }
+}

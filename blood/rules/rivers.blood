@@ -1,0 +1,130 @@
+// Surge source commitment, wave contact and wall delivery. Each command
+// list runs low nibble first and can be interrupted at any live callback.
+
+// A second request arms a moving wave for ice before reading config.
+// A portable origin bypasses normal source selection and replacement.
+// 1 arm ice, 2 reserve bottle, 3 prepare terrain or stored supply,
+// 4 acquire previous cast, 5 replace it, 6 register, 7 timestamp.
+pub fn rivers_open_wave(portable: bool, moving: bool, freezing: bool) -> i32 {
+    if !portable && moving && !freezing { return 1 }
+    let register: i32 = 6 + 16*7
+    if portable { return 2 + 16*4 + 256*register }
+    3 + 16*4 + 256*5 + 4096*register
+}
+
+// A short wave drops its aim. A short wall keeps the focus unchanged.
+// 1 reset, 2 protect, 3 spend bottle, 4 spend terrain, 5 start flight,
+// 6 cooldown, 7 commit aim, 8 resolve, 9 lift, 10 set wall anchor,
+// 11 activate portable wall, 12 gather terrain.
+pub fn rivers_launch(wall: bool, route: i32) -> i32 {
+    if route == 0 {
+        if wall { return 0 }
+        return 1
+    }
+    let bottle = route == tsunami_op_portable
+    if wall {
+        if bottle { return 10 + 16*11 }
+        return 10 + 16*12
+    }
+    let pay: i32 = if bottle { 3 } else { 4 }
+    let flight: i32 = if bottle { 8 } else { 9 }
+    2 + 16*pay + 256*5 + 4096*6 + 65536*7 + 1048576*flight
+}
+
+// Keep a short terrain draw distinct from a missing source. Only a
+// complete miss permits portable fallback, which is queried separately.
+pub fn rivers_source(terrain: bool, enough: bool, stored: bool) -> i32 {
+    if terrain {
+        if enough { return tsunami_op_focus }
+        return tsunami_op_cancel
+    }
+    if stored { return tsunami_op_portable }
+    0
+}
+
+// For both direct and delivered water, publish the paid state and capture
+// the start tick before cooldown callbacks. Never refund a rejected draw.
+// 1 retire, 2 clear intake, 3 make returnable, 4 sustain, 5 timestamp, 6 cooldown.
+pub fn rivers_activate(paid: bool, removed: bool) -> i32 {
+    if !paid || removed { return 1 }
+    2 + 16*3 + 256*4 + 4096*5 + 65536*6
+}
+
+// Terrain intake has two waypoints. The source must still be usable at
+// the second one. A cooldown listener may close the wall before it forms.
+// 1 remove, 2 follow head, 3 finish rise, 4 arrive, 5 verify, 6 pay, 7 form.
+pub fn rivers_delivery(phase: i32) -> i32 {
+    if phase < 0 { return 1 }
+    if phase == 0 { return 2 }
+    if phase == 1 { return 3 }
+    4 + 16*5 + 256*6 + 4096*7
+}
+
+// During overlap a retained, exposed wave cell stays in place. Retire
+// everything else before laying the next disc. Each placement can remove
+// the wave, so check the owner before touching neighboring lava.
+// 0..3 retain flags keyed by sampled/exposed, 4..5 new/held commands.
+// 1 place, 2 verify cast, 3 cool. Return the natural water bubble period.
+pub fn rivers_layers(solidify: bool, mut actions: [i32]) -> i32 {
+    for slot in 0..4 {
+        let sampled = slot >= 2
+        let exposed = slot % 2 == 1
+        actions[slot] = if sampled && exposed { 1 } else { 0 }
+    }
+    let held: i32 = if solidify { 2 + 16*3 } else { 2 }
+    actions[4] = 1 + 16*held
+    actions[5] = held
+    8
+}
+
+// Rewind to the last visible water when nothing survived reconciliation.
+// Otherwise publish partner contacts before the screen and body contacts,
+// then let the live radius and destination determine the next frame.
+// 1 rewind, 2 recall, 3 partner, 4 screen, 5 contacts, 6 advance.
+pub fn rivers_wave(empty: bool, linked: bool) -> i32 {
+    if empty { return 1 + 16*2 }
+    let screen: i32 = 4 + 16*5 + 256*6
+    if linked { 3 + 16*screen } else { screen }
+}
+
+// A freeze ends target traversal immediately. Immune bodies can still be
+// extinguished and released. Compose the trigger with live velocity before
+// the path veto. Never query velocity for the freezing branch.
+// 1 freeze, 2 push, 3 extinguish, 4 release hold.
+pub fn rivers_impact(contact: i32, vx: f64, vy: f64, vz: f64, mut impulse: [f64]) -> i32 {
+    if contact == 2 { return 1 }
+    impulse[0] = vx + impulse[0]
+    impulse[1] = vy + impulse[1]
+    impulse[2] = vz + impulse[2]
+    let release: i32 = 3 + 16*4
+    if contact == 1 { 2 + 16*release } else { release }
+}
+
+// Only exposed ice consumes a ring unit. The host samples the jitter
+// after installing the revert listener and the cue after storing the lease.
+pub fn rivers_ice(duration: i64, jitter: i32, mut budget: [i64]) -> i64 {
+    budget[0] = budget[0].wrapping_sub(1)
+    duration.wrapping_add(jitter.to_i64())
+}
+
+// Resolve fresh cells for both values of the wall switch once per disc.
+// Hooks may flip the switch mid-sample. An unfrozen water cell is displayed
+// without a lease. Existing cells retain their independent phase overrides.
+// 1 place, 2 publish ownership, 3 bubbles, 4 record, 5 update existing.
+pub fn rivers_wall_cells(mut actions: [i32]) -> i32 {
+    for state in 0..4 {
+        let water = state % 2 == 1
+        let ice = state >= 2
+        actions[state] = if water && !ice { 3 + 16*4 } else { 1 + 16*2 + 256*4 }
+    }
+    actions[4] = 5 + 16*4
+    7
+}
+
+// Full wall toggles discard local overrides before the first block event.
+// Return the target phase and refresh order independently of later edits.
+// 1 thaw, 2 freeze, 3 reset overrides, 4 refresh owned layers.
+pub fn rivers_toggle(frozen: bool) -> i32 {
+    let phase: i32 = if frozen { 1 } else { 2 }
+    phase + 16*3 + 256*4
+}

@@ -1,0 +1,111 @@
+// Eclipse. The source must be a different ability and the deadline is
+// exclusive. After cancellable hooks only the stage is rechecked.
+pub fn solar_eclipse(event: i32, stage: i32, now: i64, reach: i32, flag: bool, mut clock: [i64]) -> i32 {
+    if clock.len() < 1 { return 0 }
+    if event == 5 { return if stage == 0 { 1 } else { 0 } }
+    if event == 6 { return if stage == 0 && !flag && now < clock[0] { 1 } else { 0 } }
+    if event == 7 { return if stage == 2 { 1 } else { 0 } }
+    dance_eclipse(event, stage, now, reach, flag, mut clock)
+}
+
+// Pass and guard clearance, point checks, and charge radii by live stage.
+// An intervening punch can consume the charge while the pass is drawing.
+pub fn solar_optics(enabled: bool, pvp: bool, mut widths: [f64]) -> bool {
+    if !enabled || !pvp || widths.len() < 8 { return false }
+    widths[0] = 0.08
+    widths[1] = 0.1
+    widths[2] = 0.01
+    for i in 0..5 {
+        widths[3+i] = if i == 2 { 0.56 } else { 0.18 }
+    }
+    true
+}
+
+pub fn solar_chest(height: f64) -> f64 {
+    rock_min(1.05, height * 0.6)
+}
+
+pub fn solar_guard(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, fx: f64, fy: f64, fz: f64, radius: f64) -> bool {
+    joint_guard(x-cx, y-cy, z-cz, fx, fy, fz, radius)
+}
+
+// Host samples exact Java trig at the requested angles. Ring choices are
+// the moving dark cap, the light double-wave, and the eight molten chips.
+pub fn solar_angles(kind: i32, tick: i32, circle: f64, mut points: [f64]) -> i32 {
+    let count: u64 = if kind == 1 { 6 } else { 8 }
+    if points.len() < count*4 { return 0 }
+    for i in 0..count {
+        let angle = if kind == 0 { -0.11*tick.to_f64() + i.to_f64()*circle/8.0 }
+            else if kind == 1 { tick.to_f64()*0.17 + i.to_f64()*circle/6.0 }
+            else { circle*i.to_f64()/4.0 }
+        points[i*4+3] = angle
+        if kind == 1 { points[i*4+1] = 2.0 * angle }
+    }
+    count.to_i32()
+}
+
+// MoltenSiege. Generate spawn diameter and flame spread for both possible
+// contact clearances as well as the smaller fragments.
+pub fn solar_magma(mut shape: [f64]) -> i32 {
+    if shape.len() < 10 { return 0 }
+    let count = breach_magma(mut shape)
+    for i in 0..count.to_u64() {
+        shape[5+i] = shape[i]*2.0
+        shape[7+i] = shape[i]*0.7
+    }
+    shape[9] = shape[4]*2.0
+    count
+}
+
+pub fn solar_handoff(x: f64, y: f64, z: f64, ox: f64, oy: f64, oz: f64, mut rays: [f64]) -> bool {
+    if rays.len() < 11 { return false }
+    let dx = x-ox
+    let dy = y-oy
+    let dz = z-oz
+    rays[8] = dx
+    rays[9] = dy
+    rays[10] = dz
+    siege_handoff(dx, dy, dz, mut rays)
+}
+
+pub fn solar_punch(owner: bool, formed: bool, launched: bool) -> bool {
+    owner && formed && !launched
+}
+
+pub fn solar_launch(x: f64, y: f64, z: f64, cx: f64, cy: f64, cz: f64, mut launch: [f64]) -> bool {
+    if launch.len() < 3 { return false }
+    breach_launch(x-cx, y-cy, z-cz, mut launch)
+}
+
+// A command to fly carries the exact delta used in both collision and
+// interception. Fragments already have velocity in blocks per tick.
+pub fn solar_molten(tick: i32, fragments: bool, age: i32, formed: bool, launched: bool, distance: f64, dx: f64, dy: f64, dz: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 8 { return 7 }
+    let actions = siege_molten(tick, fragments, age, formed, launched, distance, mut frame)
+    if actions == 3 {
+        frame[5] = dx*frame[3]
+        frame[6] = dy*frame[3]
+        frame[7] = dz*frame[3]
+    }
+    actions
+}
+
+// Tail slots carry display spread and counts for the rock and its chips.
+pub fn solar_flight(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, radius: f64, mut sweep: [f64]) -> i32 {
+    if sweep.len() < 99 { return -1 }
+    sweep[96] = radius * 0.55
+    sweep[97] = 8.0
+    sweep[98] = 2.0
+    siege_flight(x, y, z, dx, dy, dz, radius, mut sweep)
+}
+
+// A route blocked by solid terrain detonates only on a permitted path.
+// A live enemy contact commits to one strike, with attribution recorded
+// before invoking the damage hook. Guards retire the shot directly.
+pub fn solar_contact(body: bool, valid: bool, permitted: bool, guarded: bool) -> i32 {
+    if body {
+        if !permitted || guarded { return 0 }
+        return if valid { 3 } else { 2 }
+    }
+    if valid && permitted { 1 } else { 2 }
+}

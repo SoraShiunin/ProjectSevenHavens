@@ -1,0 +1,119 @@
+// Evaporate authorizes a water cell from its actual liquid surface, then
+// the lower of that surface and the cell center. Falling water uses the
+// full liquid height. Preserve the two additions on Y at world precision.
+pub fn furnace_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, level: i32, surface: bool, fallback: bool, mut ray: [f64]) -> f64 {
+    if ray.len() < 3 { return -1.0 }
+    let top = ty
+    if surface {
+        let amount = if level >= 8 { 8 } else { 8-level }
+        let offset = amount.to_f64()/9.0 - 0.001 - 0.5
+        let shift = if fallback { std.f64.minimum(0.0, offset) } else { offset }
+        top += shift
+    }
+    let dx = tx-x
+    let dy = top-y
+    let dz = tz-z
+    let square = dx*dx + dy*dy + dz*dz
+    if square < 0.000001 { return 0.0 }
+    let length = std.f64.sqrt(square)
+    ray[0] = dx/length
+    ray[1] = dy/length
+    ray[2] = dz/length
+    length
+}
+
+// The initial radius and selection range use distinct ceilings. Admission
+// and permission callbacks remain between the two setting observations.
+pub fn furnace_limit(value: f64, selection: bool) -> f64 {
+    let ceiling: f64 = if selection { 48.0 } else { 8.0 }
+    std.f64.maximum(0.0, std.f64.minimum(ceiling, value))
+}
+
+// A field lasts through its final allowed tick. No time is charged while
+// the lead is moving. Both fields sample their clock after arrival.
+pub fn furnace_clock(now: i64, started: i64, duration: i32, steam: bool) -> i64 {
+    if steam && started < 0 { return 0 }
+    let age = now.wrapping_sub(started)
+    if steam {
+        if age > 80 { return -1 }
+        return 0
+    }
+    if age >= duration.to_i64() { return -1 }
+    age
+}
+
+// Tick zero is reserved for re-planning only the remaining, already
+// exposed cells after a nested callback. No new front is published there.
+// Extras following the eight XZ pairs are radius, publish flag, cell budget
+// and lift inspection limit.
+pub fn furnace_front(tick: i64, radius: f64, queued: i32, budget: i32, spread: f64, opening: bool, mut field: [f64]) -> i32 {
+    if field.len() < 20 { return 0 }
+    let count = torches_evaporate(tick, radius, queued, budget, mut field)
+    field[17] = if tick != 0 && (opening || field[16] != spread) { 1.0 } else { 0.0 }
+    field[18] = 8.0
+    field[19] = 256.0
+    count
+}
+
+// A hostile shot must be within the current sphere, not merely inside
+// the horizontal footprint used to drain source water. During setup,
+// falling and displacing shots belong to ordinary projectile contact.
+pub fn furnace_shot(lift: bool, progressing: bool, setting_up: bool, displacing: bool, falling: bool, opened: i64, spread: f64, distance_sq: f64) -> bool {
+    if lift { return progressing && setting_up && !displacing && !falling }
+    opened >= 0 && distance_sq <= spread*spread
+}
+
+
+// Electrify captures a read-only tree once. The parent array is ordered
+// by discovery, so each hop can be replaced in place by its true route
+// depth. Manhattan distance would allow shortcuts around protected cells.
+pub fn furnace_hops(mut links: [i32]) -> bool {
+    if links.len() < 1 { return false }
+    links[0] = 0
+    for i in 1..links.len() {
+        let parent = links[i]
+        if parent < 0 || parent.to_u64() >= i { return false }
+        links[i] = links[parent.to_u64()] + 1
+    }
+    true
+}
+
+// Read configuration before any start hooks. Preserve NaN in the damage
+// setting so a non-positive test still skips the wet damage callback.
+pub fn furnace_lightning(duration: i32, damage: f64, mut setup: [f64]) -> i32 {
+    if setup.len() < 8 { return 0 }
+    setup[0] = std.f64.maximum(0.0, std.f64.minimum(damage, 100.0))
+    setup[1] = 2.5
+    setup[2] = 5.0
+    setup[3] = 95.0
+    setup[4] = 0.08
+    setup[5] = 0.45
+    setup[6] = 7.0
+    setup[7] = 128.0
+    std.num.clamp(duration, 1, 1200)
+}
+
+// Preserve the first water overlap in preference to the last metal one.
+// The reservation expires ten ticks after a valid contact, even if a
+// damage listener subsequently vetoes the actual water damage.
+// Output holds the deadline and wet damage flag. The return is the cell slot.
+pub fn furnace_touch(cells: [f64], active: i32, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, age: i64, damage: f64, mut contact: [i64]) -> i32 {
+    if contact.len() < 2 { return -1 }
+    let slot = volt_field_contact(cells, active, min_x, min_y, min_z, max_x, max_y, max_z)
+    if slot < 0 { return -1 }
+    contact[0] = age.wrapping_add(10)
+    contact[1] = if cells[slot.to_u64()*7+6] != 0.0 && damage > 0.0 { 1 } else { 0 }
+    slot
+}
+
+// Lightningbenders are immune to both statuses. Ordinary movement
+// immunity blocks only the slow. Weakness is revalidated by the host
+// after the slow hook and can still be applied to an immune mover.
+pub fn furnace_status(lightning: bool, immune: bool, mut status: [i32]) -> i32 {
+    if lightning || status.len() < 4 { return 0 }
+    status[0] = 15
+    status[1] = 1
+    status[2] = 15
+    status[3] = 0
+    if immune { 2 } else { 3 }
+}

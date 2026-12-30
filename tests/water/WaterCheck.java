@@ -99,6 +99,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     private int floor, elapsed, total, swingCount, vetoedShots, vetoedBindings, denied;
     private String current = "setup";
     private boolean started, vetoShot, vetoArms, protect, registered;
+    private Block teleportOnEdit;
     private boolean interruptDraw;
     private IceBullet bullet;
     private double bulletBalance;
@@ -111,6 +112,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     private BukkitTask task;
     private Block source;
     private WaterSourceVolume.Selection iceSupply;
+    private TempBlock phaseThaw;
     private WaterManipulation shot, nextShot;
     private OctopusForm octopus;
     private Torrent torrent;
@@ -167,6 +169,12 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             source = cell(7, 0, 7);
             for (Session session : sessions) session.prepare();
             RegionProtection.registerRegionProtection(this, (p, at, ability) -> {
+                if (p == two && teleportOnEdit != null && ability instanceof PhaseChange
+                        && teleportOnEdit.equals(at.getBlock())) {
+                    teleportOnEdit = null;
+                    require(two.teleport(new Location(world, 2.5, floor + 1, 4.5)), "move caster during region check");
+                    return false;
+                }
                 if (!protect || p != one || !source.equals(at.getBlock())) return false;
                 denied++;
                 return true;
@@ -233,7 +241,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             bp.getAbilities().putAll(BINDINGS);
             ComboManager.forget(p);
             for (String key : List.of("WaterSpout", "WaterSpoutWave", "IceWave", "IceBullet", "IceBlast", "IceSpikeBlast", "HealingWaters", "SurgeWall", "SurgeWave", "PhaseChange",
-                    "PhaseChangeFreeze", "WaterManipulation", "OctopusForm", "Torrent", "WaterArms", "WaterArms_LEFT", "WaterArms_RIGHT"))
+                    "PhaseChangeFreeze", "PhaseChangeMelt", "WaterManipulation", "OctopusForm", "Torrent", "WaterArms", "WaterArms_LEFT", "WaterArms_RIGHT"))
                 bp.removeCooldown(key);
             require(!p.hasPermission("bending.stamina.bypass") && bp.canIcebend(), "ice / stamina setup");
             face(p, null);
@@ -314,6 +322,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         }
         if (bloodTeam != null) bloodTeam.unregister();
         restoreBloodCooldown.run();
+        if (phaseThaw != null && !phaseThaw.isReverted()) phaseThaw.revertBlock();
         for (var entry : arena.entrySet()) entry.getKey().setBlockData(entry.getValue(), false);
         if (failure == null) getLogger().info("WATERCHECK COMPLETE");
         else getLogger().log(Level.SEVERE, "WATERCHECK FAILED " + current, failure);
@@ -358,11 +367,15 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     }
 
     private void sneak(boolean down) {
-        require(one.isSneaking() != down, "unexpected sneak state before " + down);
-        var event = new PlayerToggleSneakEvent(one, down);
+        sneak(one, down);
+    }
+
+    private void sneak(Player player, boolean down) {
+        require(player.isSneaking() != down, "unexpected sneak state before " + down);
+        var event = new PlayerToggleSneakEvent(player, down);
         Bukkit.getPluginManager().callEvent(event);
         require(!event.isCancelled(), "sneak denied");
-        one.setSneaking(down);
+        player.setSneaking(down);
     }
 
     private void punch(Player p) {
@@ -453,7 +466,9 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         once("accepted turns, matching rays, cancelled movement and teleport", this::castTurn);
         once("previous turn expires before the next cast", () -> require(
                 GeneralMethods.getBendingEye(one).getYaw() == one.getEyeLocation().getYaw(), "stale aim"));
-        // Run before any water, ice or bottles are introduced to the arena.
+        phaseCycle(true);
+        phaseCycle(false);
+        // The PhaseChange fixtures have restored the dry arena. Test plants before adding other supplies.
         plantSource(Material.SHORT_GRASS, Material.AIR);
         plantSource(Material.OAK_LEAVES, Material.MANGROVE_ROOTS);
         torrentPatch(false);
@@ -702,7 +717,10 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         cow.setVelocity(new Vector());
     }
 
-    private void bloodPunch(int acquired) {
+    private long bloodSent;
+    private double bloodBalance;
+
+    private void bloodPunch() {
         double before = Stamina.remaining(one);
         double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.Bloodbending.AddTarget");
         require(cost == 120 && ConfigManager.staminaConfig.get().getDouble("Abilities.Bloodbending.PerSecond") == 80
@@ -710,8 +728,34 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         int swings = swingCount;
         punch(one);
         require(swingCount == swings + 1, "Bloodbending punch did not reach swing routing");
-        require(Math.abs(before - Stamina.remaining(one) - acquired * cost) < 1e-6,
-                "expected " + acquired + " paid acquisitions");
+        bloodSent = CoreAbility.getCurrentTick();
+        bloodBalance = Stamina.remaining(one);
+        require(Math.abs(before - bloodBalance) < 1e-6, "Bloodbending charged on swing before pulse contact");
+    }
+
+    private boolean bloodArrival(int index) {
+        long age = CoreAbility.getCurrentTick() - bloodSent;
+        Cow target = bloodTargets.get(index);
+        boolean arrived = Bloodbending.isBloodbent(target);
+        double now = Stamina.remaining(one);
+        double debit = bloodBalance - now;
+        bloodBalance = now;
+        require(!blood.isRemoved() && !Bloodbending.isBloodbent(two)
+                && (index == 0 ? !Bloodbending.isBloodbent(bloodTargets.getLast())
+                               : Bloodbending.getBloodbender(bloodTargets.getFirst()) == profile(one))
+                && blood.consumesSustainedStamina() == (index > 0 || arrived),
+                "Bloodbending unexpected ownership in flight, target=" + index + " age=" + age);
+        // Sustained cost is assessed before progress, once for the already-held group.
+        // Regeneration is still possible while the first pulse travels.
+        double expected = (index == 0 ? 0 : 80.0 / 20) + (arrived ? 120 : 0);
+        require(expected == 0 ? debit <= 1e-6 : Math.abs(debit - expected) < 1e-6,
+                "Bloodbending target=" + index + " age=" + age + " arrived=" + arrived
+                        + " debit=" + debit + " expected=" + expected);
+        if (!arrived) return false;
+        require(age >= (index == 0 ? 4 : 6) && Bloodbending.getBloodbender(target) == profile(one),
+                "early or foreign Bloodbending pulse, target=" + index + " age=" + age);
+        getLogger().info("WATERCHECK BLOOD target=" + index + " travel=" + age + " debit=" + debit);
+        return true;
     }
 
     private void requireGroup() {
@@ -752,32 +796,42 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             blood = CoreAbility.getAbility(one, Bloodbending.class);
             require(blood != null && !blood.consumesSustainedStamina() && before == Stamina.remaining(one),
                     "preparation charged or auto-captured");
-            bloodPunch(0);
+            bloodPunch();
             require(!Bloodbending.isBloodbent(two) && !Bloodbending.isBloodbent(first), "team member captured");
         });
-        once("Bloodbending one paid target per tick", () -> {
+        once("Bloodbending one pulse per tick", () -> {
             Cow first = bloodTargets.getFirst();
             bloodTeam.removeEntry(first.getUniqueId().toString());
             Cow second = bloodTarget(10.5);
-            bloodPunch(1);
-            bloodPunch(0);
-            require(Bloodbending.getBloodbender(first) == profile(one) && !Bloodbending.isBloodbent(second)
-                    && !Bloodbending.isBloodbent(two), "wrong target or duplicate acquisition");
+            bloodPunch();
+            positionBloodTarget(first, 4.5, 8.5);
+            bloodPunch();
+            positionBloodTarget(first, 7.5, 8.5);
+            require(!Bloodbending.isBloodbent(first) && !Bloodbending.isBloodbent(second)
+                    && !Bloodbending.isBloodbent(two) && !blood.consumesSustainedStamina(), "instant acquisition");
         });
+        stages.add(new Stage("Bloodbending first pulse pays on contact", 12, () -> bloodArrival(0)));
         once("Bloodbending add behind held target", () -> {
-            bloodPunch(1);
+            positionBloodTarget(bloodTargets.getFirst(), 7.5, 8.5);
+            positionBloodTarget(bloodTargets.getLast(), 7.5, 10.5);
+            bloodPunch();
+            require(!Bloodbending.isBloodbent(bloodTargets.getLast()), "instant second acquisition");
+        });
+        stages.add(new Stage("Bloodbending second pulse pays on contact", 12, () -> {
+            if (!bloodArrival(1)) return false;
             requireGroup();
             positionBloodTarget(bloodTargets.getFirst(), 4.5, 8.5);
             positionBloodTarget(bloodTargets.getLast(), 10.5, 8.5);
             face(two, null);
-        });
+            return true;
+        }));
         once("Bloodbending group guidance and empty punch", () -> {
             requireGroup();
             Vector left = Bloodbending.getBloodbendingVector(bloodTargets.getFirst());
             Vector right = Bloodbending.getBloodbendingVector(bloodTargets.getLast());
             require(left != null && right != null && left.getX() > 0 && right.getX() < 0
                     && left.getZ() > 0 && right.getZ() > 0, "group did not converge ahead of caster");
-            bloodPunch(0);
+            bloodPunch();
             requireGroup();
         });
         once("Bloodbending add-only mode keeps held targets", () -> {
@@ -787,7 +841,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
             Object prior = config.get(key);
             try {
                 config.set(key, false);
-                bloodPunch(0);
+                bloodPunch();
                 requireGroup();
             } finally {
                 config.set(key, prior);
@@ -800,7 +854,7 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                     "new teammate was not independently released");
             positionBloodTarget(first, 7.5, 8.5);
             second.setVelocity(new Vector());
-            bloodPunch(0);
+            bloodPunch();
             require(blood.isRemoved() && !Bloodbending.isBloodbent(first) && !Bloodbending.isBloodbent(second)
                     && profile(one).isOnCooldown("Bloodbending") && first.getVelocity().getZ() > 0
                     && second.getVelocity().lengthSquared() == 0, "throw missed or affected a released teammate");
@@ -923,6 +977,24 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     }
 
     private void returningTrail() {
+        once("an unloaded return cancels without refilling or leaving water", () -> {
+            face(one, null);
+            for (int z = 5; z <= 11; z++) put(cell(7, 2, z), Material.AIR);
+            one.getInventory().setItemInOffHand(new ItemStack(Material.GLASS_BOTTLE));
+            WaterReturn lost = new WaterReturn(one, cell(7, 2, 11));
+            require(lost.isStarted() && !lost.isRemoved() && WaterIntake.head(lost) != null, "missing return head");
+            // Model a cleared Bukkit world reference without unloading the fixture world.
+            lost.setLocation(new Location(null, 7.5, floor + 2.5, 11.5) {
+                @Override public World getWorld() { throw new IllegalArgumentException("World unloaded"); }
+            });
+            lost.progress();
+            require(lost.isRemoved() && intakeGone(lost) && !CoreAbility.hasAbility(one, WaterReturn.class),
+                    "unloaded return retained a cast or wake");
+            bottles(false);
+            require(!WaterReturn.hasPortableWater(one), "unloaded return granted water credit");
+            clearLane();
+            one.getInventory().setItemInOffHand(null);
+        });
         var path = new IntakePath();
         once("spent water starts returning to an empty bottle", () -> {
             face(one, null);
@@ -1334,13 +1406,35 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         }
     }
 
+    private void frostedIceBudget() {
+        // Keep this synchronous so native random ticks cannot change the age between checks.
+        put(source, Material.FROSTED_ICE);
+        source.setBlockData(Bukkit.createBlockData("minecraft:frosted_ice[age=2]"), false);
+        iceSupply = WaterSourceVolume.Selection.capture(source);
+        WaterManipulation probe = prepareSource();
+        int[] attempts = {0};
+        try {
+            require(WaterSourceVolume.isFinite(probe, source) && WaterSourceVolume.isFinite(probe, source, false)
+                    && WaterSourceVolume.canDraw(probe, source, 1) && !WaterSourceVolume.canDraw(probe, source, 2),
+                    "aged frosted ice must supply exactly one unit");
+            require(!WaterSourceVolume.draw(probe, source, 2, () -> { attempts[0]++; return true; })
+                    && attempts[0] == 0 && iceSupply.matches(source), "short ice draw charged or changed terrain");
+            require(!WaterSourceVolume.draw(probe, source, 1, () -> { attempts[0]++; return false; })
+                    && attempts[0] == 1 && iceSupply.matches(source), "rejected ice payment changed terrain or age");
+            require(WaterSourceVolume.draw(probe, source, 1, false, () -> { attempts[0]++; return true; })
+                    && attempts[0] == 2 && source.getType() == Material.AIR && WaterSourceVolume.spentIce(probe, source),
+                    "paid frosted ice draw did not leave its own exposed air layer");
+        } finally {
+            TempBlock spent = TempBlock.get(source);
+            if (spent != null && spent.getAbility().orElse(null) == probe) WaterSourceVolume.releaseLayer(spent);
+            probe.remove();
+        }
+        checkIceSupply();
+    }
+
     private void iceBudget() {
-        // Check aged frosted ice synchronously so native random ticks cannot melt the fixture.
-        for (Material type : List.of(Material.ICE, Material.PACKED_ICE, Material.BLUE_ICE, Material.FROSTED_ICE)) {
+        for (Material type : List.of(Material.ICE, Material.PACKED_ICE, Material.BLUE_ICE)) {
             put(source, type);
-            if (type == Material.FROSTED_ICE) {
-                source.setBlockData(Bukkit.createBlockData("minecraft:frosted_ice[age=2]"), false);
-            }
             iceSupply = WaterSourceVolume.Selection.capture(source);
             WaterManipulation probe = prepareSource();
             int units = WaterSourceVolume.LARGE_DRAW_UNITS;
@@ -1411,19 +1505,46 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         checkIceSupply();
     }
 
+    private void checkIceDraw(WaterSourceVolume.Selection adjacent) {
+        if (iceSupply.layer() == null) {
+            checkIceSupply();
+            return;
+        }
+        require(iceSupply.layer().isReverted() && !PhaseChange.getFrozenBlocksMap().containsKey(iceSupply.layer())
+                && source.getType() == Material.WATER && !TempBlock.owns(source) && !TempBlock.hasRecoveryRecord(source)
+                && !CoreAbility.hasAbility(one, PlantRegrowth.class) && !WaterReturn.hasPortableWater(one),
+                "spent PhaseChange ice did not expose its original water or granted extra supply");
+        require(adjacent.matches(adjacent.source()) && PhaseChange.getFrozenBlocksMap().get(adjacent.layer()) == two,
+                "one-unit shot displaced the neighboring PhaseChange layer");
+    }
+
     private void reusableIce() {
-        once("solid ice remains reusable and snow stays finite", this::iceBudget);
+        once("natural ice remains reusable and snow stays finite", this::iceBudget);
+        once("aged frosted ice is finite and recovers its exact age", this::frostedIceBudget);
         once("ice still requires permission, protection and matching ownership", this::rejectedIce);
-        // Reuse the same untouched natural block twice, then borrow the other player's frozen water.
+        // Reuse the same natural block twice, then spend only one of the other player's two ice cells.
+        Block neighbor = source.getRelative(-1, 0, 0);
+        WaterSourceVolume.Selection[] adjacent = new WaterSourceVolume.Selection[1];
         for (String draw : List.of("first", "repeat", "PhaseChange")) {
-            once(draw + " ice WaterManipulation launch", () -> {
-                if (draw.equals("PhaseChange")) {
+            if (draw.equals("PhaseChange")) {
+                once("aim a PhaseChange pulse at the pool", () -> {
                     put(source, Material.WATER);
-                    face(two, source, .99);
+                    put(neighbor, Material.WATER);
+                    face(two, source, .90);
                     punch(two);
+                    require(CoreAbility.hasAbility(two, PhaseChange.class) && source.getType() == Material.WATER,
+                            "missing or instant PhaseChange pulse");
+                });
+                stages.add(new Stage("PhaseChange pulse reaches borrowed ice", 16, () -> {
+                    if (source.getType() == Material.WATER || neighbor.getType() == Material.WATER) return false;
                     iceSupply = WaterSourceVolume.Selection.capture(source);
-                    require(source.getType() == Material.ICE && iceSupply.layer() != null, "phase ice missing");
-                }
+                    adjacent[0] = WaterSourceVolume.Selection.capture(neighbor);
+                    require(source.getType() == Material.ICE && iceSupply.layer() != null
+                            && neighbor.getType() == Material.ICE && adjacent[0].layer() != null, "phase ice missing");
+                    return true;
+                }));
+            }
+            once(draw + " ice WaterManipulation launch", () -> {
                 checkIceSupply();
                 BlockSource.forget(one);
                 ComboManager.forget(one);
@@ -1434,19 +1555,21 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                 shot = CoreAbility.getAbility(one, WaterManipulation.class);
                 require(shot != null && shot.isPrepared() && source.equals(shot.getSourceBlock())
                         && before == Stamina.remaining(one), "fresh ice selection failed or charged");
+                checkIceSupply();
+                require(WaterSourceVolume.isFinite(shot, source) == draw.equals("PhaseChange"), "incorrect ice budget");
                 face(one, null);
                 punch(one);
                 require(shot.isProgressing() && profile(one).isOnCooldown("WaterManipulation")
                         && Math.abs(before - Stamina.remaining(one) - 16) < 1e-6, "ice launch payment");
-                checkIceSupply();
+                checkIceDraw(adjacent[0]);
             });
             stages.add(new Stage(draw + " ice stream clears lift and moves forward", 12, () -> {
-                checkIceSupply();
-                require(!shot.isRemoved() && shot.isProgressing(), "intact ice obstructed its own lift");
+                checkIceDraw(adjacent[0]);
+                require(!shot.isRemoved() && shot.isProgressing(), "ice draw obstructed its own lift");
                 if (shot.isSettingUp() || shot.getSourceBlock().getZ() <= source.getZ()) return false;
                 require(shot.getSourceBlock().getType() == Material.WATER, "no moving head past the lift");
                 shot.remove();
-                checkIceSupply();
+                checkIceDraw(adjacent[0]);
                 profile(one).removeCooldown("WaterManipulation");
                 if (iceSupply.layer() != null) {
                     // Let the owning cast's normal range check release the layer on its next tick.
@@ -1455,10 +1578,13 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                 return true;
             }));
         }
-        stages.add(new Stage("borrowed ice thaws when the owner loses control", 4, () -> {
+        stages.add(new Stage("unspent ice thaws when the owner loses control", 4, () -> {
             if (CoreAbility.hasAbility(two, PhaseChange.class)) return false;
             require(source.getType() == Material.WATER && TempBlock.get(source) == null
-                    && !PhaseChange.getFrozenBlocksMap().containsKey(iceSupply.layer()), "phase cleanup lost");
+                    && !PhaseChange.getFrozenBlocksMap().containsKey(iceSupply.layer())
+                    && neighbor.getType() == Material.WATER && !TempBlock.owns(neighbor)
+                    && !PhaseChange.getFrozenBlocksMap().containsKey(adjacent[0].layer()), "phase cleanup lost");
+            put(neighbor, Material.STONE);
             profile(two).removeCooldown("PhaseChangeFreeze");
             profile(two).removeCooldown("PhaseChange");
             BlockSource.forget(two);
@@ -1782,6 +1908,9 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         once("FrostBreath clean early cancel", () -> {
             var bp = profile(one);
             face(one, null);
+            // Keep the previously thrown cow and teammate out of this cone.
+            positionBloodTarget(bloodTargets.getFirst(), 2.5, 10.5);
+            positionBloodTarget(bloodTargets.getLast(), 2.5, 12.5);
             bloodTeam.removeEntry(two.getName());
             require(two.teleport(new Location(world, 7.5, floor + 1, 6.5)), "position frost target");
             two.setFreezeTicks(0);
@@ -1815,29 +1944,48 @@ public final class WaterCheck extends JavaPlugin implements Listener {
                 return false;
             }
             require(tick == 30 && !frost.charging() && profile(one).isOnCooldown("FrostBreath")
-                    && Math.abs(frostStart - Stamina.remaining(one) - 16.4) < 1e-6,
-                    "burst timing, cooldown or first debit tick=" + tick + " cost=" + (frostStart - Stamina.remaining(one)));
+                    && Math.abs(frostStart - Stamina.remaining(one) - 16) < 1e-6,
+                    "burst timing, cooldown or activation tick=" + tick + " cost=" + (frostStart - Stamina.remaining(one)));
+            require(two.getFreezeTicks() == 0 && !held() && shards() == 0 && shards(frostCow) == 0
+                    && !frostCow.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS),
+                    "FrostBreath hit before the front advanced");
+            sneak(false);
+            require(!frost.isRemoved(), "release interrupted committed burst");
+            return true;
+        }));
+        once("FrostBreath first cloud reaches player", () -> {
+            require(frostTick == 31 && Math.abs(frostStart - Stamina.remaining(one) - 16.4) < 1e-6,
+                    "first cloud tick=" + frostTick + " debit=" + (frostStart - Stamina.remaining(one)));
             require(two.getFreezeTicks() >= 130 && two.getFreezeTicks() < two.getMaxFreezeTicks()
-                    && frostCow.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS) && frostCow.getFreezeTicks() == 0,
-                    "missing player frost cue or incorrect mob effect");
+                    && !frostCow.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS) && shards(frostCow) == 0,
+                    "missing player frost cue or premature mob contact");
             require(!frostBystander.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS),
                     "frost reached beyond the visible snow");
             require(shards() == 6 && held() && cell(7, 2, 6).getType().isAir()
                     && cell(7, 3, 6).getType().isAir(), "expected six non-solid ankle displays, found " + shards());
-            sneak(false);
-            require(!frost.isRemoved() && held(), "release interrupted committed burst");
-            return true;
-        }));
+        });
+        once("FrostBreath next cloud reaches cow", () -> {
+            require(frostTick == 32 && Math.abs(frostStart - Stamina.remaining(one) - 16.8) < 1e-6
+                    && held() && shards() == 6 && shards(frostCow) == 6
+                    && frostCow.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS) && frostCow.getFreezeTicks() == 0,
+                    "second cloud tick=" + frostTick + " debit=" + (frostStart - Stamina.remaining(one))
+                            + " cow shards=" + shards(frostCow));
+        });
         stages.add(new Stage("FrostBreath one-second hold, payment and display cleanup", 23, () -> {
             long tick = frostTick;
-            if (tick < 50) {
-                require(held() && shards() == 6, "hold ended early at " + tick);
+            require(!frostBystander.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS)
+                    && shards(frostBystander) == 0, "frost reached beyond the visible snow at " + tick);
+            if (tick < 52) {
+                require(held() == (tick < 51) && shards() == (tick < 51 ? 6 : 0) && shards(frostCow) == 6,
+                        "independent hold timing at " + tick + " player=" + shards() + " cow=" + shards(frostCow));
                 return false;
             }
             double debit = frostStart - Stamina.remaining(one);
-            require(tick == 50 && !held() && shards() == 0 && frost.isRemoved() && Math.abs(debit - 20.8) < 1e-6,
+            require(tick == 52 && !held() && shards() == 0 && shards(frostCow) == 0
+                    && frost.isRemoved() && Math.abs(debit - 20.8) < 1e-6,
                     "residual hold / extra payment at " + tick + " cost=" + debit + " shards=" + shards());
-            getLogger().info("WATERCHECK FROST charge=30 hold=20 shards=6->0 debit=" + debit);
+            getLogger().info("WATERCHECK FROST charge=30 hold=20 shards=6->0 debit=" + debit
+                    + " contact=31,32 release=51,52");
             profile(one).removeCooldown("FrostBreath");
             two.setFreezeTicks(0);
             two.removePotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
@@ -1857,8 +2005,12 @@ public final class WaterCheck extends JavaPlugin implements Listener {
     private double frostStart;
     private FrostBreath frost;
     private long shards() {
+        return shards(two);
+    }
+
+    private long shards(org.bukkit.entity.LivingEntity subject) {
         return world.getEntitiesByClass(org.bukkit.entity.BlockDisplay.class).stream()
-                .filter(d -> d.isValid() && !d.isPersistent() && d.getLocation().distanceSquared(two.getLocation()) < .25
+                .filter(d -> d.isValid() && !d.isPersistent() && d.getLocation().distanceSquared(subject.getLocation()) < .25
                         && (d.getBlock().getMaterial() == Material.ICE || d.getBlock().getMaterial() == Material.PACKED_ICE)).count();
     }
 
@@ -2208,6 +2360,8 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         IceBlast.activate(two);
         require(!cast.isRemoved() && aimsAt(cast, right) && balance == Stamina.remaining(two)
                 && CoreAbility.getAbilities(two, IceBlast.class).size() == 1, "steering missed, charged or duplicated");
+        // Exercise both impact particle payloads even when this test removes the shot mid-flight.
+        cast.breakParticles(1);
         cast.remove();
         require(bp.isOnCooldown("IceBlast"), "paid IceBlast ended without cooldown");
         bp.removeCooldown("IceBlast");
@@ -2312,26 +2466,152 @@ public final class WaterCheck extends JavaPlugin implements Listener {
         }));
     }
 
+    private void phaseCycle(boolean flow) {
+        String label = "PhaseChange AllowFlow=" + flow + " ";
+        Block target = cell(12, 0, 7);
+        Material original = flow ? Material.PACKED_ICE : Material.ICE;
+        once(label + "aim and hold sneak on natural ice", () -> {
+            put(target, original);
+            require(WaterSourceVolume.reusableIce(target), "fixture ice not natural");
+            BlockSource.forget(two);
+            ComboManager.forget(two);
+            face(two, target);
+            // Both lanes snapshot this option at construction. Restore the in-memory setting immediately.
+            var config = ConfigManager.getConfig();
+            String key = "Abilities.Water.PhaseChange.Melt.AllowFlow";
+            Object previous = config.get(key);
+            double before = Stamina.remaining(two);
+            try {
+                config.set(key, flow);
+                sneak(two, true);
+            } finally {
+                config.set(key, previous);
+            }
+            PhaseChange cast = CoreAbility.getAbility(two, PhaseChange.class);
+            require(cast != null && cast.getActiveTypes().contains(PhaseChange.PhaseChangeType.MELT)
+                    && target.getType() == original && Stamina.remaining(two) == before,
+                    "missing thaw pulse or spent before contact");
+        });
+        stages.add(new Stage(label + "melt and release before recovery", 16, () -> {
+            if (target.getType() == original) return false;
+            phaseThaw = TempBlock.get(target);
+            PhaseChange cast = CoreAbility.getAbility(two, PhaseChange.class);
+            require(cast != null && cast.consumesSustainedStamina() && target.getType() == Material.WATER
+                    && phaseThaw != null && phaseThaw.isExposedThaw() && phaseThaw.allowsOutflow() == flow
+                    && phaseThaw.getRevertTime() > System.currentTimeMillis(), "missing or incorrect thaw lease");
+            cast.setDepth(2);
+            require(cast.getBlocksToFreeze(target.getLocation(), 1).equals(List.of(target)),
+                    "radius one missed aimed meltwater at depth two");
+            sneak(two, false);
+            require(!cast.getActiveTypes().contains(PhaseChange.PhaseChangeType.MELT)
+                    && phaseThaw.isExposedThaw() && cast.isRemoved() == flow, "release lost thaw or retained wrong owner");
+            return true;
+        }));
+        once(label + "punch the same water", () -> {
+            face(two, target);
+            punch(two);
+            PhaseChange cast = CoreAbility.getAbility(two, PhaseChange.class);
+            require(cast != null && cast.getLocation() != null && phaseThaw.isExposedThaw(),
+                    "missing frost pulse or instant refreeze");
+        });
+        stages.add(new Stage(label + "refreeze over the live thaw", 16, () -> {
+            if (target.getType() == Material.WATER) return false;
+            PhaseChange cast = CoreAbility.getAbility(two, PhaseChange.class);
+            TempBlock ice = TempBlock.get(target);
+            require(cast != null && target.getType() == Material.ICE && ice != null && ice.isExposed()
+                    && PhaseChange.getFrozenBlocksMap().get(ice) == two && WaterSourceVolume.isFinite(cast, target)
+                    && TempBlock.getAll(target).equals(List.of(phaseThaw, ice)) && !phaseThaw.isExposedThaw()
+                    && phaseThaw.getRevertTime() > System.currentTimeMillis(), "refreeze displaced thaw or made infinite ice");
+            if (flow) {
+                cast.melt(target);
+                require(ice.isReverted() && TempBlock.get(target) == phaseThaw && phaseThaw.allowsOutflow()
+                        && target.getType() == Material.WATER, "thaw failed to recover the original flowing layer");
+                phaseThaw.revertBlock();
+            } else {
+                // Exercise the opposite expiry order without waiting the full terrain timeout.
+                phaseThaw.setRevertTime(100L);
+            }
+            return true;
+        }));
+        stages.add(new Stage(label + "restore original terrain and clear ownership", 16, () -> {
+            if (!phaseThaw.isReverted()) return false;
+            PhaseChange cast = CoreAbility.getAbility(two, PhaseChange.class);
+            if (!flow) {
+                TempBlock ice = TempBlock.get(target);
+                require(cast != null && ice != null && ice.isExposed() && cast.getFrozenBlocks().contains(ice)
+                        && target.getType() == Material.ICE, "covered thaw expired through live freeze");
+            }
+            if (cast != null) cast.remove();
+            require(target.getType() == original && !TempBlock.isTempBlock(target)
+                    && !TempBlock.hasRecoveryRecord(target) && !PhaseChange.getFrozenBlocksAsBlock().contains(target),
+                    "original terrain or recovery cleanup lost");
+            phaseThaw = null;
+            put(target, Material.STONE);
+            profile(two).removeCooldown("PhaseChangeFreeze");
+            profile(two).removeCooldown("PhaseChangeMelt");
+            ComboManager.forget(two);
+            BlockSource.forget(two);
+            face(two, null);
+            return true;
+        }));
+    }
+
+    private void outsideControl(PhaseChange cast, Block b, boolean freeze) {
+        Material original = b.getType();
+        Location home = two.getLocation();
+        double balance = Stamina.remaining(two);
+        // A hook can move a caster in the same world after the range check on an already paid cast.
+        double radius = cast.getFreezeControlRadius();
+        try {
+            cast.setFreezeControlRadius(6);
+            teleportOnEdit = b;
+            RegionProtection.invalidate(two);
+            if (freeze) cast.freeze(b);
+            else cast.melt(b);
+            require(teleportOnEdit == null && two.getLocation().getBlockX() == 2, "region hook did not move the caster");
+            require(b.getType() == original && !TempBlock.isTempBlock(b) && !TempBlock.hasRecoveryRecord(b)
+                    && balance == Stamina.remaining(two), "PhaseChange edited " + original + " after a same-world teleport beyond control range");
+        } finally {
+            teleportOnEdit = null;
+            cast.setFreezeControlRadius(radius);
+            require(two.teleport(home), "return after region check");
+            RegionProtection.invalidate(two);
+        }
+    }
+
     private void phase() {
         Block a = cell(12, 0, 7), b = cell(14, 0, 7);
         put(a, Material.WATER);
         face(two, a);
         double initial = Stamina.remaining(two);
         double cost = ConfigManager.staminaConfig.get().getDouble("Abilities.PhaseChange.Activation");
-        punch(two);
-        PhaseChange cast = CoreAbility.getAbility(two, PhaseChange.class);
+        // Isolate payment on two terrain edits in one tick. Routed input travels in phaseCycle.
+        PhaseChange cast = new PhaseChange(two, PhaseChange.PhaseChangeType.CUSTOM);
+        TempBlock trailWater = new TempBlock(b, Material.WATER.createBlockData());
+        try {
+            require(trailWater.isExposed() && !trailWater.isExposedThaw()
+                    && !cast.getBlocksToFreeze(b.getLocation(), 1).contains(b), "ordinary temporary water selected");
+            cast.freeze(b);
+            require(trailWater.isExposed() && !cast.consumesSustainedStamina()
+                    && initial == Stamina.remaining(two), "ordinary temporary water frozen or charged");
+        } finally {
+            trailWater.revertBlock();
+        }
+        cast.freezeArea(a.getLocation());
         double first = Stamina.remaining(two);
-        require(cast != null && cast.consumesSustainedStamina() && a.getType() == Material.ICE
+        require(cast.consumesSustainedStamina() && a.getType() == Material.ICE
                 && cost > 0 && Math.abs(initial - first - cost) < 1e-6, "first edit and activation");
         // New water cannot have been included in the first freeze. Same tick excludes regeneration.
         put(b, Material.WATER);
         face(two, b);
         profile(two).removeCooldown("PhaseChangeFreeze");
-        cast.startNewType(PhaseChange.PhaseChangeType.FREEZE);
+        outsideControl(cast, b, true);
+        cast.freezeArea(b.getLocation());
         require(CoreAbility.getAbility(two, PhaseChange.class) == cast && a.getType() == Material.ICE
                 && b.getType() == Material.ICE && first == Stamina.remaining(two), "repeat edit charged twice");
         Block ice = cell(12, 0, 8);
         put(ice, Material.PACKED_ICE);
+        outsideControl(cast, ice, false);
         cast.melt(ice);
         TempBlock thaw = TempBlock.get(ice);
         require(thaw != null && thaw.allowsOutflow() && WaterAbility.isSource(two,ice)

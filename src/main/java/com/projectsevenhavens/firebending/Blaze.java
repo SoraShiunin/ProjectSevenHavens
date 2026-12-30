@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
@@ -20,7 +24,7 @@ public class Blaze extends BlazeCast {
 	public Blaze(final Player player) {
 		super(player, "BlazeArc");
 
-		this.speed = Math.max(0.25, Math.min(180, getConfig().getDouble("Abilities.Fire.Blaze.ArcStep", 2)));
+		this.speed = BloodRules.fire_blaze_angle(getConfig().getDouble("Abilities.Fire.Blaze.ArcStep", BloodTuning.Read_Fire_Blaze_ArcStep), false);
 		this.cooldown = getConfig().getLong("Abilities.Fire.Blaze.Cooldown");
 		this.arc = getConfig().getInt("Abilities.Fire.Blaze.Arc");
 		this.range = getConfig().getDouble("Abilities.Fire.Blaze.Range");
@@ -54,12 +58,12 @@ public class Blaze extends BlazeCast {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Blaze.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Blaze.isHarmlessAbility;
 	}
 
 }

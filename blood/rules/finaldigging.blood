@@ -1,0 +1,162 @@
+// EarthLine's selection, retention and visibility distances are distinct.
+// Only its reversible trail uses wall time. The step interval stays in ticks.
+pub fn finaldigging_line(select_range: f64, keep: f64, interval: i32, trail: i32, mut site: [f64], mut clock: [i64]) -> bool {
+    if site.len() < 11 || clock.len() < 3 { return false }
+    let leash = rock_clamp(keep,1.0,64.0)
+    site[0] = rock_clamp(select_range,1.0,32.0)
+    site[1] = leash * leash
+    site[2] = leash + 2.0
+    site[3] = 0.85
+    site[4] = 1.12
+    site[5] = 1.0
+    site[6] = 128.0
+    site[7] = 0.35
+    site[8] = 0.3
+    site[9] = 0.35
+    site[10] = 0.55
+    clock[0] = std.num.clamp(interval,1,200).to_i64()
+    clock[1] = deep_cooldown(trail)
+    clock[2] = 12000
+    true
+}
+
+// A rupture remains valid through its last hold tick. A prepared line
+// expires on its limit. Check expiry before querying the player's position.
+pub fn finaldigging_hold(tick: i64, limit: i64, launch: bool) -> i32 {
+    if launch {
+        if tick > limit { return 0 }
+        return 1
+    }
+    if tick >= limit { return 0 }
+    if tick % 5 == 0 { return 2 }
+    1
+}
+
+// Read the current radius at impact, after any burst hooks. Damage is
+// still sampled separately after each target's shield and sight checks.
+pub fn finaldigging_strike(radius: f64, mut limits: [f64]) -> f64 {
+    if limits.len() < 2 { return 0.0 }
+    limits[0] = 0.0
+    limits[1] = 100.0
+    rock_clamp(radius,1.0,8.0)
+}
+
+pub fn finaldigging_launch(duration: i32, mut site: [f64]) -> i32 {
+    if site.len() < 4 { return 0 }
+    site[0] = 8.0
+    site[1] = 16.0*16.0
+    site[2] = 18.0
+    site[3] = 1.1
+    std.num.clamp(duration,1,12000)
+}
+
+pub fn finaldigging_rupture(tick: i64, charge: i32, radius: f64, mut burst: [f64]) -> f64 {
+    if burst.len() < 6 { return 0.0 }
+    burst[3] = 1.4
+    burst[4] = 0.2
+    burst[5] = 0.85
+    deep_rupture(tick,charge,radius,mut burst)
+}
+
+// Retain Bukkit's horizontal length arithmetic for a centered target.
+pub fn finaldigging_force(charge: f64, horizontal: f64, vertical: f64, damage: f64, dx: f64, dz: f64, mut motion: [f64]) -> f64 {
+    let square = contact_norm(dx,0.0,dz)
+    stone_launch(charge,horizontal,vertical,damage,square,std.f64.sqrt(square),dx,dz,mut motion)
+}
+
+// Shockwave may close only during its initial tap. Revalidate the live
+// slot, weapon permissions and bend permission before either search.
+priv const finaldigging_op_active: i32 = 1
+priv const finaldigging_op_slot: i32 = 2
+priv const finaldigging_op_weapons: i32 = 3
+priv const finaldigging_op_bend: i32 = 4
+
+pub fn finaldigging_tap(age: i64, mut reach: [f64]) -> i64 {
+    if age > 8 || reach.len() < 1 { return 0 }
+    reach[0] = 10.0
+    let checks = players_first(finaldigging_op_weapons,finaldigging_op_bend.to_i64())
+    players_first(finaldigging_op_active,players_first(finaldigging_op_slot,checks))
+}
+
+// Keep the lip test separate from the centerline. A coincident lip
+// still requires protection but must not normalize a zero-length ray.
+pub fn finaldigging_lip(x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, mut ray: [f64]) -> i32 {
+    if ray.len() < 5 { return 0 }
+    let lip = y+0.51
+    let dx = x-ex
+    let dy = lip-ey
+    let dz = z-ez
+    let length = std.f64.sqrt(contact_norm(dx,dy,dz))
+    if !(length <= 10.0) { return 0 }
+    ray[0] = lip
+    if length < 0.001 { return 1 }
+    ray[1] = dx/length
+    ray[2] = dy/length
+    ray[3] = dz/length
+    ray[4] = length
+    2
+}
+
+// Probe above, level and below in order. A blocked corner terminates
+// the cast on the next maintenance tick even at maximum range.
+pub fn finaldigging_crack(turn: i32, positive: bool, x: f64, z: f64, cosine: f64, sine: f64, mut heading: [f64], mut lanes: [i32]) -> i32 {
+    if heading.len() < 6 || lanes.len() < 12 { return turn }
+    heading[2] = 0.0
+    heading[3] = 32.0
+    heading[4] = 1.0
+    heading[5] = -0.75
+    lanes[9] = 1
+    lanes[10] = 0
+    lanes[11] = -1
+    deep_crack(turn,positive,x,z,cosine,sine,mut heading,mut lanes)
+}
+
+// Keep the first-cut requirement separate from the velocity listener's
+// stricter displacement test. Both checks use a live player position.
+pub fn finaldigging_dive(tick: i64, duration: i32, opened: i32, cap: i32, paid: bool, delta: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 9 { return 0 }
+    let action = deep_dig(tick,duration,opened,cap,paid,delta,mut plan)
+    if action == 0 { return 0 }
+    plan[4] = 16.0
+    plan[5] = 0.000001
+    plan[6] = 4.0
+    plan[7] = 1.0
+    plan[8] = 0.0
+    action
+}
+
+// EarthKick aims within three blocks but allows a fourth block to the
+// center of the chosen source. The shallow exit must clear before RNG.
+pub fn finaldigging_kick_site(mut site: [f64]) -> bool {
+    if site.len() < 5 { return false }
+    site[0] = 3.0
+    site[1] = 4.0*4.0
+    site[2] = 0.5
+    site[3] = 0.5
+    site[4] = 0.16
+    true
+}
+
+pub fn finaldigging_kick(count: i32, lava: bool, bonus: f64, fx: f64, fy: f64, fz: f64, mut fan: [f64]) -> i32 {
+    if fan.len() < 5 { return 0 }
+    fan[1] = fy*0.0-fz*1.0
+    fan[2] = fx*1.0-fy*0.0
+    fan[3] = -12.0
+    fan[4] = 13.0
+    rocks_kick(count,lava,bonus,mut fan)
+}
+
+priv const finaldigging_op_plan: i32 = 1
+priv const finaldigging_op_start: i32 = 2
+priv const finaldigging_op_lift: i32 = 3
+priv const finaldigging_op_cool: i32 = 4
+priv const finaldigging_op_sound: i32 = 5
+
+// The sheet must hinge below the caster. Activate only after a full
+// layout is found, and require a successful group lift before cooldown.
+pub fn finaldigging_fold(anchor: i32, feet: i32) -> i64 {
+    if anchor >= feet { return 0 }
+    let plan = players_first(finaldigging_op_cool,finaldigging_op_sound.to_i64())
+    plan = players_first(finaldigging_op_lift,plan)
+    players_first(finaldigging_op_plan,players_first(finaldigging_op_start,plan))
+}

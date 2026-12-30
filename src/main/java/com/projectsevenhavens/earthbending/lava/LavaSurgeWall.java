@@ -1,5 +1,10 @@
 package com.projectsevenhavens.earthbending.lava;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Map;
@@ -22,6 +27,7 @@ import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.BlockSource.BlockSourceType;
 import com.projectsevenhavens.util.ClickType;
 import com.projectsevenhavens.util.SourceFocus;
+import com.projectsevenhavens.util.SurgeGeometry;
 import com.projectsevenhavens.util.TempBlock;
 
 public class LavaSurgeWall extends LavaAbility {
@@ -29,7 +35,7 @@ public class LavaSurgeWall extends LavaAbility {
 	private static final Map<Block, Block> AFFECTED_BLOCKS = new ConcurrentHashMap<Block, Block>();
 	private static final Map<Block, Player> WALL_BLOCKS = new ConcurrentHashMap<Block, Player>();
 	private static final Map<Block, TempBlock> LAYERS = new ConcurrentHashMap<>();
-	private static final int SURGE_WAVE_RANGE = 20;
+	private static final int SURGE_WAVE_RANGE = BloodTuning.Constant_LavaSurgeWall_SURGE_WAVE_RANGE;
 
 	private boolean progressing;
 	private boolean settingUp;
@@ -55,7 +61,9 @@ public class LavaSurgeWall extends LavaAbility {
 		this.cooldown = GeneralMethods.getGlobalCooldown();
 
 		final LavaSurgeWave wave = getAbility(player, LavaSurgeWave.class);
-		if (wave != null && wave.isProgressing()) {
+		var liveBranch335 = BloodGate.LavaSurgeWall_open_branch1.observe(wave != null);
+		if (liveBranch335.probe == 2) liveBranch335 = liveBranch335.observe(wave.isProgressing());
+		if (liveBranch335.accept()) {
 			LavaSurgeWave.launch(player);
 			return;
 		}
@@ -101,46 +109,44 @@ public class LavaSurgeWall extends LavaAbility {
 	}
 
 	public void moveLava() {
-		if (!isRemoved() && !progressing && this.sourceBlock != null) {
+		var gate1064 = BloodGate.LavaSurgeWall_moveLava_gate1.observe(isRemoved());
+		if (gate1064.probe == 2) gate1064 = gate1064.observe(progressing);
+		if (gate1064.probe == 3) gate1064 = gate1064.observe(this.sourceBlock != null);
+		if (gate1064.accept()) {
+			if (sourceBlock.getWorld() != player.getWorld()) {
+				remove();
+				return;
+			}
 			this.targetDestination = this.getTargetEarthBlock((int) this.range).getLocation();
 
-			if (this.targetDestination.distanceSquared(this.location) <= 1) {
-				this.progressing = false;
-				this.targetDestination = null;
+			double gap = targetDestination.distanceSquared(location);
+			Location anchor = gap <= 1 ? location : sourceBlock.getLocation();
+			double[] path = new double[6];
+			int action = BloodRules.volcano_launch(true, gap, anchor.getX(), anchor.getY(), anchor.getZ(),
+					targetDestination.getX(), targetDestination.getY(), targetDestination.getZ(), range, path);
+			if (action == BloodRules.VOLCANO_OP_HOLD) {
+				progressing = false;
+				targetDestination = null;
 			} else {
-				this.progressing = true;
-				this.settingUp = true;
-				this.firstDestination = this.getToEyeLevel();
-				this.firstDirection = this.getDirection(this.sourceBlock.getLocation(), this.firstDestination);
-				this.targetDirection = this.getDirection(this.firstDestination, this.targetDestination);
+				progressing = true;
+				settingUp = action == BloodRules.VOLCANO_OP_LIFT;
+				firstDestination = anchor.clone();
+				firstDestination.setY(targetDestination.getY());
+				firstDirection = new Vector(path[0], path[1], path[2]);
+				targetDirection = new Vector(path[3], path[4], path[5]);
 
-				if (!BlockSource.loaded(sourceBlock.getLocation()) || !isLavabendable(sourceBlock)
-						|| !addLava(sourceBlock, false)) remove();
+				var liveBranch336 = BloodGate.LavaSurgeWall_moveLava_branch1.observe(BlockSource.loaded(sourceBlock.getLocation()));
+				if (liveBranch336.probe == 2) liveBranch336 = liveBranch336.observe(isLavabendable(sourceBlock));
+				if (liveBranch336.probe == 3) liveBranch336 = liveBranch336.observe(addLava(sourceBlock, false));
+				if (liveBranch336.accept()) remove();
 			}
 		}
 	}
 
-	private Location getToEyeLevel() {
-		final Location loc = this.sourceBlock.getLocation().clone();
-		loc.setY(this.targetDestination.getY());
-		return loc;
-	}
-
-	private Vector getDirection(final Location location, final Location destination) {
-		double x1, y1, z1;
-		double x0, y0, z0;
-		x1 = destination.getX();
-		y1 = destination.getY();
-		z1 = destination.getZ();
-		x0 = location.getX();
-		y0 = location.getY();
-		z0 = location.getZ();
-		return new Vector(x1 - x0, y1 - y0, z1 - z0);
-	}
-
 	@Override
 	public void progress() {
-		if (!this.bPlayer.canBendIgnoreCooldowns(this)) {
+		if (!this.bPlayer.canBendIgnoreCooldowns(this) || !Double.isFinite(radius)
+				|| (location != null && location.getWorld() != player.getWorld())) {
 			if (!this.forming) {
 				this.breakBlock();
 			}
@@ -148,46 +154,51 @@ public class LavaSurgeWall extends LavaAbility {
 			return;
 		}
 
-		if (System.currentTimeMillis() - this.time >= this.interval) {
+		double[] grid = new double[38];
+		int phase = BloodRules.volcano_surge(System.currentTimeMillis(), time, true, interval, 0, progressing,
+				progressing && player.isSneaking(), forming, grid);
+		if (phase != BloodRules.VOLCANO_OP_HOLD) {
 			this.time = System.currentTimeMillis();
-			if (this.progressing && !this.player.isSneaking()) {
-				this.remove();
-				return;
-			}
-
-			if (!this.progressing) {
+			if (phase == BloodRules.VOLCANO_OP_STOP) { remove(); return; }
+			if (phase == BloodRules.VOLCANO_OP_FOCUS) {
 				SourceFocus.earth(player, sourceBlock, Material.LAVA);
 				return;
 			}
-
-			if (this.forming) {
+			if (phase == BloodRules.VOLCANO_OP_WALL) {
 				final ArrayList<Block> blocks = new ArrayList<Block>();
 				final Location loc = GeneralMethods.getTargetedLocation(this.player, (int) this.range, Material.WATER, Material.ICE);
 				this.location = loc.clone();
 				final Vector dir = this.player.getEyeLocation().getDirection();
-				Vector vec;
-				Block block;
-
-				for (double i = 0; i <= this.radius; i += 0.5) {
-					for (double angle = 0; angle < 360; angle += 10) {
-						vec = GeneralMethods.getOrthogonalVector(dir.clone(), angle, i);
-						block = loc.clone().add(vec).getBlock();
+				final SurgeGeometry disk = SurgeGeometry.disk(dir, this.radius);
+				for (double i = 0; i <= this.radius; i += grid[0]) {
+					for (int sampleIndex = 2; sampleIndex < grid.length; sampleIndex++) {
+						final Location sample = disk.sample(loc, dir, i, grid[sampleIndex]);
+						if (!BlockSource.loaded(sample)) continue;
+						final Block block = sample.getBlock();
 
 						if (RegionProtection.isRegionProtected(this.player, block.getLocation(), "LavaSurge")) {
 							continue;
 						}
 						if (WALL_BLOCKS.containsKey(block)) {
 							blocks.add(block);
-						} else if (!blocks.contains(block) && (ElementalAbility.isAir(block.getType()) || block.getType() == Material.FIRE || this.isLavabendable(block))) {
+						} else {
+							var liveBranch337 = BloodGate.LavaSurgeWall_progress_branch1.observe(blocks.contains(block));
+							if (liveBranch337.probe == 2) liveBranch337 = liveBranch337.observe(ElementalAbility.isAir(block.getType()));
+							if (liveBranch337.probe == 3) liveBranch337 = liveBranch337.observe(block.getType() == Material.FIRE);
+							if (liveBranch337.probe == 4) liveBranch337 = liveBranch337.observe(this.isLavabendable(block));
+							if (liveBranch337.accept()) {
 							if (!addLava(block, true)) continue;
 							blocks.add(block);
-							FireBlast.removeFireBlastsAroundPoint(block.getLocation(), 2);
+							FireBlast.removeFireBlastsAroundPoint(block.getLocation(), grid[1]);
+						}
 						}
 					}
 				}
 
 				for (final Block blocki : WALL_BLOCKS.keySet()) {
-					if (WALL_BLOCKS.get(blocki) == this.player && !blocks.contains(blocki)) {
+					var gate1065 = BloodGate.LavaSurgeWall_progress_gate1.observe(WALL_BLOCKS.get(blocki) == this.player);
+					if (gate1065.probe == 2) gate1065 = gate1065.observe(blocks.contains(blocki));
+					if (gate1065.accept()) {
 						finalRemoveLava(blocki);
 					}
 				}
@@ -196,31 +207,38 @@ public class LavaSurgeWall extends LavaAbility {
 			}
 
 			TempBlock current = LAYERS.get(sourceBlock);
-			if (current == null || current.getAbility().orElse(null) != this || !current.isExposed()
-					|| RegionProtection.isRegionProtected(player, sourceBlock.getLocation(), "LavaSurge")) {
+			var gate1066 = BloodGate.LavaSurgeWall_progress_gate2.observe(current == null);
+			if (gate1066.probe == 2) gate1066 = gate1066.observe(current.getAbility().orElse(null) != this);
+			if (gate1066.probe == 3) gate1066 = gate1066.observe(current.isExposed());
+			if (gate1066.probe == 4) gate1066 = gate1066.observe(RegionProtection.isRegionProtected(player, sourceBlock.getLocation(), "LavaSurge"));
+			if (gate1066.accept()) {
 				remove();
 				return;
 			}
-			if (this.settingUp && this.location.distanceSquared(this.firstDestination) < .000001) {
-				this.settingUp = false;
-			}
-
-			// These vectors describe whole segments. Advance at most one block
-			// per interval, keeping the owned layer on diagonal sub-block steps.
-			Vector step = (settingUp ? firstDirection : targetDirection).clone();
-			if (!GeneralMethods.isFinite(step) || step.lengthSquared() == 0) {
-				remove();
-				return;
-			}
-			if (step.lengthSquared() > 1) step.normalize();
-			Location next = location.clone().add(step);
-			if (!BlockSource.loaded(next) || RegionProtection.isRegionProtected(player, next, "LavaSurge") || isRemoved()) {
+			double gap = settingUp ? location.distanceSquared(firstDestination) : 0;
+			double[] stride = new double[4];
+			boolean advance = BloodRules.volcano_stride(settingUp, gap, location.getX(), location.getY(), location.getZ(),
+					firstDirection == null ? 0 : firstDirection.getX(), firstDirection == null ? 0 : firstDirection.getY(),
+					firstDirection == null ? 0 : firstDirection.getZ(), targetDirection == null ? 0 : targetDirection.getX(),
+					targetDirection == null ? 0 : targetDirection.getY(), targetDirection == null ? 0 : targetDirection.getZ(), stride);
+			settingUp = stride[3] != 0;
+			if (!advance) { remove(); return; }
+			Location next = location.clone();
+			next.setX(stride[0]);
+			next.setY(stride[1]);
+			next.setZ(stride[2]);
+			var gate1067 = BloodGate.LavaSurgeWall_progress_gate3.observe(BlockSource.loaded(next));
+			if (gate1067.probe == 2) gate1067 = gate1067.observe(RegionProtection.isRegionProtected(player, next, "LavaSurge"));
+			if (gate1067.probe == 3) gate1067 = gate1067.observe(isRemoved());
+			if (gate1067.accept()) {
 				remove();
 				return;
 			}
 			Block block = next.getBlock();
 			if (!block.equals(sourceBlock)) {
-				if (!ElementalAbility.isAir(block.getType()) || !addLava(block, false)) {
+				var gate1068 = BloodGate.LavaSurgeWall_progress_gate4.observe(ElementalAbility.isAir(block.getType()));
+				if (gate1068.probe == 2) gate1068 = gate1068.observe(addLava(block, false));
+				if (gate1068.accept()) {
 					remove();
 					return;
 				}
@@ -228,7 +246,8 @@ public class LavaSurgeWall extends LavaAbility {
 				sourceBlock = block;
 			}
 			location = next;
-			if (this.location.distanceSquared(this.targetDestination) < 1) {
+			if (BloodRules.volcano_arrive(true, progressing, location.distanceSquared(targetDestination),
+					radius, 0, stride) == BloodRules.VOLCANO_OP_WALL) {
 				this.removeLava(this.sourceBlock);
 				this.forming = true;
 			}
@@ -254,23 +273,47 @@ public class LavaSurgeWall extends LavaAbility {
 
 	private void finalRemoveLava(final Block block) {
 		TempBlock layer = LAYERS.get(block);
-		if (layer != null && layer.getAbility().orElse(null) == this) layer.revertBlock();
+		var effectGate180 = BloodGate.LavaSurgeWall_finalRemoveLava_effect1.observe(layer != null);
+		if (effectGate180.probe == 2) effectGate180 = effectGate180.observe(layer.getAbility().orElse(null) == this);
+		if (effectGate180.accept()) layer.revertBlock();
 	}
 
+	private final long installWall = BloodRules.hotstone_install(false, true);
+	private final long installStream = BloodRules.hotstone_install(false, false);
+
 	private boolean addLava(final Block block, boolean wall) {
-		if (!BlockSource.loaded(block.getLocation()) || RegionProtection.isRegionProtected(player, block.getLocation(), "LavaSurge")
-				|| isRemoved() || TempBlock.isTempBlock(block) || LAYERS.containsKey(block)
-				|| !(block.isEmpty() || block.getType() == Material.FIRE || isLavabendable(block))) return false;
-		if (reactAt(block.getLocation().add(.5, .5, .5)) || TempBlock.isTempBlock(block)) return false;
-		TempBlock layer = new TempBlock(block, Material.LAVA.createBlockData(), this)
-				.surface(ElementalPart.LAVA_FIELD, null);
-		if (isRemoved() || !layer.isExposed()) {
-			layer.revertBlock();
-			return false;
+		TempBlock staged = null;
+		for (long plan = wall ? installWall : installStream; plan != 0; plan >>>= 4) {
+			switch ((int) (plan & 15)) {
+				case BloodRules.HOTSTONE_OP_LOADED -> { if (!BlockSource.loaded(block.getLocation())) return false; }
+				case BloodRules.HOTSTONE_OP_ALLOWED -> { if (RegionProtection.isRegionProtected(player, block.getLocation(), "LavaSurge")) return false; }
+				case BloodRules.HOTSTONE_OP_LIVE -> { if (isRemoved()) return false; }
+				case BloodRules.HOTSTONE_OP_VACANT -> { if (TempBlock.isTempBlock(block)) return false; }
+				case BloodRules.HOTSTONE_OP_UNTRACKED -> { if (LAYERS.containsKey(block)) return false; }
+				case BloodRules.HOTSTONE_OP_REPLACEABLE -> {
+					var gate1069 = BloodGate.LavaSurgeWall_addLava_gate1.observe(block.isEmpty());
+					if (gate1069.probe == 2) gate1069 = gate1069.observe(block.getType() == Material.FIRE);
+					if (gate1069.probe == 3) gate1069 = gate1069.observe(isLavabendable(block));
+					if (gate1069.accept()) return false;
+				}
+				case BloodRules.HOTSTONE_OP_REACT -> { if (reactAt(block.getLocation().add(.5, .5, .5))) return false; }
+				case BloodRules.HOTSTONE_OP_PLACE -> staged = new TempBlock(block, Material.LAVA.createBlockData(), this)
+						.surface(ElementalPart.LAVA_FIELD, null);
+				case BloodRules.HOTSTONE_OP_VALIDATE -> {
+					var gate1070 = BloodGate.LavaSurgeWall_addLava_gate2.observe(isRemoved());
+					if (gate1070.probe == 2) gate1070 = gate1070.observe(staged.isExposed());
+					if (gate1070.accept()) {
+						staged.revertBlock();
+						return false;
+					}
+				}
+				case BloodRules.HOTSTONE_OP_TRACK -> LAYERS.put(block, staged);
+				case BloodRules.HOTSTONE_OP_WALL -> WALL_BLOCKS.put(block, player);
+				case BloodRules.HOTSTONE_OP_AFFECTED -> AFFECTED_BLOCKS.put(block, block);
+				default -> throw new IllegalStateException("Unknown lava placement operation");
+			}
 		}
-		LAYERS.put(block, layer);
-		if (wall) WALL_BLOCKS.put(block, player);
-		else AFFECTED_BLOCKS.put(block, block);
+		final TempBlock layer = staged;
 		layer.setRevertTask((Runnable) () -> {
 			if (!LAYERS.remove(block, layer)) return;
 			AFFECTED_BLOCKS.remove(block);
@@ -338,17 +381,17 @@ public class LavaSurgeWall extends LavaAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.LavaSurgeWall.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.LavaSurgeWall.isHarmlessAbility;
 	}
 
 	@Override
 	public boolean isHiddenAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.LavaSurgeWall.isHiddenAbility;
 	}
 
 	public boolean isProgressing() {

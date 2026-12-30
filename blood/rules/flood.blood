@@ -1,0 +1,316 @@
+// Stream and SweatLash. A moving intake has no paid lifetime. Classify
+// the second arrival only after the first leg has cleared the source.
+pub fn flood_stream_tick(age: i64, started: i64, duration: i32, held: bool, arrived: bool, distance2: f64, range: f64) -> i32 {
+    if age.wrapping_sub(started) >= duration.to_i64() || (!held && distance2 > range*range) { return 0 }
+    if held && !arrived { 1 } else { 2 }
+}
+
+pub fn flood_hand(reach: f64, x: f64, y: f64, z: f64, mut hand: [f64]) -> bool {
+    if hand.len() < 3 { return false }
+    let distance = if reach < 3.0 { std.f64.maximum(0.0, reach - 0.12) } else { 3.0 }
+    hand[0] = x*distance
+    hand[1] = y*distance
+    hand[2] = z*distance
+    true
+}
+
+pub fn flood_lash_settings(mut times: [i32], mut stats: [f64], ticks: i32) -> bool {
+    if times.len() < 4 || stats.len() < 3 || ticks <= 0 { return false }
+    times[0] = std.num.clamp(times[0], 1, 200)
+    times[1] = std.num.clamp(times[1], 1, 200)
+    times[2] = std.num.clamp(times[2], 1, 19)
+    times[3] = std.num.clamp(times[3], times[2]+1, 20)
+    stats[0] = std.num.clamp(stats[0], 1.0, 6.0)
+    stats[1] = std.num.clamp(stats[1], stats[0] / ticks.to_f64(), 1.0)
+    stats[2] = std.num.clamp(stats[2], 0.05, 1.0)
+    true
+}
+
+// Movement can be changed by listeners. Restrict the replacement vector to
+// a forward, horizontal impulse no stronger than the original push.
+pub fn flood_impulse(x: f64, y: f64, z: f64, ix: f64, iz: f64, power: f64) -> bool {
+    y == 0.0 && x*ix + z*iz > 0.0 && x*x + z*z <= power*power + 0.000001
+}
+
+// Emit fresh samples in travel order. A negative count is the last stroke,
+// zero is a blocked origin. The host still checks every interception in turn.
+pub fn flood_stroke(clear: f64, prior: f64, reach: f64, range: f64, age: i64, ticks: i32, mut distances: [f64]) -> i32 {
+    if !(clear > prior) { return 0 }
+    let length = clear-prior
+    let count = std.f64.ceil(length/0.2).to_u64()
+    if count > distances.len() { return 0 }
+    for i in 0..count {
+        distances[i] = prior + length * (i+1).to_f64() / count.to_f64()
+    }
+    if clear < reach || reach >= range || age >= ticks.to_i64() { -count.to_i32() } else { count.to_i32() }
+}
+
+pub fn flood_lash_phase(paying: bool, launched: i64, now: i64, ticks: i32) -> i32 {
+    if paying { return 0 }
+    if launched < 0 { return 1 }
+    let age = now.wrapping_sub(launched)
+    if age <= 0 { return 0 }
+    if age > ticks.to_i64() { return -1 }
+    2
+}
+
+// TideParcel. The same clamped search radius is used for selection and
+// delivery. Terrain marks expire before the next held acquisition.
+pub fn flood_parcel_settings(mut stats: [f64], mut counts: [i32]) -> bool {
+    if stats.len() < 6 || counts.len() < 3 { return false }
+    stats[0] = std.num.clamp(stats[0], 1.0, 20.0)
+    stats[1] = std.num.clamp(stats[1], 2.0, 24.0)
+    stats[2] = std.num.clamp(stats[2], 1.0, 6.0)
+    stats[3] = wave_pace(std.num.clamp(stats[3], 0.05, 1.0), 17, false)
+    stats[4] = wave_pace(std.num.clamp(stats[4], 0.1, 2.0), 17, false)
+    stats[5] = wave_pace(std.num.clamp(stats[5], 0.15, 2.0), 17, false)
+    counts[0] = std.num.clamp(counts[0], 1, 5)
+    counts[1] = std.num.clamp(counts[1], 1, 1200)
+    counts[2] = std.num.clamp(counts[2], 3, 10)
+    true
+}
+
+// Stable insertion sort of the cells that survived the live chunk, material
+// and finite-source checks. Ties keep the original X, Z, Y visit order.
+pub fn flood_rank(x: f64, y: f64, z: f64, cells: [i32], mut order: [i32], mut costs: [f64]) -> i32 {
+    let count = cells.len()/3
+    if count > order.len() || count > costs.len() { return -1 }
+    for i in 0..count {
+        let dx = cells[3*i].to_f64()+0.5-x
+        let dy = cells[3*i+1].to_f64()+0.8-y
+        let dz = cells[3*i+2].to_f64()+0.5-z
+        let cost = dx*dx + dy*dy + dz*dz
+        let j = i
+        while j > 0 && costs[j-1] > cost {
+            costs[j] = costs[j-1]
+            order[j] = order[j-1]
+            j -= 1
+        }
+        costs[j] = cost
+        order[j] = i.to_i32()
+    }
+    count.to_i32()
+}
+
+pub fn flood_parcel_tick(paid: bool, age: i64, latest: i32, now: i64, held: i64, duration: i32) -> i32 {
+    if paid {
+        if now.wrapping_sub(held) > duration.to_i64() { return -1 }
+        return 2
+    }
+    if age > latest.to_i64() { return -1 }
+    if age > 0 { 1 } else { 0 }
+}
+
+pub fn flood_arc(x: f64, y: f64, z: f64, mut arc: [f64]) -> i32 {
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    if arc.len() < 2 || !length.is_finite() || length > 36.0 { return -1 }
+    let rise = std.f64.minimum(1.0, 0.35+length*0.035)
+    arc[0] = length
+    arc[1] = rise
+    std.num.max(1, std.f64.ceil((length + 2.0*rise)/0.15).to_i32())
+}
+
+// Keep the tip available throughout contact callbacks. Reset travel only
+// after the final particle of a completed pass has been emitted.
+pub fn flood_trail(enabled: bool, length: f64, previous: f64, speed: f64, mut trail: [f64]) -> i32 {
+    if !enabled || length < 0.05 || trail.len() < 3 { return 0 }
+    let travel = std.f64.minimum(length, previous+speed)
+    trail[0] = travel
+    trail[1] = if travel >= length { 0.0 } else { travel }
+    let n: u64 = 0
+    while n+2 < trail.len() {
+        let d = travel - n.to_f64()*0.16
+        if d < 0.0 { break }
+        trail[n+2] = d / length
+        n += 1
+    }
+    n.to_i32()
+}
+
+// UndertowRescue. The center line reaches the shore from the real entry
+// point. Build the short list of bank offsets before probing for wet cells.
+pub fn flood_lane(dx: f64, dz: f64, half: f64, mut marks: [f64]) -> i32 {
+    let distance = std.f64.sqrt(dx*dx+dz*dz)
+    if marks.len() < 3 || distance < 1.0 { return 0 }
+    let scale = 1.0/distance
+    let x = dx*scale
+    let z = dz*scale
+    let normal = std.f64.maximum(std.f64.abs(x),std.f64.abs(z))
+    marks[0] = x
+    marks[1] = z
+    let inset = (0.5 + half + 0.08)/normal
+    let n: u64 = 2
+    while inset <= 1.5 && n < marks.len() {
+        let length = distance-inset
+        if length < 0.25 { break }
+        marks[n] = length
+        n += 1
+        inset += 0.1
+    }
+    n.to_i32()
+}
+
+pub fn flood_in_lane(dx: f64, dz: f64, x: f64, z: f64, length: f64) -> bool {
+    let along = dx*x+dz*z
+    along >= -0.5 && length-along >= 0.25 && dx*dx+dz*dz-along*along <= 0.25
+}
+
+// -1 end, 0 idle, 1 carry, 2 require line of sight again, 3 extend,
+// 4 connected. Never request another payment while carrying a rider.
+pub fn flood_rescue(now: i64, age: i64, riding: i64, arrival: i64, duration: i32, charge: i32, solo: bool, length: f64, mut frame: [f64]) -> i32 {
+    if age == 0 || frame.len() < 1 { return 0 }
+    if riding >= 0 {
+        if now.wrapping_sub(riding) >= duration.to_i64() { return -1 }
+        return 1
+    }
+    let elapsed = age.wrapping_sub(charge.to_i64())
+    frame[0] = contact_reach(elapsed, wave_pace(1.0,17,false), length)
+    if elapsed <= 0 && !solo { return 2 }
+    if arrival < 0 { 3 } else { 4 }
+}
+
+pub fn flood_foam(solo: bool, now: i64, arrived: i64, window: i32, age: i64, length: f64, mut marks: [f64]) -> i32 {
+    if !solo { return 0 }
+    if now.wrapping_sub(arrived) > window.to_i64() { return -1 }
+    if age % 5 != 0 { return 0 }
+    let d: f64 = 0.0
+    let count: u64 = 0
+    while d < length && count < marks.len() {
+        marks[count] = d
+        count += 1
+        d += 0.6
+    }
+    count.to_i32()
+}
+
+// A rider already moving faster than the current receives no correction.
+// The horizontal impulse is bounded by the remaining distance to shore.
+pub fn flood_carry(dx: f64, dz: f64, x: f64, z: f64, vx: f64, vz: f64, speed: f64, length: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 3 { return -1 }
+    let along = dx*x+dz*z
+    let add = wave_carry(length, along, dx*dx+dz*dz, vx*x+vz*z, speed)
+    if add < 0.0 { return -1 }
+    if add == 0.0 { return 0 }
+    frame[0] = vx + x*add
+    frame[1] = vz + z*add
+    frame[2] = std.f64.minimum(length, length - along)
+    1
+}
+
+// Surge controls. An existing wave takes priority over a prepared wall,
+// including when the player's second input is ineligible for freezing.
+pub fn flood_form(wave: bool, moving: bool, ice: bool, wall: bool, raised: bool) -> i32 {
+    if wave {
+        if moving && !ice { return 1 }
+        return 0
+    }
+    if wall {
+        if !raised { return 2 }
+        return 0
+    }
+    3
+}
+
+pub fn flood_recall(gathering: bool, moving: bool, removed: bool, paid: bool) -> i32 {
+    if gathering { return -1 }
+    if !moving || removed { return 0 }
+    if paid { 1 } else { -1 }
+}
+
+pub fn flood_target(caster: bool, self_hit: bool, immune: bool, invulnerable: bool, same_world: bool) -> bool {
+    if immune || invulnerable || !same_world { return false }
+    !caster || self_hit
+}
+
+// IceBullet keeps ticking its pellets when the field ends. Check the shot
+// budget before asking Bukkit to walk every ice lease, and before acquisition.
+pub fn flood_cavern(ended: bool, held: bool, shots: f64, maximum: f64, ready: i64) -> i32 {
+    if ended || !held || shots >= maximum { return -1 }
+    if ready >= 0 { 1 } else { 0 }
+}
+
+pub fn flood_shell(radius: f64, rate: f64) -> f64 {
+    if !radius.is_finite() || radius <= 0.0 || !rate.is_finite() || rate <= 0.0 { return -1.0 }
+    std.num.clamp(radius, 1.5, 4.0)
+}
+
+pub fn flood_pellet(x: f64, y: f64, z: f64, speed: f64, range: f64, mut shot: [f64]) -> bool {
+    if shot.len() < 5 { return false }
+    let distance = std.f64.sqrt(x*x+y*y+z*z)
+    shot[0] = x/distance
+    shot[1] = y/distance
+    shot[2] = z/distance
+    shot[3] = wave_pace(std.num.clamp(speed, 0.05, 4.0), 16, false)
+    shot[4] = std.num.clamp(range, 0.0, 128.0)
+    true
+}
+
+pub fn flood_ice_cooldown(current: i64, now: i64, duration: i64) -> bool {
+    duration > 0 && current.wrapping_sub(now) < duration
+}
+
+// FastSwim begins its timer before spout suppression. A suppressed tick
+// neither releases the hold nor checks for expiry.
+pub fn flood_swim(now: i64, began: i64, spout: bool, duration: i64, speed: f64) -> f64 {
+    if spout { return -1.0 }
+    if duration > 0 && now.wrapping_sub(began) > combo_ticks(duration) { return -2.0 }
+    wave_pace(std.num.clamp(speed, 0.0, 3.0), 17, false)
+}
+
+// Both endpoints must be loaded and permitted for an event-modified swim.
+pub fn flood_route(x: f64, y: f64, z: f64, mut route: [f64]) -> i32 {
+    let squared = x*x+y*y+z*z
+    if !squared.is_finite() || squared > 49.0 { return -1 }
+    let count = std.num.max(1, std.f64.ceil(std.f64.sqrt(squared)*4.0).to_i32()).to_u64()
+    if (count+1)*3 > route.len() { return -1 }
+    for i in 0..=count {
+        let scale = i.to_f64()/count.to_f64()
+        route[3*i] = x*scale
+        route[3*i+1] = y*scale
+        route[3*i+2] = z*scale
+    }
+    ((count+1)*3).to_i32()
+}
+
+// Whirlpool. Resolve propagation, funnel taper, bubble cadence and crest
+// angles once per tick. The surface still animates between bubble bursts.
+pub fn flood_front(age: i64, radius: f64, depth: i32) -> f64 {
+    contact_reach(age, wave_pace(1.0,16,false), radius+depth.to_f64()+1.0)
+}
+
+pub fn flood_funnel(age: i64, radius: f64, depth: i32, pi: f64, mut rows: [f64]) -> i32 {
+    if depth < 1 || depth.to_u64()*10 > rows.len() { return 0 }
+    let turn = wave_pace(age.to_f64()*0.18,16,false)
+    let front = flood_front(age, radius, depth)
+    for i in 0..depth.to_u64() {
+        let row = i.to_f64()
+        if row >= front { return i.to_i32() }
+        let start = i*10
+        let tick = age.wrapping_add(i.to_i64())
+        rows[start] = std.f64.minimum(std.f64.sqrt(front*front-row*row),radius*(1.0-row/(depth.to_f64()+1.0)))
+        rows[start+1] = if tick % 4 == 0 { 1.0 } else { 0.0 }
+        if tick % 3 == 0 { rows[start+1] += 2.0 }
+        if i > 0 && tick % 3 != 0 { continue }
+        for j in 0..8 {
+            rows[start+2+j] = turn + row*0.4 + j.to_f64()*pi*2.0/8.0
+        }
+    }
+    depth
+}
+
+// Preserve the host's exact hypot at the advancing edge. Check the entire
+// water connection before allowing a drift or skipping a stationary center.
+pub fn flood_drift(front: f64, radius: f64, x: f64, z: f64, distance: f64, slant: f64, feet: f64, bottom: f64, mut plan: [f64]) -> i32 {
+    if distance > radius || slant > front { return 0 }
+    let count = std.num.max(1, std.f64.ceil(distance*4.0).to_i32()).to_u64()
+    if plan.len() < count*2+4 { return 0 }
+    for i in 0..count {
+        let fraction = (i+1).to_f64()/count.to_f64()
+        plan[4+2*i] = x*fraction
+        plan[5+2*i] = z*fraction
+    }
+    let active = frost_whirlpool(x,z,distance,feet,bottom,wave_pace(1.0,16,false),mut plan)
+    plan[3] = if active { 1.0 } else { 0.0 }
+    count.to_i32()
+}
+

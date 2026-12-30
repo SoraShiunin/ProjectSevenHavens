@@ -1,5 +1,11 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.ability.util.Stamina;
@@ -10,7 +16,7 @@ import com.projectsevenhavens.spirit.utilities.SpiritShards;
 import com.projectsevenhavens.util.ChatUtil;
 import com.projectsevenhavens.util.UiColors;
 import com.projectsevenhavens.wilds.Wilds;
-import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -22,11 +28,10 @@ import org.bukkit.util.BoundingBox;
 
 /** Hold an operator-only conversion around the caster. Recipients can enter or leave until release. */
 abstract class LandConversion extends WaterAbility {
-    private static final int SHARDS = 8;
-    private static final int MAX_TARGETS = 64;
+    private static final int SHARDS = BloodTuning.Constant_LandConversion_SHARDS;
+    private static final int MAX_TARGETS = BloodTuning.Constant_LandConversion_MAX_TARGETS;
 
     private final boolean light;
-    private final WaterPace pace;
     private final SpiritPalette palette;
     private final SpiritShards shards;
     private final World world;
@@ -36,6 +41,8 @@ abstract class LandConversion extends WaterAbility {
     private final boolean setElement;
     private final Effect ordinary, playerEffect;
     private boolean releasing;
+    private final double[] orbit = new double[5];
+    private final int[] trails = new int[MAX_TARGETS];
 
     private record Effect(int duration, int level, double damage) {}
 
@@ -43,26 +50,40 @@ abstract class LandConversion extends WaterAbility {
         // A denied constructor must not leave a startable CoreAbility, even for wildcard holders.
         super(caster != null && caster.isOp() ? caster : null);
         this.light = light;
-        pace = light ? WaterPace.UTILITY : WaterPace.ATTACK;
         palette = light ? SpiritPalette.LIGHT : SpiritPalette.DARK;
         shards = new SpiritShards(SHARDS, palette);
         world = caster == null ? null : caster.getWorld();
         slot = caster == null ? 0 : caster.getInventory().getHeldItemSlot() + 1;
-        radius = Math.clamp(Wilds.number(this, "radius", 5), 1, 10);
-        duration = Math.clamp(Wilds.ticks(this, "duration", 240), 1, 2400);
-        charge = Math.min(duration, pace.ticks(Math.max(1, Wilds.ticks(this, "charge", 120))));
-        cooldown = Wilds.cooldown(this, 2000);
-        maximumHealthRatio = Math.clamp(Wilds.number(this, "maximum-health-ratio", 1), 0, 1);
-        setElement = Wilds.flag(this, "set-element", true);
-        ordinary = new Effect(Math.clamp(Wilds.ticks(this, "effect-duration", 200), 1, 12000),
-                (int) Math.clamp(Wilds.number(this, "effect-level", 1), 0, 10), Wilds.number(this, "damage", 4));
-        playerEffect = new Effect(Math.clamp(Wilds.ticks(this, "player-effect-duration", 300), 1, 12000),
-                (int) Math.clamp(Wilds.number(this, "player-effect-level", 2), 0, 10), Wilds.number(this, "player-damage", 7));
-        if (bPlayer == null || current(caster) != null) return;
+        double[] options = new double[8];
+        options[0] = Wilds.number(this, "radius", BloodTuning.Wilds_LandConversion_Radius);
+        options[1] = Wilds.ticks(this, "duration", BloodTuning.Wilds_LandConversion_Duration);
+        options[2] = Wilds.ticks(this, "charge", BloodTuning.Wilds_LandConversion_Charge);
+        cooldown = Wilds.cooldown(this, BloodTuning.Wilds_LandConversion_Cooldown);
+        options[3] = Wilds.number(this, "maximum-health-ratio", BloodTuning.Wilds_LandConversion_MaximumHealthRatio);
+        setElement = Wilds.flag(this, "set-element", BloodTuning.Wilds_LandConversion_SetElement);
+        options[4] = Wilds.ticks(this, "effect-duration", BloodTuning.Wilds_LandConversion_EffectDuration);
+        options[5] = Wilds.number(this, "effect-level", BloodTuning.Wilds_LandConversion_EffectLevel);
+        double damage = Wilds.number(this, "damage", BloodTuning.Wilds_LandConversion_Damage);
+        options[6] = Wilds.ticks(this, "player-effect-duration", BloodTuning.Wilds_LandConversion_PlayerEffectDuration);
+        options[7] = Wilds.number(this, "player-effect-level", BloodTuning.Wilds_LandConversion_PlayerEffectLevel);
+        double playerDamage = Wilds.number(this, "player-damage", BloodTuning.Wilds_LandConversion_PlayerDamage);
+        charge = BloodRules.tide_conversion(light, options);
+        radius = options[0];
+        duration = (long) options[1];
+        maximumHealthRatio = options[3];
+        ordinary = new Effect((int) options[4], (int) options[5], damage);
+        playerEffect = new Effect((int) options[6], (int) options[7], playerDamage);
+        var gate2415 = BloodGate.LandConversion_Effect_gate1.observe(bPlayer == null);
+        if (gate2415.probe == 2) gate2415 = gate2415.observe(current(caster) != null);
+        if (gate2415.accept()) return;
         CastChecks.open(this, () -> {
-            if (!ownsGesture() || current(caster) != null) return;
+            var gate2416 = BloodGate.LandConversion_Effect_gate2.observe(ownsGesture());
+            if (gate2416.probe == 2) gate2416 = gate2416.observe(current(caster) != null);
+            if (gate2416.accept()) return;
             start(false);
-            if (isStarted() && !isRemoved()) {
+            var gate2417 = BloodGate.LandConversion_Effect_gate3.observe(isStarted());
+            if (gate2417.probe == 2) gate2417 = gate2417.observe(isRemoved());
+            if (gate2417.accept()) {
                 if (!valid()) remove();
                 else ChatUtil.castStarted(this);
             }
@@ -77,60 +98,109 @@ abstract class LandConversion extends WaterAbility {
     int slot() { return slot; }
 
     private boolean ownsGesture() {
-        return !isRemoved() && player != null && player.isOp() && isEnabled() && player.isOnline() && player.isValid()
-                && !player.isDead() && !player.hasMetadata("NPC") && player.getGameMode() != GameMode.SPECTATOR
-                && player.getWorld() == world && player.getInventory().getHeldItemSlot() + 1 == slot
-                && !MultiAbilityManager.hasMultiAbilityBound(player)
-                && getName().equalsIgnoreCase(bPlayer.getAbilities().get(slot));
+        var policy = BloodGate.LandConversion_ownsGesture;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> isRemoved();
+                case 2 -> player != null;
+                case 3 -> player.isOp();
+                case 4 -> isEnabled();
+                case 5 -> player.isOnline();
+                case 6 -> player.isValid();
+                case 7 -> player.isDead();
+                case 8 -> player.hasMetadata("NPC");
+                case 9 -> player.getGameMode() != GameMode.SPECTATOR;
+                case 10 -> player.getWorld() == world;
+                case 11 -> player.getInventory().getHeldItemSlot() + 1 == slot;
+                case 12 -> MultiAbilityManager.hasMultiAbilityBound(player);
+                case 13 -> getName().equalsIgnoreCase(bPlayer.getAbilities().get(slot));
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean valid() {
-        return isStarted() && getRunningTicks() <= duration && ownsGesture() && CastChecks.maintain(this, true)
-                && CastChecks.permitted(this, player.getLocation()) && ownsGesture();
+        var decision1157 = BloodGate.LandConversion_valid_decision1.observe(isStarted());
+        if (decision1157.probe == 2) decision1157 = decision1157.observe(BloodRules.drain_window(getRunningTicks(), duration, charge, false));
+        if (decision1157.probe == 3) decision1157 = decision1157.observe(ownsGesture());
+        if (decision1157.probe == 4) decision1157 = decision1157.observe(CastChecks.maintain(this, true));
+        if (decision1157.probe == 5) decision1157 = decision1157.observe(CastChecks.permitted(this, player.getLocation()));
+        if (decision1157.probe == 6) decision1157 = decision1157.observe(ownsGesture());
+        return decision1157.accept();
     }
 
     private BoundingBox area() {
         // The original area is a cube centered on the feet, including bodies touching its faces.
-        return BoundingBox.of(player.getLocation(), radius, radius, radius).expand(1e-7);
+        Location feet = player.getLocation();
+        double[] box = new double[6];
+        BloodRules.drain_cube(feet.getX(), feet.getY(), feet.getZ(), radius, box);
+        return new BoundingBox(box[0], box[1], box[2], box[3], box[4], box[5]);
     }
 
     private List<LivingEntity> recipients() {
         Location eye = player.getEyeLocation();
-        return world.getNearbyEntities(area(), e -> e != player && e instanceof LivingEntity).stream()
-                .map(LivingEntity.class::cast)
-                .sorted(Comparator.comparingDouble(e -> e.getLocation().distanceSquared(eye)))
-                .filter(e -> SpiritConversion.reachable(this, e, light))
-                .limit(MAX_TARGETS).toList();
+        var candidates = world.getNearbyEntities(area(), e -> e != player && e instanceof LivingEntity).stream()
+                .map(LivingEntity.class::cast).toList();
+        if (candidates.isEmpty()) return List.of();
+        double[] distances = new double[candidates.size()];
+        int[] order = new int[candidates.size()];
+        if (candidates.size() > 1) {
+            for (int i = 0; i < distances.length; i++) distances[i] = candidates.get(i).getLocation().distanceSquared(eye);
+        }
+        // Filter after ranking so protected targets do not consume the cap.
+        int count = BloodRules.haunt_rank(distances, -1, order);
+        var selected = new ArrayList<LivingEntity>();
+        for (int i = 0; i < count && selected.size() < MAX_TARGETS; i++) {
+            var candidate = candidates.get(order[i]);
+            if (SpiritConversion.reachable(this, candidate, light)) selected.add(candidate);
+        }
+        return List.copyOf(selected);
     }
 
     private boolean canAffect(LivingEntity target) {
-        return valid() && target.getWorld() == world && area().overlaps(target.getBoundingBox())
-                && SpiritConversion.reachable(this, target, light) && ownsGesture();
+        var policy = BloodGate.LandConversion_canAffect;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> valid();
+                case 2 -> target.getWorld() == world;
+                case 3 -> area().overlaps(target.getBoundingBox());
+                case 4 -> SpiritConversion.reachable(this, target, light);
+                case 5 -> ownsGesture();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override public void progress() {
         if (releasing) return;
-        if (!valid() || !player.isSneaking()) {
+        var gate2418 = BloodGate.LandConversion_progress_gate1.observe(valid());
+        if (gate2418.probe == 2) gate2418 = gate2418.observe(player.isSneaking());
+        if (gate2418.accept()) {
             remove();
             return;
         }
         long age = getRunningTicks();
-        boolean ready = age >= charge;
-        if (age == charge || age % 5 == 0) {
+        int percent = BloodRules.tidepool_charge(age, charge, light, orbit);
+        boolean ready = orbit[4] != 0;
+        if (percent >= 0) {
             ChatUtil.sendActionBar(getElement().getColor() + getName() + " " + UiColors.TITLE
-                    + Math.min(100, age * 100 / charge) + "%"
+                    + percent + "%"
                     + (ready ? UiColors.DIVIDER + " | " + UiColors.POSITIVE + "Ready" : ""), player);
         }
-        double angle = pace.scale(age * 50d / 180d);
+        double angle = orbit[0];
         List<LivingEntity> targets = recipients();
         // Stagger trails only in crowds, retaining all recipients for release.
-        int stride = Math.max(1, Math.ceilDiv(targets.size(), 16));
+        int count = BloodRules.tide_recipients(age, targets.size(), Math.cos(angle), Math.sin(angle), orbit, trails);
         int index = 0;
-        for (int i = 0; i < targets.size(); i++) {
+        for (int i = 0; i < count; i++) {
             if (!ownsGesture()) { remove(); return; }
-            boolean trailTick = (i + age) % stride == 0;
-            if (!trailTick && index >= SHARDS) continue;
-            Location point = targets.get(i).getLocation().add(Math.cos(angle) * .8, .4 + age % 32 / 20d, Math.sin(angle) * .8);
+            boolean trailTick = trails[i] != 0;
+            var gate2419 = BloodGate.LandConversion_progress_gate2.observe(trailTick);
+            if (gate2419.probe == 2) gate2419 = gate2419.observe(index >= SHARDS);
+            if (gate2419.accept()) continue;
+            Location point = targets.get(i).getLocation().add(orbit[2], orbit[1], orbit[3]);
             if (!CastChecks.permitted(this, point)) continue;
             if (trailTick) palette.conversion(point, ready);
             if (index < SHARDS) {
@@ -143,15 +213,21 @@ abstract class LandConversion extends WaterAbility {
 
     /** A lost sneak or expired hold is free. Only an accepted release with recipients settles once. */
     void release() {
-        if (releasing || isRemoved()) return;
+        var gate2420 = BloodGate.LandConversion_release_gate1.observe(releasing);
+        if (gate2420.probe == 2) gate2420 = gate2420.observe(isRemoved());
+        if (gate2420.accept()) return;
         releasing = true;
         boolean paid = false;
         try {
-            if (getRunningTicks() < charge || !valid()) return;
+            var decision1158 = BloodGate.LandConversion_release_decision1.observe(BloodRules.drain_window(getRunningTicks(), duration, charge, true));
+            if (decision1158.probe == 2) decision1158 = decision1158.observe(valid());
+            if (decision1158.accept()) return;
             for (LivingEntity target : recipients()) {
-                if (!ownsGesture()) break;
-                if (!canAffect(target)) continue;
-                if (!paid) {
+                boolean owns = ownsGesture();
+                int action = BloodRules.tidepool_release(owns, owns && canAffect(target), paid);
+                if (action < 0) break;
+                if (action == 0) continue;
+                if (action == 1) {
                     if (!Stamina.spend(this, false)) return;
                     paid = true;
                 }
@@ -166,28 +242,36 @@ abstract class LandConversion extends WaterAbility {
     private void apply(LivingEntity target) {
         Location at = target.getLocation();
         var recipient = new SpiritConversion.Recipient(this, target, light, () -> canAffect(target));
-        boolean isPlayer = target instanceof Player;
-        boolean converted = (!isPlayer || setElement) && recipient.convert(maximumHealthRatio);
+        int plan = BloodRules.tidepool_effect(target instanceof Player, setElement, light);
+        var decision1159 = BloodGate.LandConversion_apply_decision1.observe((plan & 1) != 0);
+        if (decision1159.probe == 2) decision1159 = decision1159.observe(recipient.convert(maximumHealthRatio));
+        boolean converted = decision1159.accept();
         if (!converted) {
-            Effect effect = isPlayer && setElement ? playerEffect : ordinary;
+            Effect effect = (plan & 2) != 0 ? playerEffect : ordinary;
             if (!recipient.fallback(effect.duration, effect.level, effect.damage)) return;
         }
-        if (!ownsGesture() || !CastChecks.permitted(this, at)) return;
-        boolean portal = converted && !isPlayer;
-        world.spawnParticle(portal ? Particle.PORTAL : light ? Particle.FIREWORK : Particle.WITCH,
+        var gate2421 = BloodGate.LandConversion_apply_gate1.observe(ownsGesture());
+        if (gate2421.probe == 2) gate2421 = gate2421.observe(CastChecks.permitted(this, at));
+        if (gate2421.accept()) return;
+        var decision1160 = BloodGate.LandConversion_apply_decision2.observe(converted);
+        if (decision1160.probe == 2) decision1160 = decision1160.observe((plan & 4) != 0);
+        boolean portal = decision1160.accept();
+        world.spawnParticle(portal ? Particle.PORTAL : (plan & 8) != 0 ? Particle.FIREWORK : Particle.WITCH,
                 at, portal ? 8 : 3, .35, .45, .35, .025);
     }
 
     @Override public void remove() {
-        if (player == null || isRemoved()) return;
+        var liveBranch750 = BloodGate.LandConversion_remove_branch1.observe(player == null);
+        if (liveBranch750.probe == 2) liveBranch750 = liveBranch750.observe(isRemoved());
+        if (liveBranch750.accept()) return;
         try { shards.close(); }
         finally { super.remove(); }
     }
 
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean consumesSustainedStamina() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.LandConversion.isCollidable; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.LandConversion.consumesSustainedStamina; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.LandConversion.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.LandConversion.isHarmlessAbility; }
 }

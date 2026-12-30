@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -36,12 +39,19 @@ public class LightSoar extends LightAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || bPlayer.isOnCooldown("LightSoar") || !bPlayer.canBend(this)
-                || CoreAbility.hasAbility(player, Levitation.class)) {
+        var gate1866 = BloodGate.LightSoar_LightSoar_gate1.observe(bPlayer == null);
+        if (gate1866.probe == 2) gate1866 = gate1866.observe(bPlayer.isOnCooldown("LightSoar"));
+        if (gate1866.probe == 3) gate1866 = gate1866.observe(bPlayer.canBend(this));
+        if (gate1866.probe == 4) gate1866 = gate1866.observe(CoreAbility.hasAbility(player, Levitation.class));
+        if (gate1866.accept()) {
             return;
         }
         setFields();
-        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, GeneralMethods.getBendingPosition(player).getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
+        var aim = GeneralMethods.getBendingPosition(player).getDirection();
+        double[] motion = {aim.getX(), aim.getY(), aim.getZ()};
+        if (BloodRules.day_motion(0, 0, 0, speed, motion) < 0) return;
+        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player,
+                new org.bukkit.util.Vector(motion[0], motion[1], motion[2]))) return;
         Methods.startAgility(this);
     }
 
@@ -55,12 +65,18 @@ public class LightSoar extends LightAbility {
         if (bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
         var saved = MultiAbilityManager.playerAbilities.get(player);
         var binds = saved != null ? saved : bPlayer.getAbilities();
-        return getName().equalsIgnoreCase(binds.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
+        var decision899 = BloodGate.LightSoar_ownsSoar_decision1.observe(getName().equalsIgnoreCase(binds.get(castSlot)));
+        if (decision899.probe == 2) decision899 = decision899.observe(bPlayer.canBendIgnoreBinds(this));
+        return decision899.accept();
     }
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.isSneaking() || !ownsSoar()) {
+        var gate1867 = BloodGate.LightSoar_progress_gate1.observe(player.isOnline());
+        if (gate1867.probe == 2) gate1867 = gate1867.observe(player.isDead());
+        if (gate1867.probe == 3) gate1867 = gate1867.observe(player.isSneaking());
+        if (gate1867.probe == 4) gate1867 = gate1867.observe(ownsSoar());
+        if (gate1867.accept()) {
             remove();
             return;
         }
@@ -68,11 +84,15 @@ public class LightSoar extends LightAbility {
     }
 
     private void progressSoar() {
-        if (player.isSneaking()) {
-            if (getRunningTicks() * 50L > duration) {
+        if (BloodGate.LightSoar_sneakEdge.observe(player.isSneaking()).accept()) {
+            long age = getRunningTicks();
+            var aim = GeneralMethods.getBendingEye(player).getDirection();
+            double[] motion = {aim.getX(), aim.getY(), aim.getZ()};
+            int phase = BloodRules.day_motion(2, age, duration, speed, motion);
+            if (phase < 0) {
                 remove();
             } else {
-                var velocity = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(speed, 0, 3));
+                var velocity = new org.bukkit.util.Vector(motion[0], motion[1], motion[2]);
                 if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, velocity)) {
                     remove();
                     return;
@@ -85,18 +105,22 @@ public class LightSoar extends LightAbility {
                     remove();
                     return;
                 }
-                if (getRunningTicks() % 5 == 0) {
+                if ((phase & 8) != 0) {
                     player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 2F);
                 }
-                Methods.alternateSoarTrail(player, this);
-                if (!isRemoved()) SpiritBuffs.maintain(player, this, PotionEffectType.RESISTANCE, 0);
+                if ((phase & 2) != 0) Methods.alternateSoarTrail(player, this);
+                var effectGate339 = BloodGate.LightSoar_progressSoar_effect1.observe((phase & 4) != 0);
+                if (effectGate339.probe == 2) effectGate339 = effectGate339.observe(isRemoved());
+                if (effectGate339.accept()) SpiritBuffs.maintain(player, this, PotionEffectType.RESISTANCE, 0);
             }
         }
     }
 
     @Override
     public void remove() {
-        if (closing || isRemoved()) return;
+        var gate1868 = BloodGate.LightSoar_remove_gate1.observe(closing);
+        if (gate1868.probe == 2) gate1868 = gate1868.observe(isRemoved());
+        if (gate1868.accept()) return;
         closing = true;
         try {
             if (player != null) SpiritBuffs.release(player, this, PotionEffectType.RESISTANCE);
@@ -128,21 +152,21 @@ public class LightSoar extends LightAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightSoar.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.LightSoar.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightSoar.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.LightSoar.isSneakAbility;
     }
 }

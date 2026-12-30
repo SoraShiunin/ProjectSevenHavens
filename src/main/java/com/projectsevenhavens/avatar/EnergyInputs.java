@@ -11,13 +11,12 @@ import com.projectsevenhavens.wilds.WildsInput;
 
 public final class EnergyInputs implements WildsInput {
     @Override public boolean handle(Player player, String name, Action action, Entity target, Block block) {
-        boolean sever = "EnergySever".equals(name);
-        if (!sever && !"EnergySeal".equals(name)) return false;
-        if (action == Action.SNEAK_UP) EnergyChannel.release(player);
-        else if (action != Action.SNEAK_DOWN) return false;
-        else if (sever) {
-            if (player.isOp()) new EnergySever(player);
-        } else new EnergySeal(player);
+        switch (action.energy(name)) {
+            case SEVER -> { if (player.isOp()) new EnergySever(player); }
+            case SEAL -> new EnergySeal(player);
+            case CHANNEL_RELEASE -> EnergyChannel.release(player);
+            default -> { return false; }
+        }
         return true;
     }
 

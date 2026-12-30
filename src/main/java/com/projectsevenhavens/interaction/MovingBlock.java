@@ -1,5 +1,9 @@
 package com.projectsevenhavens.interaction;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.BlockDisplay;
@@ -23,7 +27,9 @@ public final class MovingBlock {
             entity.setBlock(data);
             pose(entity, scale, scale, scale, new Quaternionf());
         }, true);
-        if (!display.isValid() || !CastChecks.active(owner)) {
+        var gate1581 = BloodGate.MovingBlock_spawn_gate1.observe(display.isValid());
+        if (gate1581.probe == 2) gate1581 = gate1581.observe(CastChecks.active(owner));
+        if (gate1581.accept()) {
             display.remove();
             return null;
         }
@@ -46,19 +52,13 @@ public final class MovingBlock {
         float ox = offset.x, oy = offset.y, oz = offset.z;
         if (corner == null) rotation.transform(offset.set(-x / 2, -y / 2, -z / 2));
         else offset.set(corner);
-        if (!offset.equals(ox, oy, oz) || !transform.getScale().equals(x, y, z)
-                || !transform.getLeftRotation().equals(rotation)) {
-            transform.getScale().set(x, y, z);
-            transform.getLeftRotation().set(rotation);
-            display.setTransformation(transform);
-        } else {
-            // Travel and shape are independent. Identical poses have no interpolation to restart.
-            return;
-        }
-        // Spigot forces a metadata update even when the delay is already zero.
-        // Instant displays never use the start tick. Keep every restart on interpolated ones.
-        if (display.getInterpolationDuration() != 0 || display.getInterpolationDelay() != 0)
-            display.setInterpolationDelay(0);
+        int action = BloodRules.impact_pose(offset.equals(ox, oy, oz), transform.getScale().equals(x, y, z),
+                transform.getLeftRotation().equals(rotation), display.getInterpolationDuration(), display.getInterpolationDelay());
+        if (action == 0) return;
+        transform.getScale().set(x, y, z);
+        transform.getLeftRotation().set(rotation);
+        display.setTransformation(transform);
+        if (action == 2) display.setInterpolationDelay(0);
     }
 
     public static boolean move(CoreAbility owner, BlockDisplay display, Location center) {
@@ -67,8 +67,20 @@ public final class MovingBlock {
 
     /** Validate every simulation step, even when the previous visual sample is still on screen. */
     public static boolean move(CoreAbility owner, BlockDisplay display, Location center, boolean draw) {
-        return display != null && display.isValid() && CastChecks.permitted(owner, center)
-                && display.getWorld() == center.getWorld() && (!draw || display.teleport(upright(center)))
-                && display.isValid() && CastChecks.active(owner);
+        var policy = BloodGate.MovingBlock_move;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> display != null;
+                case 2 -> display.isValid();
+                case 3 -> CastChecks.permitted(owner, center);
+                case 4 -> display.getWorld() == center.getWorld();
+                case 5 -> draw;
+                case 6 -> display.teleport(upright(center));
+                case 7 -> display.isValid();
+                case 8 -> CastChecks.active(owner);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 }

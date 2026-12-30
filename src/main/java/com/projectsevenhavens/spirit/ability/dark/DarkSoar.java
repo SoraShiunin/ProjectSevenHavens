@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -21,6 +24,7 @@ public class DarkSoar extends DarkAbility {
     private final World castWorld;
 
     private boolean closing;
+    private final double[] motion = new double[7];
 
     @Attribute(Attribute.SPEED)
     private double speed;
@@ -34,11 +38,18 @@ public class DarkSoar extends DarkAbility {
         castSlot = bPlayer == null ? 0 : bPlayer.getCurrentSlot() + 1;
         castWorld = player == null ? null : player.getWorld();
 
-        if (bPlayer == null || !bPlayer.canBend(this) || bPlayer.isOnCooldown("DarkSoar") || CoreAbility.hasAbility(player, Levitation.class)) {
+        var gate1685 = BloodGate.DarkSoar_DarkSoar_gate1.observe(bPlayer == null);
+        if (gate1685.probe == 2) gate1685 = gate1685.observe(bPlayer.canBend(this));
+        if (gate1685.probe == 3) gate1685 = gate1685.observe(bPlayer.isOnCooldown("DarkSoar"));
+        if (gate1685.probe == 4) gate1685 = gate1685.observe(CoreAbility.hasAbility(player, Levitation.class));
+        if (gate1685.accept()) {
             return;
         }
         setFields();
-        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, GeneralMethods.getBendingPosition(player).getDirection().multiply(Math.clamp(speed, 0, 3)))) return;
+        var aim = GeneralMethods.getBendingPosition(player).getDirection();
+        BloodRules.demon_flight(aim.getX(), aim.getY(), aim.getZ(), speed, 0, duration, true, true, motion);
+        if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player,
+                new org.bukkit.util.Vector(motion[0], motion[1], motion[2]))) return;
         Methods.startAgility(this);
     }
 
@@ -52,12 +63,18 @@ public class DarkSoar extends DarkAbility {
         if (bPlayer == null || castWorld == null || castWorld != player.getWorld()) return false;
         var saved = MultiAbilityManager.playerAbilities.get(player);
         var binds = saved != null ? saved : bPlayer.getAbilities();
-        return getName().equalsIgnoreCase(binds.get(castSlot)) && bPlayer.canBendIgnoreBinds(this);
+        var decision850 = BloodGate.DarkSoar_ownsSoar_decision1.observe(getName().equalsIgnoreCase(binds.get(castSlot)));
+        if (decision850.probe == 2) decision850 = decision850.observe(bPlayer.canBendIgnoreBinds(this));
+        return decision850.accept();
     }
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !player.isSneaking() || !ownsSoar()) {
+        var gate1686 = BloodGate.DarkSoar_progress_gate1.observe(player.isOnline());
+        if (gate1686.probe == 2) gate1686 = gate1686.observe(player.isDead());
+        if (gate1686.probe == 3) gate1686 = gate1686.observe(player.isSneaking());
+        if (gate1686.probe == 4) gate1686 = gate1686.observe(ownsSoar());
+        if (gate1686.accept()) {
             remove();
             return;
         }
@@ -65,11 +82,13 @@ public class DarkSoar extends DarkAbility {
     }
 
     private void progressSoar() {
-        if (player.isSneaking()) {
-            if (getRunningTicks() * 50L > duration) {
+        if (BloodGate.DarkSoar_sneakEdge.observe(player.isSneaking()).accept()) {
+            var aim = GeneralMethods.getBendingEye(player).getDirection();
+            int flight = BloodRules.demon_flight(aim.getX(), aim.getY(), aim.getZ(), speed, getRunningTicks(), duration, true, false, motion);
+            if (flight == 0) {
                 remove();
             } else {
-                var velocity = GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(speed, 0, 3));
+                var velocity = new org.bukkit.util.Vector(motion[0], motion[1], motion[2]);
                 if (!com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, velocity)) {
                     remove();
                     return;
@@ -78,8 +97,8 @@ public class DarkSoar extends DarkAbility {
                         affected == player && !closing && player.isOnline() && !player.isDead() && player.isSneaking()
                                 && ownsSoar() && com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual)
                                 && !closing)) { remove(); return; }
-                if (getRunningTicks() % 5 == 0) {
-                    player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, 0.3F, 5F);
+                if (flight == 3) {
+                    player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ELDER_GUARDIAN_AMBIENT, (float) motion[3], (float) motion[4]);
                 }
                 Methods.alternateSoarTrail(player, this);
             }
@@ -88,7 +107,9 @@ public class DarkSoar extends DarkAbility {
 
     @Override
     public void remove() {
-        if (closing || isRemoved()) return;
+        var gate1687 = BloodGate.DarkSoar_remove_gate1.observe(closing);
+        if (gate1687.probe == 2) gate1687 = gate1687.observe(isRemoved());
+        if (gate1687.accept()) return;
         closing = true;
         if (isStarted()) bPlayer.addCooldown("DarkSoar", cooldown);
         super.remove();
@@ -116,21 +137,21 @@ public class DarkSoar extends DarkAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.DarkSoar.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.DarkSoar.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.DarkSoar.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.DarkSoar.isSneakAbility;
     }
 }

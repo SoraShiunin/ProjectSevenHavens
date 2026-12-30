@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -36,14 +39,11 @@ public class PermaremoveCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.hasPermission(sender) || !this.correctLength(sender, args.size(), 0, 1)) {
-			return;
-		}
-		if (args.size() == 1) {
-			this.permaremove(sender, args.get(0));
-		} else if (args.size() == 0 && this.isPlayer(sender)) {
-			this.permaremove(sender, sender.getName());
-		}
+		if (!this.hasPermission(sender)) return;
+		int request = BloodRules.admin_personal(1, args.size(), new int[0], false);
+		if (request < 0) help(sender, false);
+		else if (request == 2) this.permaremove(sender, args.getFirst());
+		else if (this.isPlayer(sender)) this.permaremove(sender, sender.getName());
 	}
 
 	/**
@@ -56,19 +56,23 @@ public class PermaremoveCommand extends BendingCommand {
 	private void permaremove(final CommandSender sender, final String target) {
 		editProfile(sender, target, invalidPlayer, profile -> {
 			if (!hasPermission(sender)) return;
-			boolean restoring = profile.isPermaRemoved();
-			if (restoring) {
+			int[] actions = new int[3];
+			boolean restoring = BloodRules.admin_permanent(profile.isPermaRemoved(), profile instanceof BendingPlayer, actions);
+			if (actions[0] != 0) {
+				if (!ElementEdits.change(sender, profile, null, Result.PERMAREMOVE, () -> currentProfile(sender, profile)
+						&& sender.hasPermission("bending.admin.permaremove"))) return;
+			} else {
 				profile.setPermaRemoved(false);
-				if (profile instanceof BendingPlayer online) {
+				if (actions[1] != 0) {
+					BendingPlayer online = (BendingPlayer) profile;
 					online.fixSubelements();
 					com.projectsevenhavens.ability.util.PassiveManager.registerPassives(online.getPlayer());
 					com.projectsevenhavens.board.BendingBoardManager.updateAllSlots(online.getPlayer());
 				}
-			} else if (!ElementEdits.change(sender, profile, null, Result.PERMAREMOVE, () -> currentProfile(sender, profile)
-					&& sender.hasPermission("bending.admin.permaremove"))) return;
+			}
 			var color = UiColors.state(restoring);
-			if (profile instanceof BendingPlayer online) {
-				ChatUtil.sendBrandingMessage(online.getPlayer(), color + (restoring ? restored : removed));
+			if (actions[2] != 0) {
+				ChatUtil.sendBrandingMessage(((BendingPlayer) profile).getPlayer(), color + (restoring ? restored : removed));
 			}
 			if (!(sender instanceof Player p) || !p.getUniqueId().equals(profile.getUUID())) {
 				ChatUtil.sendBrandingMessage(sender, color + (restoring ? restoredConfirm : removedConfirm)
@@ -94,7 +98,9 @@ public class PermaremoveCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 1 || !sender.hasPermission("bending.admin.permaremove")) {
+		var liveBranch232 = BloodGate.PermaremoveCommand_getTabCompletion_branch1.observe(BloodRules.admin_suggestion(1, args.size(), sender instanceof Player));
+		if (liveBranch232.probe == 2) liveBranch232 = liveBranch232.observe(sender.hasPermission("bending.admin.permaremove"));
+		if (liveBranch232.accept()) {
 			return new ArrayList<String>();
 		}
 		return getOnlinePlayerNames(sender);

@@ -1,0 +1,128 @@
+// AirSpout. Expiry and lost support are the only paid interruptions.
+// Execute each permission query in order before asking Bukkit for ground.
+priv const arcbreeze_op_alive: i32 = 1
+priv const arcbreeze_op_online: i32 = 2
+priv const arcbreeze_op_world: i32 = 3
+priv const arcbreeze_op_slots: i32 = 4
+priv const arcbreeze_op_allowed: i32 = 5
+priv const arcbreeze_op_bound: i32 = 6
+priv const arcbreeze_op_age: i32 = 7
+priv const arcbreeze_op_floor: i32 = 8
+priv const arcbreeze_op_eye: i32 = 9
+
+pub fn arcbreeze_spout(motion: bool) -> i64 {
+    let steps: i64 = 0
+    if !motion {
+        steps = clock_require(arcbreeze_op_age, clock_require(arcbreeze_op_floor, arcbreeze_op_eye.to_i64()))
+    }
+    steps = clock_if(arcbreeze_op_bound, steps)
+    steps = clock_if(arcbreeze_op_allowed, steps)
+    steps = clock_if(arcbreeze_op_slots, steps)
+    if motion { return steps }
+    steps = clock_if(arcbreeze_op_world, steps)
+    steps = clock_if(arcbreeze_op_online, steps)
+    clock_if(arcbreeze_op_alive, steps)
+}
+
+// Collision samples descend from the block containing the rider's feet.
+// Segment the shaft for extended heights set through the public API.
+pub fn arcbreeze_shaft(height: f64, start: i32, mut offsets: [f64]) -> i32 {
+    if !std.f64.is_finite(height) { return 0 }
+    let count: i32 = 0
+    for i in 0..offsets.len() {
+        let drop = (start.to_f64() + i.to_f64()) * 3.0
+        if !(drop <= height) { break }
+        offsets[i] = -drop
+        count += 1
+    }
+    count
+}
+
+pub fn arcbreeze_spout_settings(height: f64, mut limits: [f64]) -> f64 {
+    limits[0] = 2.0
+    limits[1] = 0.3
+    limits[2] = 0.5
+    limits[3] = 1.0
+    wind_clip(height, 0.15, 24.0)
+}
+
+// Scooter travel and post-event vetoes. A consumed reaction only ends
+// this frame. Failed lift, route and motion checks retire the ride.
+priv const arcbreeze_op_react: i32 = 1
+priv const arcbreeze_op_spin: i32 = 2
+priv const arcbreeze_op_hover: i32 = 3
+priv const arcbreeze_op_route: i32 = 4
+priv const arcbreeze_op_sprint: i32 = 5
+priv const arcbreeze_op_move: i32 = 6
+priv const arcbreeze_op_land: i32 = 7
+priv const arcbreeze_op_sound: i32 = 8
+
+pub fn arcbreeze_ride(phase: i32) -> i64 {
+    if phase < 0 { return 0 }
+    let steps = clock_if(arcbreeze_op_land, arcbreeze_op_sound.to_i64())
+    steps = clock_if(arcbreeze_op_sprint, clock_require(arcbreeze_op_move, steps))
+    steps = clock_require(arcbreeze_op_hover, clock_require(arcbreeze_op_route, steps))
+    if phase > 0 { steps = clock_if(arcbreeze_op_react, clock_if(arcbreeze_op_spin, steps)) }
+    steps
+}
+
+priv const arcbreeze_op_mount: i32 = 1
+priv const arcbreeze_op_feet: i32 = 2
+priv const arcbreeze_op_head: i32 = 3
+priv const arcbreeze_op_lift: i32 = 7
+
+pub fn arcbreeze_guard() -> i32 {
+    let path = fatigue_then(arcbreeze_op_feet, fatigue_then(arcbreeze_op_head, arcbreeze_op_lift))
+    let owner = fatigue_then(arcbreeze_op_mount, fatigue_then(arcbreeze_op_allowed, path))
+    fatigue_then(arcbreeze_op_slots, owner)
+}
+
+// SonicBlast. Make the release reservation before any world or motion
+// query. Clear the charge display only after route and payment pass.
+priv const arcbreeze_op_reserve: i32 = 1
+priv const arcbreeze_op_aim: i32 = 2
+priv const arcbreeze_op_probe: i32 = 3
+priv const arcbreeze_op_clear: i32 = 4
+priv const arcbreeze_op_pay: i32 = 5
+priv const arcbreeze_op_launch: i32 = 6
+priv const arcbreeze_op_basis: i32 = 8
+priv const arcbreeze_op_cooldown: i32 = 7
+
+pub fn arcbreeze_release(charging: bool, reserved: bool) -> i32 {
+    if !charging || reserved { return 0 }
+    let tail = fatigue_then(arcbreeze_op_basis, arcbreeze_op_cooldown)
+    tail = fatigue_then(arcbreeze_op_pay, fatigue_then(arcbreeze_op_launch, tail))
+    tail = fatigue_then(arcbreeze_op_probe, fatigue_then(arcbreeze_op_clear, tail))
+    fatigue_then(arcbreeze_op_reserve, fatigue_then(arcbreeze_op_aim, tail))
+}
+
+priv const arcbreeze_op_disorient: i32 = 1
+priv const arcbreeze_op_debris: i32 = 2
+priv const arcbreeze_op_end: i32 = 3
+
+// A first valid contact consumes the blast even if damage is cancelled.
+// A listener that moves the victim out of range prevents disorientation.
+pub fn arcbreeze_impact(effects: i32) -> i32 {
+    let steps = arcbreeze_op_end
+    if (effects & 2) != 0 { steps = fatigue_then(arcbreeze_op_debris, steps) }
+    if (effects & 1) != 0 { steps = fatigue_then(arcbreeze_op_disorient, steps) }
+    steps
+}
+
+// Only advance the sound clock after a successful motion. The signed
+// increment must wrap in the same way as the Bukkit rider's tick count.
+pub fn arcbreeze_sound_tick(ticks: i32) -> i64 {
+    let next = ticks.wrapping_add(1)
+    let stamp = next.to_i64() * 2
+    if next % 12 == 0 { return stamp + 1 }
+    stamp
+}
+
+// A roof-limited rise must be revalidated against the next shaft first.
+// Keep both candidate heights local until the horizontal route passes.
+pub fn arcbreeze_ascent(rise: f64, requested: f64, feet: f64, mut planes: [f64]) -> bool {
+    if rise >= requested { return false }
+    planes[0] = rise
+    planes[1] = feet + rise
+    true
+}

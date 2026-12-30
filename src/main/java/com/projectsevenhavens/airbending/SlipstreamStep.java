@@ -1,5 +1,11 @@
 package com.projectsevenhavens.airbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.entity.Player;
@@ -19,37 +25,40 @@ public final class SlipstreamStep extends AirAbility implements HeldTechnique {
     private double distance;
     private Location origin;
     private Vector direction;
-    private static final int STRIDES = 4;
+    private int strides;
 
     public SlipstreamStep(Player player) {
         super(player);
         CastChecks.open(this, () -> {
             origin = player.getLocation();
-            if (!SurfaceMark.grounded(player) || !free()) return;
-            distance = Math.clamp(Wilds.number(this, "distance", 2.5), .5, 2.5);
-            cooldown = Wilds.cooldown(this, 4000);
+            var gate279 = BloodGate.SlipstreamStep_SlipstreamStep_gate1.observe(SurfaceMark.grounded(player));
+            if (gate279.probe == 2) gate279 = gate279.observe(free());
+            if (gate279.accept()) return;
+            distance = Wilds.number(this, "distance", BloodTuning.Wilds_SlipstreamStep_Distance);
+            int[] settings = new int[1];
+            distance = BloodRules.pressure_stride_open(distance, settings);
+            strides = settings[0];
+            cooldown = Wilds.cooldown(this, BloodTuning.Wilds_SlipstreamStep_Cooldown);
             start(false);
             if (CastChecks.active(this)) launch();
         });
     }
 
     private boolean free() {
-        return origin.getWorld() == player.getWorld() && !bPlayer.isBloodbent() && !bPlayer.isControlledByMetalClips()
-                && !bPlayer.isParalyzed() && !player.isRiptiding() && !player.isInsideVehicle()
-                && !player.isFlying() && !player.isGliding() && !player.isInWater()
-                && CastChecks.permitted(this, player.getLocation());
+        var decision175 = BloodGate.SlipstreamStep_free_decision1.observe(BloodRules.gusts_free(origin.getWorld() == player.getWorld(), bPlayer.isBloodbent(), bPlayer.isControlledByMetalClips(), bPlayer.isParalyzed(), player.isRiptiding(), player.isInsideVehicle(), player.isFlying(), player.isGliding(), player.isInWater()));
+        if (decision175.probe == 2) decision175 = decision175.observe(CastChecks.permitted(this, player.getLocation()));
+        return decision175.accept();
     }
 
-    @Override public boolean holding() { return false; }
+    @Override public boolean holding() { return com.projectsevenhavens.util.BloodCatalog.SlipstreamStep.holding; }
 
     private void launch() {
         var keys = player.getCurrentInput();
         Vector forward = CastChecks.horizontal(player);
-        int along = keys == null ? 0 : (keys.isForward() ? 1 : 0) - (keys.isBackward() ? 1 : 0);
-        int across = keys == null ? 0 : (keys.isLeft() ? 1 : 0) - (keys.isRight() ? 1 : 0);
-        Vector left = new Vector(forward.getZ(), 0, -forward.getX());
-        direction = along == 0 && across == 0 ? forward
-                : forward.multiply(along).add(left.multiply(across)).normalize();
+        double[] facing = {forward.getX(), forward.getY(), forward.getZ()};
+        BloodRules.gusts_sidestepping(keys != null && keys.isForward(), keys != null && keys.isBackward(),
+                keys != null && keys.isLeft(), keys != null && keys.isRight(), facing);
+        direction = new Vector(facing[0], facing[1], facing[2]);
         origin = player.getLocation();
         if (!stride(true)) { remove(); return; }
         bPlayer.addCooldown(this);
@@ -60,54 +69,70 @@ public final class SlipstreamStep extends AirAbility implements HeldTechnique {
     private boolean clear(Vector velocity) {
         // Vanilla can report downward gravity into the floor while grounded. Sweep the actual travel.
         Vector path = velocity.clone();
-        if (player.isOnGround() && path.getY() < 0) path.setY(0);
+        path.setY(BloodRules.pressure_floor_path(player.isOnGround(), path.getY()));
         return CastChecks.canMove(this, player, path);
     }
 
     private boolean stride(boolean opening) {
         Location feet = player.getLocation();
         Vector offset = feet.toVector().subtract(origin.toVector());
-        double traveled = offset.dot(direction);
-        if (traveled < -.15 || traveled >= distance || Math.abs(offset.getX() * direction.getZ()
-                - offset.getZ() * direction.getX()) > .4) return false;
-        Vector motion = direction.clone().multiply(Math.min(distance / STRIDES, distance - traveled))
-                .setY(player.getVelocity().getY());
+        double[] stride = {0, player.getVelocity().getY(), 0};
+        if (!BloodRules.wind_stride(offset.getX(), offset.getZ(), direction.getX(), direction.getZ(),
+                distance, strides, stride)) return false;
+        Vector motion = new Vector(stride[0], stride[1], stride[2]);
         return clear(motion) && GeneralMethods.tryDirectMotion(this, player, motion.clone(),
-                (subject, adjusted) -> subject == player && adjusted.equals(motion) && CastChecks.active(this)
-                        && free() && feet.distanceSquared(player.getLocation()) < .000001 && clear(adjusted)
-                        && (!opening || SurfaceMark.grounded(player) && CastChecks.pay(this)));
+                (subject, adjusted) -> {
+                    var gate280 = BloodGate.SlipstreamStep_clear_gate1.observe(subject != player);
+                    if (gate280.probe == 2) gate280 = gate280.observe(adjusted.equals(motion));
+                    if (gate280.probe == 3) gate280 = gate280.observe(CastChecks.active(this));
+                    if (gate280.probe == 4) gate280 = gate280.observe(free());
+                    if (gate280.accept()) return false;
+                    int commit = BloodRules.pressure_stride_commit(feet.distanceSquared(player.getLocation()), opening);
+                    var gate281 = BloodGate.SlipstreamStep_clear_gate2.observe(commit < 0);
+                    if (gate281.probe == 2) gate281 = gate281.observe(clear(adjusted));
+                    if (gate281.accept()) return false;
+                    var decision176 = BloodGate.SlipstreamStep_clear_decision1.observe(commit == 0);
+                    if (decision176.probe == 2) decision176 = decision176.observe(SurfaceMark.grounded(player));
+                    if (decision176.probe == 3) decision176 = decision176.observe(CastChecks.pay(this));
+                    return decision176.accept();
+                });
     }
 
     public void externalMotion(Vector motion) {
-        if (motion.lengthSquared() < .0001) return;
-        if (direction == null || motion.clone().setY(0).distanceSquared(direction.clone().multiply(distance / STRIDES)) > .01)
-            remove();
+        if (BloodRules.gusts_external(motion.getX(), motion.getY(), motion.getZ(), direction != null,
+                direction == null ? 0 : direction.getX(), direction == null ? 0 : direction.getY(),
+                direction == null ? 0 : direction.getZ(), distance, strides)) remove();
     }
 
     private void stopDrift() {
         Vector velocity = player.getVelocity();
-        double forward = velocity.dot(direction);
-        if (forward <= 0 || forward > distance / STRIDES + .05) return;
-        // Only retire our step, preserving gravity and any perpendicular motion.
-        Vector stop = velocity.subtract(direction.clone().multiply(forward));
+        double[] coast = {velocity.getX(), velocity.getY(), velocity.getZ()};
+        if (!BloodRules.wind_stop_stride(direction.getX(), direction.getZ(), distance, strides, coast)) return;
+        Vector stop = new Vector(coast[0], coast[1], coast[2]);
         GeneralMethods.tryDirectMotion(this, player, stop.clone(), (subject, adjusted) ->
                 subject == player && adjusted.equals(stop) && free() && clear(adjusted));
     }
 
     @Override public void progress() {
-        if (!CastChecks.maintain(this, false) || !free()) { remove(); return; }
-        if (getRunningTicks() == 0) return;
-        if (getRunningTicks() >= STRIDES || !stride(false)) {
+        var decision177 = BloodGate.SlipstreamStep_progress_decision1.observe(CastChecks.maintain(this, false));
+        if (decision177.probe == 2) decision177 = decision177.observe(free());
+        boolean live = decision177.accept();
+        int phase = BloodRules.pressure_stride_tick(live, live ? getRunningTicks() : 0, strides);
+        if (phase < 0) { remove(); return; }
+        if (phase == 0) return;
+        var gate282 = BloodGate.SlipstreamStep_progress_gate1.observe(phase == 2);
+        if (gate282.probe == 2) gate282 = gate282.observe(stride(false));
+        if (gate282.accept()) {
             stopDrift();
             remove();
         }
     }
 
-    @Override public boolean consumesSustainedStamina() { return false; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.SlipstreamStep.consumesSustainedStamina; }
     @Override public String getName() { return "SlipstreamStep"; }
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.SlipstreamStep.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.SlipstreamStep.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.SlipstreamStep.isHarmlessAbility; }
 }

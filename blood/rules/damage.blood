@@ -1,0 +1,473 @@
+// Body hits use a half-open box. A shot must overlap beyond a resting face.
+// Keep Spigot's order of ray normalization, reciprocals and hit-position rounding.
+priv const damage_epsilon: f64 = 0.0000001
+
+pub fn damage_radius(configured: f64, visual: f64) -> f64 {
+    if !configured.is_finite() { return visual }
+    std.num.clamp(configured, 0.0, visual)
+}
+
+pub fn damage_envelope(same_world: bool, extent: f64) -> f64 {
+    if !same_world || !extent.is_finite() || extent < 0.0 { return -1.0 }
+    std.f64.maximum(damage_epsilon, extent)
+}
+
+priv fn damage_box(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, length: f64, pad: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, infinity: f64) -> f64 {
+    let x0 = lx - pad
+    let x1 = hx + pad
+    let y0 = ly - pad
+    let y1 = hy + pad
+    let z0 = lz - pad
+    let z1 = hz + pad
+    if x >= x0 && x < x1 && y >= y0 && y < y1 && z >= z0 && z < z1 { return 0.0 }
+    if length <= damage_epsilon { return infinity }
+    let u = dx / length
+    let v = dy / length
+    let w = dz / length
+    // A parallel axis stays inside its half-open slab for the whole ray
+    // or misses it entirely. At either face, 0 * infinity would be NaN.
+    let near = -infinity
+    let far = infinity
+    if u == 0.0 {
+        if !(x >= x0 && x < x1) { return infinity }
+    } else {
+        let ix = 1.0 / u
+        near = ((if u >= 0.0 { x0 } else { x1 }) - x) * ix
+        far = ((if u >= 0.0 { x1 } else { x0 }) - x) * ix
+    }
+    if v == 0.0 {
+        if !(y >= y0 && y < y1) { return infinity }
+    } else {
+        let iy = 1.0 / v
+        let start_y = ((if v >= 0.0 { y0 } else { y1 }) - y) * iy
+        let end_y = ((if v >= 0.0 { y1 } else { y0 }) - y) * iy
+        if near > end_y || far < start_y { return infinity }
+        if start_y > near { near = start_y }
+        if end_y < far { far = end_y }
+    }
+    if w == 0.0 {
+        if !(z >= z0 && z < z1) { return infinity }
+    } else {
+        let iz = 1.0 / w
+        let start_z = ((if w >= 0.0 { z0 } else { z1 }) - z) * iz
+        let end_z = ((if w >= 0.0 { z1 } else { z0 }) - z) * iz
+        if near > end_z || far < start_z { return infinity }
+        if start_z > near { near = start_z }
+        if end_z < far { far = end_z }
+    }
+    if far < 0.0 || near > length { return infinity }
+    let hit = if near < 0.0 { far } else { near }
+    moving_norm2(x - (u*hit + x), y - (v*hit + y), z - (w*hit + z))
+}
+
+pub fn damage_entry(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, extent: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, infinity: f64) -> f64 {
+    if extent < 0.0 || !extent.is_finite() { return infinity }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let length = std.f64.sqrt(moving_norm2(dx, dy, dz))
+    let pad = std.f64.maximum(0.0, extent - damage_epsilon)
+    damage_box(x, y, z, dx, dy, dz, length, pad, lx, ly, lz, hx, hy, hz, infinity)
+}
+
+// The first six values of each row are body bounds, the seventh is the exact
+// signed entity ID. Use the first slot as scratch for squared entry distance.
+priv fn damage_first(rows: [f64], a: i32, b: i32) -> bool {
+    let i = a.to_u64()*7
+    let j = b.to_u64()*7
+    rows[i] < rows[j] || (rows[i] == rows[j] && rows[i+6] <= rows[j+6])
+}
+
+pub fn damage_sweep(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, extent: f64, infinity: f64, mut rows: [f64], mut order: [i32]) -> i32 {
+    let count = rows.len()/7
+    if count*7 != rows.len() || order.len() < count*2 { return -1 }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let length = std.f64.sqrt(moving_norm2(dx, dy, dz))
+    let pad = std.f64.maximum(0.0, extent - damage_epsilon)
+    let hits: u64 = 0
+    for i in 0..count {
+        let j = 7*i
+        let d = damage_box(x, y, z, dx, dy, dz, length, pad, rows[j], rows[j+1], rows[j+2], rows[j+3], rows[j+4], rows[j+5], infinity)
+        if !d.is_finite() { continue }
+        rows[j] = d
+        order[hits] = i.to_i32()
+        hits += 1
+    }
+    let stride: u64 = 1
+    let src: u64 = 0
+    while stride < hits {
+        let dst = hits - src
+        let start: u64 = 0
+        while start < hits {
+            let mid = std.num.min(start + stride, hits)
+            let end = std.num.min(mid + stride, hits)
+            let left = start
+            let right = mid
+            for i in start..end {
+                if right == end || (left < mid && damage_first(rows, order[src+left], order[src+right])) {
+                    order[dst+i] = order[src+left]
+                    left += 1
+                } else {
+                    order[dst+i] = order[src+right]
+                    right += 1
+                }
+            }
+            start = end
+        }
+        src = dst
+        stride *= 2
+    }
+    if src != 0 {
+        for i in 0..hits { order[i] = order[src+i] }
+    }
+    hits.to_i32()
+}
+
+// Authority follows the post-event target. Check the source's world and
+// protected regions on the server before asking for the target policy.
+// 0 rejects the hit, 1 permits self/environment damage, 2 requires a team
+// check, and 3 additionally requires PvP and visibility.
+pub fn damage_victim(dead: bool, invulnerable: bool, immune: bool, disabled: bool, player: bool, online: bool, npc: bool, creative: bool, spectator: bool, invincible: bool, sourced: bool, self_hit: bool) -> i32 {
+    if dead || invulnerable || immune || disabled { return 0 }
+    if player && ((!online && !npc) || creative || spectator || invincible) { return 0 }
+    if !sourced || self_hit { return 1 }
+    if player { 3 } else { 2 }
+}
+
+// A native damage callback is single-use, even if a modifier is absent.
+// Avoid scaling an invalid modifier by zero during full bypass.
+pub fn damage_modifiers(ignore: f64, mut modifiers: [f64]) -> bool {
+    if modifiers.len() < 2 { return false }
+    if ignore >= 1.0 {
+        modifiers[0] = 0.0
+        modifiers[1] = 0.0
+    } else {
+        modifiers[0] *= 1.0 - ignore
+        modifiers[1] *= 1.0 - ignore
+    }
+    true
+}
+
+// Emit the chosen Bukkit damage overload and whether a previous damage
+// threshold needs temporarily clearing. An interrupted charge is explosive
+// even when the caller supplied a sourceless flag.
+priv const damage_op_sourceless: i32 = 1
+priv const damage_op_attacker: i32 = 2
+priv const damage_op_explosion: i32 = 3
+priv const damage_op_rapid: i32 = 4
+
+pub fn damage_route(normal: bool, misfire: bool, sourceless: bool, source: bool, amount: f64, bypass: bool, piercing: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 1 { return -1 }
+    plan[0] = if amount == 0.0 { 0.0 } else if bypass { 1.0 } else { piercing }
+    if misfire { return damage_op_explosion + damage_op_rapid }
+    let kind = if sourceless || !source { damage_op_sourceless } else { damage_op_attacker }
+    if normal { kind } else { kind + damage_op_rapid }
+}
+
+// Reject invalid damage before reserving a victim. Only ordinary hits test
+// the previous hurt threshold. All modes still check immunity and temporary
+// armour, and the post-hook amount must independently satisfy moving_damage.
+priv const damage_op_hurt: i32 = 1
+priv const damage_op_equipment: i32 = 2
+priv const damage_op_caster: i32 = 4
+priv const damage_op_dispatch: i32 = 8
+pub fn damage_prepare(amount: f64, normal: bool, misfire: bool, living: bool, sourced: bool) -> i32 {
+    if !moving_damage(amount, amount, normal, misfire) { return 0 }
+    let plan = damage_op_dispatch
+    if living {
+        plan |= damage_op_equipment
+        if normal { plan |= damage_op_hurt }
+    }
+    if !sourced { plan |= damage_op_caster }
+    plan
+}
+
+// Keep committed damage fractional through tether and spirit notifications.
+// Only the scoreboard truncates. Absorption alone confirms contact without
+// propagating damage to linked players. Reuse the pre-hit scratch slice.
+priv const damage_op_confirm: i32 = 1
+priv const damage_op_tether: i32 = 2
+priv const damage_op_react: i32 = 4
+priv const damage_op_stat: i32 = 8
+pub fn damage_commit(confirmed: bool, dead: bool, before: f64, shields: f64, after: f64, remaining: f64, player: bool, sourced: bool, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 || !confirmed || !moving_committed(dead, before + shields, after, remaining) { return 0 }
+    let loss = before - after
+    if !(loss > 0.0) { return damage_op_confirm }
+    plan[0] = loss
+    plan[1] = std.f64.floor(loss)
+    let outcome = damage_op_confirm | damage_op_tether
+    if player { outcome |= damage_op_react }
+    if sourced { outcome |= damage_op_stat }
+    outcome
+}
+
+// Return a nonnegative reach on initial contact or after a cancellable
+// callback. Revalidation uses the distance captured before any redirection.
+pub fn damage_reach(a: f64, b: f64, recorded: f64) -> f64 {
+    let radius = a+b
+    if a < 0.0 || b < 0.0 || !radius.is_finite() || recorded > radius*radius { return -1.0 }
+    radius
+}
+
+// Mark a burst only for an accepted single-blast pair. Earth chips take
+// priority over fire/ice and otherwise the first contact supplies debris.
+pub fn damage_debris(first: bool, second: bool, earth_a: bool, earth_b: bool) -> i32 {
+    if !first || !second { return 0 }
+    if !earth_a && earth_b { return 2 }
+    1
+}
+
+// An impact is visible only after a removal was actually dispatched.
+// The first shot supplies the position when both shots are removed.
+priv const damage_op_left: i32 = 1
+priv const damage_op_right: i32 = 2
+
+pub fn damage_effect(left_removed: bool, right_removed: bool) -> i32 {
+    if left_removed { return damage_op_left }
+    if right_removed { return damage_op_right }
+    0
+}
+
+// Snapshot active rule membership once per tick. The adapter supplies a
+// negative count for registered defenses, a positive count for projectile
+// pairs and zero for missing groups. Stable partition preserves both orders.
+// Negated one-based output indices request the spatial broad phase.
+pub fn damage_schedule(groups: [i32], mut order: [i32]) -> i32 {
+    if order.len() < groups.len() { return -1 }
+    let count: u64 = 0
+    for i in 0..groups.len() {
+        if groups[i] >= 0 { continue }
+        order[count] = i.to_i32() + 1
+        count += 1
+    }
+    for i in 0..groups.len() {
+        if groups[i] <= 0 { continue }
+        let index = i.to_i32() + 1
+        order[count] = if groups[i] >= 16 { -index } else { index }
+        count += 1
+    }
+    count.to_i32()
+}
+
+// A held Torrent and a frozen or empty Surge have no travelling head.
+pub fn damage_head(torrent: bool, launching: bool, progressing: bool, freeze: bool, empty: bool) -> bool {
+    if torrent { launching } else { progressing && !freeze && !empty }
+}
+
+// Registry slots follow the adapter array. Named small shots start at slot 40.
+priv const damage_air_blast: i32 = 0
+priv const damage_air_shield: i32 = 1
+priv const damage_air_stream: i32 = 2
+priv const damage_air_suction: i32 = 3
+priv const damage_air_sweep: i32 = 4
+priv const damage_air_swipe: i32 = 5
+priv const damage_earth_blast: i32 = 6
+priv const damage_push: i32 = 7
+priv const damage_water_ring: i32 = 8
+priv const damage_backdraft: i32 = 9
+priv const damage_earth_smash: i32 = 10
+priv const damage_blaze_arc: i32 = 11
+priv const damage_combustion: i32 = 12
+priv const damage_fire_blast: i32 = 13
+priv const damage_fire_blast_charged: i32 = 14
+priv const damage_fire_kick: i32 = 15
+priv const damage_fire_spin: i32 = 16
+priv const damage_fire_wheel: i32 = 17
+priv const damage_fire_shield: i32 = 18
+priv const damage_fire_manipulation: i32 = 19
+priv const damage_lightning: i32 = 20
+priv const damage_lightning_span: i32 = 21
+priv const damage_ice_blast: i32 = 22
+priv const damage_ice_bullet: i32 = 23
+priv const damage_ice_spike_blast: i32 = 24
+priv const damage_surge_wall: i32 = 25
+priv const damage_surge_wave: i32 = 26
+priv const damage_torrent: i32 = 27
+priv const damage_water_manipulation: i32 = 28
+priv const damage_air_spin: i32 = 29
+priv const damage_fire_comet: i32 = 30
+priv const damage_flame_rush: i32 = 31
+priv const damage_dragon_dance: i32 = 32
+priv const damage_metal_strips: i32 = 33
+priv const damage_sand_surge: i32 = 34
+priv const damage_frost_breath: i32 = 35
+priv const damage_wall_of_fire: i32 = 36
+priv const damage_fire_shots: i32 = 37
+priv const damage_dark_blast: i32 = 38
+priv const damage_light_blast: i32 = 39
+
+priv const damage_op_small: i32 = 1
+priv const damage_op_large: i32 = 2
+priv const damage_op_combo: i32 = 3
+priv const damage_op_spout: i32 = 4
+priv const damage_op_ignore: i32 = 5
+priv const damage_op_block: i32 = 6
+priv const damage_op_clip: i32 = 7
+priv const damage_op_shot: i32 = 8
+
+priv fn damage_emit(mut plan: [i32], pos: u64, mode: i32, a: i32, b: i32) -> u64 {
+    plan[pos] = mode
+    plan[pos+1] = a
+    plan[pos+2] = b
+    pos + 3
+}
+
+// Registry additions run in order, followed by shield exceptions, then
+// symmetric travelling-head clashes. Emit a self-pair once per projectile.
+pub fn damage_defaults(named: [i32], mut plan: [i32]) -> i32 {
+    if named.len() != 20 || plan.len() < 3*1100 { return -1 }
+    let pos: u64 = 0
+    let small = [
+        damage_air_swipe, damage_earth_blast, damage_push, damage_water_ring,
+        damage_backdraft, damage_water_manipulation, damage_ice_blast, damage_ice_spike_blast,
+        damage_fire_blast
+    ]
+    let large = [
+        damage_earth_smash, damage_air_shield, damage_fire_blast_charged, damage_fire_kick,
+        damage_fire_spin, damage_fire_wheel, damage_air_sweep, damage_ice_bullet,
+        damage_air_spin, damage_fire_comet, damage_flame_rush, damage_dragon_dance
+    ]
+    let combos = [
+        damage_fire_kick, damage_fire_spin, damage_fire_wheel, damage_air_sweep,
+        damage_ice_bullet, damage_air_spin, damage_flame_rush, damage_dragon_dance
+    ]
+    let spouts = [
+        damage_air_swipe, damage_earth_blast, damage_push, damage_water_ring,
+        damage_backdraft, damage_water_manipulation, damage_ice_blast, damage_ice_spike_blast,
+        damage_fire_blast, damage_fire_blast_charged, damage_earth_smash, damage_fire_kick,
+        damage_fire_spin, damage_fire_wheel, damage_air_sweep, damage_ice_bullet,
+        damage_air_spin, damage_fire_comet, damage_flame_rush, damage_metal_strips
+    ]
+    let ignored = [
+        damage_air_blast, damage_air_suction, damage_blaze_arc, damage_combustion
+    ]
+    for i in 0..small.len() {
+        pos = damage_emit(mut plan, pos, damage_op_small, small[i], 0)
+    }
+    for i in 0..named.len() {
+        let shot = 40 + i.to_i32()
+        pos = damage_emit(mut plan, pos, damage_op_small, shot, 0)
+        // Bola binds only. DaggerThrow breaks a spout on confirmed damage.
+        if named[i] == 0 {
+            pos = damage_emit(mut plan, pos, damage_op_spout, shot, 0)
+        }
+    }
+    for i in 0..large.len() {
+        pos = damage_emit(mut plan, pos, damage_op_large, large[i], 0)
+    }
+    for i in 0..combos.len() {
+        pos = damage_emit(mut plan, pos, damage_op_combo, combos[i], 0)
+    }
+    for i in 0..spouts.len() {
+        pos = damage_emit(mut plan, pos, damage_op_spout, spouts[i], 0)
+    }
+    for i in 0..ignored.len() {
+        pos = damage_emit(mut plan, pos, damage_op_ignore, ignored[i], 0)
+    }
+    for i in 0..combos.len() {
+        pos = damage_emit(mut plan, pos, damage_op_block, damage_air_shield, combos[i])
+    }
+    pos = damage_emit(mut plan, pos, damage_op_clip, damage_air_swipe, damage_air_swipe)
+    let air = [
+        damage_air_blast, damage_air_suction, damage_air_swipe, damage_air_sweep,
+        damage_blaze_arc, damage_combustion, damage_fire_blast_charged, damage_lightning,
+        damage_lightning_span, damage_ice_spike_blast, damage_air_stream, damage_fire_comet,
+        damage_metal_strips
+    ]
+    for i in 0..air.len() {
+        pos = damage_emit(mut plan, pos, damage_op_block, damage_air_shield, air[i])
+    }
+    // FrostBreath clips against the shield without ending the active cast.
+    pos = damage_emit(mut plan, pos, damage_op_clip, damage_air_shield, damage_frost_breath)
+    pos = damage_emit(mut plan, pos, damage_op_clip, damage_air_sweep, damage_air_sweep)
+    let fire = [
+        damage_blaze_arc, damage_combustion, damage_backdraft, damage_fire_blast,
+        damage_fire_blast_charged, damage_fire_kick, damage_fire_spin, damage_fire_wheel,
+        damage_fire_manipulation, damage_wall_of_fire, damage_fire_comet, damage_flame_rush
+    ]
+    for i in 0..fire.len() {
+        pos = damage_emit(mut plan, pos, damage_op_block, damage_fire_shield, fire[i])
+    }
+    let manipulation = [
+        damage_air_blast, damage_air_suction, damage_fire_blast, damage_fire_blast_charged,
+        damage_fire_comet, damage_flame_rush, damage_water_manipulation, damage_earth_blast,
+        damage_push, damage_air_sweep
+    ]
+    for i in 0..manipulation.len() {
+        pos = damage_emit(mut plan, pos, damage_op_block, damage_fire_manipulation, manipulation[i])
+    }
+    let light = [
+        damage_earth_blast, damage_fire_blast, damage_air_blast, damage_air_swipe,
+        damage_water_manipulation
+    ]
+    for i in 0..light.len() {
+        pos = damage_emit(mut plan, pos, damage_op_block, damage_sand_surge, light[i])
+    }
+    let heavy = [
+        damage_earth_smash, damage_lightning, damage_lightning_span, damage_torrent,
+        damage_surge_wave, damage_surge_wall
+    ]
+    for i in 0..heavy.len() {
+        pos = damage_emit(mut plan, pos, damage_op_clip, damage_sand_surge, heavy[i])
+    }
+    let heads = [
+        damage_air_blast, damage_air_suction, damage_earth_blast, damage_push,
+        damage_water_ring, damage_backdraft, damage_water_manipulation, damage_ice_blast,
+        damage_ice_spike_blast, damage_torrent, damage_surge_wave, damage_fire_blast,
+        damage_fire_blast_charged, damage_fire_kick, damage_combustion, damage_fire_shots,
+        damage_dark_blast, damage_light_blast, damage_air_spin, damage_fire_comet,
+        damage_flame_rush, damage_metal_strips
+    ]
+    let count = heads.len() + named.len()
+    for i in 0..count {
+        let a = if i < heads.len() { heads[i] } else { 40 + (i-heads.len()).to_i32() }
+        for j in i..count {
+            let b = if j < heads.len() { heads[j] } else { 40 + (j-heads.len()).to_i32() }
+            pos = damage_emit(mut plan, pos, damage_op_shot, a, b)
+        }
+    }
+    pos.to_i32()
+}
+
+// Incoming addon registrations use the same groups as built-in abilities.
+// Each row holds a signed peer category (negative reverses contact order)
+// and the two removal flags. Spouts remain separate live registry lookups.
+priv const damage_op_air_spout: i32 = 9
+priv const damage_op_water_spout: i32 = 10
+
+pub fn damage_peers(group: i32, mut rows: [i32]) -> i32 {
+    if rows.len() < 8 { return -1 }
+    if group == damage_op_small || group == damage_op_large {
+        rows[0] = group
+        rows[1] = 3
+        rows[2] = if group == damage_op_large { damage_op_small } else { -damage_op_large }
+        rows[3] = 2
+        return 4
+    }
+    if group == damage_op_combo {
+        rows[0] = group
+        rows[1] = 3
+        rows[2] = damage_op_small
+        rows[3] = 3
+        return 4
+    }
+    if group == damage_op_spout {
+        rows[0] = damage_op_air_spout
+        rows[1] = 2
+        rows[2] = damage_op_water_spout
+        rows[3] = 2
+        return 4
+    }
+    if group != damage_op_ignore { return -1 }
+    rows[0] = damage_op_small
+    rows[1] = 0
+    rows[2] = -damage_op_large
+    rows[3] = 0
+    rows[4] = damage_op_air_spout
+    rows[5] = 0
+    rows[6] = damage_op_water_spout
+    rows[7] = 0
+    8
+}

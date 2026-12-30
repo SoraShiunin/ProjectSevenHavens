@@ -1,0 +1,116 @@
+// Lightning tick order, cross-world cleanup and display publication.
+// Plans are low nibble first. Recheck state at callback boundaries.
+priv const electrocast_op_world: i32 = 1
+priv const electrocast_op_lightning: i32 = 2
+priv const electrocast_op_maintain: i32 = 3
+priv const electrocast_op_hold: i32 = 4
+priv const electrocast_op_sneak: i32 = 5
+priv const electrocast_op_remove: i32 = 6
+priv const electrocast_op_dismiss: i32 = 7
+priv const electrocast_op_release: i32 = 8
+priv const electrocast_op_charge: i32 = 9
+priv const electrocast_op_spark: i32 = 10
+priv const electrocast_op_notice: i32 = 11
+priv const electrocast_op_advance: i32 = 12
+
+// Each guard has an on-failure action in the following nibble. A lost
+// binding discards unfired bolts but must keep live projectiles moving.
+// The last four entries are the post-display decision for each combination
+// of remaining ammunition and surviving projectiles.
+pub fn electrocast_checks(mut plan: [i32]) -> bool {
+    if plan.len() < 7 { return false }
+    let cancel = electrocast_op_remove << 4
+    let world = electrocast_op_world | cancel
+    let power = electrocast_op_lightning | cancel
+    let sustain = electrocast_op_maintain | cancel
+    plan[0] = world | (power << 8) | (sustain << 16)
+    plan[1] = 0
+    let held = electrocast_op_hold | (electrocast_op_dismiss << 4)
+    let sneaking = electrocast_op_sneak | (electrocast_op_release << 4)
+    plan[2] = held | (sneaking << 8)
+    for state in 0..4 {
+        let spent = (state & 1) != 0
+        let empty = (state & 2) != 0
+        plan[3 + state] = if spent && empty { electrocast_op_remove } else { 0 }
+    }
+    true
+}
+
+// Read the age and inventory again after a release or a dismissal.
+pub fn electrocast_tick(age: i64, charge: i32, remaining: i32, active: bool) -> i32 {
+    let phase = finalthunderhead_volley(age, charge, remaining, active)
+    if phase < 0 { return electrocast_op_advance }
+    if phase == 0 { return electrocast_op_charge | (electrocast_op_advance << 4) }
+    if phase == 2 { return electrocast_op_spark | (electrocast_op_notice << 4) | (electrocast_op_advance << 8) }
+    electrocast_op_spark | (electrocast_op_advance << 4)
+}
+
+priv const electrocast_op_hand: i32 = 1
+priv const electrocast_op_span: i32 = 2
+
+// Take the span snapshot only after the hand casts have finished closing.
+// The high nibble in each pair is the action on a mismatched world.
+pub fn electrocast_worlds() -> i32 {
+    let on_change = electrocast_op_remove << 4
+    (electrocast_op_hand | on_change) | ((electrocast_op_span | on_change) << 8)
+}
+
+// Burst siblings inherit damage and range once from their parent.
+// A positive return is the priority offset applied to the modifier.
+pub fn electrocast_calm(fire: bool, passive: bool, numeric: bool, inherited: bool, damage: bool, reach: bool) -> i32 {
+    if !fire || passive || !numeric { return 0 }
+    if inherited && (damage || reach) { return 0 }
+    50
+}
+
+priv const electrocast_op_keep: i32 = 1
+priv const electrocast_op_move: i32 = 2
+priv const electrocast_op_interpolate: i32 = 3
+priv const electrocast_op_particle: i32 = 4
+priv const electrocast_op_spawn: i32 = 5
+priv const electrocast_op_reuse: i32 = 6
+
+// Compute the display policy once per visual owner. Never predict whether
+// a Bukkit spawn or teleport will succeed, or pre-reserve later strokes.
+pub fn electrocast_display(mut decisions: [i32], mut geometry: [f64]) -> bool {
+    if decisions.len() < 56 || geometry.len() < 4 { return false }
+    for flags in 0..32 {
+        let shown = (flags & 1) != 0
+        let draw = (flags & 2) != 0
+        let publish = (flags & 4) != 0
+        let branch = (flags & 8) != 0
+        let same_width = (flags & 16) != 0
+        let action = electrocast_op_move
+        if shown && (!draw || (!publish && branch && same_width)) {
+            action = electrocast_op_keep
+        } else if shown && branch {
+            action = electrocast_op_interpolate
+        }
+        decisions[flags] = action
+    }
+    for flags in 0..8 {
+        let supported = (flags & 1) != 0
+        let next_slot = (flags & 2) != 0
+        let full = (flags & 4) != 0
+        let action = electrocast_op_reuse
+        if !supported { action = electrocast_op_particle } else if next_slot { action = if full { electrocast_op_keep } else { electrocast_op_spawn } }
+        decisions[32 + flags] = action
+    }
+    // The path clock advances even if no motion sample is due. A zero
+    // capacity bypasses interpolation but still visits each live segment.
+    for flags in 0..16 {
+        let closed = (flags & 1) != 0
+        let full = (flags & 2) != 0
+        let draw = (flags & 4) != 0
+        let tracked = (flags & 8) != 0
+        let capacity: i32 = if draw && tracked { 25 } else { 0 }
+        decisions[40 + flags] = if closed || full { -1 } else { capacity }
+    }
+    let shortest: f32 = 0.015
+    let overlap: f32 = 0.02
+    geometry[0] = shortest.to_f64()
+    geometry[1] = 16.0
+    geometry[2] = 0.5
+    geometry[3] = overlap.to_f64()
+    true
+}

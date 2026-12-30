@@ -1,5 +1,8 @@
 package com.projectsevenhavens.chiblocking.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
@@ -24,39 +27,48 @@ public class ChiAgility extends ChiAbility implements PassiveAbility {
 	}
 
 	public void setFields() {
-		this.jumpPower = ConfigManager.getConfig().getInt("Abilities.Chi.Passive.ChiAgility.JumpPower") - 1;
-		this.speedPower = ConfigManager.getConfig().getInt("Abilities.Chi.Passive.ChiAgility.SpeedPower") - 1;
+		int[] levels = new int[2];
+		BloodRules.fists_levels(ConfigManager.getConfig().getInt("Abilities.Chi.Passive.ChiAgility.JumpPower"),
+				ConfigManager.getConfig().getInt("Abilities.Chi.Passive.ChiAgility.SpeedPower"), true, levels);
+		jumpPower = levels[0];
+		speedPower = levels[1];
 	}
 
 	@Override
 	public void progress() {
-		if (!this.player.isSprinting() || !this.bPlayer.canUsePassive(this) || !this.bPlayer.canBendPassive(this)) {
+		var gate529 = BloodGate.ChiAgility_progress_gate1.observe(this.player.isSprinting());
+		if (gate529.probe == 2) gate529 = gate529.observe(this.bPlayer.canUsePassive(this));
+		if (gate529.probe == 3) gate529 = gate529.observe(this.bPlayer.canBendPassive(this));
+		if (gate529.accept()) {
 			return;
 		}
 
-		// Jump Buff.
-		if (!this.player.hasPotionEffect(PotionEffectType.JUMP_BOOST) || this.player.getPotionEffect(PotionEffectType.JUMP_BOOST).getAmplifier() < this.jumpPower || (this.player.getPotionEffect(PotionEffectType.JUMP_BOOST).getAmplifier() == this.jumpPower && this.player.getPotionEffect(PotionEffectType.JUMP_BOOST).getDuration() == 1)) {
-			this.player.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 10, this.jumpPower, true, false), true);
-		}
-		// Speed Buff.
-		if (!this.player.hasPotionEffect(PotionEffectType.SPEED) || this.player.getPotionEffect(PotionEffectType.SPEED).getAmplifier() < this.speedPower || (this.player.getPotionEffect(PotionEffectType.SPEED).getAmplifier() == this.speedPower && this.player.getPotionEffect(PotionEffectType.SPEED).getDuration() == 1)) {
-			this.player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 10, this.speedPower, true, false), true);
+		maintainBuff(PotionEffectType.JUMP_BOOST, jumpPower);
+		// A jump effect listener may remove this passive or change the speed effect.
+		if (!isRemoved()) maintainBuff(PotionEffectType.SPEED, speedPower);
+	}
+
+	private void maintainBuff(PotionEffectType type, int desired) {
+		PotionEffect current = player.getPotionEffect(type);
+		if (BloodRules.fists_buff(false, current != null, current == null ? 0 : current.getAmplifier(),
+				desired, current == null ? 0 : current.getDuration())) {
+			player.addPotionEffect(new PotionEffect(type, 10, desired, true, false), true);
 		}
 	}
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.ChiAgility.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.ChiAgility.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.ChiAgility.getCooldown;
 	}
 
 	@Override
@@ -71,12 +83,12 @@ public class ChiAgility extends ChiAbility implements PassiveAbility {
 
 	@Override
 	public boolean isInstantiable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.ChiAgility.isInstantiable;
 	}
 
 	@Override
 	public boolean isProgressable() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.ChiAgility.isProgressable;
 	}
 
 	public int getJumpPower() {

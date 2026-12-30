@@ -1,0 +1,253 @@
+// PlantWhip selects an exposed source face before drawing. Face order is
+// UP, NORTH, SOUTH, EAST, WEST, DOWN. After a successful exposure check
+// only strictly better faces can replace it. A veto keeps all later choices.
+priv fn ivy_projection(face: i32, x: f64, y: f64, z: f64) -> f64 {
+    match face {
+        0 => y,
+        1 => -z,
+        2 => z,
+        3 => x,
+        4 => -x,
+        _ => -y,
+    }
+}
+
+pub fn ivy_exit(x: f64, y: f64, z: f64, mut after: [i32]) -> i32 {
+    if after.len() < 6 { return 0 }
+    let mask: i32 = 0
+    let bit: i32 = 1
+    for i in 0..6 {
+        let score = ivy_projection(i.to_i32(), x, y, z)
+        if score > 0.0 {
+            mask += bit
+            let better: i32 = 0
+            let flag = bit*2
+            let j = i.to_i32() + 1
+            while j < 6 {
+                if ivy_projection(j, x, y, z) > score { better += flag }
+                flag *= 2
+                j += 1
+            }
+            after[i] = better
+        }
+        bit *= 2
+    }
+    mask
+}
+
+// The outgoing probe and the delayed turn cue use the same normalized ray.
+// Store displacements rather than accumulating fractional coordinates.
+pub fn ivy_turn(x: f64, y: f64, z: f64, reach: f64, travelled: f64, mut trail: [f64]) -> i32 {
+    if trail.len() < 18 { return -1 }
+    let length = plant_turn(x, y, z, reach, travelled, mut trail)
+    if length <= 0.001 { return 0 }
+    let count: u64 = 1
+    let d: f64 = 0.35
+    while d <= length {
+        for axis in 0..3 {
+            trail[3*count+axis] = trail[axis]*d
+        }
+        d += 0.4
+        count += 1
+    }
+    let first = std.num.min(0.2, length)
+    for axis in 0..3 {
+        trail[axis] *= first
+    }
+    count.to_i32()
+}
+
+// Select the next host action after each callback boundary. A release
+// before retirement may still leave a dome or a paid trail behind.
+// 0 done, 1 remove, 2 release, 3 validate, 4 focus, 5 retire, 6 travel,
+// 7 travel with turn cue, 8 grow dome, 9 publish collision contacts.
+pub fn ivy_frame(stage: i32, phase: i32, removed: bool, sneak: bool, current: i32, slot: i32, tick: i64, armed: bool, turn_until: i64, leaves: i32, shell: i32, dirty: bool) -> i32 {
+    if stage == 0 {
+        let action = roots_tick(phase, sneak, current, slot, tick, false, armed)
+        if action == -1 { return 2 }
+        if removed { return 0 }
+        if action == -2 { return 1 }
+        if action > 0 { return if action == 2 { 4 } else { 3 } }
+        return 5
+    }
+    if stage == 8 {
+        if phase == 2 && leaves == 0 && shell == 0 { return 1 }
+        return if dirty { 9 } else { 0 }
+    }
+    if removed { return 0 }
+    if stage == 2 { return 5 }
+    if stage == 5 && phase == 1 {
+        if armed && tick < turn_until && tick > turn_until - 4 { return 7 }
+        return 6
+    }
+    if shell > 0 { return 8 }
+    if phase == 2 && leaves == 0 { return 1 }
+    if dirty { 9 } else { 0 }
+}
+
+// Plan a tick of flight. Each accepted sample charges the same distance.
+// The world can reject a sample or add a vertical step without charging
+// extra range. A later turn changes the next tick, never this tick's vector.
+pub fn ivy_flight(x: f64, y: f64, z: f64, reach: f64, speed: f64, travelled: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 5 { return 0 }
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    let count = plant_flight(true, reach, speed, travelled, length, mut plan)
+    if count <= 0 { return 0 }
+    plan[2] = x/length*plan[1]
+    plan[3] = y/length*plan[1]
+    plan[4] = z/length*plan[1]
+    count
+}
+
+// Open cells sweep directly. Closed cells must be solid on the same row,
+// then both legs of a one-block climb must pass protection and air shields.
+pub fn ivy_cross(solid: bool, from_y: i32, to_y: i32, mut path: [f64]) -> i32 {
+    if path.len() < 3 { return -1 }
+    if !solid || from_y != to_y { return -1 }
+    path[0] = 0.0
+    path[1] = 1.0
+    path[2] = 0.0
+    1
+}
+
+// Never plant an unconfirmed step. Sample zero can hit even without a
+// block crossing, while a crossing first needs a lease for the prior block.
+pub fn ivy_contact(index: i32, changed: bool, distance: f64, step: f64, limit: f64, remaining_sq: f64, mut output: [f64]) -> i32 {
+    if output.len() < 1 { return -1 }
+    if index < 0 {
+        return if distance + 0.001 >= limit || remaining_sq < 0.001 { 3 } else { 0 }
+    }
+    output[0] = distance + step
+    if changed { return 2 }
+    if index == 0 { 1 } else { 0 }
+}
+
+// Only confirmed hits count. A valid trap has priority over the hit limit
+// and its cells all share the hit's absolute expiry.
+pub fn ivy_hit(armed: bool, immune: bool, touches: bool, hits: i32) -> i32 {
+    if armed && !immune && touches { return 2 }
+    if hits >= 128 { return 1 }
+    0
+}
+
+pub fn ivy_trap(radius: i32, tick: i64, duration: i32, mut cells: [i32], mut clocks: [i64]) -> i32 {
+    if clocks.len() < 3 { return -1 }
+    clocks[2] = tick + duration.to_i64()
+    plant_shell(radius, mut cells)
+}
+
+// Cadence credit is only advanced after the center passes its live check.
+// A crossed double plant is left intact even if it is inside a trap.
+pub fn ivy_dome(tick: i64, remaining: i32, permitted: bool, mut clocks: [i64]) -> i32 {
+    if remaining <= 0 { return 0 }
+    if clocks.len() < 3 || tick >= clocks[2] || !permitted { return -1 }
+    std.num.min(remaining, wave_budget(mut clocks, 6, 16))
+}
+
+// Choose reuse, promotion or a fresh lease before the host creates a block.
+// On insertion the host calls back with the actual tick and collection size.
+pub fn ivy_leaf(dome: bool, existing: bool, double_plant: bool, inserted: bool, tick: i64, trap: i64, duration: i32, count: i32, mut lease: [i64]) -> i32 {
+    if lease.len() < 1 { return -1 }
+    if !inserted {
+        if existing { return if dome { 1 } else { 0 } }
+        if double_plant { return 0 }
+        return 2
+    }
+    lease[0] = if dome { trap } else { tick + duration.to_i64() }
+    if !dome || (tick % 3 == 0 && (count+1)%4 == 0) { 3 } else { 2 }
+}
+
+// Compute expiry before checking exposure. Expired leaves release quietly.
+// Losing a live dome leaf retires the cast after all layers are processed.
+pub fn ivy_retire(tick: i64, until: [i64], mut flags: [i32]) -> bool {
+    if until.len() != flags.len() { return false }
+    for i in 0..until.len() {
+        if tick >= until[i] { flags[i] = 0 }
+        else if flags[i] != 0 { flags[i] = 2 }
+        else { flags[i] = 1 }
+    }
+    true
+}
+
+// A rejected draw always cancels. An inactive control has already been
+// retired during the payment hook. Whips still settle their unpaid shot.
+pub fn ivy_commit(whip: bool, paid: bool, active: bool) -> i32 {
+    if !paid { return -1 }
+    if !active { return if whip { -1 } else { 0 } }
+    if whip { 1 } else { 2 }
+}
+
+// Selection and binding have different tolerances and different origins.
+pub fn ivy_reach(selecting: bool, range: f64, anchor_sq: f64, owner_sq: f64) -> bool {
+    let radius = range + 0.9
+    if selecting { return anchor_sq <= radius*radius }
+    !(anchor_sq > radius*radius || owner_sq > (range+1.0)*(range+1.0))
+}
+
+// Growth always renders before applying a restraint or grapple. The pull
+// plan also determines whether a blocked descent has a viable surface slide.
+// -1 broken, 0 growing, 1 restrain, 2 pull, 3 detach, 4 slide, 5 vertical.
+pub fn ivy_pull(grapple: bool, x: f64, y: f64, z: f64, previous: f64, speed: f64, mut plan: [f64]) -> i32 {
+    let square = x*x + y*y + z*z
+    if square < 0.001 || plan.len() < 5 { return -1 }
+    let distance = std.f64.sqrt(square)
+    let action = plant_tendril(grapple, distance, previous, speed, mut plan)
+    if action != 2 { return action }
+    let vx = x/distance*plan[1]
+    let vy = y/distance*plan[1]
+    let vz = z/distance*plan[1]
+    plan[2] = vx
+    plan[3] = vy
+    plan[4] = vz
+    if vy < 0.0 { return if vx*vx+vz*vz < 0.0001 { 5 } else { 4 } }
+    if vx*vx+vy*vy+vz*vz < 0.0001 { 3 } else { 2 }
+}
+
+// A swing pivot must be overhead and in the closed initial reach interval.
+// Extension beyond this interval is only permitted once growth has begun.
+pub fn ivy_anchor(top: f64, height: f64, d: f64, near: f64, far: f64) -> bool {
+    height > top && d >= near*near && d <= far*far
+}
+
+// Growth reaches the hand after display callbacks. Distinguish an invalid
+// line from a still growing tip and a catch which may begin paid motion.
+pub fn ivy_grip(removed: bool, arrived: bool, valid: bool, height: f64, top: f64, drift: f64) -> i32 {
+    if removed { return 0 }
+    if !arrived { return 1 }
+    if !valid || height <= top || drift > 0.000001 { return -1 }
+    2
+}
+
+// Motion stores the fixed catch length alongside the next velocity. Only
+// opening impulses require a payment inside the host's motion event.
+pub fn ivy_swing(x: f64, y: f64, z: f64, range: f64, speed: f64, clearance: f64, opening: bool, look_x: f64, look_z: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 4 { return 0 }
+    let length = motion[3]
+    if opening {
+        length = seed_catch(-x, -z, -y, speed, look_x, look_z, mut motion)
+        motion[3] = length
+    }
+    if !vine_swing(x, y, z, range, speed, length, clearance, opening, mut motion) { return 0 }
+    if opening { 2 } else { 1 }
+}
+
+// Only ordinary unrestrained movement can transfer momentum to a vine.
+// Check plant permission last in the host, after rejecting impediments.
+pub fn ivy_free(flying: bool, gliding: bool, spinning: bool, riding: bool, climbing: bool, swimming: bool, immune: bool, held: bool, clipped: bool, paralyzed: bool) -> bool {
+    !(flying || gliding || spinning || riding || climbing || swimming || immune || held || clipped || paralyzed)
+}
+
+// Single selection or a directional contact. A primary input without an
+// active vine starts selection. A self-grapple never starts a fresh cast.
+pub fn ivy_input(grapple: bool, exists: bool, selecting: bool) -> i32 {
+    if !exists { return if grapple { 0 } else { 1 } }
+    if !selecting { return 0 }
+    if grapple { 3 } else { 2 }
+}
+
+// Reject an invalid attachment before any enemy or source-exit checks.
+// Return 1 to request a grapple or 2 to request hostile authentication.
+pub fn ivy_subject(valid: bool, dead: bool, riding: bool, same_world: bool, immune: bool, caster: bool) -> i32 {
+    if !valid || dead || riding || !same_world || immune { return 0 }
+    if caster { 1 } else { 2 }
+}

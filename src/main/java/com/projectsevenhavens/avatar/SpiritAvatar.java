@@ -1,5 +1,11 @@
 package com.projectsevenhavens.avatar;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.ability.AvatarAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
@@ -18,6 +24,8 @@ import org.bukkit.potion.PotionEffectTypeCategory;
 public final class SpiritAvatar extends AvatarAbility implements PassiveAbility {
     private boolean armed = true;
     private AvatarState awakened;
+    private enum Action { RELEASE, ARM, REQUIRE_LINK, FIND_STATE, CREATE_IF_ABSENT, CLEANSE }
+    private static final Action[] ACTIONS = Action.values();
 
     public SpiritAvatar(Player player) {
         super(player);
@@ -26,49 +34,82 @@ public final class SpiritAvatar extends AvatarAbility implements PassiveAbility 
 
     /** A permission can return during a session without an element change or rejoin. */
     public static void onLink(Player recipient) {
-        if (hasAbility(recipient, SpiritAvatar.class) || !recipient.hasPermission("bending.avatar")) return;
+        var gate432 = BloodGate.SpiritAvatar_onLink_gate1.observe(hasAbility(recipient, SpiritAvatar.class));
+        if (gate432.probe == 2) gate432 = gate432.observe(recipient.hasPermission("bending.avatar"));
+        if (gate432.accept()) return;
         var passive = getAbility(SpiritAvatar.class);
         if (PassiveManager.hasPassive(recipient, passive)) new SpiritAvatar(recipient).start();
     }
 
     private boolean linked() {
-        return CastChecks.active(this) && PrimalConnectionLease.received(player) && bPlayer.hasElement(Element.AVATAR)
-                && PassiveManager.hasPassive(player, this) && bPlayer.canUsePassive(this)
-                && !isRemoved();
+        var policy = BloodGate.SpiritAvatar_linked;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> CastChecks.active(this);
+                case 2 -> PrimalConnectionLease.received(player);
+                case 3 -> bPlayer.hasElement(Element.AVATAR);
+                case 4 -> PassiveManager.hasPassive(player, this);
+                case 5 -> bPlayer.canUsePassive(this);
+                case 6 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override public void progress() {
         var maximum = player.getAttribute(Attribute.MAX_HEALTH);
-        if (maximum == null) { release(); return; }
-        double threshold = maximum.getValue() * Math.clamp(Wilds.number(this, "health-threshold", .3), .01, 1);
-        if (awakened != null && awakened.isRemoved()) awakened = null;
-        if (player.getHealth() >= threshold) {
-            armed = true;
-            if (awakened != null && !linked()) release();
-            return;
-        }
-        if (!linked()) { release(); return; }
-        if (!armed) return;
-        AvatarState state = getAbility(player, AvatarState.class);
-        if (state == null) {
-            var definition = getAbility(AvatarState.class);
-            if (definition == null || bPlayer.isOnCooldown(definition) || !Stamina.canAffordActivation(player, definition)
-                    || !bPlayer.canBendIgnoreBinds(definition) || !linked() || hasAbility(player, AvatarState.class)) return;
-            state = new AvatarState(player);
-            if (!CastChecks.active(state)) return;
-            awakened = state;
-            if (!linked() || getAbility(player, AvatarState.class) != state) {
-                release();
-                return;
+        boolean present = maximum != null;
+        double max = present ? maximum.getValue() : 0;
+        double fraction = present ? Wilds.number(this, "health-threshold", BloodTuning.Wilds_SpiritAvatar_HealthThreshold) : 0;
+        var effectGate66 = BloodGate.SpiritAvatar_progress_effect1.observe(present);
+        if (effectGate66.probe == 2) effectGate66 = effectGate66.observe(awakened != null);
+        if (effectGate66.probe == 3) effectGate66 = effectGate66.observe(awakened.isRemoved());
+        if (effectGate66.accept()) awakened = null;
+        int[] actions = new int[4];
+        int count = BloodRules.force_spirit(present, present ? player.getHealth() : 0, max, fraction,
+                armed, awakened != null, actions);
+        AvatarState state = null;
+        for (int i = 0; i < count; i++) {
+            switch (ACTIONS[actions[i]]) {
+                case RELEASE -> { release(); return; }
+                case ARM -> armed = true;
+                case REQUIRE_LINK -> { if (!linked()) { release(); return; } }
+                case FIND_STATE -> state = getAbility(player, AvatarState.class);
+                case CREATE_IF_ABSENT -> {
+                    if (state != null) continue;
+                    var definition = getAbility(AvatarState.class);
+                    var gate433 = BloodGate.SpiritAvatar_progress_gate1.observe(definition == null);
+                    if (gate433.probe == 2) gate433 = gate433.observe(bPlayer.isOnCooldown(definition));
+                    if (gate433.probe == 3) gate433 = gate433.observe(Stamina.canAffordActivation(player, definition));
+                    if (gate433.probe == 4) gate433 = gate433.observe(bPlayer.canBendIgnoreBinds(definition));
+                    if (gate433.probe == 5) gate433 = gate433.observe(linked());
+                    if (gate433.probe == 6) gate433 = gate433.observe(hasAbility(player, AvatarState.class));
+                    if (gate433.accept()) return;
+                    state = new AvatarState(player);
+                    boolean active = CastChecks.active(state);
+                    if (active) awakened = state;
+                    var decision300 = BloodGate.SpiritAvatar_progress_decision1.observe(active);
+                    if (decision300.probe == 2) decision300 = decision300.observe(linked());
+                    boolean connected = decision300.accept();
+                    int result = BloodRules.force_awaken(active, connected,
+                            connected && getAbility(player, AvatarState.class) == state);
+                    if (result < 0) { release(); return; }
+                    if (result == 0) return;
+                    player.getWorld().spawnParticle(Particle.END_ROD, player.getLocation().add(0, 1, 0), 24, .5, .5, .5, .02);
+                }
+                case CLEANSE -> {
+                    if (!CastChecks.active(state)) return;
+                    armed = false;
+                    for (var effect : player.getActivePotionEffects()) {
+                        if (effect.getType().getCategory() != PotionEffectTypeCategory.HARMFUL) continue;
+                        var gate434 = BloodGate.SpiritAvatar_progress_gate2.observe(linked());
+                        if (gate434.probe == 2) gate434 = gate434.observe(CastChecks.active(state));
+                        if (gate434.accept()) break;
+                        player.removePotionEffect(effect.getType());
+                    }
+                }
             }
-            player.getWorld().spawnParticle(Particle.END_ROD, player.getLocation().add(0, 1, 0), 24, .5, .5, .5, .02);
-        }
-        if (!CastChecks.active(state)) return;
-        armed = false;
-        for (var effect : player.getActivePotionEffects()) {
-            if (effect.getType().getCategory() != PotionEffectTypeCategory.HARMFUL) continue;
-            if (!linked() || !CastChecks.active(state)) break;
-            player.removePotionEffect(effect.getType());
         }
     }
 
@@ -80,7 +121,9 @@ public final class SpiritAvatar extends AvatarAbility implements PassiveAbility 
     private void release() {
         AvatarState owned = awakened;
         awakened = null;
-        if (owned != null && !owned.isRemoved()) owned.remove();
+        var liveBranch88 = BloodGate.SpiritAvatar_release_branch1.observe(owned != null);
+        if (liveBranch88.probe == 2) liveBranch88 = liveBranch88.observe(owned.isRemoved());
+        if (liveBranch88.accept()) owned.remove();
     }
 
     @Override public void remove() {
@@ -90,9 +133,9 @@ public final class SpiritAvatar extends AvatarAbility implements PassiveAbility 
 
     @Override public String getName() { return "SpiritAvatar"; }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
-    @Override public long getCooldown() { return 0; }
-    @Override public boolean isInstantiable() { return true; }
-    @Override public boolean isProgressable() { return true; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public long getCooldown() { return com.projectsevenhavens.util.BloodCatalog.SpiritAvatar.getCooldown; }
+    @Override public boolean isInstantiable() { return com.projectsevenhavens.util.BloodCatalog.SpiritAvatar.isInstantiable; }
+    @Override public boolean isProgressable() { return com.projectsevenhavens.util.BloodCatalog.SpiritAvatar.isProgressable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.SpiritAvatar.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.SpiritAvatar.isHarmlessAbility; }
 }

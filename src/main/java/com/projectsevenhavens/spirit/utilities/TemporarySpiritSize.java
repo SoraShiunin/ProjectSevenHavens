@@ -1,5 +1,11 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.lang.reflect.Method;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -21,8 +27,8 @@ import org.bukkit.util.BoundingBox;
  * until it succeeds or the entity is destroyed. Never persist a modifier or mutate the base scale.
  */
 public final class TemporarySpiritSize {
-    private static final double EPS = 1e-6;
-    private static final int MAX_BLOCKS = 4096;
+    private static final double EPS = BloodTuning.Constant_TemporarySpiritSize_EPS;
+    private static final int MAX_BLOCKS = BloodTuning.Constant_TemporarySpiritSize_MAX_BLOCKS;
     private final LivingEntity entity;
     private final AttributeInstance scale;
     private final Predicate<Location> permit;
@@ -39,10 +45,19 @@ public final class TemporarySpiritSize {
 
     /** Returns null if the entity cannot be leased or has no rollback point at its current size. */
     public static TemporarySpiritSize acquire(LivingEntity entity, Predicate<Location> permit) {
-        if (!Bukkit.isPrimaryThread() || entity == null || permit == null || !entity.isValid()
-                || entity.isDead() || entity.isInsideVehicle() || !entity.getPassengers().isEmpty()) return null;
+        var gate2196 = BloodGate.TemporarySpiritSize_acquire_gate1.observe(Bukkit.isPrimaryThread());
+        if (gate2196.probe == 2) gate2196 = gate2196.observe(entity == null);
+        if (gate2196.probe == 3) gate2196 = gate2196.observe(permit == null);
+        if (gate2196.probe == 4) gate2196 = gate2196.observe(entity.isValid());
+        if (gate2196.probe == 5) gate2196 = gate2196.observe(entity.isDead());
+        if (gate2196.probe == 6) gate2196 = gate2196.observe(entity.isInsideVehicle());
+        if (gate2196.probe == 7) gate2196 = gate2196.observe(entity.getPassengers().isEmpty());
+        if (gate2196.accept()) return null;
         var attribute = entity.getAttribute(Attribute.SCALE);
-        if (attribute == null || !Double.isFinite(attribute.getValue()) || attribute.getValue() <= 0) return null;
+        var gate2197 = BloodGate.TemporarySpiritSize_acquire_gate2.observe(attribute == null);
+        if (gate2197.probe == 2) gate2197 = gate2197.observe(Double.isFinite(attribute.getValue()));
+        if (gate2197.probe == 3) gate2197 = gate2197.observe(attribute.getValue() <= 0);
+        if (gate2197.accept()) return null;
         var lease = new TemporarySpiritSize(entity, attribute, permit);
         try {
             // Validate native method availability before any mutation.
@@ -61,12 +76,24 @@ public final class TemporarySpiritSize {
 
     /** Checks a restored body without moving it or writing an attribute. */
     boolean normalFits(Location at) {
-        return Bukkit.isPrimaryThread() && usable() && fitsBody(at, 1);
+        var policy = BloodGate.TemporarySpiritSize_normalFits;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> Bukkit.isPrimaryThread();
+                case 2 -> usable();
+                case 3 -> fitsBody(at, 1);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     /** After a reconnect there is no transient modifier, so current dimensions are native. */
     static boolean clearAtNormalSize(LivingEntity entity, Location at) {
-        if (!Bukkit.isPrimaryThread() || at.getWorld() == null || entity.getWorld() != at.getWorld()) return false;
+        var gate2198 = BloodGate.TemporarySpiritSize_clearAtNormalSize_gate1.observe(Bukkit.isPrimaryThread());
+        if (gate2198.probe == 2) gate2198 = gate2198.observe(at.getWorld() == null);
+        if (gate2198.probe == 3) gate2198 = gate2198.observe(entity.getWorld() != at.getWorld());
+        if (gate2198.accept()) return false;
         BoundingBox box = Clearance.project(entity.getBoundingBox(), entity.getLocation(), at, 1);
         var border = at.getWorld().getWorldBorder();
         return border.isInside(new Location(at.getWorld(), box.getMinX(), at.getY(), box.getMinZ()))
@@ -81,18 +108,25 @@ public final class TemporarySpiritSize {
 
     /** Positive/negative growth use tested shape clearance. Refresh the last normal-sized escape point. */
     public boolean resize(double requestedFactor) {
-        if (!Bukkit.isPrimaryThread() || !usable() || !Double.isFinite(requestedFactor)) return false;
+        var gate2199 = BloodGate.TemporarySpiritSize_resize_gate1.observe(Bukkit.isPrimaryThread());
+        if (gate2199.probe == 2) gate2199 = gate2199.observe(usable());
+        if (gate2199.accept()) return false;
+        double next = BloodRules.soul_resize(requestedFactor);
+        if (next == 0) return false;
         var location = entity.getLocation();
-        if (Math.abs(requestedFactor - 1) < EPS) return restore();
-        double next = Math.clamp(requestedFactor, 1d / 7, 7);
+        if (next == 1) return restore();
         rememberSafePosition();
-        if (lastSafe == null || !fits(location, next)) return false;
+        var liveBranch634 = BloodGate.TemporarySpiritSize_resize_branch1.observe(lastSafe == null);
+        if (liveBranch634.probe == 2) liveBranch634 = liveBranch634.observe(fits(location, next));
+        if (liveBranch634.accept()) return false;
         return install(next);
     }
 
     /** Call on each active tick or after an authorized move, not just when size changes. */
     public void rememberSafePosition() {
-        if (!Bukkit.isPrimaryThread() || !usable()) return;
+        var gate2200 = BloodGate.TemporarySpiritSize_rememberSafePosition_gate1.observe(Bukkit.isPrimaryThread());
+        if (gate2200.probe == 2) gate2200 = gate2200.observe(usable());
+        if (gate2200.accept()) return;
         var at = entity.getLocation();
         if (fits(at, 1)) lastSafe = at;
     }
@@ -103,32 +137,64 @@ public final class TemporarySpiritSize {
      */
     public boolean restore() {
         if (!Bukkit.isPrimaryThread()) return false;
-        if (modifier == null) return true;
-        if (entity.isDead()) {
-            clearOwned();
-            return true;
+        long plan = BloodRules.essence_restore(modifier != null, modifier != null && entity.isDead());
+        Location at = null, destination = null;
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.ESSENCE_OP_DISCARD -> clearOwned();
+                case BloodRules.ESSENCE_OP_USABLE -> { if (!usable()) return false; }
+                case BloodRules.ESSENCE_OP_CURRENT -> {
+                    at = entity.getLocation();
+                    if (normalFits(at)) return install(1);
+                }
+                case BloodRules.ESSENCE_OP_RETREAT -> {
+                    int[] offsets = new int[10];
+                    int count = BloodRules.tether_recover(lastSafe != null && lastSafe.getWorld() == at.getWorld(), 0, offsets);
+                    for (int i = 0; i < count; i++) {
+                        int dy = offsets[i];
+                        Location trial = dy == 0 ? lastSafe : at.clone().add(0, dy, 0);
+                        if (!fits(trial, 1)) continue;
+                        destination = dy == 0 ? lastSafe.clone().setDirection(at.getDirection()) : trial;
+                        break;
+                    }
+                    if (destination == null) return false;
+                }
+                case BloodRules.ESSENCE_OP_TELEPORT -> {
+                    if (!entity.teleport(destination, PlayerTeleportEvent.TeleportCause.PLUGIN)) return false;
+                }
+                // Teleport handlers can redirect the entity. Re-read geometry and protection.
+                case BloodRules.ESSENCE_OP_CONFIRM -> { if (!fits(entity.getLocation(), 1)) return false; }
+                case BloodRules.ESSENCE_OP_EXPAND -> { return install(1); }
+                default -> throw new IllegalStateException("Unknown scale recovery operation");
+            }
         }
-        // Unloaded/offline is not proof of death. Do not remove and assume the location is safe.
-        if (!usable()) return false;
-        var at = entity.getLocation();
-        if (normalFits(at)) return install(1);
-        Location destination = lastSafe != null && lastSafe.getWorld() == at.getWorld() && fits(lastSafe, 1)
-                ? lastSafe.clone().setDirection(at.getDirection()) : null;
-        for (int dy = 1; dy <= 8 && destination == null; dy++) {
-            var trial = at.clone().add(0, dy, 0);
-            if (fits(trial, 1)) destination = trial;
-        }
-        if (destination == null || !entity.teleport(destination, PlayerTeleportEvent.TeleportCause.PLUGIN)) return false;
-        // Teleport handlers may redirect the entity. Re-read geometry and protection before expanding.
-        return usable() && fits(entity.getLocation(), 1) && install(1);
+        return true;
     }
 
     private boolean usable() {
-        return entity.isValid() && !entity.isDead() && !entity.isInsideVehicle() && entity.getPassengers().isEmpty();
+        var policy = BloodGate.TemporarySpiritSize_usable;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> entity.isValid();
+                case 2 -> entity.isDead();
+                case 3 -> entity.isInsideVehicle();
+                case 4 -> entity.getPassengers().isEmpty();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean fits(Location at, double next) {
-        return permit.test(at.clone()) && fitsBody(at, next);
+        var policy = BloodGate.TemporarySpiritSize_fits;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> permit.test(at.clone());
+                case 2 -> fitsBody(at, next);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean fitsBody(Location at, double next) {
@@ -136,18 +202,22 @@ public final class TemporarySpiritSize {
         if (world == null || world != entity.getWorld()) return false;
         var nativeBox = entity.getBoundingBox();
         double ratio = next / factor;
-        if (!Double.isFinite(ratio) || ratio <= 0) return false;
+        var gate2201 = BloodGate.TemporarySpiritSize_fitsBody_gate1.observe(Double.isFinite(ratio));
+        if (gate2201.probe == 2) gate2201 = gate2201.observe(ratio <= 0);
+        if (gate2201.accept()) return false;
         var box = Clearance.project(nativeBox, entity.getLocation(), at, ratio);
-        if (!world.getWorldBorder().isInside(new Location(world, box.getMinX(), at.getY(), box.getMinZ()))
-                || !world.getWorldBorder().isInside(new Location(world, box.getMaxX(), at.getY(), box.getMaxZ()))) return false;
+        var gate2202 = BloodGate.TemporarySpiritSize_fitsBody_gate2.observe(world.getWorldBorder().isInside(new Location(world, box.getMinX(), at.getY(), box.getMinZ())));
+        if (gate2202.probe == 2) gate2202 = gate2202.observe(world.getWorldBorder().isInside(new Location(world, box.getMaxX(), at.getY(), box.getMaxZ())));
+        if (gate2202.accept()) return false;
         return Clearance.clear(world, box);
     }
 
     private boolean install(double next) {
-        if (Math.abs(factor - next) < EPS) return true;
         var previous = modifier;
+        int action = BloodRules.essence_install(factor, next, EPS, previous != null);
+        if (action == BloodRules.ESSENCE_OP_KEEP) return true;
         try {
-            if (Math.abs(next - 1) < EPS) {
+            if (action == BloodRules.ESSENCE_OP_RESET) {
                 clearOwned();
                 return true;
             }
@@ -155,11 +225,11 @@ public final class TemporarySpiritSize {
                     EquipmentSlotGroup.ANY);
             var apply = adapter(scale);
             // Build/resolve the adapter before removing an active modifier.
-            if (previous != null) scale.removeModifier(previous);
+            if (action == BloodRules.ESSENCE_OP_REPLACE) scale.removeModifier(previous);
             try {
                 apply.accept(fresh);
             } catch (ReflectiveOperationException | RuntimeException failed) {
-                if (previous != null) {
+                if (action == BloodRules.ESSENCE_OP_REPLACE) {
                     // Only this named/owned modifier may be rolled back.
                     try { apply.accept(previous); }
                     catch (ReflectiveOperationException | RuntimeException rollback) { failed.addSuppressed(rollback); }
@@ -212,23 +282,23 @@ public final class TemporarySpiritSize {
 
     static final class Clearance {
         static BoundingBox project(BoundingBox origin, Location feet, Location destination, double ratio) {
-            return new BoundingBox(destination.getX() + (origin.getMinX() - feet.getX()) * ratio,
-                    destination.getY() + (origin.getMinY() - feet.getY()) * ratio,
-                    destination.getZ() + (origin.getMinZ() - feet.getZ()) * ratio,
-                    destination.getX() + (origin.getMaxX() - feet.getX()) * ratio,
-                    destination.getY() + (origin.getMaxY() - feet.getY()) * ratio,
-                    destination.getZ() + (origin.getMaxZ() - feet.getZ()) * ratio);
+            double[] box = {origin.getMinX(), origin.getMinY(), origin.getMinZ(),
+                    origin.getMaxX(), origin.getMaxY(), origin.getMaxZ()};
+            if (!BloodRules.soul_body(feet.getX(), feet.getY(), feet.getZ(), destination.getX(), destination.getY(),
+                    destination.getZ(), ratio, box)) throw new IllegalArgumentException("Invalid body projection");
+            return new BoundingBox(box[0], box[1], box[2], box[3], box[4], box[5]);
         }
         static boolean clear(World world, BoundingBox box) {
-            if (box.getMinY() < world.getMinHeight() || box.getMaxY() > world.getMaxHeight()) return false;
-            int checked = 0;
-            // Expand by a block for collision shapes such as fences that may overhang their block.
-            for (int x = (int) Math.floor(box.getMinX()) - 1; x <= Math.floor(box.getMaxX()) + 1; x++)
-                for (int z = (int) Math.floor(box.getMinZ()) - 1; z <= Math.floor(box.getMaxZ()) + 1; z++) {
+            double[] bounds = {box.getMinX(), box.getMinY(), box.getMinZ(),
+                    box.getMaxX(), box.getMaxY(), box.getMaxZ()};
+            int low = world.getMinHeight();
+            int budget = BloodRules.essence_clear(low, bounds[1] < low ? low : world.getMaxHeight(), MAX_BLOCKS, bounds);
+            if (budget < 0) return false;
+            for (int x = (int) bounds[0]; x <= bounds[3]; x++)
+                for (int z = (int) bounds[2]; z <= bounds[5]; z++) {
                     if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-                    for (int y = Math.max(world.getMinHeight(), (int) Math.floor(box.getMinY()) - 1);
-                         y <= Math.min(world.getMaxHeight() - 1, Math.floor(box.getMaxY()) + 1); y++) {
-                        if (++checked > MAX_BLOCKS) return false;
+                    for (int y = (int) bounds[1]; y <= bounds[4]; y++) {
+                        if (budget-- == 0) return false;
                         var shapes = world.getBlockAt(x, y, z).getCollisionShape().getBoundingBoxes();
                         for (var shape : shapes)
                             if (shape.clone().shift(x, y, z).overlaps(box)) return false;

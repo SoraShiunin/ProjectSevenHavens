@@ -1,0 +1,131 @@
+// Cast admission, recovery and registration. The host samples only the
+// requested live predicates, so a failed energy lock never calls Wilds.
+priv const caster_op_enabled: i32 = 13
+
+pub fn caster_preflight(check_enabled: bool) -> i32 {
+    let access = fatigue_then(clock_op_unlocked, clock_op_allowed)
+    if check_enabled { return fatigue_then(caster_op_enabled, access) }
+    access
+}
+
+// Low half: predicates that retire the cast on failure. High half: commit
+// actions fenced by removal. A cancellation notice may itself retire the
+// cast, in which case PRESENT must stop without invoking remove twice.
+pub fn caster_commit_policy() -> i32 {
+    let owner: i32 = (1 << state_op_online) | (1 << state_op_access) | (1 << state_op_alive)
+    let session: i32 = (1 << state_op_origin) | (1 << state_op_session) | (1 << state_op_permanent)
+    let debit: i32 = (1 << runtime_op_rest) | (1 << runtime_op_charge)
+    let fences: i32 = (1 << runtime_op_start) | (1 << runtime_op_attach)
+    return (fences << 16) | (1 << state_op_accepted) | owner | session | debit
+}
+
+priv const caster_op_report: i32 = 1
+priv const caster_op_notify: i32 = 2
+priv const caster_op_remove: i32 = 3
+priv const caster_op_stop: i32 = 4
+priv const caster_op_forget_name: i32 = 5
+priv const caster_op_forget_type: i32 = 6
+
+// A failed callback must still retire its instance if notification fails.
+// A failed publication stops only external addons, before deindexing.
+pub fn caster_recovery(tick: bool, external: bool) -> i32 {
+    if tick {
+        return fatigue_then(caster_op_report, fatigue_then(caster_op_notify, caster_op_remove))
+    }
+    let drop = fatigue_then(caster_op_forget_name, caster_op_forget_type)
+    if external { return fatigue_then(caster_op_stop, drop) }
+    drop
+}
+
+priv const caster_op_clear_names: i32 = 1
+priv const caster_op_clear_types: i32 = 2
+priv const caster_op_clear_passives: i32 = 3
+priv const caster_op_clear_lookup: i32 = 4
+priv const caster_op_builtin: i32 = 5
+priv const caster_op_spirit: i32 = 6
+priv const caster_op_external: i32 = 7
+
+pub fn caster_registry(includes_spirits: bool) -> i32 {
+    let load = caster_op_external
+    if !includes_spirits { load = fatigue_then(caster_op_spirit, load) }
+    load = fatigue_then(caster_op_builtin, load)
+    load = fatigue_then(caster_op_clear_lookup, load)
+    load = fatigue_then(caster_op_clear_passives, load)
+    load = fatigue_then(caster_op_clear_types, load)
+    fatigue_then(caster_op_clear_names, load)
+}
+
+priv const caster_op_multi: i32 = 1
+priv const caster_op_hide: i32 = 2
+priv const caster_op_passive: i32 = 3
+priv const caster_op_lookup: i32 = 4
+
+pub fn caster_roles(roles: i32) -> i32 {
+    let steps: i32 = 0
+    if (roles & runtime_op_passive) != 0 {
+        steps = fatigue_then(caster_op_hide, fatigue_then(caster_op_passive, caster_op_lookup))
+    }
+    if (roles & runtime_op_multi) != 0 { steps = fatigue_then(caster_op_multi, steps) }
+    steps
+}
+
+// Cache per concrete class. Each nibble selects a configuration namespace
+// for enabled, instructions and description, respectively. Addons bypass
+// enabled lookup entirely. A passive combo still has combo instructions.
+priv const caster_op_regular: i32 = 1
+priv const caster_op_passive_key: i32 = 2
+priv const caster_op_combo_key: i32 = 3
+priv const caster_op_bypass: i32 = 4
+
+pub fn caster_paths(addon: bool, passive: bool, combo: bool) -> i32 {
+    let enabled = if passive { caster_op_passive_key } else { caster_op_regular }
+    if addon { enabled = caster_op_bypass }
+    let action = if combo { caster_op_combo_key } else { caster_op_regular }
+    let description = if passive { caster_op_passive_key } else { action }
+    fatigue_then(enabled, fatigue_then(action, description))
+}
+
+// Missing baseline attributes have no event. Snapshot listener edits before
+// applying the ordered modifiers, including recording the empty set on reset.
+priv const caster_op_missing: i32 = 1
+priv const caster_op_dispatch: i32 = 2
+priv const caster_op_record: i32 = 3
+priv const caster_op_resolve: i32 = 4
+priv const caster_op_assign: i32 = 5
+
+pub fn caster_attribute(present: bool) -> i32 {
+    if !present { return caster_op_missing }
+    let commit = fatigue_then(caster_op_resolve, caster_op_assign)
+    fatigue_then(caster_op_dispatch, fatigue_then(caster_op_record, commit))
+}
+
+
+// Expand the active tick once at startup. Plant intake can invalidate the
+// instance, so re-check presence before asking the sustained-cost hook.
+// BILLABLE conditionally executes the following debit, retaining that
+// instruction's retirement bit. The last slot is the four-bit NOTIFY
+// instruction. The host traverses the resulting word by unsigned shifts.
+priv const caster_op_billable: i32 = 14
+
+pub fn caster_progress(schedule: i64) -> i64 {
+    let source = schedule
+    let result: u64 = 0
+    let place: u64 = 1
+    while source > 0 {
+        let instruction = source % 32
+        let op = (instruction % 16).to_i32()
+        if op == clock_op_sustain {
+            result += place * caster_op_billable.to_u64()
+            place *= 32
+        }
+        result += place * instruction.to_u64()
+        source = source / 32
+        if source == 0 { break }
+        place *= 32
+        if op == clock_op_intake {
+            result += place * clock_op_present.to_u64()
+            place *= 32
+        }
+    }
+    result.to_i64()
+}

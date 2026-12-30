@@ -121,6 +121,7 @@ final class AirChecks {
             q.veto("AirKick");
             double initial = stamina();
             q.sneak(q.one, true);
+            clear("AirKick");
             q.require(!cooling("AirKick") && Math.abs(q.two.getVelocity().getX()) < .001, "vetoed kick moved target");
             spent(initial, 0);
         });
@@ -128,25 +129,47 @@ final class AirChecks {
             q.sneak(q.one, false);
             q.veto(null);
         });
-        q.once("vetoing the impulse also prevents payment", () -> {
-            double initial = stamina();
+        q.once("launch a kick with impulses vetoed", () -> {
+            before = stamina();
             q.vetoVelocity(true);
             q.sneak(q.one, true);
+            q.active("AirKick");
+        });
+        // The wave advances one block per tick. Keep the veto through the whole sweep.
+        q.until("vetoing the impulse also prevents payment", 7, () -> {
             q.require(!cooling("AirKick") && Math.abs(q.two.getVelocity().getX()) < .001, "vetoed impulse landed");
-            spent(initial, 0);
+            spent(before, 0);
+            return !q.live("AirKick");
         });
         q.once("allow impulses", () -> {
             q.sneak(q.one, false);
             q.vetoVelocity(false);
         });
-        q.once("opposite lateral pushes cost one kick", () -> {
-            Cow left = q.spawn(q.at(5.5, 1, 6.5), Cow.class);
-            double initial = stamina();
+        q.once("launch toward two equidistant targets", () -> {
+            bystander = q.spawn(q.at(5.5, 1, 6.5), Cow.class);
+            bystander.setAI(false);
+            before = stamina();
             q.sneak(q.one, true);
-            q.require(left.getVelocity().getX() < -2 && q.two.getVelocity().getX() > 2 && cooling("AirKick"),
-                    "kick velocities " + left.getVelocity() + " / " + q.two.getVelocity());
-            spent(initial, 80);
+            q.active("AirKick");
+            q.require(!cooling("AirKick"), "kick cooled down before contact");
+            spent(before, 0);
+        });
+        q.until("opposite lateral pushes cost one kick", 7, () -> {
+            if (!cooling("AirKick")) {
+                q.active("AirKick");
+                spent(before, 0);
+                return false;
+            }
+            q.require(bystander.getVelocity().getX() < -2 && q.two.getVelocity().getX() > 2,
+                    "kick velocities " + bystander.getVelocity() + " / " + q.two.getVelocity());
+            spent(before, 80);
+            return true;
+        });
+        q.until("wave ends after the outer ring", 4, () -> {
+            spent(before, 80);
+            if (q.live("AirKick")) return false;
             clear("AirKick");
+            return true;
         });
 
         q.group("GaleGust");
@@ -315,6 +338,8 @@ final class AirChecks {
         q.until("full charge", 10, () -> q.active("SonicBlast").getRunningTicks() >= 6 && q.displays() == 4);
         q.once("release pressure pulse", () -> {
             q.log("SONIC_BEGIN");
+            // Bracket the actual sound packets on the same loopback connection.
+            q.one.sendMessage("WILDS_CHECK SONIC_BEGIN");
             q.sneak(q.one, false);
         });
         q.until("notes become a moving pulse", 3, () -> q.active("SonicBlast").isCollidable() && q.displays() == 0);
@@ -336,6 +361,7 @@ final class AirChecks {
             return true;
         });
         q.once("damage and both disorientation effects", () -> {
+            q.one.sendMessage("WILDS_CHECK SONIC_END");
             q.log("SONIC_END");
             spent(before, 32);
             q.require(q.two.getHealth() < 20 && q.hits("SonicBlast", q.two) == 1
@@ -384,13 +410,24 @@ final class AirChecks {
             beginCombo("AirSwipe", "AirBlast");
         });
         q.once("release on AirBlast", this::switchAndRelease);
-        q.once("final sneak lifts opponent", () -> {
-            double initial = stamina();
+        q.once("final sneak launches the lifting gust", () -> {
+            before = stamina();
             q.sneak(q.one, true);
             q.active("AirSlam");
-            q.require(cooling("AirSlam") && q.two.getVelocity().getY() > 1, "slam lift " + q.two.getVelocity());
-            spent(initial, 60);
+            q.require(!cooling("AirSlam") && q.two.getVelocity().getY() <= 0, "slam lifted before travel");
+            spent(before, 0);
+        });
+        q.until("gust arrives and lifts opponent", 8, () -> {
+            q.active("AirSlam");
+            if (!cooling("AirSlam")) {
+                q.require(q.two.getVelocity().getY() <= 0, "slam lifted before payment");
+                spent(before, 0);
+                return false;
+            }
+            q.require(q.two.getVelocity().getY() > 1, "slam lift " + q.two.getVelocity());
+            spent(before, 60);
             q.aim(q.one, q.one.getEyeLocation().add(4, 0, 0));
+            return true;
         });
         q.until("slam follows new aim", 6, () -> q.two.getVelocity().getX() > 2);
         q.once("cancel drive", () -> {
@@ -505,8 +542,15 @@ final class AirChecks {
 
     private void scout(boolean hit) {
         q.group(hit ? "SpiritScout body damage" : "SpiritScout");
-        q.until("grounded for projection", 12, () -> q.one.isOnGround());
-        q.once("hold at anchor", () -> {
+        // The return and setup teleports share an anchor. A teleport acknowledgement
+        // precedes the client's next position packet, so an old grounded bit can
+        // survive setup. Observe a fresh landing before starting the stationary hold.
+        q.once("leave support before projection", () -> q.face(q.one, q.at(7.5, 2, 4.5), null));
+        q.until("airborne before projection", 12, () -> !q.one.isOnGround());
+        q.once("land at anchor", () -> q.face(q.one, q.at(7.5, 1, 4.5), null));
+        q.until("hold at anchor", 12, () -> {
+            if (!q.one.isOnGround()) return false;
+            q.require(q.one.getLocation().distanceSquared(q.at(7.5, 1, 4.5)) < .001, "wrong scout anchor");
             q.bind("SpiritScout");
             q.edit("Abilities.Air.SpiritScout.Charge", 4);
             q.edit("Abilities.Air.SpiritScout.Range", 5);
@@ -520,9 +564,23 @@ final class AirChecks {
             q.one.getInventory().setHelmet(new ItemStack(Material.LEATHER_HELMET));
             q.sneak(q.one, true);
             q.active("SpiritScout");
+            return true;
         });
         spiritualCharge();
-        q.until("project to spectator", 10, () -> q.one.getGameMode() == GameMode.SPECTATOR);
+        q.until("project to spectator", 10, () -> {
+            if (q.one.getGameMode() == GameMode.SPECTATOR) return true;
+            boolean live = q.live("SpiritScout");
+            if (!live || q.elapsed == 9) {
+                throw new IllegalStateException("projection tick=" + (q.elapsed + 1) + " live=" + live
+                        + " grounded=" + q.one.isOnGround() + " held=" + q.one.isSneaking()
+                        + " drift2=" + q.one.getLocation().distanceSquared(start)
+                        + " mode=" + q.one.getGameMode() + " allowFlight=" + q.one.getAllowFlight()
+                        + " journal=" + q.one.getPersistentDataContainer().has(JOURNAL)
+                        + " wisps=" + q.displays() + " cooldown=" + cooling("SpiritScout")
+                        + " stamina=" + stamina());
+            }
+            return false;
+        });
         q.once("one vulnerable body, no duplicated gear", () -> {
             q.active("SpiritScout");
             var shells = q.world.getNearbyEntities(start, 2, 2, 2, e -> e instanceof Mannequin && e.isValid());

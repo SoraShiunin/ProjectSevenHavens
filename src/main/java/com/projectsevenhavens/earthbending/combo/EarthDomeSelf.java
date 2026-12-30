@@ -1,5 +1,8 @@
 package com.projectsevenhavens.earthbending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 
 import com.projectsevenhavens.ability.util.ComboUtil;
@@ -20,7 +23,9 @@ public class EarthDomeSelf extends EarthAbility implements ComboAbility {
 
 	public EarthDomeSelf(final Player player) {
 		super(player);
-		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBinds(this)) {
+		var gate999 = BloodGate.EarthDomeSelf_EarthDomeSelf_gate1.observe(this.bPlayer == null);
+		if (gate999.probe == 2) gate999 = gate999.observe(this.bPlayer.canBendIgnoreBinds(this));
+		if (gate999.accept()) {
 			this.startedDome = false;
 			return;
 		}
@@ -37,14 +42,21 @@ public class EarthDomeSelf extends EarthAbility implements ComboAbility {
 		if (clicked == null || !clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)) return null;
 		final var expected = clicked.getBlockData();
 		return () -> {
-			if (!player.isOnline() || player.isDead() || player.getWorld() != clicked.getWorld()
-					|| !clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4)
-					|| clicked.getCollisionShape().getBoundingBoxes().isEmpty()
-					|| player.getEyeLocation().distanceSquared(clicked.getLocation().add(.5, .5, .5)) > 36
-					|| com.projectsevenhavens.region.RegionProtection.isRegionProtected(player, clicked.getLocation(), "EarthDome")
-					|| !expected.equals(clicked.getBlockData())) return;
+			var gate1000 = BloodGate.EarthDomeSelf_capture_gate1.observe(player.isOnline());
+			if (gate1000.probe == 2) gate1000 = gate1000.observe(player.isDead());
+			if (gate1000.probe == 3) gate1000 = gate1000.observe(player.getWorld() != clicked.getWorld());
+			if (gate1000.probe == 4) gate1000 = gate1000.observe(!clicked.getWorld().isChunkLoaded(clicked.getX() >> 4, clicked.getZ() >> 4));
+			if (gate1000.probe == 5) gate1000 = gate1000.observe(clicked.getCollisionShape().getBoundingBoxes().isEmpty());
+			if (gate1000.probe == 6) gate1000 = gate1000.observe(withinReach(player.getEyeLocation(), clicked.getLocation()));
+			if (gate1000.probe == 7) gate1000 = gate1000.observe(com.projectsevenhavens.region.RegionProtection.isRegionProtected(player, clicked.getLocation(), "EarthDome"));
+			if (gate1000.probe == 8) gate1000 = gate1000.observe(expected.equals(clicked.getBlockData()));
+			if (gate1000.accept()) return;
 			new EarthDomeSelf(player);
 		};
+	}
+
+	private static boolean withinReach(Location eye, Location cell) {
+		return BloodRules.finalquake_dome(eye.getX(), eye.getY(), eye.getZ(), cell.getX(), cell.getY(), cell.getZ());
 	}
 
 	@Override
@@ -52,17 +64,17 @@ public class EarthDomeSelf extends EarthAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthDomeSelf.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.EarthDomeSelf.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.EarthDomeSelf.getCooldown;
 	}
 
 	@Override

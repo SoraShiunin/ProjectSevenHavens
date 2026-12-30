@@ -1,0 +1,237 @@
+// Chi combat and equipment. Bukkit keeps live entities and owns event dispatch.
+// Recompute plans after callbacks that may change a target, a limit or a stance.
+priv fn chi_length2(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+priv fn chi_limit(x: f64, lo: f64, hi: f64) -> f64 {
+    std.f64.maximum(lo, std.f64.minimum(x, hi))
+}
+
+pub fn chi_contact(x: f64, y: f64, z: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, reach: f64, mut nearest: [f64]) -> bool {
+    if nearest.len() < 3 { return false }
+    nearest[0] = chi_limit(x, min_x, max_x)
+    nearest[1] = chi_limit(y, min_y, max_y)
+    nearest[2] = chi_limit(z, min_z, max_z)
+    chi_length2(x-nearest[0], y-nearest[1], z-nearest[2]) <= reach*reach
+}
+
+// Ties favor the later candidate, subject to visibility and eligibility in the world.
+pub fn chi_aim(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64, best: f64) -> f64 {
+    let distance = chi_length2(x,y,z)
+    if distance > best { return -1.0 }
+    let along = chi_limit(x*ax + y*ay + z*az, 0.0, reach)
+    let half = std.f64.maximum(0.8, width*0.5)
+    if chi_length2(x-ax*along, y-ay*along, z-az*along) > half*half { return -1.0 }
+    distance
+}
+
+pub fn chi_rear(x: f64, z: f64, fx: f64, fz: f64, threshold: f64) -> bool {
+    let dir = fx*fx + fz*fz
+    let gap = x*x + z*z
+    if !(dir > 0.0001 && gap > 0.0001) { return false }
+    let a = std.f64.sqrt(dir)
+    let b = std.f64.sqrt(gap)
+    (fx/a)*(x/b) + (fz/a)*(z/b) + 1e-9 >= threshold
+}
+
+pub fn chi_roll(base: f64, stance: f64, extra: i32, roll: f64) -> bool {
+    roll < chi_limit(base + stance + extra.to_f64(), 0.0, 100.0)
+}
+
+// Re-read the hit budget after damage callbacks, including lethal hits.
+pub fn chi_barrage(configured: i32, hits: i32, tick: i64, due: i64) -> i32 {
+    if hits >= std.num.clamp(configured, 1, 32) { return -1 }
+    if tick < due { return 0 }
+    1
+}
+
+pub fn chi_interval(milliseconds: i64) -> i64 {
+    (std.num.clamp(milliseconds, 50, 60000) + 49) / 50
+}
+
+pub fn chi_impact(x: f64, y: f64, z: f64, eye_x: f64, eye_z: f64, width: f64, depth: f64, height: f64, hits: i32, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    let dx = eye_x - x
+    let dz = eye_z - z
+    let flat = dx*dx + dz*dz
+    let even = hits % 2 == 0
+    point[0] = x
+    point[1] = y + height * (if even { 0.18 } else { 0.05 })
+    point[2] = z
+    if flat > 1e-8 {
+        let radius = std.f64.minimum(0.7, std.f64.minimum(width,depth)*0.5)
+        let length = std.f64.sqrt(flat)
+        let ux = dx / length
+        let uz = dz / length
+        let offset = (if even { radius } else { -radius }) * 0.48
+        point[0] = (x + (-uz)*offset) + ux*(radius + 0.05)
+        point[2] = (z + ux*offset) + uz*(radius + 0.05)
+    }
+    true
+}
+
+pub fn chi_strike_pitch(previous: i32) -> f32 {
+    let base: f32 = 1.12
+    let rise: f32 = 0.14
+    base + (previous % 4).to_f32() * rise
+}
+
+pub fn chi_jab_ready(contacts: i32, limit: i32, tick: i64, due: i64, age: i64) -> bool {
+    contacts < limit && tick >= due && age < 2400
+}
+
+// Ground jump, sprint lunge, backward evade and aerial follow-up.
+// A second bank of four values marks a paid chain.
+pub fn chi_jump(now: i64, first: i64, last: i64, grounded: bool, sneak: bool, sprint: bool, spent: bool) -> i32 {
+    let chained = first >= 0 && now-first <= 600
+    if chained && now-last < 4 { return -1 }
+    if !grounded && (!sneak || spent) { return -1 }
+    let action: i32 = if !grounded { 3 } else if sneak { 2 } else if sprint { 1 } else { 0 }
+    if chained { action + 4 } else { action }
+}
+
+pub fn chi_jump_session(now: i64, first: i64, grounded: bool, airborne: bool, spent: bool) -> i32 {
+    if first < 0 { return 0 }
+    if !spent && now-first > 600 { return -1 }
+    if grounded && (airborne || now-first > 6) { return -1 }
+    if grounded { 0 } else { 1 }
+}
+
+pub fn chi_jump_motion(action: i32, x: f64, z: f64, power: f64, height: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let distance = chi_limit(power, 0.0, 3.0)
+    let scale = if action == 2 { -distance } else { distance }
+    motion[0] = x * scale
+    motion[1] = chi_limit(height, 0.0, 2.5)
+    motion[2] = z * scale
+    true
+}
+
+pub fn chi_kick_motion(x: f64, y: f64, z: f64, power: f64, damage: f64, mut motion: [f64]) -> bool {
+    let speed = chi_limit(power,0.0,5.0)
+    if speed <= 0.0 || damage <= 0.0 || motion.len() < 3 { return false }
+    let raised = y + 0.25485
+    let length = std.f64.sqrt(chi_length2(x,raised,z))
+    motion[0] = x / length * speed
+    motion[1] = raised / length * speed
+    motion[2] = z / length * speed
+    true
+}
+
+pub fn chi_kick_land(tick: i64, grounded: bool, airborne: bool, support: bool) -> bool {
+    (grounded && (airborne || tick > 4)) || (tick > 8 && support)
+}
+
+// The tether follows a non-damaging arrow. Reject detached heads and cap
+// speed so the reel never crosses the 0.85-block stop point.
+pub fn chi_grapple_live(held: i32, original: i32, riding: bool, tick: i64, lifetime: i32) -> bool {
+    held == original && !riding && tick <= lifetime.to_i64()
+}
+
+pub fn chi_reel(x: f64, y: f64, z: f64, speed: f64, mut motion: [f64]) -> bool {
+    let distance = std.f64.sqrt(chi_length2(x,y,z))
+    if distance <= 0.85 || motion.len() < 3 { return false }
+    let scale = std.f64.minimum(speed, distance-0.85) / distance
+    motion[0] = x * scale
+    motion[1] = y * scale
+    motion[2] = z * scale
+    true
+}
+
+// Both weapons use a bounded opening. Daggers refresh the window on each
+// accepted shot. Bola always uses age since the first throw.
+pub fn chi_volley(used: i32, limit: i32, tick: i64, last: i64, due: i64, duration: i32) -> i32 {
+    if used > 0 && tick - last > std.num.min(duration,1200).to_i64() { return -1 }
+    if used >= std.num.clamp(limit,1,12) || (used > 0 && tick < due) { return 0 }
+    1
+}
+
+pub fn chi_bola_step(speed: f64, remaining: f64, x: f64, y: f64, z: f64, mut stride: [f64]) -> i32 {
+    let distance = std.f64.minimum(speed,remaining)
+    if distance <= 1e-6 || stride.len() < 5 { return 0 }
+    let steps = std.f64.ceil((distance + 0.26) / 0.16)
+    let fraction = 1.0 / steps
+    stride[0] = x * distance * fraction
+    stride[1] = y * distance * fraction
+    stride[2] = z * distance * fraction
+    stride[3] = 0.4 / steps
+    stride[4] = distance
+    steps.to_i32()
+}
+
+// Compute the full sweep between two axes once per integration step.
+// Each row has from.xyz, to.xyz and half-width, in negative-to-positive order.
+pub fn chi_bola_sweep(x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, mut rows: [f64]) -> bool {
+    if rows.len() < 105 { return false }
+    for i in 0..15 {
+        let p = i*7
+        let offset: f64 = if i == 0 { -0.65 } else if i == 14 { 0.65 } else { (i.to_f64()-7.0)*0.09 }
+        rows[p] = x + ax*offset
+        rows[p+1] = y + ay*offset
+        rows[p+2] = z + az*offset
+        rows[p+3] = nx + bx*offset
+        rows[p+4] = ny + by*offset
+        rows[p+5] = nz + bz*offset
+        rows[p+6] = if i == 0 || i == 14 { 0.11 } else { 0.05 }
+    }
+    true
+}
+
+pub fn chi_dagger_live(age: i64, embedded: bool, field: bool, duration: i32) -> bool {
+    !embedded && age <= 100 && (!field || age <= duration.to_i64())
+}
+
+pub fn chi_dagger_bounds(distance2: f64, step2: f64, reach: f64) -> bool {
+    distance2 <= reach * reach && step2 <= 64.0
+}
+
+pub fn chi_field_push(x: f64, y: f64, z: f64, push: f64, mut away: [f64]) -> bool {
+    let distance2 = chi_length2(x,y,z)
+    if push <= 0.0 || distance2 <= 0.0001 || away.len() < 3 { return false }
+    let length = std.f64.sqrt(distance2)
+    away[0] = x / length * push
+    away[1] = y / length * push
+    away[2] = z / length * push
+    true
+}
+
+pub fn chi_effect_ticks(ticks: i32, secondary: bool, poison: bool) -> i32 {
+    let value = if secondary { ticks / 2 } else { ticks }
+    std.num.clamp(value, 1, if poison { 400 } else { 200 })
+}
+
+// Plan merge destinations before any inventory changes. A negative capacity
+// marks an empty slot. Positive capacities are compatible partial stacks.
+pub fn chi_insert(amount: i32, maximum: i32, mut slots: [i32]) -> bool {
+    let needed = amount
+    for i in 0..slots.len() {
+        let room = slots[i]
+        if room < 0 { continue }
+        let count = std.num.min(needed,room)
+        slots[i] = count
+        needed -= count
+    }
+    for i in 0..slots.len() {
+        if slots[i] >= 0 { continue }
+        let count = std.num.min(needed,maximum)
+        slots[i] = count
+        needed -= count
+    }
+    needed == 0
+}
+
+// -1 releases ownership to another plugin, 0 retains it, 1 requests a fresh effect.
+pub fn chi_stance_effect(owned: bool, present: bool, level: i32, wanted: i32, remaining: i32, duration: i32) -> i32 {
+    if !owned && present && level >= wanted { return -1 }
+    let renew: i32 = if duration == 10 { 2 } else { 1 }
+    if owned && level == wanted && remaining > renew { return 0 }
+    1
+}
+
+pub fn chi_stance_live(age: i64, duration: i64, acrobat: bool) -> bool {
+    if duration == 0 { return true }
+    if duration < 0 { return acrobat || age < 1 }
+    let ticks = 1 + (duration - 1) / 50
+    if acrobat { age <= ticks } else { age < ticks }
+}

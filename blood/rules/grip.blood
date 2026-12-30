@@ -1,0 +1,276 @@
+// Catapult, EarthGrab and EarthArmor. World callbacks run between plans, never inside a batch.
+@overflow(wrap)
+pub fn grip_cast(valid: bool, clock: i64, fired: i64, marked: bool) -> i32 {
+    if !valid { return -1 }
+    if fired < 0 { return 0 }
+    if marked { return 1 }
+    // Only failed placements can retry. A late tick skips directly to the paid takeoff.
+    if clock - fired > 8 { 3 } else { 2 }
+}
+
+// A release always spends a frame before launch, even at full charge.
+@overflow(wrap)
+pub fn grip_charge(charging: bool, sneaking: bool, now: i64, started: i64, stage: i32, multiplier: f64, mut effects: [f64]) -> i32 {
+    if !charging { return 0 }
+    let base = std.f64.ceil(std.f64.maximum(0.0, multiplier) * 20.0)
+    let change = soil_charge(stage, sneaking, now - started, base)
+    if change < 0 { return -1 }
+    if change == 0 || effects.len() < 4 { return 1 }
+    let next = stage + 1
+    let spread = 0.1 * next.to_f64()
+    effects[0] = spread
+    effects[1] = 0.5 * spread
+    effects[2] = (next * 3).to_f64()
+    effects[3] = if next == 4 { 6.0 } else { 0.0 }
+    next
+}
+
+// Keep the release heading for the terrain shift. The initial velocity uses a second
+// normalization and a world-space round trip before any previous glide is inherited.
+pub fn grip_launch(aim: f64, angle: f64, cancel: bool, stage: i32, speed: f64, dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, mut launch: [f64]) -> bool {
+    if launch.len() < 6 || !soil_catapult(aim, angle, cancel, stage, std.f64.maximum(0.0, speed), mut launch) { return false }
+    let force = launch[1]
+    let length = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    let vx = if launch[0] != 0.0 { 0.0 } else { dx / length }
+    let vy = if launch[0] != 0.0 { 1.0 } else { dy / length }
+    let vz = if launch[0] != 0.0 { 0.0 } else { dz / length }
+    let norm = std.f64.sqrt(vx*vx + vy*vy + vz*vz)
+    launch[0] = vx
+    launch[1] = vy
+    launch[2] = vz
+    launch[3] = (x + vx / norm * force) - x
+    launch[4] = (y + vy / norm * force) - y
+    launch[5] = (z + vz / norm * force) - z
+    true
+}
+
+pub fn grip_shift(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut cells: [f64]) -> i32 {
+    if cells.len() < 9 { return 0 }
+    cells[0] = x + dx
+    cells[1] = y + dy
+    cells[2] = z + dz
+    for i in 1..3 {
+        cells[i*3] = x - dx*i.to_f64()
+        cells[i*3+1] = y - dy*i.to_f64()
+        cells[i*3+2] = z - dz*i.to_f64()
+    }
+    3
+}
+
+pub fn grip_clearance(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, first: i64, mut path: [f64], mut bounds: [i32]) -> i32 {
+    let count = lands_sweep(1, x, y, z, vx, vy, vz, first, mut path)
+    if count < 0 || bounds.len() < count.to_u64()*2 { return -1 }
+    for i in 0..count.to_u64() {
+        bounds[2*i] = std.f64.floor(path[i] - 0.25).to_i32()
+        bounds[2*i+1] = std.f64.floor(path[i] + 0.25).to_i32()
+    }
+    count
+}
+
+pub fn grip_face(x: i32, y: f64, z: i32, ground_x: i32, ground_y: f64, ground_z: i32) -> bool {
+    x == ground_x && z == ground_z && stone_abs(y - ground_y) < 0.06
+}
+
+pub fn grip_lease(millis: i64) -> i64 {
+    std.num.max(millis, 50)
+}
+
+// GrabMode ordinals are TRAP, DRAG and PROJECTING. A captured target no longer needs a binding.
+pub fn grip_grab(valid: bool, mode: i32, reach: f64) -> i32 {
+    if !valid || !reach.is_finite() || reach <= 0.0 { return -1 }
+    mode
+}
+
+// The pulse advances in its original horizontal direction. Both upward and downward
+// probes derive from the same unrounded Y, before the next surface is selected.
+pub fn grip_pulse(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, px: f64, py: f64, pz: f64, range: f64, mut scan: [f64]) -> bool {
+    if scan.len() < 4 { return false }
+    scan[0] = x + dx
+    scan[1] = y + dy
+    scan[2] = z + dz
+    scan[3] = rock_min(range, 80.0)
+    let a = scan[0] - px
+    let b = scan[1] - py
+    let c = scan[2] - pz
+    !(std.f64.sqrt(a*a + b*b + c*c) > scan[3])
+}
+
+pub fn grip_surface(y: f64, air: bool, mut heights: [f64]) -> bool {
+    if heights.len() >= 2 {
+        let step: f64 = if air { -1.0 } else { 1.0 }
+        heights[0] = y + step
+        heights[1] = y + 2.0 * step
+    }
+    air
+}
+
+pub fn grip_catch(movement: bool, slow: i32) -> i32 {
+    if movement { 0 } else { std.num.max(1, slow) }
+}
+
+pub fn grip_latch(initiated: bool, now: i64, release: i64) -> i32 {
+    if !initiated { return 1 }
+    if now >= release { return -1 }
+    0
+}
+
+// Only the Bukkit proxy has a health cap. Keep the configured hit budget for grip_damage.
+pub fn grip_stand_health(hp: f64, maximum: f64) -> f64 {
+    if !hp.is_finite() || hp <= 0.0 || !maximum.is_finite() || maximum <= 0.0 { return 0.0 }
+    rock_min(hp, maximum)
+}
+
+@overflow(wrap)
+pub fn grip_release(now: i64, ticks: i32) -> i64 {
+    now + std.num.clamp(ticks, 1, 1200).to_i64()
+}
+
+@overflow(wrap)
+pub fn grip_damage(now: i64, last: i64, interval: i64, hearts: f64, mut trap: [f64]) -> bool {
+    if now < last + interval || trap.len() < 1 { return false }
+    trap[0] = hearts - 1.0
+    true
+}
+
+pub fn grip_trap(separation: f64, initial: f64, health: f64, threshold: f64, hp: f64, dead: bool, distance: f64, range: f64, solid: bool, buried: bool, warned: bool, deadline: i64, now: i64, pi: f64, mut ring: [f64]) -> i32 {
+    let action = lands_trap(separation, initial, health, threshold, hp, dead, distance, range, solid, buried, warned, deadline, now)
+    if action == 2 && ring.len() >= 14 {
+        ring[0] = 0.12
+        ring[1] = 0.6
+        for i in 0..12 { ring[2+i] = i.to_f64() * pi / 6.0 }
+    }
+    action
+}
+
+pub fn grip_drag_area(valid: bool, grounded: bool, range: f64) -> i32 {
+    if !valid { return -1 }
+    if !grounded { return 0 }
+    if std.f64.is_nan(range) { return 1 }
+    std.f64.floor(rock_clamp(range, 1.0, 24.0)).to_i32()
+}
+
+// Cache the ordered two-layer disk by radius. Only a successful harvest uses the budget.
+pub fn grip_harvest(radius: i32, mut rows: [i32], mut cells: [i32]) -> i32 {
+    let r = soil_harvest(radius, mut rows)
+    if r <= 0 || cells.len() < 1 { return 0 }
+    cells[0] = 16
+    let p: u64 = 1
+    let x = -r
+    while x <= r {
+        let width = rows[(x + r).to_u64()]
+        let z = -width
+        while z <= width {
+            if p + 6 > cells.len() { return 0 }
+            for y in 0..2 {
+                cells[p] = x
+                cells[p+1] = y.to_i32()
+                cells[p+2] = z
+                p += 3
+            }
+            z += 1
+        }
+        x += 1
+    }
+    p.to_i32()
+}
+
+pub fn grip_crop(name: [i32]) -> i32 {
+    if breeze_word(name, "MELON") || breeze_word(name, "PUMPKIN") { return 1 }
+    if breeze_word(name, "WHEAT") || breeze_word(name, "BEETROOTS") || breeze_word(name, "CARROTS") || breeze_word(name, "POTATOES") { return 2 }
+    0
+}
+
+// Charge exactly once after the break or pickup authorization has succeeded.
+pub fn grip_commit(bound: bool, paid: bool) -> i32 {
+    if !bound { return -1 }
+    if paid { 1 } else { 0 }
+}
+
+// Equipment formation, shield ownership and the paid standalone wall.
+pub fn grip_ticks(ms: i64) -> i64 {
+    if ms <= 0 { 0 } else { 1 + (ms - 1) / 50 }
+}
+
+pub fn grip_equip(hearts: i32, reach: f64, mut setup: [f64]) -> i32 {
+    if setup.len() >= 1 { setup[0] = rock_clamp(reach, 1.0, 128.0) }
+    std.num.clamp(hearts, 1, 128)
+}
+
+// Trial armor must still be visible on both sides of the activation payment.
+pub fn grip_form(visible: bool, paid: bool, hearts: i32) -> i32 {
+    if !visible { return -1 }
+    if !paid { return 0 }
+    std.num.clamp(hearts, 1, 128) * 2
+}
+
+pub fn grip_multiplier(reduction: f64) -> f64 {
+    1.0 - rock_clamp(reduction, 0.0, 0.6)
+}
+
+@overflow(wrap)
+pub fn grip_shield(hearts: f64, duration: i64, tick: i64, mut effect: [i32]) -> i32 {
+    rock_shield(hearts, grip_ticks(duration) - tick, mut effect)
+}
+
+// Plan a complete formation tick. The next vertical probe depends on the layer
+// actually exposed after each step, so the host collects clearance between substeps.
+priv fn grip_vertical(eye_y: f64, head_y: f64) -> f64 {
+    let delta = std.f64.floor(eye_y) - std.f64.floor(head_y)
+    if delta < 0.0 { -1.0 } else if delta > 0.0 { 1.0 } else { 0.0 }
+}
+
+pub fn grip_formation(x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, reach: f64, speed: f64, mut point: [f64]) -> i32 {
+    if point.len() < 5 { return 0 }
+    let dx = x - ex
+    let dy = y - ey
+    let dz = z - ez
+    let samples = iron_formation(dx*dx + dy*dy + dz*dz, reach, speed, mut point)
+    point[0] = x
+    point[1] = y
+    point[2] = z
+    point[4] = grip_vertical(ey, y)
+    samples
+}
+
+pub fn grip_pair(ex: f64, ey: f64, ez: f64, own: bool, was_open: bool, clear: bool, mut point: [f64]) -> bool {
+    if point.len() < 5 { return false }
+    let x = point[0]
+    let y = point[1]
+    let z = point[2]
+    let vertical = point[4].to_i32()
+    if !iron_pair(x, y, z, ex, ey, ez, vertical, own, was_open, clear, mut point) { return false }
+    point[4] = grip_vertical(ey, point[1])
+    true
+}
+
+// Suppress both pieces on contact. Repaint only if the previous pair was suppressed or moved.
+pub fn grip_paint(fits: bool, overlap: bool, suppressed: bool, moved: bool) -> i32 {
+    if fits || overlap { return -1 }
+    if suppressed || moved { 1 } else { 0 }
+}
+
+pub fn grip_click(active: bool, sneak: bool, now: i64, due: i64) -> i32 {
+    if !active { return 0 }
+    if sneak { return -1 }
+    if now < due { 0 } else { 1 }
+}
+
+@overflow(wrap)
+pub fn grip_wall(fx: f64, fz: f64, x: i32, y: i32, z: i32, bottom: i32, top: i32, mut columns: [i32], mut cells: [i32]) -> i32 {
+    if y - 1 < bottom || y + 1 >= top || cells.len() < 15 { return 0 }
+    let n = rock_wall(fx, fz, mut columns)
+    for i in 0..n.to_u64() {
+        let p = 5*i
+        cells[p] = x + columns[i*2]
+        cells[p+1] = y - 1
+        cells[p+2] = z + columns[i*2+1]
+        cells[p+3] = 1
+        cells[p+4] = 2
+    }
+    n*5
+}
+
+// The host resolves bindings and permissions before asking region hooks to authorize the cast.
+pub fn grip_enabled(live: bool, world: bool, toggled: bool, spectator: bool) -> bool {
+    live && world && toggled && !spectator
+}

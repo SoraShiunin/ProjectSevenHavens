@@ -1,15 +1,17 @@
 package com.projectsevenhavens.util;
 
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.potion.PotionEffect;
 
+import com.projectsevenhavens.ability.CoreAbility;
+
 public class TempPotionEffect {
 
-	private static Map<LivingEntity, TempPotionEffect> instances = new ConcurrentHashMap<LivingEntity, TempPotionEffect>();
-	private static final long tick = 21;
+	private static final Map<UUID, TempPotionEffect> instances = new ConcurrentHashMap<>();
 
 	private int ID = Integer.MIN_VALUE;
 	private final Map<Integer, PotionInfo> infos = new ConcurrentHashMap<Integer, PotionInfo>();
@@ -20,85 +22,52 @@ public class TempPotionEffect {
 	}
 
 	public TempPotionEffect(final LivingEntity entity, final PotionEffect effect, final long starttime) {
+		this(entity, effect, starttime, 0);
+	}
+
+	private TempPotionEffect(LivingEntity entity, PotionEffect effect, long start, long delay) {
 		this.entity = entity;
-		if (instances.containsKey(entity)) {
-			final TempPotionEffect instance = instances.get(entity);
-			instance.infos.put(instance.ID++, new PotionInfo(starttime, effect));
-			instances.put(entity, instance);
-		} else {
-			this.infos.put(this.ID++, new PotionInfo(starttime, effect));
-			instances.put(entity, this);
-		}
+		// A reconnect may reuse the UUID while the previous queue is pending.
+		TempPotionEffect target = instances.compute(entity.getUniqueId(), (id, prior) ->
+				prior == null || prior.entity != entity ? this : prior);
+		int key = target.ID;
+		long[] deadline = new long[1];
+		target.ID = BloodRules.vest_schedule(key, start, delay, deadline);
+		target.infos.put(key, new PotionInfo(deadline[0], delay > 0, effect));
 	}
 
 	public static void progressAll() {
-		for (final LivingEntity entity : instances.keySet()) {
-			instances.get(entity).progress();
-		}
+		for (TempPotionEffect queue : instances.values()) queue.progress();
 	}
 
 	private void addEffect(final PotionEffect effect) {
-		for (final PotionEffect peffect : this.entity.getActivePotionEffects()) {
-			if (peffect.getType().equals(effect.getType())) {
-				if (peffect.getAmplifier() > effect.getAmplifier()) {
-					if (peffect.getDuration() > effect.getDuration()) {
-						return;
-					} else {
-						final int dt = effect.getDuration() - peffect.getDuration();
-						final PotionEffect neweffect = new PotionEffect(effect.getType(), dt, effect.getAmplifier());
-						new TempPotionEffect(this.entity, neweffect, System.currentTimeMillis() + peffect.getDuration() * tick);
-						return;
-					}
-				} else {
-					if (peffect.getDuration() > effect.getDuration()) {
-						this.entity.removePotionEffect(peffect.getType());
-						this.entity.addPotionEffect(effect);
-						final int dt = peffect.getDuration() - effect.getDuration();
-						final PotionEffect neweffect = new PotionEffect(peffect.getType(), dt, peffect.getAmplifier());
-						new TempPotionEffect(this.entity, neweffect, System.currentTimeMillis() + effect.getDuration() * tick);
-						return;
-					} else {
-						this.entity.removePotionEffect(peffect.getType());
-						this.entity.addPotionEffect(effect);
-						return;
-					}
-				}
-			}
+		PotionEffect active = entity.getPotionEffect(effect.getType());
+		long[] tail = new long[2];
+		int action = BloodRules.vest_potion(active != null,
+				active == null ? 0 : active.getAmplifier(), active == null ? 0 : active.getDuration(),
+				effect.getAmplifier(), effect.getDuration(), tail);
+		if (action == 1) entity.addPotionEffect(effect);
+		if (action == 2) {
+			var later = new PotionEffect(effect.getType(), (int)tail[0], effect.getAmplifier(),
+					effect.isAmbient(), effect.hasParticles(), effect.hasIcon());
+			new TempPotionEffect(entity, later, CoreAbility.getCurrentTick(), tail[1]);
 		}
-		this.entity.addPotionEffect(effect);
 	}
 
 	private void progress() {
-		for (final int id : this.infos.keySet()) {
-			final PotionInfo info = this.infos.get(id);
-			if (info.getTime() < System.currentTimeMillis()) {
-				this.addEffect(info.getEffect());
-				this.infos.remove(id);
+		if (!entity.isValid() || entity.isDead()) {
+			instances.remove(entity.getUniqueId(), this);
+			return;
+		}
+		for (var entry : infos.entrySet()) {
+			var info = entry.getValue();
+			long now = info.ticks() ? CoreAbility.getCurrentTick() : System.currentTimeMillis();
+			if (BloodRules.vest_due(info.start(), now, info.ticks()) && infos.remove(entry.getKey(), info)) {
+				addEffect(info.effect());
 			}
 		}
-		if (this.infos.isEmpty() && instances.containsKey(this.entity)) {
-			instances.remove(this.entity);
-		}
+		if (infos.isEmpty()) instances.remove(entity.getUniqueId(), this);
 	}
 
-	private class PotionInfo {
-
-		private final long starttime;
-		private final PotionEffect effect;
-
-		public PotionInfo(final long starttime, final PotionEffect effect) {
-			this.starttime = starttime;
-			this.effect = effect;
-		}
-
-		public long getTime() {
-			return this.starttime;
-		}
-
-		public PotionEffect getEffect() {
-			return this.effect;
-		}
-
-	}
-
+	private record PotionInfo(long start, boolean ticks, PotionEffect effect) { }
 }

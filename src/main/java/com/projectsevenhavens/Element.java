@@ -1,5 +1,8 @@
 package com.projectsevenhavens;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -123,7 +126,7 @@ public class Element {
 		this.name = name;
 		this.type = type;
 		this.plugin = plugin;
-		this.isAvatarElement = name.equals("Air") || name.equals("Water") || name.equals("Earth") || name.equals("Fire");
+		this.isAvatarElement = BloodRules.shared_avatar_element(name.chars().toArray());
 		if (selectable) ALL_ELEMENTS.put(name.toLowerCase(java.util.Locale.ROOT), this);
 	}
 
@@ -254,7 +257,15 @@ public class Element {
 	 */
 	@Experimental
 	public boolean isAvatarElement() {
-		return isAvatarElement && !(this instanceof SubElement);
+		var policy = BloodGate.Element_isAvatarElement;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isAvatarElement;
+		        case 2 -> this instanceof SubElement;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	@Override
@@ -389,19 +400,16 @@ public class Element {
 			return element;
 		}
 
+		List<Element> candidates = new ArrayList<>();
+		int[] kinds = new int[ALL_ELEMENTS.size()];
 		for (Map.Entry<String, Element> entry : ALL_ELEMENTS.entrySet()) {
+			if (!entry.getKey().regionMatches(true, 0, name, 0, name.length())) continue;
 			Element other = entry.getValue();
-			if (name.length() == 1 && other instanceof SubElement) {
-				continue;
-			}
-			String otherName = entry.getKey();
-			if (otherName.length() >= name.length()) {
-				if (otherName.substring(0, name.length()).equalsIgnoreCase(name)) {
-					return other;
-				}
-			}
+			kinds[candidates.size()] = other instanceof SubElement ? 2 : 1;
+			candidates.add(other);
 		}
-		return null;
+		int index = BloodRules.shared_element_prefix(name.length(), kinds);
+		return index < 0 ? null : candidates.get(index);
 	}
 
 	public static class SubElement extends Element {

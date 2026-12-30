@@ -1,0 +1,91 @@
+// Tornado growth advances only after the steering step commits. Radius and
+// the right to continue depend on the result of live ceiling queries.
+pub fn finalfunnel_grow(age: i32, maximum: f64, current: f64, mut shape: [f64]) -> i32 {
+    let next = age.wrapping_add(1)
+    let target = gust_funnel_growth(next,maximum,current,mut shape)
+    shape[3] = target
+    next
+}
+
+pub fn finalfunnel_clip(radius: f64, height: f64, mut shape: [f64]) -> bool {
+    let width = deepflight_funnel(radius,mut shape)
+    shape[3] = width
+    !(height <= 0.0)
+}
+
+// Match the swipe expiry in flight_swipe and the release gate in
+// gale_charge. The host can skip bind queries once this window has passed.
+pub fn finalfunnel_swipe(spacing: i32, mut profile: [f64]) -> i32 {
+    profile[3] = 1200.0
+    profile[4] = 128.0
+    gale_profile(true,spacing,mut profile)
+}
+
+// Choose the whole scooter operation stream from the measured ride speed
+// and age, before invoking any contact or velocity callbacks.
+pub fn finalfunnel_ride(age: i64, interval: f64, speed: f64, vx: f64, vy: f64, vz: f64, mut motion: [f64]) -> i64 {
+    let phase = sky_ride(age,interval,speed,vx,vy,vz,mut motion)
+    arcbreeze_ride(phase)
+}
+
+// During a lift the first motion fixes the number of probes. Replan
+// remaining offsets if a body clearance hook replaces the live vector.
+pub fn finalfunnel_lift(water: bool, x: f64, y: f64, z: f64, first: i32, count: i32, mut path: [f64]) -> i32 {
+    let steps = count
+    if first == 0 {
+        steps = glide_lift_path(water,x,y,z,mut path)
+        if steps <= 0 { return steps }
+    }
+    let i = steps
+    while i > first {
+        i -= 1
+        let n = i.to_u64()
+        let fraction = if first == 0 { path[n] } else { (i.to_f64() + 1.0) / steps.to_f64() }
+        path[n*3] = x*fraction
+        path[n*3+1] = y*fraction
+        path[n*3+2] = z*fraction
+    }
+    steps
+}
+
+// AirStream calculates a victim's pull and its full clearance route in
+// one snapshot. A skipped pull does not require the second location query.
+pub fn finalfunnel_pull(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, mut impulse: [f64], mut path: [f64]) -> i32 {
+    if !airstream_transport(x,y,z,tx,ty,tz,speed,false,mut impulse) { return 0 }
+    vortexes_route(0,0,0,impulse[0],impulse[1],impulse[2],mut path)
+}
+
+// AirBurst requests damage before computing the push. Re-read both points
+// and the power after damage listeners run, and verify the actual health loss.
+pub fn finalfunnel_burst(damage: f64, struck: bool, drift: f64, before: f64, health: f64, absorption: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, power: f64, mut impulse: [f64]) -> i32 {
+    let action = trace_wave_contact(damage,struck,drift,before,health,absorption)
+    if action == trace_op_push {
+        let vz = trace_wave_push(x,y,z,tx,ty,tz,power,mut impulse)
+        impulse[2] = vz
+    }
+    action
+}
+
+// AirBlast. Zero means the flame is already at the head. Longer paths
+// walk paged offsets before the final live Bukkit ray trace.
+pub fn finalfunnel_clearance(x: f64, y: f64, z: f64, first: i32, mut points: [f64]) -> i32 {
+    let length = std.f64.sqrt(wind_size(x,y,z))
+    if length <= 0.001 { return 0 }
+    points[points.len()-1] = length
+    vortex_clearance(x,y,z,length,first,mut points)
+}
+
+// One extra slot holds the obstruction stride. A one-slot request from
+// a contact hook only recomputes that stride, preserving the original page.
+pub fn finalfunnel_head(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, speed: f64, count: i32, consumed: i32, mut path: [f64]) -> i32 {
+    let steps = vortex_blast_path(x,y,z,dx,dy,dz,speed,count,consumed,mut path)
+    path[path.len()-1] = speed / steps.to_f64()
+    steps
+}
+
+// The launch fan shares a single half-angle across every row. The next
+// latitude still reads live spacing after any child casts from the last row.
+pub fn finalfunnel_latitude(first: bool, falling: bool, step: f64, mut cursor: [f64]) -> bool {
+    cursor[1] = 30.0
+    trace_latitude(first,falling,step,mut cursor)
+}

@@ -1,0 +1,191 @@
+// AirSwipe. A repeat hold does nothing, a punch resolves the prior charge,
+// and released rays do not prevent the next charge from opening.
+priv const cyclone_op_skip: i32 = 4
+priv const cyclone_op_finish: i32 = 1
+priv const cyclone_op_open: i32 = 2
+priv const cyclone_op_launch: i32 = 3
+
+pub fn cyclone_open(prior: bool, held: bool, count: i32) -> i32 {
+    if prior {
+        if held { return cyclone_op_skip }
+        return cyclone_op_finish
+    }
+    if count >= 256 { return cyclone_op_skip }
+    if held { cyclone_op_open } else { cyclone_op_launch }
+}
+
+pub fn cyclone_flying(held: bool, removed: bool, empty: bool) -> bool {
+    !held && !removed && !empty
+}
+
+// Unlike the collision handler, the compatibility query retires every head
+// in the sphere. The caller supplies squared Bukkit distances in map order.
+pub fn cyclone_disperse(radius: f64, distances: [f64], mut retired: [i32]) -> i32 {
+    let square = radius * radius
+    let count: u64 = 0
+    for i in 0..distances.len() {
+        if distances[i] <= square {
+            retired[count] = i.to_i32()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+pub fn cyclone_stream(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, speed: f64, reach: f64, travelled: f64, mut path: [f64]) -> i32 {
+    let available = reach - std.f64.sqrt(travelled)
+    sky_stream(x,y,z,dx,dy,dz,speed,available,true,0,0,mut path)
+}
+
+pub fn cyclone_sight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut path: [f64]) -> bool {
+    path[0] = tx - x
+    path[1] = ty - y
+    path[2] = tz - z
+    wind_size(path[0],path[1],path[2]) <= 0.000001
+}
+
+// The JVM supplies canonical Double.doubleToLongBits values. Mirror the
+// negative half, preserving signed zero in the total order, and leave the
+// signed entity id alone. Both encounter priority and the push queue use it.
+priv fn cyclone_key(bits: i64) -> i64 {
+    if bits >= 0 { return bits }
+    let sign_bit: i64 = -std.i64.MAX - 1
+    sign_bit - (bits + 1)
+}
+
+pub fn cyclone_hit(first: bool, living: bool, affected: bool, damage: f64, entry: i64, angle: i64, id: i64, x: i64, y: i64, z: i64, mut prior: [i64]) -> i32 {
+    if !first {
+        for i in 0..6 {
+            if i != 2 { prior[i] = cyclone_key(prior[i]) }
+        }
+    }
+    gale_hit(first, living, affected, damage, cyclone_key(entry), cyclone_key(angle), id,
+        cyclone_key(x), cyclone_key(y), cyclone_key(z), prior)
+}
+
+// After the last accepted living push, only loose targets remain payable.
+// Store the next loose contact in the scratch half of the stable sort.
+pub fn cyclone_pushes(mut keys: [i64], living: [i32], budget: i32, mut order: [i32]) -> i32 {
+    let count = living.len()
+    for i in 0..count {
+        keys[3*i] = cyclone_key(keys[3*i])
+        keys[3*i+1] = cyclone_key(keys[3*i+1])
+    }
+    let start = gale_pushes(keys, living, budget, mut order)
+    let base = count - start.to_u64()
+    let next = count.to_i32()
+    for i in 0..count {
+        let j = count - i - 1
+        if order[base+j] < 0 {
+            next = j.to_i32()
+        } else {
+            order[base+j] = next
+        }
+    }
+    start
+}
+
+// AirBreath. Compute the next wave only after the impact callbacks have run.
+// Holding the current ring does not repeat terrain effects.
+pub fn cyclone_wave(active: bool, ticks: i32, radius: f64, maximum: f64, mut state: [f64]) -> i32 {
+    if !active { return 0 }
+    let elapsed = ticks.wrapping_add(1)
+    let next = gust_lava_ring(elapsed, radius, maximum)
+    state[0] = next
+    state[1] = if next == radius { elapsed.to_f64() } else { 0.0 }
+    if next == radius { return 1 }
+    if next < 0.0 { return -1 }
+    2
+}
+
+pub fn cyclone_range(value: f64) -> f64 {
+    gust_limit(value, 0.25, 24.0)
+}
+
+pub fn cyclone_span(radius: f64) -> i32 {
+    if std.f64.is_nan(radius) { return 0 }
+    std.f64.ceil(gust_limit(radius,0.0,24.0)).to_i32()
+}
+
+pub fn cyclone_page(x: f64, y: f64, z: f64, reach: f64, step: f64, end: i32, mut offsets: [f64]) -> i32 {
+    let first = step
+    if end > 0 { first += offsets[end.to_u64()-4] }
+    squall_samples(x,y,z,reach,step,first,mut offsets)
+}
+
+// Center and edge particles share the density result. Keep the random
+// draws interleaved with world effects in the host.
+pub fn cyclone_scatter(roll: f64, jitter: f64, cosine: f64, sine: f64, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, dx: f64, dy: f64, dz: f64, mut sample: [f64]) -> f64 {
+    let width = sample[0] * std.f64.sqrt(roll)
+    let side = cosine * width
+    let rise = sine * width
+    sample[2] = ax * side + bx * rise + dx * jitter
+    sample[3] = ay * side + by * rise + dy * jitter
+    sample[4] = az * side + bz * rise + dz * jitter
+    width
+}
+
+pub fn cyclone_animation(ticks: i32, particles: i32, mut state: [i32]) -> bool {
+    state[0] = std.num.clamp(particles,0,32)
+    ticks % 8 == 0
+}
+
+// A terminal overlap needs a live block query before we can read body width.
+pub fn cyclone_beam(x: f64, y: f64, z: f64, mx: f64, my: f64, mz: f64, dx: f64, dy: f64, dz: f64, reach: f64, living: bool, mut contact: [f64]) -> i32 {
+    let kind = vortex_beam(x-mx,y-my,z-mz,dx,dy,dz,reach,living,mut contact)
+    if kind == 2 {
+        contact[3] = dx * contact[0]
+        contact[4] = dy * contact[0]
+        contact[5] = dz * contact[0]
+    }
+    kind
+}
+
+pub fn cyclone_overlap(distance: f64, radius: f64, width: f64) -> bool {
+    !(distance > radius + width / 2.0)
+}
+
+// Entering the beam suppresses an exit burst even if a later protection
+// vetoes the push. Only living bodies qualify for the minimum lift and aid.
+// Unhandled bodies with positive pressure still encounter the shield.
+priv const cyclone_op_reject: i32 = 5
+priv const cyclone_op_shield: i32 = 6
+priv const cyclone_op_living: i32 = 1
+priv const cyclone_op_loose: i32 = 2
+priv const cyclone_op_redirect: i32 = 3
+
+pub fn cyclone_contact(living: bool, loose: bool, projectile: bool, square: f64, reach: f64, falloff: f64, power: f64, mx: f64, my: f64, mz: f64, x: f64, y: f64, z: f64, mut plan: [f64]) -> i32 {
+    let distance = std.f64.sqrt(square)
+    let strength = gust_breath_force(distance,reach,falloff,power)
+    if strength <= 0.0 && !living { return cyclone_op_reject }
+    plan[0] = x - mx
+    plan[1] = y - my
+    plan[2] = z - mz
+    plan[3] = if projectile || wind_size(plan[0],plan[1],plan[2]) > 0.000001 { 1.0 } else { 0.0 }
+    plan[4] = distance
+    plan[5] = strength
+    if projectile { return cyclone_op_redirect }
+    if living {
+        plan[6] = 100.0
+        plan[7] = 2.0
+        return cyclone_op_living
+    }
+    if loose { return cyclone_op_loose }
+    cyclone_op_shield
+}
+
+// A heavy body can supply ordinary recoil only. A tied surface wins the
+// ray comparison, giving the player the opportunity for a ground launch.
+pub fn cyclone_recoil(carrying: bool, reach: f64, launched: bool, y: f64) -> i32 {
+    if carrying || reach <= 0.0 { return 0 }
+    if !launched && y < -0.5 { return 2 }
+    1
+}
+
+pub fn cyclone_surface(has_solid: bool, solid: f64, heavy: f64) -> bool {
+    has_solid && solid <= heavy
+}
+
+pub fn cyclone_angle(base: f64, growth: f64, distance: f64) -> f64 {
+    base + distance * growth
+}

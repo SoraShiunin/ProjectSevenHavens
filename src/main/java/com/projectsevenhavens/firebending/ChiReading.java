@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.interaction.EffectTravel;
 import java.util.Locale;
 import java.util.TreeSet;
@@ -31,18 +37,20 @@ public final class ChiReading extends HeatTechnique {
 
     public ChiReading(Player player) {
         super(player);
-        charge = Wilds.ticks(this, "charge", 30);
-        duration = Wilds.ticks(this, "duration", 100);
-        range = Math.clamp(Wilds.number(this, "range", 8), 0, 24);
+        charge = Wilds.ticks(this, "charge", BloodTuning.Wilds_ChiReading_Charge);
+        duration = Wilds.ticks(this, "duration", BloodTuning.Wilds_ChiReading_Duration);
+        double[] targeting = new double[2];
+        range = BloodRules.finalchiread_targeting(Wilds.number(this, "range", BloodTuning.Wilds_ChiReading_Range),
+                false, 0, targeting);
         CastChecks.open(this, () -> {
             Location eye = GeneralMethods.getBendingEye(player);
             double distance = BlockSource.openReach(eye, eye.getDirection(), range);
             if (distance <= 0) return;
-            var hit = eye.getWorld().rayTraceEntities(eye, eye.getDirection(), distance, .4,
+            var hit = eye.getWorld().rayTraceEntities(eye, eye.getDirection(), distance, targeting[0],
                     entity -> entity instanceof LivingEntity living && observable(living));
             if (hit != null && hit.getHitEntity() instanceof LivingEntity living) {
                 target = living;
-                spark = new EffectTravel.Flight(eye, 1);
+                spark = new EffectTravel.Flight(eye, (int) targeting[1]);
                 start(false);
             }
         });
@@ -55,44 +63,58 @@ public final class ChiReading extends HeatTechnique {
                 && (!other.isOnline() || other.getGameMode() == GameMode.SPECTATOR)) return false;
         Location eye = GeneralMethods.getBendingEye(player);
         Location center = living.getBoundingBox().getCenter().toLocation(living.getWorld());
-        double limit = target == null ? range : range + 1;
         var ray = center.toVector().subtract(eye.toVector());
-        return ray.lengthSquared() <= limit * limit && CastChecks.permitted(this, center)
-                && (ray.lengthSquared() < .000001 || BlockSource.clearAim(eye, ray.clone().normalize(), ray.length(), null));
+        double[] line = new double[4];
+        int sight = BloodRules.finalchiread_line(ray.getX(), ray.getY(), ray.getZ(), range, target != null, line);
+        var gate1163 = BloodGate.ChiReading_observable_gate1.observe(sight < 0);
+        if (gate1163.probe == 2) gate1163 = gate1163.observe(CastChecks.permitted(this, center));
+        if (gate1163.accept()) return false;
+        var decision639 = BloodGate.ChiReading_observable_decision1.observe(sight == 0);
+        if (decision639.probe == 2) decision639 = decision639.observe(BlockSource.clearAim(eye, ray.setX(line[0]).setY(line[1]).setZ(line[2]), line[3], null));
+        return decision639.accept();
     }
 
     @Override public void progress() {
-        if (!CastChecks.maintain(this, true) || !player.isSneaking() || !observable(target)) {
+        var gate1164 = BloodGate.ChiReading_progress_gate1.observe(CastChecks.maintain(this, true));
+        if (gate1164.probe == 2) gate1164 = gate1164.observe(player.isSneaking());
+        if (gate1164.probe == 3) gate1164 = gate1164.observe(observable(target));
+        if (gate1164.accept()) {
             remove();
             return;
         }
         long age = getRunningTicks();
         if (readAt < 0) {
             if (!spark.deliver(this, target, flame())) return;
-            if (age < charge) {
+            long percent = BloodRules.finalchiread_charge(age, charge);
+            if (percent != -2) {
                 double angle = age * .35;
                 Location point = target.getLocation().add(Math.cos(angle) * .45, 1, Math.sin(angle) * .45);
                 ember(point);
-                if (age % 4 == 0 && !isRemoved()) {
+                var gate1165 = BloodGate.ChiReading_progress_gate2.observe(percent >= 0);
+                if (gate1165.probe == 2) gate1165 = gate1165.observe(isRemoved());
+                if (gate1165.accept()) {
                     player.spawnParticle(flame(), point, 1, 0, 0, 0, 0);
-                    ChatUtil.sendActionBar("Examining chi " + (age * 100 / charge) + "%", player);
+                    ChatUtil.sendActionBar("Examining chi " + percent + "%", player);
                 }
                 return;
             }
             retireEmber();
-            if (!commit() || !observable(target)) {
+            var gate1166 = BloodGate.ChiReading_progress_gate3.observe(commit());
+            if (gate1166.probe == 2) gate1166 = gate1166.observe(observable(target));
+            if (gate1166.accept()) {
                 remove();
                 return;
             }
             readAt = age;
             report();
         }
-        if ((age - readAt) % 4 == 0) {
+        int scan = BloodRules.fire_scan(age, readAt, duration);
+        if ((scan & 1) != 0) {
             var maximum = target.getAttribute(Attribute.MAX_HEALTH);
             if (maximum != null) ChatUtil.sendActionBar(String.format(Locale.ROOT, "Health: %.1f / %.1f",
                     target.getHealth(), maximum.getValue()), player);
         }
-        if (age - readAt >= duration) remove();
+        if ((scan & 2) != 0) remove();
     }
 
     private void report() {
@@ -117,7 +139,7 @@ public final class ChiReading extends HeatTechnique {
         return Character.toUpperCase(name.charAt(0)) + name.substring(1) + " " + (effect.getAmplifier() + 1) + " (" + time + ")";
     }
 
-    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.ChiReading.isHarmlessAbility; }
     @Override public String getName() { return "ChiReading"; }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 3000); }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.ChiReading.getCooldown); }
 }

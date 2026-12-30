@@ -1,0 +1,83 @@
+// Saved hotbars, preset sharing, owner overrides, region caching and horizontal impacts.
+// The host supplies string predicates using Java's Unicode and case-folding semantics.
+// Each pair describes a blank/missing value and the legacy "null" placeholder.
+// Compact the usable one-based slots in place. Empty custom sets can clear a bar.
+pub fn profile_slots(mut facts: [i32], starter: bool) -> i32 {
+    if facts.len() == 0 || facts.len() > 18 || facts.len() % 2 != 0 { return -1 }
+    let used: u64 = 0
+    for i in 0..(facts.len() / 2) {
+        if facts[i * 2] != 0 || facts[i * 2 + 1] != 0 { continue }
+        facts[used] = i.to_i32() + 1
+        used += 1
+    }
+    if starter && used == 0 { return -1 }
+    used.to_i32()
+}
+
+// Parse the binding section in UTF-16 offsets. The host folds decimal digits
+// to ASCII with Character.digit(char, 10) and appends one final delimiter.
+// Keep duplicates and original order for per-entry permission checks and messages.
+pub fn profile_import(mut units: [i32]) -> i32 {
+    if units.len() > 8193 { return 0 }
+    let begin: u64 = 0
+    let written: u64 = 0
+    for end in 0..units.len() {
+        if units[end] != 59 { continue }
+        let cursor = begin
+        begin = end + 1
+        if cursor < end && units[cursor] == 43 { cursor += 1 }
+        // A valid number is positive and at most nine. Strip arbitrary
+        // leading zeroes, then require exactly one nonzero digit and a comma.
+        while cursor < end && units[cursor] == 48 { cursor += 1 }
+        if cursor + 1 >= end || units[cursor + 1] != 44 { continue }
+        let digit = units[cursor]
+        if digit < 49 || digit > 57 { continue }
+        // Every accepted record occupies at least three input units.
+        units[written] = digit - 48
+        units[written + 1] = (cursor + 2).to_i32()
+        units[written + 2] = end.to_i32()
+        written += 3
+    }
+    written.to_i32()
+}
+
+pub fn profile_selectable(enabled: bool, hidden: bool, passive: bool, combo: bool) -> bool {
+    enabled && !hidden && !passive && !combo
+}
+
+// Schema tags: 1 boolean, 2 integer-valued setting, 3 list of strings.
+pub fn profile_override(expected: i32, actual: i32, number: i64, combo_window: bool) -> bool {
+    if expected == 0 || expected != actual { return false }
+    if expected == 2 && (number < 0 || number > 2147483647) { return false }
+    !combo_window || (number >= 1 && number <= 1200)
+}
+
+// Protection cache lifetimes retain the JVM's long subtraction, including
+// rollback of the system clock. Zero lifetime disables lookup and scheduling.
+@overflow(wrap)
+priv fn profile_fresh(now: i64, stored: i64, lifetime: i64) -> bool {
+    now >= stored && now - stored < lifetime
+}
+
+pub fn profile_region_cache(same_player: bool, same_ability: bool, same_origin: bool, now: i64, stored: i64, lifetime: i64) -> bool {
+    same_player && same_ability && same_origin && profile_fresh(now, stored, lifetime)
+}
+
+pub fn profile_region_expired(now: i64, stored: i64, lifetime: i64) -> bool {
+    !profile_fresh(now, stored, lifetime)
+}
+
+pub fn profile_region_interval(lifetime: i64) -> i64 {
+    std.num.clamp(lifetime / 50, 1, 1200)
+}
+
+// The optional bending flag supersedes BUILD only when a region sets it.
+pub fn profile_worldguard(has_state: bool, denied: bool, can_build: bool) -> bool {
+    if has_state { return denied }
+    !can_build
+}
+
+// A full stop has zero current speed and a delta as large as the previous speed.
+pub fn profile_impact(current_speed: f64, last_speed: f64, dx: f64, dz: f64) -> bool {
+    current_speed < last_speed && (dx > 1.0 || dx < -1.0 || dz > 1.0 || dz < -1.0)
+}

@@ -1,7 +1,7 @@
 package com.projectsevenhavens.ability.util;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import com.projectsevenhavens.util.BloodRules;
 
 import com.projectsevenhavens.ability.AddonAbility;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -158,86 +158,72 @@ public class CollisionInitializer {
 				builtIn("PlantWhip"), builtIn("Sprout"), builtIn("ChargeBolt"),
 				builtIn("Bola"), builtIn("DaggerThrow"), builtIn("ElementSphere")
 		};
-		final CoreAbility[] smallAbils = { airSwipe, earthBlast, push, waterRing, backdraft, waterManipulation, iceBlast, iceSpikeBlast, fireBlast };
-		final CoreAbility[] largeAbils = { earthSmash, airShield, fireBlastCharged, fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, fireComet, flameRush, dragonDance };
-		final CoreAbility[] comboAbils = { fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, flameRush, dragonDance };
-		final CoreAbility[] removeSpoutAbils = { airSwipe, earthBlast, push, waterRing, backdraft, waterManipulation, iceBlast, iceSpikeBlast, fireBlast,
-				fireBlastCharged, earthSmash, fireKick, fireSpin, fireWheel, airSweep, iceBullet, airSpin, fireComet, flameRush, metalStrips };
-		final CoreAbility[] ignoreAbils = { airBlast, airSuction, blazeArc, combustion };
-
-		for (final CoreAbility smallAbil : smallAbils) {
-			this.addSmallAbility(smallAbil);
+		// Slots 0..39 match the Blood registry. Keep disabled entries in
+		// place so removing a spell never shifts the following identifiers.
+		final CoreAbility[] builtin = {
+				airBlast, airShield, airStream, airSuction, airSweep,
+				airSwipe, earthBlast, push, waterRing, backdraft,
+				earthSmash, blazeArc, combustion, fireBlast, fireBlastCharged,
+				fireKick, fireSpin, fireWheel, fireShield, fireManipulation,
+				lightning, lightningSpan, iceBlast, iceBullet, iceSpikeBlast,
+				surgeWall, surgeWave, torrent, waterManipulation, airSpin,
+				fireComet, flameRush, dragonDance, metalStrips, sandSurge,
+				CoreAbility.getAbility(FrostBreath.class), CoreAbility.getAbility(WallOfFire.class), CoreAbility.getAbility(FireShots.class), CoreAbility.getAbility(DarkBlast.class), CoreAbility.getAbility(LightBlast.class)
+		};
+		CoreAbility[] catalog = java.util.Arrays.copyOf(builtin, builtin.length + smallShots.length);
+		System.arraycopy(smallShots, 0, catalog, builtin.length, smallShots.length);
+		int[] named = new int[smallShots.length];
+		for (int i = 0; i < smallShots.length; i++) {
+			if (smallShots[i] == null) {
+				named[i] = -1;
+				continue;
+			}
+			named[i] = switch (smallShots[i].getName()) {
+				case "Bola" -> 1;
+				case "DaggerThrow" -> 2;
+				default -> 0;
+			};
 		}
-		for (final CoreAbility shot : smallShots) {
-			this.addSmallAbility(shot);
-			// A bola only binds its victim. A dagger needs an accepted hit to break a spout.
-			if (shot != null && !shot.getName().equals("Bola") && !shot.getName().equals("DaggerThrow")) {
-				this.addRemoveSpoutAbility(shot);
+		int[] rows = new int[3 * 1100];
+		int size = BloodRules.damage_defaults(named, rows);
+		if (size < 0) throw new IllegalStateException("Invalid collision catalog");
+		for (int i = 0; i < size; i += 3) {
+			CoreAbility a = catalog[rows[i + 1]], b = catalog[rows[i + 2]];
+			switch (rows[i]) {
+				case BloodRules.DAMAGE_OP_SMALL -> addSmallAbility(a);
+				case BloodRules.DAMAGE_OP_LARGE -> addLargeAbility(a);
+				case BloodRules.DAMAGE_OP_COMBO -> addComboAbility(a);
+				case BloodRules.DAMAGE_OP_SPOUT -> addRemoveSpoutAbility(a);
+				case BloodRules.DAMAGE_OP_IGNORE -> addIgnoreAbility(a);
+				case BloodRules.DAMAGE_OP_BLOCK -> collisionManager.addDefaultCollision(new Collision(a, b, false, true));
+				case BloodRules.DAMAGE_OP_CLIP -> collisionManager.addDefaultCollision(new Collision(a, b, false, false));
+				case BloodRules.DAMAGE_OP_SHOT -> {
+					if (a != null && b != null) collisionManager.addDefaultCollision(Collision.projectiles(a, b));
+				}
+				default -> throw new IllegalStateException("Unknown collision action");
 			}
 		}
-		for (final CoreAbility largeAbil : largeAbils) {
-			this.addLargeAbility(largeAbil);
-		}
-		for (final CoreAbility comboAbil : comboAbils) {
-			this.addComboAbility(comboAbil);
-		}
-		for (final CoreAbility removeSpoutAbil : removeSpoutAbils) {
-			this.addRemoveSpoutAbility(removeSpoutAbil);
-		}
-		for (final CoreAbility ignoreAbil : ignoreAbils) {
-			this.addIgnoreAbility(ignoreAbil);
-		}
-		for (final CoreAbility comboAbil : comboAbils) {
-			this.collisionManager.addDefaultCollision(new Collision(airShield, comboAbil, false, true));
-		}
+	}
 
-		this.collisionManager.addDefaultCollision(new Collision(airSwipe, airSwipe, false, false));
-
-		// MetalStrips resolves its own contact with an EarthSmash layer, so keep it out of the small group.
-		for (final CoreAbility projectile : new CoreAbility[] { airBlast, airSuction, airSwipe, airSweep,
-				blazeArc, combustion, fireBlastCharged, lightning, lightningSpan, iceSpikeBlast, airStream, fireComet, metalStrips }) {
-			this.collisionManager.addDefaultCollision(new Collision(airShield, projectile, false, true));
-		}
-		// FrostBreath clips against the shield on each tick and can be aimed around it while the cast stays active.
-		this.collisionManager.addDefaultCollision(new Collision(airShield, CoreAbility.getAbility(FrostBreath.class), false, false));
-
-		this.collisionManager.addDefaultCollision(new Collision(airSweep, airSweep, false, false));
-
-		for (final CoreAbility attack : new CoreAbility[] { blazeArc, combustion, backdraft, fireBlast, fireBlastCharged,
-				fireKick, fireSpin, fireWheel, fireManipulation, CoreAbility.getAbility(WallOfFire.class), fireComet, flameRush }) {
-			this.collisionManager.addDefaultCollision(new Collision(fireShield, attack, false, true));
-		}
-
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airBlast, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airSuction, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireBlast, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireBlastCharged, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, fireComet, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, flameRush, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, waterManipulation, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, earthBlast, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, push, false, true));
-		this.collisionManager.addDefaultCollision(new Collision(fireManipulation, airSweep, false, true));
-
-		// Sand stops light attacks. A heavy attack continues through and only disperses nearby sand.
-		for (final CoreAbility attack : new CoreAbility[] { earthBlast, fireBlast, airBlast, airSwipe, waterManipulation }) {
-			this.collisionManager.addDefaultCollision(new Collision(sandSurge, attack, false, true));
-		}
-		for (final CoreAbility attack : new CoreAbility[] { earthSmash, lightning, lightningSpan, torrent, surgeWave, surgeWall }) {
-			this.collisionManager.addDefaultCollision(new Collision(sandSurge, attack, false, false));
-		}
-
-		// Only travelling heads share this tier. Defenses, spouts and addon rules keep their own outcomes.
-		final var shots = new ArrayList<>(Arrays.asList(airBlast, airSuction, earthBlast, push, waterRing, backdraft,
-				waterManipulation, iceBlast, iceSpikeBlast, torrent, surgeWave,
-				fireBlast, fireBlastCharged, fireKick, combustion, CoreAbility.getAbility(FireShots.class),
-				CoreAbility.getAbility(DarkBlast.class), CoreAbility.getAbility(LightBlast.class),
-				airSpin, fireComet, flameRush, metalStrips));
-		shots.addAll(Arrays.asList(smallShots));
-		shots.removeIf(java.util.Objects::isNull);
-		for (int first = 0; first < shots.size(); first++) {
-			for (int second = first; second < shots.size(); second++) {
-				this.collisionManager.addDefaultCollision(Collision.projectiles(shots.get(first), shots.get(second)));
+	private void registerGroup(CoreAbility ability, ArrayList<CoreAbility> group, int category) {
+		if (ability == null) return;
+		group.add(ability);
+		int[] rows = new int[8];
+		int count = BloodRules.damage_peers(category, rows);
+		if (count < 0) throw new IllegalStateException("Unknown collision group");
+		for (int i = 0; i < count; i += 2) {
+			int peer = rows[i], flags = rows[i + 1];
+			java.util.List<CoreAbility> targets = switch (Math.abs(peer)) {
+				case BloodRules.DAMAGE_OP_SMALL -> this.smallAbilities;
+				case BloodRules.DAMAGE_OP_LARGE -> this.largeAbilities;
+				case BloodRules.DAMAGE_OP_COMBO -> this.comboAbilities;
+				case BloodRules.DAMAGE_OP_AIR_SPOUT -> java.util.Collections.singletonList(CoreAbility.getAbility(AirSpout.class));
+				case BloodRules.DAMAGE_OP_WATER_SPOUT -> java.util.Collections.singletonList(CoreAbility.getAbility(WaterSpout.class));
+				default -> throw new IllegalStateException("Unknown collision peer");
+			};
+			for (CoreAbility target : targets) {
+				collisionManager.addDefaultCollision(new Collision(peer < 0 ? target : ability, peer < 0 ? ability : target,
+						(flags & 1) != 0, (flags & 2) != 0));
 			}
 		}
 	}
@@ -256,18 +242,7 @@ public class CollisionInitializer {
 	 * @param smallAbility the small CoreAbility
 	 */
 	public void addSmallAbility(final CoreAbility smallAbility) {
-		if (smallAbility == null) {
-			return;
-		}
-		this.smallAbilities.add(smallAbility);
-		for (final CoreAbility otherSmallAbility : this.smallAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(smallAbility, otherSmallAbility, true, true));
-		}
-
-		for (final CoreAbility largeAbility : this.largeAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(largeAbility, smallAbility, false, true));
-		}
-
+		registerGroup(smallAbility, this.smallAbilities, BloodRules.DAMAGE_OP_SMALL);
 	}
 
 	/**
@@ -278,18 +253,7 @@ public class CollisionInitializer {
 	 * @param largeAbility the large CoreAbility
 	 */
 	public void addLargeAbility(final CoreAbility largeAbility) {
-		if (largeAbility == null) {
-			return;
-		}
-		this.largeAbilities.add(largeAbility);
-		for (final CoreAbility otherLargeAbility : this.largeAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(largeAbility, otherLargeAbility, true, true));
-		}
-
-		for (final CoreAbility smallAbility : this.smallAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(largeAbility, smallAbility, false, true));
-		}
-
+		registerGroup(largeAbility, this.largeAbilities, BloodRules.DAMAGE_OP_LARGE);
 	}
 
 	/**
@@ -299,16 +263,7 @@ public class CollisionInitializer {
 	 * @param comboAbility the combo CoreAbility
 	 */
 	public void addComboAbility(final CoreAbility comboAbility) {
-		if (comboAbility == null) {
-			return;
-		}
-		this.comboAbilities.add(comboAbility);
-		for (final CoreAbility otherComboAbility : this.comboAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(comboAbility, otherComboAbility, true, true));
-		}
-		for (final CoreAbility otherComboAbility : this.smallAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(comboAbility, otherComboAbility, true, true));
-		}
+		registerGroup(comboAbility, this.comboAbilities, BloodRules.DAMAGE_OP_COMBO);
 	}
 
 	/**
@@ -318,12 +273,7 @@ public class CollisionInitializer {
 	 * @param ability the ability that removes spouts
 	 */
 	public void addRemoveSpoutAbility(final CoreAbility ability) {
-		if (ability == null) {
-			return;
-		}
-		this.removeSpoutAbilities.add(ability);
-		this.collisionManager.addDefaultCollision(new Collision(ability, CoreAbility.getAbility(AirSpout.class), false, true));
-		this.collisionManager.addDefaultCollision(new Collision(ability, CoreAbility.getAbility(WaterSpout.class), false, true));
+		registerGroup(ability, this.removeSpoutAbilities, BloodRules.DAMAGE_OP_SPOUT);
 	}
 
 	/**
@@ -332,20 +282,7 @@ public class CollisionInitializer {
 	 * @param ignoreAbility the small CoreAbility
 	 */
 	public void addIgnoreAbility(final CoreAbility ignoreAbility) {
-		if (ignoreAbility == null) {
-			return;
-		}
-		this.ignoreAbilities.add(ignoreAbility);
-		for (final CoreAbility smallAbility : this.smallAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(ignoreAbility, smallAbility, false, false));
-		}
-
-		for (final CoreAbility largeAbility : this.largeAbilities) {
-			this.collisionManager.addDefaultCollision(new Collision(largeAbility, ignoreAbility, false, false));
-		}
-
-		this.collisionManager.addDefaultCollision(new Collision(ignoreAbility, CoreAbility.getAbility(AirSpout.class), false, false));
-		this.collisionManager.addDefaultCollision(new Collision(ignoreAbility, CoreAbility.getAbility(WaterSpout.class), false, false));
+		registerGroup(ignoreAbility, this.ignoreAbilities, BloodRules.DAMAGE_OP_IGNORE);
 	}
 
 	public CollisionManager getCollisionManager() {

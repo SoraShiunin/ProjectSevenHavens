@@ -1,0 +1,261 @@
+// Conductor routing, field continuity, independent sparks and combustion physics.
+// Keep equal-distance candidates in scan order. Limit storage to the number
+// of recipients the discharge can actually try, even in a dense copper build.
+pub fn storm_order(keys: [f64], mut order: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..(keys.len() / 2) {
+        let rank = keys[i * 2]
+        let distance = keys[i * 2 + 1]
+        let pos = count
+        while pos > 0 {
+            let other = order[pos - 1].to_u64() * 2
+            let farther = keys[other + 1] > distance || (keys[other + 1] != keys[other + 1] && distance == distance)
+            if keys[other] < rank || (keys[other] == rank && !farther) { break }
+            if pos < order.len() { order[pos] = order[pos - 1] }
+            pos -= 1
+        }
+        if pos < order.len() {
+            order[pos] = i.to_i32()
+            if count < order.len() { count += 1 }
+        }
+    }
+    count.to_i32()
+}
+
+// Equal subdivisions of the whole span, including both endpoints. Interception
+// checks visit interior points only, while warning marks include the endpoints.
+pub fn storm_line(x: f64, y: f64, z: f64, spacing: f64, threshold: f64, mut points: [f64]) -> i32 {
+    if contact_norm(x, y, z) < threshold { return 0 }
+    let count = volt_ceil_positive(volt_distance(x, y, z) / spacing)
+    if count <= 0 || (count.to_u64() + 1) * 3 > points.len() { return -1 }
+    for i in 0..=count.to_u64() {
+        let t = i.to_f64() / count.to_f64()
+        points[3 * i] = x * t
+        points[3 * i + 1] = y * t
+        points[3 * i + 2] = z * t
+    }
+    count
+}
+
+// Each entry references an earlier cell, or -1 for the source. Failed parents
+// retire the entire subtree. Only surviving cells advance the four-tick phase.
+pub fn storm_field(age: i64, previous: i32, parents: [i32], mut states: [i32]) -> i32 {
+    if parents.len() != states.len() { return -1 }
+    let depth = contact_reach(age, 2.0, 96.0).to_i32()
+    let kept: i64 = 0
+    for i in 0..states.len() {
+        let hop = states[i]
+        let parent = parents[i]
+        if hop < 0 || parent < -1 || parent >= i.to_i32() || (parent >= 0 && states[parent.to_u64()] < 0) {
+            states[i] = -1
+            continue
+        }
+        states[i] = if hop > depth { 0 } else if hop > previous || kept % 4 == age % 4 { 2 } else { 1 }
+        kept += 1
+    }
+    depth
+}
+
+// The volley shares one muzzle. Only a punch uses the horizontal right-hand offset.
+pub fn storm_muzzle(x: f64, y: f64, z: f64, hx: f64, hz: f64, mut offset: [f64]) -> bool {
+    if offset.len() < 3 { return false }
+    offset[0] = x * 0.6 - hz * 0.3
+    offset[1] = y * 0.6
+    offset[2] = z * 0.6 + hx * 0.3
+    true
+}
+
+// Return one independent flight plan per spark. A collision stops consumption
+// of the plan at the last accepted substep. The tail follows the exact head.
+pub fn storm_spark(traveled: f64, reach: f64, x: f64, y: f64, z: f64, mut distances: [f64], mut path: [f64]) -> i32 {
+    if path.len() < 6 + 4 * distances.len() { return -1 }
+    let count = volt_bolt_path(traveled, reach, mut distances)
+    let at = traveled
+    for i in 0..count.to_u64() {
+        let p = 6 + i * 4
+        let step = distances[i]
+        at += step
+        path[p] = x * step
+        path[p + 1] = y * step
+        path[p + 2] = z * step
+        path[p + 3] = at
+    }
+    let tail = if at > 4.0 { 4.0 } else { at }
+    path[0] = tail
+    path[1] = x * tail
+    path[2] = y * tail
+    path[3] = z * tail
+    path[4] = if at <= 4.0 { 1.0 } else { 0.0 }
+    path[5] = if at < reach { 1.0 } else { 0.0 }
+    count
+}
+
+// Consume only the first matching head, even when several share a muzzle.
+pub fn storm_intercept(x: f64, y: f64, z: f64, points: [f64]) -> i32 {
+    for i in 0..(points.len() / 3) {
+        let p = i * 3
+        if contact_norm(points[p] - x, points[p+1] - y, points[p+2] - z) > 0.00000001 { continue }
+        return i.to_i32()
+    }
+    -1
+}
+
+pub fn storm_turn(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, dot: f64, cosine: f64, sine: f64, mut heading: [f64]) -> bool {
+    if heading.len() < 3 { return false }
+    let tx = ax - x * dot
+    let ty = ay - y * dot
+    let tz = az - z * dot
+    if contact_norm(tx, ty, tz) < 0.0000000001 {
+        if y > -0.9 && y < 0.9 {
+            tx = -z
+            ty = 0.0
+            tz = x
+        } else {
+            tx = 0.0
+            ty = z
+            tz = -y
+        }
+    }
+    let size = volt_distance(tx, ty, tz)
+    let dx = x * cosine + tx / size * sine
+    let dy = y * cosine + ty / size * sine
+    let dz = z * cosine + tz / size * sine
+    let norm = volt_distance(dx, dy, dz)
+    heading[0] = dx / norm
+    heading[1] = dy / norm
+    heading[2] = dz / norm
+    true
+}
+
+pub fn storm_forehead(x: f64, y: f64, z: f64, crouched: bool, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    let dx = -y * x
+    let dy = z * z + x * x
+    let dz = -y * z
+    if contact_norm(dx, dy, dz) < 0.00001 {
+        dx = 0.0
+        dy = 0.0
+        dz = 1.0
+    }
+    let length = volt_distance(dx, dy, dz)
+    let height: f64 = if crouched { 0.3 } else { 0.4 }
+    point[0] = point[0] + x * 0.35 + dx / length * height
+    point[1] = point[1] + y * 0.35 + dy / length * height
+    point[2] = point[2] + z * 0.35 + dz / length * height
+    true
+}
+
+// Subdivide using repeated tenths, including a possible fractional last step.
+// Store both clocks so an event changing speed can resume from this exact step.
+pub fn storm_sweep(progress: f64, speed: f64, distance: f64, mut steps: [f64]) -> i32 {
+    let at = progress
+    let traveled = distance
+    let count: i32 = 0
+    for i in 0..(steps.len() / 3) {
+        if !(at < speed) { break }
+        let left = speed - at
+        let step = if left < 0.1 { left } else { 0.1 }
+        at += 0.1
+        traveled += step
+        steps[i*3] = step
+        steps[i*3+1] = at
+        steps[i*3+2] = traveled
+        count += 1
+    }
+    count
+}
+
+// Ordinary blasts need a nonzero separation. A jet at contact gives an
+// upward kick while preserving the original horizontal displacement.
+pub fn storm_push(x: f64, y: f64, z: f64, strength: f64, jet: bool, mut impulse: [f64]) -> bool {
+    let power = if jet { strength } else { volt_limit(strength, 0.0, 5.0) }
+    if impulse.len() < 3 || !(power > 0.0) { return false }
+    let dy = if jet && contact_norm(x, y, z) < 0.000001 { 1.0 } else { y }
+    let length = volt_distance(x, dy, z)
+    if !jet && !(length > 0.001) { return false }
+    impulse[0] = x / length * power
+    impulse[1] = dy / length * power
+    impulse[2] = z / length * power
+    true
+}
+
+// The first roll is skipped in the host if the body chain is exhausted.
+// A negative range rejects this roll without performing a nearby-entity query.
+pub fn storm_chain(roll: f64, chance: f64, reach: f64) -> f64 {
+    if roll >= volt_limit(chance, 0.0, 1.0) { return -1.0 }
+    volt_limit(reach, 0.0, 16.0)
+}
+
+pub fn storm_stun(duration: i64, roll: f64, chance: f64) -> i64 {
+    if duration <= 0 || !(roll < volt_limit(chance, 0.0, 1.0)) { return 0 }
+    if duration > 200 { 200 } else { duration }
+}
+
+pub fn storm_thrust(x: f64, y: f64, z: f64, boost: f64, wet: bool, push: f64, meteor: f64, bonus: i32, mut thrust: [f64]) -> bool {
+    if thrust.len() < 5 { return false }
+    let factor: f64 = if wet { 0.5 } else { 1.0 }
+    let strength = boost * factor
+    thrust[0] = x * strength
+    thrust[1] = y * strength
+    thrust[2] = z * strength
+    thrust[3] = push * factor
+    thrust[4] = meteor + bonus.to_f64()
+    true
+}
+
+// The powered wake starts at chest height two blocks ahead of velocity.
+// A meteor landing takes priority even if the current motion is still fast.
+pub fn storm_wake(ground: bool, airborne: bool, peak: f64, height: f64, drop: f64, prior: f64, meteor: f64, speed: f64, aura: f64, radius: f64, damage: f64, bonus: i32, mut wake: [f64]) -> i32 {
+    if wake.len() < 5 { return 0 }
+    let phase = volt_jet_motion(ground, airborne, peak, height, drop, prior, meteor, speed, aura)
+    if (phase & 8) != 0 {
+        for i in 0..3 {
+            wake[i] = wake[i] / speed * 2.0
+        }
+        wake[3] = radius * 0.4
+        wake[4] = damage + bonus.to_f64()
+    }
+    phase
+}
+
+// Work from the live head back towards the caster. Each stride stores its
+// starting location, unit heading, flown length and cumulative end distance.
+// A cut records its source stride, world point and traveled distance.
+pub fn storm_trail(traveled: f64, limit: f64, radius: f64, strides: [f64], mut cuts: [f64]) -> i32 {
+    let count = strides.len() / 8
+    let used: u64 = 0
+    for reverse in 0..count {
+        let i = count - 1 - reverse
+        let p = i * 8
+        let incoming = if i > 0 { p - 8 } else { p }
+        let outgoing = if i + 1 < count { p + 8 } else { p }
+        let length = strides[p + 6]
+        let pieces = volt_ceil_positive(length / 0.7)
+        for part in 0..pieces.to_u64() {
+            let t = (pieces.to_u64() - 1 - part).to_f64() / pieces.to_f64()
+            let distance = strides[p + 7] - length * (1.0 - t)
+            let q = used * 5
+            if q + 5 > cuts.len() || traveled - distance > limit { return used.to_i32() }
+            cuts[q] = i.to_f64()
+            cuts[q + 4] = distance
+            let factor = 0.5 * length * t * (1.0 - t)
+            for axis in 0..3 {
+                let h = strides[p + 3 + axis]
+                let before = strides[incoming + 3 + axis] - h
+                let after = h - strides[outgoing + 3 + axis]
+                cuts[q + 1 + axis] = (before * (1.0 - t) + after * t) * factor
+            }
+            let squared = contact_norm(cuts[q + 1], cuts[q + 2], cuts[q + 3])
+            let capped = squared > radius * radius / 4.0
+            let norm = if capped { std.f64.sqrt(squared) } else { 1.0 }
+            for axis in 0..3 {
+                let index = q + 1 + axis
+                let bend = if capped { cuts[index] / norm * (radius / 2.0) } else { cuts[index] }
+                let start = strides[p + axis]
+                cuts[index] = if t == 0.0 { start } else { start + strides[p + 3 + axis] * (t * length) + bend }
+            }
+            used += 1
+        }
+    }
+    used.to_i32()
+}

@@ -1,5 +1,11 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 
 import java.util.ArrayList;
@@ -43,6 +49,9 @@ public class Calling extends SpiritAbility {
 	private int openedAt;
 	private final SpiritSummons.Portal portal = new SpiritSummons.Portal();
 	private int portalTicks;
+    private final double[] openings = new double[17];
+    private double[] offsets;
+    private final int[] limits = new int[1];
     private int charge;
 	private boolean opened;
 
@@ -60,82 +69,132 @@ public class Calling extends SpiritAbility {
 	public Calling(Player player) {
 		super(player);
 		
-		if (bPlayer == null || !bPlayer.canBend(this)) {
+		var gate1974 = BloodGate.Calling_Calling_gate1.observe(bPlayer == null);
+		if (gate1974.probe == 2) gate1974 = gate1974.observe(bPlayer.canBend(this));
+		if (gate1974.accept()) {
 			return;
 		}
 		this.target = player;
 		origin = GeneralMethods.getBendingPosition(player);
-		origin.add(origin.getDirection().multiply(2)).add(0, 1, 0);
+		var aim = origin.getDirection();
+        double[] coords = {aim.getX(), aim.getY(), aim.getZ()};
+        BloodRules.statechange_origin(origin.getX(), origin.getY(), origin.getZ(), coords);
+        origin.setX(coords[0]);
+        origin.setY(coords[1]);
+        origin.setZ(coords[2]);
 		if (!(this.target instanceof LivingEntity)) {
 			return;
 		}
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.Cooldown");
-        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.Duration", 16000);
+        this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.Duration", BloodTuning.Read_Spirits_Neutral_Calling_Duration);
         this.amount = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.Amount");
-        charge = Math.clamp(SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.PortalChargeTicks", 15), 0, 1200);
+        charge = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.PortalChargeTicks", BloodTuning.Read_Spirits_Neutral_Calling_PortalChargeTicks);
         this.attackRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.AttackRadius");
-        this.attackYRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.AttackYRadius", 22);
+        this.attackYRadius = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.AttackYRadius", BloodTuning.Read_Spirits_Neutral_Calling_AttackYRadius);
         this.selfDamage = SpiritModule.getConfig().getLong("Abilities.Spirits.Neutral.Calling.SelfDamage");
         this.spiritDamage = SpiritModule.getConfig().getInt("Abilities.Spirits.Neutral.Calling.SpiritDamage");
-		if (!allowed(origin) || GeneralMethods.isRegionProtectedFromBuild(player, "Calling", origin)) {
+		var gate1975 = BloodGate.Calling_Calling_gate2.observe(allowed(origin));
+		if (gate1975.probe == 2) gate1975 = gate1975.observe(GeneralMethods.isRegionProtectedFromBuild(player, "Calling", origin));
+		if (gate1975.accept()) {
 			return;
 		}
 		
-        amount = Math.clamp(amount, 0, 16);
-        if (amount == 0 || !Double.isFinite(selfDamage) || selfDamage < 0
-                || player.getHealth() - selfDamage < 2 || !player.isSneaking() || !origin.getBlock().isPassable()) return;
+        amount = BloodRules.ghosts_summons(false, amount, selfDamage, player.getHealth(), charge, openings);
+        charge = (int) openings[0];
+        var gate1976 = BloodGate.Calling_Calling_gate3.observe(amount == 0);
+        if (gate1976.probe == 2) gate1976 = gate1976.observe(player.isSneaking());
+        if (gate1976.probe == 3) gate1976 = gate1976.observe(origin.getBlock().isPassable());
+        if (gate1976.accept()) return;
+        offsets = new double[amount*2];
+        for (int i = 0; i < amount; ++i) {
+            offsets[i*2] = Math.cos(openings[i+1]);
+            offsets[i*2+1] = Math.sin(openings[i+1]);
+        }
+        if (!BloodRules.statechange_openings(false, offsets)) return;
         Location eye = player.getEyeLocation();
         var route = origin.toVector().subtract(eye.toVector());
         if (!AirMovementRoute.clear(this, eye, route.clone(), .3)) return;
-        if (!SpiritSummons.begin(this, amount, () -> beginSelection(false)
-                && selectedAtOrigin(origin.getWorld()) && bPlayer.canBend(this) && allowed(origin)
-                && origin.getBlock().isPassable() && AirMovementRoute.clear(this, eye, route, .3) && hasOpening()
-                && selectedAtOrigin(origin.getWorld()) && eye.toVector().equals(player.getEyeLocation().toVector())
-                && player.isSneaking() && player.getHealth() - selfDamage >= 2)) return;
-        player.setHealth(player.getHealth() - selfDamage);
+        if (!SpiritSummons.begin(this, amount, () -> {
+            int[] gates = new int[9];
+            int count = BloodRules.statechange_admission(false, false, charge, gates);
+            for (int i = 0; i < count; ++i) {
+                boolean pass = switch (gates[i]) {
+                    case BloodRules.STATECHANGE_OP_BEGIN -> beginSelection(false);
+                    case BloodRules.STATECHANGE_OP_SELECTED -> selectedAtOrigin(origin.getWorld());
+                    case BloodRules.STATECHANGE_OP_BEND -> bPlayer.canBend(this);
+                    case BloodRules.STATECHANGE_OP_ALLOWED -> allowed(origin);
+                    case BloodRules.STATECHANGE_OP_CLEAR -> origin.getBlock().isPassable() && AirMovementRoute.clear(this, eye, route, .3);
+                    case BloodRules.STATECHANGE_OP_SPACE -> hasOpening();
+                    case BloodRules.STATECHANGE_OP_STILL -> eye.toVector().equals(player.getEyeLocation().toVector());
+                    case BloodRules.STATECHANGE_OP_PAY -> player.isSneaking() && BloodRules.statechange_cost(player.getHealth(), selfDamage, true) >= 0;
+                    default -> false;
+                };
+                if (!pass) return false;
+            }
+            return true;
+        })) return;
+        player.setHealth(BloodRules.statechange_cost(player.getHealth(), selfDamage, false));
         origin.getWorld().playSound(player.getLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, 1, 1);
         bPlayer.addCooldown(this);
     }
     @Override public void progress() {
-        if (origin == null || !player.isOnline() || player.isDead() || player.getWorld() != origin.getWorld()
-                || !bPlayer.canBendIgnoreBindsCooldowns(this) || !allowed(origin)) { remove(); return; }
-        if (opened && getRunningTicks() - openedAt >= Math.clamp(duration / 50, 1, 1200)) { remove(); return; }
+        var gate1977 = BloodGate.Calling_progress_gate1.observe(origin == null);
+        if (gate1977.probe == 2) gate1977 = gate1977.observe(player.isOnline());
+        if (gate1977.probe == 3) gate1977 = gate1977.observe(player.isDead());
+        if (gate1977.probe == 4) gate1977 = gate1977.observe(player.getWorld() != origin.getWorld());
+        if (gate1977.probe == 5) gate1977 = gate1977.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (gate1977.probe == 6) gate1977 = gate1977.observe(allowed(origin));
+        if (gate1977.accept()) { remove(); return; }
+        if (BloodRules.statechange_portal(getRunningTicks(), opened ? openedAt : -1, charge, duration,
+                false, false, limits) != BloodRules.STATECHANGE_OP_DRAW) { remove(); return; }
         startCallingloop();
     }
 
     private boolean allowed(Location at) {
         var world = at.getWorld();
-        return world == origin.getWorld() && at.getBlockY() >= world.getMinHeight() && at.getBlockY() < world.getMaxHeight()
-                && world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
-                && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+        var decision941 = BloodGate.Calling_allowed_decision1.observe(world == origin.getWorld());
+        if (decision941.probe == 2) decision941 = decision941.observe(at.getBlockY() >= world.getMinHeight());
+        if (decision941.probe == 3) decision941 = decision941.observe(at.getBlockY() < world.getMaxHeight());
+        if (decision941.probe == 4) decision941 = decision941.observe(world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4));
+        if (decision941.probe == 5) decision941 = decision941.observe(GeneralMethods.isRegionProtectedFromBuild(this, at));
+        return decision941.accept();
     }
 
     private Location opening(int index) {
-        double angle = index * Math.PI * 2 / amount;
-        return origin.clone().add(.6 * Math.cos(angle), 0, .6 * Math.sin(angle));
+        return origin.clone().add(offsets[2*index], 0, offsets[2*index+1]);
     }
 
     private boolean hasOpening() {
         for (int i = 0; i < amount; i++) {
             Location at = opening(i);
-            if (summonSpace(at) && clear(origin, at)) return true;
+            var gate1978 = BloodGate.Calling_hasOpening_gate1.observe(summonSpace(at));
+            if (gate1978.probe == 2) gate1978 = gate1978.observe(clear(origin, at));
+            if (gate1978.accept()) return true;
         }
         return false;
     }
 
     private boolean summonSpace(Location at) {
         var world = at.getWorld();
-        if (at.getBlockY() <= world.getMinHeight() || at.getBlockY() >= world.getMaxHeight() - 4
-                || !world.getWorldBorder().isInside(at) || !allowed(at)) return false;
+        var gate1979 = BloodGate.Calling_summonSpace_gate1.observe(at.getBlockY() <= world.getMinHeight());
+        if (gate1979.probe == 2) gate1979 = gate1979.observe(at.getBlockY() >= world.getMaxHeight() - 4);
+        if (gate1979.probe == 3) gate1979 = gate1979.observe(world.getWorldBorder().isInside(at));
+        if (gate1979.probe == 4) gate1979 = gate1979.observe(allowed(at));
+        if (gate1979.accept()) return false;
         var above = at.clone().add(0, 1, 0);
         if (!allowed(above)) return false;
         var base = at.getBlock();
-        return base.isPassable() && !base.isLiquid() && above.getBlock().isPassable();
+        var decision942 = BloodGate.Calling_summonSpace_decision1.observe(base.isPassable());
+        if (decision942.probe == 2) decision942 = decision942.observe(base.isLiquid());
+        if (decision942.probe == 3) decision942 = decision942.observe(above.getBlock().isPassable());
+        return decision942.accept();
     }
 
     private boolean clear(Location a, Location b) {
         var direction = b.toVector().subtract(a.toVector());
-        return a.getWorld() == b.getWorld() && AirMovementRoute.clear(this, a, direction, .08);
+        var decision943 = BloodGate.Calling_clear_decision1.observe(a.getWorld() == b.getWorld());
+        if (decision943.probe == 2) decision943 = decision943.observe(AirMovementRoute.clear(this, a, direction, .08));
+        return decision943.accept();
     }
 
     private Location center(LivingEntity target) { return target.getBoundingBox().getCenter().toLocation(origin.getWorld()); }
@@ -143,9 +202,10 @@ public class Calling extends SpiritAbility {
     private boolean eligible(LivingEntity target) {
         if (!SpiritSummons.canHunt(this, target)) return false;
         Location eye = player.getEyeLocation(), at = center(target);
-        double radius = Math.clamp(attackRadius, 1, 32);
-        return Math.abs(eye.getY() - at.getY()) <= Math.clamp(attackYRadius, 0, 32)
-                && at.distanceSquared(eye) <= radius * radius && allowed(at) && clear(eye, at);
+        var decision944 = BloodGate.Calling_eligible_decision1.observe(BloodRules.ghosts_vex_target(attackRadius, attackYRadius, eye.getY() - at.getY(), at.distanceSquared(eye)));
+        if (decision944.probe == 2) decision944 = decision944.observe(allowed(at));
+        if (decision944.probe == 3) decision944 = decision944.observe(clear(eye, at));
+        return decision944.accept();
     }
 
     private LivingEntity chooseFocus() {
@@ -153,14 +213,15 @@ public class Calling extends SpiritAbility {
         double score = Double.POSITIVE_INFINITY;
         Location eye = GeneralMethods.getBendingEye(player);
         var facing = eye.getDirection();
-        int range = Math.clamp(attackRadius, 1, 32);
+        int range = BloodRules.statechange_hunt(attackRadius, attackYRadius, 0, true);
         for (Entity candidate : eye.getWorld().getNearbyEntities(eye, range, range, range)) {
             if (!(candidate instanceof LivingEntity living)) continue;
             var offset = center(living).toVector().subtract(eye.toVector());
-            double distance = offset.length();
-            if (distance <= .001) continue;
-            double current = distance + (1 - facing.dot(offset.multiply(1 / distance))) * 3;
-            if (current < score && eligible(living)) { best = living; score = current; }
+            double current = BloodRules.spirit_focus(false, range, score, offset.getX(), offset.getY(),
+                    offset.getZ(), facing.getX(), facing.getY(), facing.getZ());
+            var gate1980 = BloodGate.Calling_chooseFocus_gate1.observe(current < score);
+            if (gate1980.probe == 2) gate1980 = gate1980.observe(eligible(living));
+            if (gate1980.accept()) { best = living; score = current; }
         }
         return best;
     }
@@ -172,16 +233,22 @@ public class Calling extends SpiritAbility {
 		}	
 		portalTicks = (int) getRunningTicks();
 		if (!portal.draw(this, origin, SpiritPalette.SPIRIT, charge)) { remove(); return; }
-		if (portalTicks < charge) return;
-		if (!opened) {
+		int stage = BloodRules.statechange_portal(portalTicks, opened ? openedAt : -1, charge, duration,
+                false, true, limits);
+        var decision945 = BloodGate.Calling_startCallingloop_decision1.observe(stage == 0);
+        if (decision945.probe == 2) decision945 = decision945.observe(stage == BloodRules.STATECHANGE_OP_END);
+        if (decision945.accept()) return;
+        if (stage == BloodRules.STATECHANGE_OP_SPAWN) {
 			opened = true;
 			
             openedAt = portalTicks;
 			for (int i = 0; i < amount; i++) {
 				Location at = opening(i);
-				if (!summonSpace(at) || !clear(origin, at)) continue;
+				var gate1981 = BloodGate.Calling_startCallingloop_gate1.observe(summonSpace(at));
+				if (gate1981.probe == 2) gate1981 = gate1981.observe(clear(origin, at));
+				if (gate1981.accept()) continue;
 				Mob spirit = SpiritSummons.spawnAttacker(this, at, org.bukkit.entity.Vex.class,
-                        Math.clamp(duration / 50, 1, 1200), spiritDamage, this::eligible);
+                        limits[0], spiritDamage, this::eligible);
                 if (isRemoved()) return;
                 if (spirit == null) continue;
 				SpiritSummon = spirit;
@@ -213,7 +280,7 @@ public class Calling extends SpiritAbility {
 	}
 	
 	@Override
-    public boolean isEnabled() { return SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Calling.Enabled", true); }
+    public boolean isEnabled() { return SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Calling.Enabled", BloodTuning.Read_Spirits_Neutral_Calling_Enabled); }
 
     @Override
 	public String getName() {
@@ -232,12 +299,12 @@ public class Calling extends SpiritAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Calling.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Calling.isHarmlessAbility;
 	}
 
 	public static Calling forSummon(Entity entity) {
@@ -249,8 +316,12 @@ public class Calling extends SpiritAbility {
 	}
 
 	public void strike(Entity victim, double damage) {
-        if (!(victim instanceof LivingEntity living) || isRemoved() || !player.isOnline() || player.isDead()
-                || !eligible(living)) return;
+        if (!(victim instanceof LivingEntity living)) return;
+        var liveBranch586 = BloodGate.Calling_strike_branch1.observe(isRemoved());
+        if (liveBranch586.probe == 2) liveBranch586 = liveBranch586.observe(player.isOnline());
+        if (liveBranch586.probe == 3) liveBranch586 = liveBranch586.observe(player.isDead());
+        if (liveBranch586.probe == 4) liveBranch586 = liveBranch586.observe(eligible(living));
+        if (liveBranch586.accept()) return;
 		com.projectsevenhavens.util.DamageHandler.damageEntity(living, player, damage, this);
 	}
 

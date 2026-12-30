@@ -1,0 +1,177 @@
+// Held air gestures reserve inputs before world events fire. Numbers returned
+// by these routines select the Bukkit action, preserving the original order.
+priv fn breeze_word(text: [i32], name: str) -> bool {
+    if text.len() != name.len() { return false }
+    for i in 0..text.len() {
+        if text[i] != name.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+// Punch and sneak-down start distinct casts. Releasing a charged SonicBlast
+// on a different slot cancels it but leaves the release available to that slot.
+pub fn breeze_gesture(punch: bool, down: bool, up: bool, blade: bool, gale: bool, kick: bool, sonic: bool, charging: bool) -> i32 {
+    if punch && blade { return 1 }
+    if punch && gale { return 2 }
+    if down && kick { return 3 }
+    if down && sonic { return 4 }
+    if up && charging {
+        if sonic { return 5 }
+        return -1
+    }
+    0
+}
+
+pub fn breeze_scout_gesture(down: bool, up: bool, scout: bool, tame: bool, whistle: bool, active: bool) -> i32 {
+    if up { return -1 }
+    if !down { return 0 }
+    if scout {
+        if active { return 2 }
+        return 1
+    }
+    if tame { return 3 }
+    if whistle { return 4 }
+    0
+}
+
+// Mark a body hit for redirection only while the owner is exploring.
+// The owner must be checked a second time after leaving spectator mode.
+pub fn breeze_body_hit(exploring: bool, invulnerable: bool, damage: f64, synthetic: bool, immune: bool, invincible: bool) -> bool {
+    exploring && !invulnerable && damage > 0.0 && std.f64.is_finite(damage)
+        && !synthetic && !immune && !invincible
+}
+
+pub fn breeze_body_attack(owner: bool, online: bool, restricted: bool, same_world: bool, pvp: bool) -> bool {
+    !owner && online && !restricted && same_world && pvp
+}
+
+// -1 discard, 0 wait for a pending return, 1 deliver the original source.
+pub fn breeze_strike(online: bool, pending: bool, dead: bool, invulnerable: bool, spectator: bool, creative: bool, invincible: bool) -> i32 {
+    if !online { return -1 }
+    if pending { return 0 }
+    if dead || invulnerable || spectator || creative || invincible { return -1 }
+    1
+}
+
+// Calculate the set of occupied gesture types which can block this input.
+// Exempt combo gestures from shield and tornado holds. Never block a move
+// with its own charge. The caller probes only applicable holds, in order.
+pub fn breeze_reservations(combo: bool, tornado: bool, suffocate: bool, swipe: bool, burst: bool) -> i32 {
+    let mask: i32 = 0
+    if !combo {
+        mask += 1
+        if !tornado { mask += 2 }
+    }
+    if !suffocate { mask += 4 }
+    if !swipe { mask += 8 }
+    if !burst { mask += 16 }
+    mask
+}
+
+// The common slot mask encodes exactly the nine original hotbar slots.
+pub fn breeze_slots(matches: [i32]) -> i32 {
+    let mask: i32 = 0
+    let flag: i32 = 1
+    for i in 0..9 {
+        if matches[i] != 0 { mask += flag }
+        flag *= 2
+    }
+    mask
+}
+
+pub fn breeze_combo_open(profile: bool, count: i32, opening: bool) -> bool {
+    profile && count < 128 && !opening
+}
+
+// Doors only operate in matching pairs. The return value is the new state,
+// with a negative answer leaving both blocks untouched.
+pub fn breeze_door(opposite: bool, facing: bool, hinge: bool, first_open: bool, second_open: bool) -> i32 {
+    if !opposite || !facing || !hinge || first_open != second_open { return -1 }
+    if first_open { 0 } else { 1 }
+}
+
+pub fn breeze_switch(button: bool, lever: bool, buttons: bool, levers: bool, powered: bool) -> i32 {
+    if button {
+        if !buttons || powered { return -1 }
+        return 1
+    }
+    if !levers || !lever { return -1 }
+    if powered { 0 } else { 1 }
+}
+
+// Once a callback has run, detached shots require the victim to be stable.
+// A direct push also requires the caster to be at the original position.
+pub fn breeze_stable(source_distance: f64, target_distance: f64, force_squared: f64, stationary_allowed: bool) -> bool {
+    source_distance < 0.000001 && target_distance < 0.000001
+        && (stationary_allowed || force_squared > 0.000001)
+}
+
+pub fn breeze_lateral(mut direction: [f64]) -> f64 {
+    let x = direction[1]*0.0 - direction[2]
+    let y = direction[2]*0.0 - direction[0]*0.0
+    let z = direction[0] - direction[1]*0.0
+    let square = x*x + y*y + z*z
+    if square < 0.00000001 {
+        direction[0] = 1.0
+        direction[1] = 0.0
+        direction[2] = 0.0
+    } else {
+        let length = std.f64.sqrt(square)
+        direction[0] = x / length
+        direction[1] = y / length
+        direction[2] = z / length
+    }
+    square
+}
+
+// Convert a bounded navigation path into centered nodes and consecutive
+// displacements. The world adapter must approve every segment before walking.
+pub fn breeze_path(x: f64, y: f64, z: f64, mut nodes: [f64]) -> i32 {
+    let count = nodes.len() / 6
+    if count == 0 || count > 256 || nodes.len() != count*6 { return 0 }
+    let previous_x = x
+    let previous_y = y
+    let previous_z = z
+    for i in 0..count {
+        let n = 6*i
+        let cx = nodes[n] + 0.5
+        let cy = nodes[n+1]
+        let cz = nodes[n+2] + 0.5
+        nodes[n] = cx
+        nodes[n+2] = cz
+        nodes[n+3] = cx - previous_x
+        nodes[n+4] = cy - previous_y
+        nodes[n+5] = cz - previous_z
+        previous_x = cx
+        previous_y = cy
+        previous_z = cz
+    }
+    count.to_i32()
+}
+
+// Produce the three wisp phases once per display frame. The adapter uses
+// the same platform trigonometry as the other block display animations.
+pub fn breeze_charge(age: i64, cadence: i32, progress: f32, mut angles: [f64]) -> f32 {
+    if cadence < 1 || age % cadence.to_i64() != 1 { return -1.0 }
+    for i in 0..angles.len() {
+        angles[i] = age.to_f64()*0.19 + i.to_f64()*std.f64.PI*2.0 / angles.len().to_f64()
+    }
+    let base: f32 = 0.12
+    base + progress * base
+}
+
+// The adapter resolves this once per particle data class and supplies the
+// actual Bukkit payload at each world location.
+pub fn breeze_particle(kind: [i32]) -> i32 {
+    if breeze_word(kind,"Color") { return 1 }
+    if breeze_word(kind,"BlockData") { return 2 }
+    if breeze_word(kind,"DustOptions") { return 3 }
+    if breeze_word(kind,"DustTransition") { return 4 }
+    if breeze_word(kind,"Float") { return 5 }
+    if breeze_word(kind,"Integer") { return 6 }
+    if breeze_word(kind,"ItemStack") { return 7 }
+    if breeze_word(kind,"Spell") { return 8 }
+    if breeze_word(kind,"Trail") { return 9 }
+    if breeze_word(kind,"Vibration") { return 10 }
+    0
+}

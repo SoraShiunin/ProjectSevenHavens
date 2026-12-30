@@ -1,0 +1,93 @@
+// Classic Bloodbending. An input may reserve this tick only after both live
+// checks pass. The reservation reads the clock again after the bending hook.
+priv const finalhemostasis_op_sneak: i32 = 1
+priv const finalhemostasis_op_permission: i32 = 2
+priv const finalhemostasis_op_reserve: i32 = 3
+pub fn finalhemostasis_punch(closing: bool, last: i64, tick: i64) -> i32 {
+    if closing || last == tick { return 0 }
+    finalhemostasis_op_sneak | (finalhemostasis_op_permission << 4) | (finalhemostasis_op_reserve << 8)
+}
+
+// Both acquisition rays snapshot their own reach. Launching the held group
+// may follow a first ray that changed the world or attributes via a hook.
+pub fn finalhemostasis_aim(range: f64, removed: bool, closing: bool, same_world: bool, mut ray: [f64]) -> bool {
+    if ray.len() < 4 { return false }
+    let reach = heal_aim(range, removed, closing, same_world)
+    ray[3] = reach
+    veins_ray(reach, mut ray)
+}
+
+// Reject before querying immunity permissions. Those queries stay lazy,
+// including the check for other bloodbenders after the Avatar check.
+pub fn finalhemostasis_immunity(creative: bool, spectator: bool, invincible: bool, profile: bool) -> i32 {
+    if !heal_victim(creative, spectator, invincible, profile) { return 0 }
+    plasma_immunity(true)
+}
+
+// Route the growing wave in one pass. For a partial contact return a world
+// position for particles. For arrival the host checks the original center.
+pub fn finalhemostasis_wave(tick: i64, range: f64, x: f64, y: f64, z: f64, mut tip: [f64]) -> i32 {
+    if tip.len() < 3 { return 0 }
+    tip[0] -= x
+    tip[1] -= y
+    tip[2] -= z
+    let stage = heal_wave(tick, range, mut tip)
+    veins_wave(stage, x, y, z, mut tip)
+}
+
+// Launch from the caster toward the obstruction found at the held body's
+// distance. Normalize only after resolving the world-space direction.
+pub fn finalhemostasis_launch(x: f64, y: f64, z: f64, force: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 || !hostile_vector(0, x, y, z, 0.0, mut motion) { return false }
+    seed_launch(force, mut motion)
+}
+
+// BloodControl binds. Cache the failure continuation with the costs before
+// any live validation, so a denied payment never switches to a new mode.
+pub fn finalhemostasis_dispatch(slot: i32, contest: bool, enabled: bool, now: i64, due: i64, mut charge: [i32]) -> i32 {
+    if charge.len() < 2 { return 0 }
+    let action = heal_dispatch(slot, contest, enabled, now, due, mut charge)
+    charge[1] = veins_dispatch(action, true)
+    veins_dispatch(action, false)
+}
+
+// Add consumes stamina at pulse arrival without starting the shared timer.
+// The common deadline is checked before invoking any permission hook.
+pub fn finalhemostasis_debit(slot: i32, now: i64, due: i64) -> i32 {
+    if !heal_debit(slot, now, due) { return -1 }
+    if slot == 0 { 0 } else { 1 }
+}
+
+// No damage event or extra body validation for disabled hits. Clamp once
+// for the entire Hurt group, or once at the resolution of a Kill attempt.
+pub fn finalhemostasis_damage(configured: f64, mut hit: [f64]) -> bool {
+    let amount = heal_amount(configured, true)
+    if !(amount > 0.0) || hit.len() == 0 { return false }
+    hit[0] = amount
+    true
+}
+
+// Process the potion list in order, revalidating the hold before each
+// replacement. Stronger and infinite active effects remain protected.
+priv const finalhemostasis_op_weakness: i32 = 4
+priv const finalhemostasis_op_slow: i32 = 5
+priv const finalhemostasis_op_fatigue: i32 = 6
+pub fn finalhemostasis_weaken(duration: i32, strength: i32, mut options: [i32]) -> i32 {
+    if !heal_weaken(duration, strength, mut options) { return 0 }
+    finalhemostasis_op_weakness | (finalhemostasis_op_slow << 4) | (finalhemostasis_op_fatigue << 8)
+}
+
+// Check the initial hunger and health budget as a unit. The live health
+// check is repeated after the food events and again at actual debit.
+pub fn finalhemostasis_drain(hunger: i32, floor_level: i32, food: i32, creative: bool, current: f64, cost: f64, mut health: [f64], mut fees: [i32]) -> bool {
+    if health.len() < 2 || !veins_health(current, cost, mut health) { return false }
+    plant_pass_out(hunger, floor_level, food, creative, current, health[0], mut fees)
+}
+
+// The first food check may schedule damage or a struggle. After a mob
+// feeding event the only new action permitted is caster collapse.
+pub fn finalhemostasis_kill(food: i32, human: bool, after_food: bool) -> i32 {
+    let action = heal_kill(food, human)
+    if after_food && action >= 0 { return 0 }
+    veins_verdict(action, false)
+}

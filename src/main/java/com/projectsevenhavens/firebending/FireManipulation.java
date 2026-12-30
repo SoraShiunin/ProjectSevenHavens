@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +53,7 @@ public class FireManipulation extends FireAbility {
 	private int streamParticles;
 	private boolean streamSneaking = true;
 	private long streamReleasedTick;
-	private static final int MAX_DRY_PROBES_PER_TICK = 128;
+	private static final int MAX_DRY_PROBES_PER_TICK = BloodTuning.Constant_FireManipulation_MAX_DRY_PROBES_PER_TICK;
 	private final Set<Block> drySeen = new HashSet<>();
 	private Vector streamSneakDirection;
 
@@ -58,6 +64,7 @@ public class FireManipulation extends FireAbility {
 	@Attribute("Shield" + Attribute.DAMAGE) @DayNightFactor
 	private double shieldDamage;
 	private int shieldParticles;
+	private final int[] shieldPlan = new int[3]; // spark count, hit cap and initial contact tick
 	@Attribute("Shield" + Attribute.DURATION) @DayNightFactor
 	private long maxDuration;
     private int formTicks;
@@ -81,8 +88,13 @@ public class FireManipulation extends FireAbility {
 		super(player);
 		this.castWorld = this.player == null ? null : this.player.getWorld();
 		this.castSlot = this.player == null ? -1 : this.player.getInventory().getHeldItemSlot();
-		if (fireManipulationType != FireManipulationType.SHIFT || !ownsCast()
-				|| getAbilities(FireManipulation.class).size() >= 128 || hasAbility(player, FireManipulation.class) || !bPlayer.canBend(this) || !ownsCast()) return;
+		var decision680 = BloodGate.FireManipulation_FireManipulation_decision1.observe(fireManipulationType != FireManipulationType.SHIFT);
+		if (decision680.probe == 2) decision680 = decision680.observe(ownsCast());
+		if (decision680.probe == 3) decision680 = decision680.observe(BloodRules.flamefront_open(false, getAbilities(FireManipulation.class).size()));
+		if (decision680.probe == 4) decision680 = decision680.observe(hasAbility(player, FireManipulation.class));
+		if (decision680.probe == 5) decision680 = decision680.observe(bPlayer.canBend(this));
+		if (decision680.probe == 6) decision680 = decision680.observe(ownsCast());
+		if (decision680.accept()) return;
 
 		this.fireManipulationType = fireManipulationType;
 		this.setFields();
@@ -103,29 +115,49 @@ public class FireManipulation extends FireAbility {
 			this.shieldDamage = getConfig().getDouble("Abilities.Fire.FireManipulation.Shield.Damage");
 			this.shieldParticles = getConfig().getInt("Abilities.Fire.FireManipulation.Shield.Particles");
 			this.maxDuration = getConfig().getLong("Abilities.Fire.FireManipulation.Shield.MaxDuration");
-			this.formTicks = FieryCalm.chargeTicks(this, getConfig().getInt("Abilities.Fire.FireManipulation.Shield.FormTicks", 30), 1, 1200);
-			this.minimumDamageTicks = Math.clamp(getConfig().getInt("Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks", 20), 20, 1200);
+			this.formTicks = FieryCalm.chargeTicks(this, getConfig().getInt("Abilities.Fire.FireManipulation.Shield.FormTicks", BloodTuning.Read_Fire_FireManipulation_Shield_FormTicks), 1, 1200);
+			this.minimumDamageTicks = BloodRules.flamefront_settings(shieldParticles,
+					getConfig().getInt("Abilities.Fire.FireManipulation.Shield.MinimumDamageTicks", BloodTuning.Read_Fire_FireManipulation_Shield_MinimumDamageTicks), shieldPlan);
+			this.shieldParticles = shieldPlan[0];
 		}
 	}
 
 	private boolean ownsCast() {
-		return !isRemoved() && player != null && bPlayer != null && castWorld != null
-				&& player.isOnline() && !player.isDead() && player.getWorld() == castWorld
-				&& player.getInventory().getHeldItemSlot() == castSlot
-				&& getName().equalsIgnoreCase(bPlayer.getAbilities().get(castSlot + 1));
+		var policy = BloodGate.FireManipulation_ownsCast;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isRemoved();
+		        case 2 -> player != null;
+		        case 3 -> bPlayer != null;
+		        case 4 -> castWorld != null;
+		        case 5 -> player.isOnline();
+		        case 6 -> player.isDead();
+		        case 7 -> player.getWorld() == castWorld;
+		        case 8 -> player.getInventory().getHeldItemSlot() == castSlot;
+		        case 9 -> getName().equalsIgnoreCase(bPlayer.getAbilities().get(castSlot + 1));
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean continueCast() {
-		if (!isStarted() || isRemoved()) return false;
-		if (ownsCast() && bPlayer.canBend(this) && ownsCast()) return true;
+		var gate1234 = BloodGate.FireManipulation_continueCast_gate1.observe(isStarted());
+		if (gate1234.probe == 2) gate1234 = gate1234.observe(isRemoved());
+		if (gate1234.accept()) return false;
+		var gate1235 = BloodGate.FireManipulation_continueCast_gate2.observe(ownsCast());
+		if (gate1235.probe == 2) gate1235 = gate1235.observe(bPlayer.canBend(this));
+		if (gate1235.probe == 3) gate1235 = gate1235.observe(ownsCast());
+		if (gate1235.accept()) return true;
 		if (!isRemoved()) remove();
 		return false;
 	}
 
 	public void click() {
 		if (!continueCast()) return;
-		if (!committed || firing || charging || points.isEmpty() || getRunningTicks() <= formTicks) return;
-		Location aim = aimedPoint(Math.clamp(shieldRange, 1, 8) * 2);
+		double reach = BloodRules.torch_aim(committed, firing, charging, points.size(), getRunningTicks(), formTicks, shieldRange);
+		if (reach < 0) return;
+		Location aim = aimedPoint(reach);
 		if (aim == null) return;
 		charging = true;
 		focalPoint = aim;
@@ -135,19 +167,14 @@ public class FireManipulation extends FireAbility {
 	@Override
 	public void progress() {
 		if (!continueCast()) return;
-		if (getRunningTicks() > 1200) {
-			remove();
-			return;
-		}
+		int phase = BloodRules.fire_manipulation(getRunningTicks(), firing, charging, !firing && player.isSneaking());
+		if (phase == 0) { remove(); return; }
 		drySeen.clear();
-		if (firing) {
-			progressStream();
-		} else if (!player.isSneaking()) {
-			remove();
-		} else if (charging) {
-			gather();
-		} else {
-			drawShield();
+		switch (phase) {
+			case 1 -> drawShield();
+			case 2 -> gather();
+			case 3 -> progressStream();
+			default -> remove();
 		}
 	}
 
@@ -155,27 +182,49 @@ public class FireManipulation extends FireAbility {
 		Location eye = GeneralMethods.getBendingEye(player);
 		Location previous = eye;
 		Vector direction = eye.getDirection();
-		for (double distance = .25; distance <= range; distance += .25) {
-			Location next = eye.clone().add(direction.clone().multiply(distance));
+		double[] ray = new double[64 * 3];
+		int end = BloodRules.embers_path(direction.getX(), direction.getY(), direction.getZ(), range, .25, 0, ray);
+		for (int k = 0; k < end; k += 3) {
+			Location next = eye.clone().add(ray[k], ray[k + 1], ray[k + 2]);
 			if (!clear(previous, next, .05)) break;
 			previous = next;
 		}
-		return previous.distanceSquared(eye) >= .25 ? previous : null;
+		return BloodRules.flamefront_aim(previous.distanceSquared(eye)) ? previous : null;
 	}
 
 	private void drawShield() {
 		long now = getRunningTicks();
-		if (now * 50L > maxDuration) {
+		double reach = BloodRules.torch_drawing(now, maxDuration, shieldRange);
+		if (reach < 0) {
 			remove();
 			return;
 		}
 		Location eye = player.getEyeLocation();
-		points.entrySet().removeIf(entry -> now - entry.getValue() > 30
-				|| !entry.getKey().getWorld().equals(eye.getWorld()) || entry.getKey().distanceSquared(eye) > 400
-				|| GeneralMethods.isRegionProtectedFromBuild(this, entry.getKey()));
-		Location aim = aimedPoint(Math.clamp(shieldRange, 1, 8));
-		if (aim != null) {
-			if (!committed && !com.projectsevenhavens.ability.util.Stamina.spend(this, false)) {
+		if (!points.isEmpty()) {
+			long[] born = new long[points.size()];
+			double[] distances = new double[points.size()];
+			int i = 0;
+			for (var entry : points.entrySet()) {
+				Location point = entry.getKey();
+				born[i] = entry.getValue();
+				distances[i++] = point.getWorld().equals(eye.getWorld()) ? point.distanceSquared(eye) : Double.POSITIVE_INFINITY;
+			}
+			BloodRules.torch_strands(now, born, distances);
+			i = 0;
+			for (var it = points.keySet().iterator(); it.hasNext();) {
+				Location point = it.next();
+				var liveBranch442 = BloodGate.FireManipulation_drawShield_branch1.observe(distances[i++] < 0);
+				if (liveBranch442.probe == 2) liveBranch442 = liveBranch442.observe(GeneralMethods.isRegionProtectedFromBuild(this, point));
+				if (liveBranch442.accept()) it.remove();
+			}
+		}
+		Location aim = aimedPoint(reach);
+		double[] profile = new double[4];
+		int draw = BloodRules.flamefront_point(aim != null, committed, profile);
+		if (draw != 0) {
+			var gate1236 = BloodGate.FireManipulation_drawShield_gate1.observe(draw == 1);
+			if (gate1236.probe == 2) gate1236 = gate1236.observe(com.projectsevenhavens.ability.util.Stamina.spend(this, false));
+			if (gate1236.accept()) {
 				remove();
 				return;
 			}
@@ -185,42 +234,51 @@ public class FireManipulation extends FireAbility {
 				return;
 			}
 			// A repeated aim renews the newest point and its place in the ribbon.
-			if (!points.isEmpty() && points.lastEntry().getKey().distanceSquared(aim) < 1E-12) points.pollLastEntry();
-			if (points.size() >= 30 && !points.containsKey(aim)) points.remove(points.keySet().iterator().next());
+			int renew = BloodRules.torch_renew(points.size(), points.isEmpty() ? 0 : points.lastEntry().getKey().distanceSquared(aim),
+					points.containsKey(aim));
+			if (renew == 1) points.pollLastEntry();
+			if (renew == 2) points.pollFirstEntry();
 			points.put(aim, now);
 		}
 		for (Location point : points.keySet()) {
 			if (reactAt(point)) { remove(); return; }
-			render(point, 12, .25);
-			affect(point, point, .5, 1.2, shieldDamage);
+			render(point, (int) profile[0], profile[1]);
+			affect(point, point, profile[2], profile[3], shieldDamage);
 			if (isRemoved()) return;
 		}
 	}
 
 	private void gather() {
-		if (!focalPoint.getWorld().equals(player.getWorld()) || !FireBlast.hasLoadedPath(focalPoint, focalPoint)
-				|| GeneralMethods.isRegionProtectedFromBuild(this, focalPoint)
-				|| !GeneralMethods.projectileClear(castWorld, focalPoint.toVector(), .08)) { remove(); return; }
-		boolean gathered = true;
+		var gate1237 = BloodGate.FireManipulation_gather_gate1.observe(focalPoint.getWorld().equals(player.getWorld()));
+		if (gate1237.probe == 2) gate1237 = gate1237.observe(FireBlast.hasLoadedPath(focalPoint, focalPoint));
+		if (gate1237.probe == 3) gate1237 = gate1237.observe(GeneralMethods.isRegionProtectedFromBuild(this, focalPoint));
+		if (gate1237.probe == 4) gate1237 = gate1237.observe(GeneralMethods.projectileClear(castWorld, focalPoint.toVector(), .08));
+		if (gate1237.accept()) { remove(); return; }
+		int pending = 0;
+		double[] strand = new double[3];
 		Map<Location, Long> moved = new LinkedHashMap<>();
 		for (var entry : points.entrySet()) {
 			Location point = entry.getKey();
-			Location next = point.clone().add(focalPoint.toVector().subtract(point.toVector())
-					.multiply(Math.clamp(streamSpeed / 5, .01, .8)));
-			// Each strand can take a different route. Include the final snap to the common focus.
-			boolean arrived = next.distanceSquared(focalPoint) <= 1;
+			boolean arrived = BloodRules.embers_gather(point.getX(), point.getY(), point.getZ(),
+					focalPoint.getX(), focalPoint.getY(), focalPoint.getZ(), streamSpeed, strand);
+			Location next = point.clone();
+			next.setX(strand[0]);
+			next.setY(strand[1]);
+			next.setZ(strand[2]);
 			Location end = arrived ? focalPoint : next;
-			if (!AirMovementRoute.clear(this, point, end.toVector().subtract(point.toVector()), .08)
-					|| !clear(point, end, .08)) continue;
+			var gate1238 = BloodGate.FireManipulation_gather_gate2.observe(AirMovementRoute.clear(this, point, end.toVector().subtract(point.toVector()), .08));
+			if (gate1238.probe == 2) gate1238 = gate1238.observe(clear(point, end, .08));
+			if (gate1238.accept()) continue;
 			if (isRemoved()) return;
 			moved.put(next, entry.getValue());
-			render(next, Math.clamp(shieldParticles, 1, 16), .25);
-			gathered &= arrived;
+			render(next, shieldParticles, .25);
+			if (!arrived) ++pending;
 		}
 		points.clear();
-		if (moved.isEmpty()) {
+		int transition = BloodRules.flamefront_gather(moved.size(), pending);
+		if (transition < 0) {
 			remove();
-		} else if (gathered) {
+		} else if (transition > 0) {
 			shotPoint = focalPoint.clone();
 			firing = true;
 		} else {
@@ -231,82 +289,117 @@ public class FireManipulation extends FireAbility {
 	@Override
 	public void handleCollision(Collision collision) {
 		if (!collision.isRemovingFirst()) return;
-		if (charging && !firing && collision.getLocationFirst() != null) {
-			points.remove(collision.getLocationFirst());
-			if (!points.isEmpty()) return;
-		}
+		Location hit = charging && !firing ? collision.getLocationFirst() : null;
+		int contact = BloodRules.flamefront_collision(charging, firing, hit != null, hit != null && points.containsKey(hit), points.size());
+		if (contact != 0) points.remove(hit);
+		if (contact == 2) return;
 		super.handleCollision(collision);
 	}
 
 	public boolean isPreparing() {
-		return !isRemoved() && !firing;
+		var policy = BloodGate.FireManipulation_isPreparing;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isRemoved();
+		        case 2 -> firing;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public void slotChanged(int newSlot) {
-		if (!isRemoved() && newSlot != castSlot) remove();
+		var effectGate215 = BloodGate.FireManipulation_slotChanged_effect1.observe(isRemoved());
+		if (effectGate215.probe == 2) effectGate215 = effectGate215.observe(newSlot != castSlot);
+		if (effectGate215.accept()) remove();
 	}
 
 	public void release() {
 		if (isRemoved()) return;
-		if (!firing || player.getWorld() != castWorld) {
+		long[] clock = new long[1];
+		int transition = BloodRules.torch_release(firing, firing && player.getWorld() == castWorld, streamSneaking,
+				getRunningTicks(), clock);
+		if (transition < 0) {
 			remove();
-		} else if (streamSneaking) {
+		} else if (transition == 1) {
 			streamSneaking = false;
-			streamReleasedTick = getRunningTicks();
+			streamReleasedTick = clock[0];
 			streamSneakDirection = GeneralMethods.getBendingEye(player).getDirection();
 		}
 	}
 
 	private void progressStream() {
-		if (streamSneaking && !player.isSneaking()) release();
+		var effectGate216 = BloodGate.FireManipulation_progressStream_effect1.observe(streamSneaking);
+		if (effectGate216.probe == 2) effectGate216 = effectGate216.observe(player.isSneaking());
+		if (effectGate216.accept()) release();
 		if (isRemoved()) return;
-		if (!streamSneaking && getRunningTicks() - streamReleasedTick > 20
-				|| !shotPoint.getWorld().equals(player.getWorld())) {
+		double[] plan = new double[6];
+		int steps = BloodRules.flamefront_stream(streamSneaking, streamReleasedTick, getRunningTicks(), streamSpeed, streamParticles, plan);
+		var gate1239 = BloodGate.FireManipulation_progressStream_gate1.observe(steps == 0);
+		if (gate1239.probe == 2) gate1239 = gate1239.observe(shotPoint.getWorld().equals(player.getWorld()));
+		if (gate1239.accept()) {
 			remove();
 			return;
 		}
 		Vector direction = streamSneaking ? GeneralMethods.getBendingEye(player).getDirection() : streamSneakDirection;
-		double speed = Math.clamp(streamSpeed, .05, 4);
-		int steps = Math.max(1, (int) Math.ceil(speed / .25));
-		Vector step = direction.clone().multiply(speed / steps);
+		double[] cursor = {direction.getX(), direction.getY(), direction.getZ(), plan[1], steps, 0, 0, 0, 1};
 		Location from = shotPoint;
-		for (int i = 0; i < steps; i++) {
-			Location next = shotPoint.clone().add(step);
-			if (next.distanceSquared(origin) > streamRange * streamRange || !clear(shotPoint, next, .1)
-					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next) || FireShield.isWithinShield(next, player)) {
+		while (true) {
+			int action = BloodRules.torch_stream(shotPoint.getX(), shotPoint.getY(), shotPoint.getZ(),
+					origin.getX(), origin.getY(), origin.getZ(), streamRange, cursor);
+			if (action == 0) break;
+			Location next = shotPoint.clone();
+			next.setX(cursor[5]);
+			next.setY(cursor[6]);
+			next.setZ(cursor[7]);
+			var gate1240 = BloodGate.FireManipulation_progressStream_gate2.observe(action < 0);
+			if (gate1240.probe == 2) gate1240 = gate1240.observe(clear(shotPoint, next, plan[2]));
+			if (gate1240.probe == 3) gate1240 = gate1240.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(this, next));
+			if (gate1240.probe == 4) gate1240 = gate1240.observe(FireShield.isWithinShield(next, player));
+			if (gate1240.accept()) {
 				remove();
 				return;
 			}
 			if (reactAt(next, direction)) { remove(); return; }
 			shotPoint = next;
 		}
-		render(shotPoint, Math.clamp(streamParticles, 1, 100), .5);
-		affect(from, shotPoint, 1, 2, streamDamage);
+		render(shotPoint, (int) plan[0], plan[3]);
+		affect(from, shotPoint, plan[4], plan[5], streamDamage);
 	}
 
 	private void render(Location point, int count, double spread) {
 		playFirebendingParticles(point, count, spread, spread, spread);
 		emitFirebendingLight(point);
-		if (getRunningTicks() % 8 == 0) playFirebendingSound(point);
+		if (BloodRules.flamefront_sound(getRunningTicks())) playFirebendingSound(point);
 	}
 
 	private void affect(Location from, Location point, double halfExtent, double dryingRadius, double damage) {
-		if (getRunningTicks() >= minimumDamageTicks && hits.size() < 256) {
-			int checked = 0;
+		int budget = BloodRules.flamefront_window(getRunningTicks(), minimumDamageTicks, hits.size(), shieldPlan[1]);
+		if (budget > 0) {
 			for (Entity entity : ProjectileContact.between(this, from, point, halfExtent)) {
-				if (++checked > 64 || hits.size() >= 256) break;
-				if (!(entity instanceof LivingEntity living) || !canAffectTarget(this, living)
-						|| getRunningTicks() - hits.getOrDefault(living.getUniqueId(), -10L) < 10) continue;
+				var liveBranch443 = BloodGate.FireManipulation_affect_branch1.observe(budget-- == 0);
+				if (liveBranch443.probe == 2) liveBranch443 = liveBranch443.observe(hits.size() >= shieldPlan[1]);
+				if (liveBranch443.accept()) break;
+				if (!(entity instanceof LivingEntity living)) continue;
+				var liveBranch444 = BloodGate.FireManipulation_affect_branch2.observe(canAffectTarget(this, living));
+				if (liveBranch444.probe == 2) liveBranch444 = liveBranch444.observe(BloodRules.flamefront_contact(getRunningTicks(), hits.getOrDefault(living.getUniqueId(), (long) shieldPlan[2])));
+				if (liveBranch444.accept()) continue;
 				Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
-				if (!clear(point, center, .05) || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center) || FireShield.isWithinShield(center, player)) continue;
+				var gate1241 = BloodGate.FireManipulation_affect_gate1.observe(clear(point, center, .05));
+				if (gate1241.probe == 2) gate1241 = gate1241.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center));
+				if (gate1241.probe == 3) gate1241 = gate1241.observe(FireShield.isWithinShield(center, player));
+				if (gate1241.accept()) continue;
 				if (reactAt(center)) { remove(); return; }
 				double healthBefore = living.getHealth() + living.getAbsorptionAmount();
-				DamageHandler.damageEntity(living, damage, this);
-				if (!ownsCast()) {
-					if (!isRemoved()) remove();
+				boolean confirmed = DamageHandler.damageEntityConfirmed(living, damage, this);
+				boolean valid = ownsCast();
+				int result = BloodRules.flamefront_result(valid, !valid && isRemoved(), healthBefore,
+						valid && confirmed ? living.getHealth() + living.getAbsorptionAmount() : healthBefore);
+				if (result < 0) {
+					if (result == -2) remove();
 					return;
 				}
-				if (living.getHealth() + living.getAbsorptionAmount() < healthBefore) hits.put(living.getUniqueId(), getRunningTicks());
+				if (result > 0) hits.put(living.getUniqueId(), getRunningTicks());
 			}
 		}
 		dryNearby(point, dryingRadius);
@@ -314,50 +407,57 @@ public class FireManipulation extends FireAbility {
 
 	private void dryNearby(Location point, double radius) {
 		var world = point.getWorld();
-		for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
-			int x = point.getBlockX() + dx, z = point.getBlockZ() + dz;
+		if (drySeen.size() >= MAX_DRY_PROBES_PER_TICK) return;
+		int[] cells = new int[125 * 3];
+		int end = BloodRules.embers_dry(point.getX(), point.getY(), point.getZ(),
+				point.getBlockX(), point.getBlockY(), point.getBlockZ(), world.getMinHeight(), world.getMaxHeight(), radius, cells);
+		for (int k = 0; k < end && drySeen.size() < MAX_DRY_PROBES_PER_TICK; k += 3) {
+			int x = cells[k], z = cells[k + 2];
 			if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
-			for (int dy = -2; dy <= 2; dy++) {
-				if (drySeen.size() >= MAX_DRY_PROBES_PER_TICK) return;
-				int y = point.getBlockY() + dy;
-				if (y < world.getMinHeight() || y >= world.getMaxHeight()
-						|| point.distanceSquared(new Location(world, x + .5, y + .5, z + .5)) > radius * radius) continue;
-				Block block = world.getBlockAt(x, y, z);
-				if (drySeen.add(block)) dryContactedBlock(block, point, this);
-			}
+			Block block = world.getBlockAt(x, cells[k + 1], z);
+			if (drySeen.add(block)) dryContactedBlock(block, point, this);
 		}
 	}
 
 	private boolean clear(Location from, Location to, double width) {
-		if (!from.getWorld().equals(to.getWorld()) || GeneralMethods.isRegionProtectedFromBuild(this, to)) return false;
+		var gate1242 = BloodGate.FireManipulation_clear_gate1.observe(from.getWorld().equals(to.getWorld()));
+		if (gate1242.probe == 2) gate1242 = gate1242.observe(GeneralMethods.isRegionProtectedFromBuild(this, to));
+		if (gate1242.accept()) return false;
 		Vector delta = to.toVector().subtract(from.toVector());
 		var world = from.getWorld();
-		int steps = (int) Math.ceil(delta.length() / .2);
-		for (int step = 1; step <= steps; step++) {
-			Vector sample = from.toVector().add(delta.clone().multiply(step / (double) steps));
-			if (!GeneralMethods.projectileClear(world, sample, width)) return false;
-		}
+		double[] path = new double[32 * 3];
+		int end, first = 0;
+		do {
+			end = BloodRules.embers_path(delta.getX(), delta.getY(), delta.getZ(), -1, .2, first, path);
+			for (int k = 0; k < end; k += 3) {
+				Vector sample = from.toVector().add(new Vector(path[k], path[k + 1], path[k + 2]));
+				if (!GeneralMethods.projectileClear(world, sample, width)) return false;
+			}
+			first += end / 3;
+		} while (end == path.length);
 		return true;
 	}
 	@Override
 	public void remove() {
-		if (committed && !isRemoved()) bPlayer.addCooldown(this, charging || firing ? Math.max(streamCooldown, shieldCooldown) : shieldCooldown);
+		var effectGate217 = BloodGate.FireManipulation_remove_effect1.observe(committed);
+		if (effectGate217.probe == 2) effectGate217 = effectGate217.observe(isRemoved());
+		if (effectGate217.accept()) bPlayer.addCooldown(this, BloodRules.torch_recovery(charging, firing, shieldCooldown, streamCooldown));
 		super.remove();
 	}
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.FireManipulation.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireManipulation.isHarmlessAbility;
 	}
 
 	@Override
 	public long getCooldown() {
-		return 0;
+		return com.projectsevenhavens.util.BloodCatalog.FireManipulation.getCooldown;
 	}
 
 	@Override
@@ -386,7 +486,7 @@ public class FireManipulation extends FireAbility {
 
 	@Override
 	public double getCollisionRadius() {
-		return 0.4;
+		return com.projectsevenhavens.util.BloodCatalog.FireManipulation.getCollisionRadius;
 	}
 
     @Override public ElementalPart elementAt(org.bukkit.Location point) {

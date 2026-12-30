@@ -1,0 +1,105 @@
+// IceWall scans down through air, then up through a continuous supply.
+// Index zero stores the first upward probe. The host can jump directly
+// there on landing, preserving the full upward allowance at any depth.
+pub fn icefloor_surface(depth: i32, mut path: [i32]) -> i32 {
+    if depth <= 0 || path.len() < 1 + depth.to_u64() * 2 { return 0 }
+    let rise = 1 + depth.to_u64()
+    path[0] = rise.to_i32()
+    for i in 0..depth.to_u64() {
+        path[1+i] = -1
+        path[rise+i] = 1
+    }
+    1
+}
+
+// Growth and shattering are exclusive. After growth, use the same age
+// but sample readiness again. Only the first pulse starts the echo clock.
+priv const icefloor_op_retire: i32 = 1
+priv const icefloor_op_shatter: i32 = 2
+priv const icefloor_op_grow: i32 = 3
+priv const icefloor_op_creak: i32 = 4
+priv const icefloor_op_echo: i32 = 5
+pub fn icefloor_wall(advanced: bool, row: i32, top: i32, empty: bool, live: bool, age: i64, duration: i32, warned: i64, mut clock: [i64]) -> i32 {
+    if clock.len() < 3 { return icefloor_op_retire }
+    let phase = skating_wall(false, advanced, row, top, empty, live, age, duration, warned, mut clock)
+    if phase == 3 {
+        clock[2] = age
+        return icefloor_op_creak
+    }
+    if phase == 4 { return icefloor_op_echo }
+    if advanced { return 0 }
+    if phase < 0 { return icefloor_op_retire }
+    if phase == 1 { return icefloor_op_shatter }
+    if phase == 2 { return icefloor_op_grow }
+    0
+}
+
+// Terrain source probes must bracket the permission hook. On extraction
+// the exposure check follows each individual edit, before inspecting
+// the next cell. The adapter rolls back all acquired layers on failure.
+priv const icefloor_op_origin: i32 = 1
+priv const icefloor_op_access: i32 = 2
+priv const icefloor_op_intact: i32 = 3
+priv const icefloor_op_take: i32 = 4
+priv const icefloor_op_exposed: i32 = 5
+pub fn icefloor_draw(units: i32, extract: bool) -> i32 {
+    if extract {
+        return fatigue_then(icefloor_op_intact, fatigue_then(icefloor_op_take, icefloor_op_exposed))
+    }
+    if units == 1 { return 0 }
+    fatigue_then(icefloor_op_origin, fatigue_then(icefloor_op_access, icefloor_op_intact))
+}
+
+// A held surface must never be treated as ordinary terrain after a veto.
+// Contact and accepted held-water edits pay immediately, ordinary terrain
+// commits its own cooldown on the first successful frontier step.
+priv const icefloor_op_clear: i32 = 1
+priv const icefloor_op_live: i32 = 2
+priv const icefloor_op_surface: i32 = 3
+priv const icefloor_op_freeze: i32 = 4
+priv const icefloor_op_cool: i32 = 5
+priv const icefloor_op_cue: i32 = 6
+pub fn icefloor_frost(moving: bool, contact: bool, surface: bool, changed: bool, mut state: [i32]) -> i32 {
+    let reaction = hoarfrost_pulse(moving, contact, surface, changed, mut state)
+    if state[1] == 0 { return 0 }
+    let tail: i32 = 0
+    if state[2] != 0 { tail = fatigue_then(icefloor_op_cool, icefloor_op_cue) }
+    if reaction == 3 {
+        tail = fatigue_then(icefloor_op_surface, fatigue_then(icefloor_op_freeze, tail))
+    }
+    fatigue_then(icefloor_op_clear, fatigue_then(icefloor_op_live, tail))
+}
+
+// Shelves publish the layer before the payment callback so removal can
+// release it synchronously. A bottle never leaves a terrain source mark.
+priv const icefloor_op_bottle: i32 = 7
+priv const icefloor_op_draw: i32 = 8
+priv const icefloor_op_remember: i32 = 9
+priv const icefloor_op_formed: i32 = 10
+pub fn icefloor_shelf(exposed: bool, portable: bool) -> i32 {
+    if !exposed { return 0 }
+    let done = fatigue_then(icefloor_op_formed, fatigue_then(icefloor_op_cool, icefloor_op_cue))
+    if !portable { done = fatigue_then(icefloor_op_remember, done) }
+    let debit = if portable { icefloor_op_bottle } else { icefloor_op_draw }
+    fatigue_then(debit, fatigue_then(icefloor_op_live, done))
+}
+
+// The base of a double plant may only be borrowed after validating both
+// halves. Removing the top can run hooks, so check the base again before
+// installing the supporting tile. Keep all probes in the original order.
+priv const icefloor_op_soft: i32 = 1
+priv const icefloor_op_space: i32 = 2
+priv const icefloor_op_swimmer: i32 = 3
+priv const icefloor_op_pair: i32 = 4
+priv const icefloor_op_tile: i32 = 5
+priv const icefloor_op_attach: i32 = 6
+pub fn icefloor_tread(air: bool, water: bool, mut offsets: [i32]) -> i32 {
+    offsets[0] = 2
+    offsets[1] = 1
+    let route = fatigue_then(icefloor_op_tile, icefloor_op_attach)
+    route = fatigue_then(icefloor_op_pair, route)
+    route = fatigue_then(icefloor_op_swimmer, route)
+    route = fatigue_then(icefloor_op_space, route)
+    if air || water { return route }
+    fatigue_then(icefloor_op_soft, route)
+}

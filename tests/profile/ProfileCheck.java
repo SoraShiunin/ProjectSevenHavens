@@ -55,6 +55,7 @@ import com.projectsevenhavens.spirit.SpiritElement;
 import com.projectsevenhavens.storage.DBConnection;
 import com.projectsevenhavens.storage.PlayerProfile;
 import com.projectsevenhavens.util.ChatUtil;
+import com.projectsevenhavens.util.Cooldown;
 
 /** Single-use fixture for a disposable Spigot server with two connected loopback clients. */
 public final class ProfileCheck extends JavaPlugin implements Listener {
@@ -375,6 +376,7 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
 
         reviewedEdits();
         commandRoles();
+        blueFireAccess();
         timerGuards();
         step = "permanent edits";
         veto(Result.CHOOSE, Element.CHI, "choose chi");
@@ -584,6 +586,42 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
         mark("EDIT_REVIEWS_PASS");
     }
 
+    private void blueFireAccess() {
+        step = "BlueFire branch grants and menu permissions";
+        String declared = "bending.fire.bluefire", legacy = "bending.fire.bluefirebending";
+        require(!two.isOp() && !otherOriginal.hasElement(Element.FIRE)
+                && !otherOriginal.hasSubElementPermission(Element.BLUE_FIRE), "unexpected default BlueFire access");
+        var permission = two.addAttachment(this);
+        try {
+            // With list permission /b display Fire opens the paged catalog. Exercise
+            // DisplayCommand's branch link, which also requires a visible ability.
+            permission.setPermission("bending.command.list", false);
+            permission.setPermission("bending.ability.SuperHeat", true);
+            permission.setPermission(declared, true);
+            require(otherOriginal.hasSubElementPermission(Element.BLUE_FIRE), "declared BlueFire grant ignored");
+            command(one, "add Fire " + TWO);
+            require(otherOriginal.hasElement(Element.FIRE) && otherOriginal.hasSubElement(Element.BLUE_FIRE),
+                    "Fire addition missed the permitted BlueFire child");
+            var fire = reply(two, "display", "Fire");
+            require(fire.runs("/b display BlueFire"), "missing BlueFire branch link " + fire.lines);
+            permission.setPermission(legacy, false);
+            require(!otherOriginal.hasSubElementPermission(Element.BLUE_FIRE)
+                    && !reply(two, "display", "Fire").runs("/b display BlueFire"),
+                    "declared grant bypassed a legacy denial");
+            permission.unsetPermission(declared);
+            permission.setPermission(legacy, true);
+            require(otherOriginal.hasSubElementPermission(Element.BLUE_FIRE), "legacy BlueFire grant ignored");
+            permission.setPermission(declared, false);
+            require(!otherOriginal.hasSubElementPermission(Element.BLUE_FIRE), "legacy grant bypassed a declared denial");
+        } finally {
+            permission.remove();
+            if (otherOriginal.hasElement(Element.FIRE)) command(one, "remove " + TWO + " Fire");
+        }
+        require(!otherOriginal.hasSubElement(Element.BLUE_FIRE) && otherOriginal.savedElements().equals(List.of(Element.EARTH))
+                && otherOriginal.savedBinds().equals(Map.of(1, "EarthBlast")), "BlueFire fixture leaked a grant or altered Earth");
+        mark("BLUE_FIRE_ACCESS_PASS");
+    }
+
     private void timerGuards() {
         step = "named and bulk cooldown changes";
         var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
@@ -593,6 +631,18 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
                 "unsupported all-timer suggestions");
         original.addCooldown("MetalClips Shoot", 60_000L);
         original.addCooldown("AirBlast", 60_000L);
+        // Inspect the interval between a deadline and the next periodic cleanup without sleeping.
+        var expired = new Cooldown(System.currentTimeMillis() - 1L, false);
+        require(original.getCooldowns().putIfAbsent("WaterManipulation", expired) == null, "unexpected water cooldown");
+        try {
+            var view = reply(one, "cooldown", "view");
+            require(!original.isOnCooldown("WaterManipulation") && view.lines.stream().noneMatch(s -> s.contains("WaterManipulation"))
+                    && view.link(ClickEvent.Action.SUGGEST_COMMAND, "/b cooldown reset " + ONE + " MetalClips Shoot")
+                    && view.link(ClickEvent.Action.SUGGEST_COMMAND, "/b cooldown reset " + ONE + " AirBlast"),
+                    "cooldown view retained an expired timer or lost a live reset link");
+        } finally {
+            original.getCooldowns().remove("WaterManipulation", expired);
+        }
         command(one, "cooldown reset");
         command(one, "cd r AuditOne");
         require(original.isOnCooldown("AirBlast") && original.isOnCooldown("MetalClips Shoot"),
@@ -1002,6 +1052,7 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
     }
 
     private void commandDirectory() {
+        step = "command directory and shortcut help";
         var root = ProjectSevenHavens.plugin.getCommand("projectsevenhavens");
         var commands = com.projectsevenhavens.command.BendingCommand.instances;
         var aliases = new java.util.TreeSet<String>();
@@ -1034,7 +1085,14 @@ public final class ProfileCheck extends JavaPlugin implements Listener {
                 for (String alias : command.getAliases()) {
                     topics++;
                     var help = reply(viewer, "help", alias);
-                    if (help.lines.stream().noneMatch(line -> line.contains(command.getProperUse()))) otherTopics.add(alias);
+                    // The singular and plural topics share the detailed Team Combos guide.
+                    if (alias.equals("teamcombo")) {
+                        require(help.lines.stream().anyMatch(line -> line.contains("/b teamcombo <player>"))
+                                && help.lines.stream().anyMatch(line -> line.contains("/b teamcombo for status"))
+                                && help.lines.stream().anyMatch(line -> line.contains("/b teamcombo leave"))
+                                && help.lines.stream().anyMatch(line -> line.contains("/b teamcombo solo")) == viewer.isOp(),
+                                "teamcombo guide missing a command or exposing operator-only solo mode");
+                    } else if (help.lines.stream().noneMatch(line -> line.contains(command.getProperUse()))) otherTopics.add(alias);
                 }
             }
             require(otherTopics.isEmpty(), "shortcuts missing command help " + otherTopics);

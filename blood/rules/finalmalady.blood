@@ -1,0 +1,100 @@
+// Dark spirit clocks and contact gates. Re-read changing modifiers at
+// the same points as the world callbacks which can change them.
+
+// The listener and the active tick share the exact half-tick rounding.
+// Unlike the whole-cast lifetime this window is measured from capture.
+pub fn finalmalady_window(tick: i64, capture: i64, millis: i64, mut state: [f64]) -> bool {
+    if state.len() < 7 { return false }
+    state[6] = 128.0 * 128.0
+    tick.wrapping_sub(capture) < shadow_duration(millis)
+}
+
+// Grow the contact disc in six-degree steps independently of rope motion.
+pub fn finalmalady_tip(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, ox: f64, oy: f64, oz: f64, reach: f64, step: i32, radians: f64, pi: f64, mut tip: [f64]) -> bool {
+    let degrees = step.wrapping_add(1).wrapping_mul(6)
+    shadow_tip(x, y, z, dx, dy, dz, ox, oy, oz, reach, degrees.to_f64()*radians, pi, mut tip)
+}
+
+// A zero-radius tick has no rotation. Advancing ticks can still lack all
+// three secondary actions, so keep an explicit advance bit.
+pub fn finalmalady_storm(tick: i64, duration: i64, rotation: i32, radius: f64, pull: f64, pi: f64, radians: f64, mut storm: [f64]) -> i32 {
+    if storm.len() < 37 { return -1 }
+    let next = rotation.wrapping_add(1)
+    let actions = haunt_storm(tick, duration, next, radius, pull, pi, radians, mut storm)
+    if actions < 0 || storm[0] <= 0.0 { return actions }
+    storm[35] = next.to_f64()
+    storm[36] = 1.5
+    actions + 8
+}
+
+pub fn finalmalady_pull(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, strength: f64, mut impulse: [f64]) -> bool {
+    haunt_pull(x - tx, y - ty, z - tz, strength, mut impulse)
+}
+
+// Cache the fixed stance limits separately from the mutable display frame.
+pub fn finalmalady_stance(configured: f64, mut limits: [f64]) -> f64 {
+    if limits.len() < 4 { return 0.0 }
+    limits[0] = 8.0 * 8.0
+    limits[1] = 0.01
+    limits[2] = 3.0
+    limits[3] = 4.0
+    if configured.is_finite() { dark_bound(configured, 1.0, 32.0) } else { 16.0 }
+}
+
+pub fn finalmalady_malice(age: i32, cadence: i32, mut poses: [f64]) -> i32 {
+    let actions: i32 = if age % 10 == 0 { 1 } else { 0 }
+    if dark_malice(age, cadence, mut poses) { actions += 2 }
+    actions
+}
+
+// A release at the charge boundary is valid. Chime only on the exact
+// boundary while held, and only after the charging display callback.
+pub fn finalmalady_echo(tick: i64, charge: i64, release: bool, mut wave: [f64]) -> i32 {
+    if wave.len() < 4 { return -1 }
+    if release {
+        if tick < charge { return -1 }
+        wave[0] = 0.8
+        wave[1] = 0.7
+        wave[2] = 0.65
+        return 2
+    }
+    if tick != charge { return 0 }
+    wave[1] = 0.8
+    wave[2] = 0.7
+    1
+}
+
+// Apply the lifetime before the target and protection hooks. On each
+// shot, sample range again after shields have run and before the block
+// checks. A homing target must fit both the caster and origin envelopes.
+pub fn finalmalady_blast_setup(reach: f64, radius: f64, speed: f64) -> i64 {
+    if !shadow_tendril(reach, radius, speed) { return -1 }
+    1200
+}
+
+pub fn finalmalady_contact(distance: f64, reach: f64, radius: f64, core: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 2 || distance > reach { return false }
+    plan[0] = reach
+    plan[1] = damage_radius(radius, core)
+    true
+}
+
+// SinisterAura records its travel limit at creation. Reaching the final
+// radius still permits all five debuffs before retiring the cast.
+pub fn finalmalady_aura_setup(reach: f64, seconds: f64, power: i32, mut settings: [i32]) -> f64 {
+    if settings.len() < 8 { return 0.0 }
+    settings[2] = 32 * 32
+    settings[3] = gloom_op_slowness
+    settings[4] = gloom_op_fatigue
+    settings[5] = gloom_op_weakness
+    settings[6] = gloom_op_blindness
+    settings[7] = gloom_op_nausea
+    malice_aura(reach, seconds, power, mut settings)
+}
+
+pub fn finalmalady_aura(size: f64, reach: f64, speed: f64, displacement: f64, rotation: i32, radians: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 14 { return true }
+    let next = rotation.wrapping_add(1)
+    frame[13] = next.to_f64()
+    haunt_aura(size, reach, speed, displacement, next, radians, mut frame)
+}

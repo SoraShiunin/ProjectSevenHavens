@@ -1,0 +1,312 @@
+// Water actions use twentieths of a tick. Continuous movement, interval conversion
+// and discrete credits are intentionally independent of the global ability clock.
+priv fn wave_scale(amount: f64, rate: i32) -> f64 {
+    amount * rate.to_f64() / 20.0
+}
+
+pub fn wave_pace(amount: f64, rate: i32, interval: bool) -> f64 {
+    if !interval { return wave_scale(amount, rate) }
+    if amount <= 0.0 { return 0.0 }
+    amount * 20.0 / rate.to_f64()
+}
+
+// Keep a single rounding point after conversion. Saturate very long
+// intervals at the largest tick count representable by the Spigot API.
+pub fn wave_ticks(original: i64, rate: i32) -> i64 {
+    tuning_cooldown(wave_pace(original.to_f64(), rate, true))
+}
+
+// state = leftover credit, last observed tick. Missed ticks do not accumulate.
+pub fn wave_due(mut state: [i64], tick: i64, millis: i64, rate: i32) -> bool {
+    if state.len() < 2 || tick <= state[1] { return false }
+    state[1] = tick
+    let periods: i64 = 1
+    if millis > 50 { periods = 1 + (millis - 1) / 50 }
+    let cost = periods * 20
+    state[0] = std.num.min(state[0], cost - 1) + rate.to_i64()
+    if state[0] < cost { return false }
+    state[0] -= cost
+    true
+}
+
+pub fn wave_budget(mut state: [i64], original: i32, rate: i32) -> i32 {
+    if state.len() < 2 { return 0 }
+    let available = state[0] + std.num.max(0, original).to_i64() * rate.to_i64()
+    state[0] = available % 20
+    (available / 20).to_i32()
+}
+
+priv fn wave_norm2(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+// Compute the vertical lift and projected destination. Normalize again after
+// translation to match the actual stored endpoint at large world coordinates.
+// Result 0 = too close, 1 = invalid launch, 2 = paid draw may proceed.
+pub fn wave_launch(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, reach: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 8 || wave_norm2(x-tx, y-ty, z-tz) <= 1.0 { return 0 }
+    let top = if ty-y <= 2.0 { y+2.0 } else { ty-1.0 }
+    let lift = top-y
+    plan[0] = top
+    plan[1] = lift / std.f64.sqrt(lift*lift)
+    let squared = wave_norm2(tx-x, ty-top, tz-z)
+    if squared < 1e-10 || !reach.is_finite() || reach <= 0.0 { return 1 }
+    let distance = std.f64.sqrt(squared)
+    plan[2] = x + (tx-x)/distance * reach
+    plan[3] = top + (ty-top)/distance * reach
+    plan[4] = z + (tz-z)/distance * reach
+    let dx = plan[2]-x
+    let dy = plan[3]-top
+    let dz = plan[4]-z
+    let actual = std.f64.sqrt(wave_norm2(dx,dy,dz))
+    plan[5] = dx / actual
+    plan[6] = dy / actual
+    plan[7] = dz / actual
+    2
+}
+
+// Motion shared by redirected shots, river heads and suspended items.
+// A redirect requires a nonzero heading even for an aim inside a single cell.
+pub fn wave_motion(x: f64, y: f64, z: f64, speed: f64, redirect: bool, subdivide: bool, mut step: [f64]) -> i32 {
+    if step.len() < 3 { return 0 }
+    let squared = wave_norm2(x,y,z)
+    if redirect && squared < 1e-10 { return 0 }
+    if redirect || squared > speed * speed {
+        let distance = std.f64.sqrt(squared)
+        step[0] = x / distance * speed
+        step[1] = y / distance * speed
+        step[2] = z / distance * speed
+    } else {
+        step[0] = x
+        step[1] = y
+        step[2] = z
+    }
+    if !subdivide { return 1 }
+    let count: i32 = std.num.max(1, std.f64.ceil(std.f64.sqrt(wave_norm2(step[0],step[1],step[2]))).to_i32())
+    let factor = 1.0 / count.to_f64()
+    step[0] *= factor
+    step[1] *= factor
+    step[2] *= factor
+    count
+}
+
+// A punch sees either a held selection, a detached head still rising,
+// a steerable flight or a stale cast. A rising shot counts as in flight.
+pub fn wave_input(held: bool, flying: bool, falling: bool, rising: bool, present: bool) -> i32 {
+    if falling { return 0 }
+    if !flying && held { return 1 }
+    if !flying { return 0 }
+    if !present { return 0 }
+    if rising { 2 } else { 3 }
+}
+
+// Ordered per-frame decisions: recover, focus, turn, lift, advance, displace.
+pub fn wave_frame(falling: bool, flying: bool, rising: bool, displacing: bool, height: f64, top: f64) -> i32 {
+    if falling { return 0 }
+    if !flying { return 1 }
+    if rising && height >= top - 0.5 { return 2 }
+    if displacing { return 5 }
+    if rising { 3 } else { 4 }
+}
+
+pub fn wave_end(tx: f64, ty: f64, tz: f64, dx: f64, dy: f64, dz: f64, reach: f64) -> bool {
+    wave_norm2(tx,ty,tz) <= 1.0 || wave_norm2(dx,dy,dz) > reach * reach
+}
+
+pub fn wave_deflect(forward: f64, squared: f64, miss: f64, reach: f64, width: f64) -> bool {
+    let radius = if reach > 32.0 { 32.0 } else { reach }
+    let limit = if width > 8.0 { 8.0 } else { width }
+    forward > 0.0 && squared <= radius * radius && miss < limit
+}
+
+// A paid bubble detaches on release. The world adapter decides whether any
+// leases survive and handles the final revert. Return -1 to close immediately.
+pub fn wave_pocket(shrinking: bool, held: bool, crouching: bool, elapsed: i64, timeout: i64, radius: f64, limit: f64, speed: f64, mut next: [f64]) -> i32 {
+    if next.len() < 1 { return -1 }
+    let close_now = shrinking || (held && !crouching) || (!held && elapsed > std.num.max(0, timeout / 50)) || limit < radius
+    let amount = wave_scale(speed, 17)
+    if close_now {
+        next[0] = radius - amount
+        if next[0] <= 0.1 { return -1 }
+        return 1
+    }
+    next[0] = std.num.min(radius + amount, limit)
+    0
+}
+
+// Emit contiguous vertical spans instead of thousands of triples. Keep the
+// x/z/y sequence and inclusive cell-center tests of the water pocket and river.
+pub fn wave_columns(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, radius: f64, mut spans: [i32]) -> i32 {
+    let extent = std.f64.ceil(radius).to_i32()
+    if extent < 0 { return 0 }
+    let side = extent.to_u64()*2 + 1
+    if spans.len()/4/side < side { return -1 }
+    let squared = radius*radius
+    let n: u64 = 0
+    for ix in 0..side {
+        let cx = bx + ix.to_i32() - extent
+        let dx = cx.to_f64()+0.5-x
+        for iz in 0..side {
+            let cz = bz + iz.to_i32() - extent
+            let dz = cz.to_f64()+0.5-z
+            if dx*dx + dz*dz > squared { continue }
+            let low = extent+1
+            let high = -extent
+            for iy in 0..side {
+                let offset = iy.to_i32()-extent
+                let dy = (by+offset).to_f64()+0.5-y
+                if dx*dx + dy*dy + dz*dz > squared { continue }
+                if offset < low { low = offset }
+                high = offset
+            }
+            if low > high { continue }
+            spans[n] = cx
+            spans[n+1] = cz
+            spans[n+2] = by+low
+            spans[n+3] = by+high
+            n += 4
+        }
+    }
+    n.to_i32()
+}
+
+pub fn wave_tether(crouching: bool, distance: f64, minimum: f64, maximum: f64) -> f64 {
+    let stride = wave_scale(2.0, 17)
+    if crouching { return std.num.max(minimum, distance - stride) }
+    std.num.min(maximum, distance + stride)
+}
+
+// Preserve sideways and vertical swimming. A rider may leave the foam at
+// either edge, and the current never brakes someone already moving faster.
+pub fn wave_carry(length: f64, along: f64, offset2: f64, current: f64, speed: f64) -> f64 {
+    let remaining = length - along
+    if remaining <= 0.08 || along < -0.5 || offset2 - along*along > 0.25 { return -1.0 }
+    std.num.max(0.0, std.num.min(speed, std.num.min(remaining, speed) - current))
+}
+
+// Drawing attracts the school. Lifting a chosen fish uses its height to
+// determine vertical impulse while limiting the horizontal throw separately.
+pub fn wave_fish(lift: bool, x: f64, y: f64, z: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 { return false }
+    if lift {
+        let dx = x * 0.15
+        let dz = z * 0.15
+        let squared = dx*dx + dz*dz
+        if squared > 0.36 {
+            let distance = std.f64.sqrt(squared)
+            dx = dx / distance * 0.6
+            dz = dz / distance * 0.6
+        }
+        impulse[0] = dx
+        impulse[1] = std.num.clamp(0.45 + y*0.07, 0.42, 0.72)
+        impulse[2] = dz
+    } else {
+        let squared = wave_norm2(x,y,z)
+        if squared < 0.16 { return false }
+        let distance = std.f64.sqrt(squared)
+        impulse[0] = x / distance * 0.16
+        impulse[1] = y / distance * 0.16
+        impulse[2] = z / distance * 0.16
+    }
+    let factor = wave_scale(1.0, 17)
+    for i in 0..3 { impulse[i] *= factor }
+    true
+}
+
+// Stream follows the hand while held, switches to a flying hitbox on
+// release, then pulls toward the caster on a distant recall.
+pub fn wave_stream(held: bool, dispatched: bool, arrived: bool, distance2: f64, hx: f64, hy: f64, hz: f64, gx: f64, gy: f64, gz: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 5 { return false }
+    let moving = dispatched || !held
+    motion[3] = if held && distance2 > 16.0 { -0.5 } else { 0.5 }
+    motion[4] = if moving { 1.0 } else { 0.0 }
+    if !held {
+        motion[0] = gx
+        motion[1] = gy
+        motion[2] = gz
+        return true
+    }
+    let dx = gx-hx
+    let dy = gy-hy
+    let dz = gz-hz
+    let squared = wave_norm2(dx,dy,dz)
+    let factor = if squared > 1.0 { std.f64.sqrt(squared) } else { 1.0 }
+    motion[0] = dx / factor
+    motion[1] = dy / factor
+    motion[2] = dz / factor
+    arrived || wave_norm2(hx + motion[0] - gx, hy + motion[1] - gy, hz + motion[2] - gz) <= 2.25
+}
+
+// Cross-section of a skiff's path. Check both shoulders as well as the
+// center at the bow and at the far end of the next two ticks of travel.
+pub fn wave_bow(x: f64, z: f64, dx: f64, dz: f64, speed: f64, mut route: [f64]) -> f64 {
+    if route.len() < 12 { return 0.0 }
+    let distance = std.num.max(1.2, speed * 2.0)
+    for i in 0..6 {
+        let width = ((i / 2).to_f64() - 1.0) * 0.65
+        let forward = if i % 2 == 0 { 0.6 } else { distance }
+        route[i*2] = x + dx * forward + (-dz) * width
+        route[i*2+1] = z + dz * forward + dx * width
+    }
+    distance
+}
+
+// One charge tick may display readiness even when it falls off the normal
+// pulse cadence. A negative count suppresses visual emission.
+pub fn wave_gather(age: i64, charge: i32, mut spread: [f64]) -> i32 {
+    if spread.len() < 1 || (age % 2 != 0 && age != charge.to_i64()) { return -1 }
+    spread[0] = 0.18 - 0.14 * std.num.min(1.0, age.to_f64() / charge.to_f64())
+    if age < charge.to_i64() { 2 } else { 4 }
+}
+
+pub fn wave_repel(x: f64, z: f64, look_x: f64, look_z: f64, push: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 2 { return false }
+    let dx = x
+    let dz = z
+    if dx*dx + dz*dz < 0.000001 {
+        dx = look_x
+        dz = look_z
+    }
+    let squared = dx*dx + dz*dz
+    if squared < 0.000001 { return false }
+    let distance = std.f64.sqrt(squared)
+    impulse[0] = dx / distance * push
+    impulse[1] = dz / distance * push
+    true
+}
+
+// The first whip sample occupies the lift cell, with the same knockback as
+// subsequent moving samples. A step crossing the radius ends the entire lash.
+pub fn wave_whip(lifted: bool, reach: f64, hx: f64, hy: f64, hz: f64, ox: f64, oy: f64, oz: f64, x: f64, y: f64, z: f64, mut tip: [f64]) -> bool {
+    if tip.len() < 6 { return false }
+    tip[0] = if lifted { x } else { 0.0 }
+    tip[1] = if lifted { y } else { 0.0 }
+    tip[2] = if lifted { z } else { 0.0 }
+    tip[3] = x * 0.8
+    tip[4] = y * 0.8
+    tip[5] = z * 0.8
+    !(wave_norm2(hx + tip[0] - ox, hy + tip[1] - oy, hz + tip[2] - oz) > reach*reach)
+}
+
+// Material precedence matters for snow and finite plant sources. Values
+// identify ordinary water, vegetation, packed snow and general ice.
+pub fn wave_lash(whip: bool, vegetation: bool, snow: bool, ice: bool, damage: f64, reach: f64, mut stats: [f64]) -> i32 {
+    if stats.len() < 2 { return 0 }
+    stats[0] = std.num.clamp(damage, 0.0, 100.0)
+    stats[1] = std.num.clamp(reach, 1.0, 64.0)
+    if vegetation { return 1 }
+    if whip && snow { return 2 }
+    if ice { return 3 }
+    0
+}
+
+// Conversion pulses and the displayed charge share the same bounded clock.
+pub fn wave_conversion(age: i64, charge: i64, light: bool, mut orbit: [f64]) -> i32 {
+    if orbit.len() < 2 || charge <= 0 { return -1 }
+    let rate: i32 = if light { 17 } else { 16 }
+    orbit[0] = wave_scale(age.to_f64() * 50.0 / 180.0, rate)
+    orbit[1] = 0.4 + (age % 32).to_f64() / 20.0
+    if age != charge && age % 5 != 0 { return -1 }
+    if age >= charge { return 100 }
+    (age * 100 / charge).to_i32()
+}

@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -40,8 +43,8 @@ final class ElementEdits {
                     List.copyOf(profile.getSubElements()), profile.savedBinds());
             var previous = pending.remove(sender);
             long now = System.nanoTime();
-            if (confirming && previous != null && previous.change().equals(change)
-                    && now - previous.created() < 30_000_000_000L) return true;
+            if (BloodRules.menu_review_valid(confirming, previous != null && previous.change().equals(change),
+                    now, previous == null ? now : previous.created())) return true;
             pending.put(sender, new Pending(change, now));
             sender.sendMessage(UiColors.WARNING + summary);
             String confirmation = command + " " + FLAG;
@@ -56,10 +59,14 @@ final class ElementEdits {
 
     static boolean change(CommandSender sender, OfflineBendingPlayer profile, Element element,
                           PlayerChangeElementEvent.Result action, BooleanSupplier permitted) {
-        if (element == Element.GLOBAL || !permitted.getAsBoolean()) return false;
+        var liveBranch182 = BloodGate.ElementEdits_change_branch1.observe(element == Element.GLOBAL);
+        if (liveBranch182.probe == 2) liveBranch182 = liveBranch182.observe(permitted.getAsBoolean());
+        if (liveBranch182.accept()) return false;
         final boolean revoke = action == PlayerChangeElementEvent.Result.PERMAREMOVE;
         final boolean remove = action == PlayerChangeElementEvent.Result.REMOVE || revoke;
-        if (profile.isPermaRemoved() && !remove) return false;
+        var liveBranch183 = BloodGate.ElementEdits_change_branch2.observe(profile.isPermaRemoved());
+        if (liveBranch183.probe == 2) liveBranch183 = liveBranch183.observe(remove);
+        if (liveBranch183.accept()) return false;
         final List<Element> previous = profile.savedElements();
         final List<Element> view = profile.getElements();
         final List<SubElement> previousSubs = List.copyOf(profile.getSubElements());
@@ -73,35 +80,55 @@ final class ElementEdits {
         Bukkit.getPluginManager().callEvent(parentEvent);
         if (((Cancellable) parentEvent).isCancelled() || !current.getAsBoolean()) return false;
 
-        List<Element> parents = new ArrayList<>(previous);
-        List<SubElement> children = new ArrayList<>(previousSubs);
-        if (element instanceof SubElement child) {
-            if (remove) children.remove(child);
-            else if (!children.contains(child)) children.add(child);
-        } else if (remove) {
-            if (element == null) {
-                parents.clear();
-                children.clear();
-            } else {
-                parents.remove(element);
-                children.removeIf(child -> child.childOf(element) && parents.stream().noneMatch(child::childOf));
+        // Preserve object identity, order, and multi-parent relationships across veto callbacks.
+        boolean childEdit = element instanceof SubElement;
+        List<Element> requested = remove && element == null ? List.of()
+                : !remove && element == Element.AVATAR ? AVATAR : List.of(element);
+        int[] existing = new int[requested.size()], links = new int[previousSubs.size()];
+        for (int i = 0; i < existing.length; i++) {
+            existing[i] = (childEdit ? previousSubs : previous).indexOf(requested.get(i));
+        }
+        var liveBranch184 = BloodGate.ElementEdits_change_branch3.observe(remove);
+        if (liveBranch184.probe == 2) liveBranch184 = liveBranch184.observe(childEdit);
+        if (liveBranch184.probe == 3) liveBranch184 = liveBranch184.observe(element != null);
+        if (liveBranch184.accept()) {
+            for (int i = 0; i < links.length; i++) {
+                SubElement candidate = previousSubs.get(i);
+                if (!candidate.childOf(element)) continue;
+                links[i] = 1;
+                for (int p = 0; p < previous.size(); p++) {
+                    if (p != existing[0] && candidate.childOf(previous.get(p))) {
+                        links[i] = 2;
+                        break;
+                    }
+                }
             }
-        } else {
-            if (action == PlayerChangeElementEvent.Result.CHOOSE) {
-                parents.clear();
-                children.clear();
-            }
-            List<Element> requested = element == Element.AVATAR ? AVATAR : List.of(element);
-            for (Element parent : requested) if (!parents.contains(parent)) parents.add(parent);
+        }
+        int[] keep = new int[previous.size() + previousSubs.size()], append = new int[requested.size()];
+        boolean grantChildren = BloodRules.chat_elements(remove, action == PlayerChangeElementEvent.Result.CHOOSE,
+                childEdit, existing, links, keep, append);
+        List<Element> parents = new ArrayList<>();
+        List<SubElement> children = new ArrayList<>();
+        for (int i = 0; i < previous.size(); i++) if (keep[i] != 0) parents.add(previous.get(i));
+        for (int i = 0; i < previousSubs.size(); i++) if (keep[previous.size() + i] != 0) children.add(previousSubs.get(i));
+        for (int i = 0; i < append.length; i++) {
+            if (append[i] == 1) parents.add(requested.get(i));
+            if (append[i] == 2) children.add((SubElement) requested.get(i));
+        }
+        if (grantChildren) {
             if (profile instanceof BendingPlayer online) {
                 for (Element parent : requested) {
                     for (SubElement child : Element.getSubElements(parent)) {
-                        if (children.contains(child) || !online.hasSubElementPermission(child)) continue;
+                        var liveBranch185 = BloodGate.ElementEdits_change_branch4.observe(children.contains(child));
+                        if (liveBranch185.probe == 2) liveBranch185 = liveBranch185.observe(online.hasSubElementPermission(child));
+                        if (liveBranch185.accept()) continue;
                         var grant = new PlayerChangeSubElementEvent(sender, profile.getPlayer(), child,
                                 PlayerChangeSubElementEvent.Result.valueOf(action.name()));
                         Bukkit.getPluginManager().callEvent(grant);
                         if (!current.getAsBoolean()) return false;
-                        if (!grant.isCancelled() && online.hasSubElementPermission(child)) children.add(child);
+                        var liveBranch186 = BloodGate.ElementEdits_change_branch5.observe(grant.isCancelled());
+                        if (liveBranch186.probe == 2) liveBranch186 = liveBranch186.observe(online.hasSubElementPermission(child));
+                        if (liveBranch186.accept()) children.add(child);
                     }
                 }
             }
@@ -110,8 +137,12 @@ final class ElementEdits {
         // A veto must leave the temporary bar in place. Apply a successful edit to the underlying profile.
         if (profile instanceof BendingPlayer active && active.spiritSwitch().active()) {
             active.spiritSwitch().restore();
-            if (!permitted.getAsBoolean() || active.spiritSwitch().active() || profile.isPermaRemoved() != removed
-                    || !previous.equals(profile.getElements()) || !previousSubs.equals(profile.getSubElements())) return false;
+            var liveBranch187 = BloodGate.ElementEdits_change_branch6.observe(permitted.getAsBoolean());
+            if (liveBranch187.probe == 2) liveBranch187 = liveBranch187.observe(active.spiritSwitch().active());
+            if (liveBranch187.probe == 3) liveBranch187 = liveBranch187.observe(profile.isPermaRemoved() != removed);
+            if (liveBranch187.probe == 4) liveBranch187 = liveBranch187.observe(previous.equals(profile.getElements()));
+            if (liveBranch187.probe == 5) liveBranch187 = liveBranch187.observe(previousSubs.equals(profile.getSubElements()));
+            if (liveBranch187.accept()) return false;
         }
         if (revoke) {
             profile.revokePermanentBending();
@@ -122,8 +153,12 @@ final class ElementEdits {
             profile.getSubElements().addAll(children);
             profile.saveElementAccess();
         }
-        if (profile instanceof BendingPlayer active && (remove || action == PlayerChangeElementEvent.Result.CHOOSE)) {
+        if (profile instanceof BendingPlayer active) {
+            var liveBranch188 = BloodGate.ElementEdits_change_branch7.observe(remove);
+            if (liveBranch188.probe == 2) liveBranch188 = liveBranch188.observe(action == PlayerChangeElementEvent.Result.CHOOSE);
+            if (liveBranch188.accept()) {
             active.removeUnusableAbilities();
+        }
         }
         return true;
     }

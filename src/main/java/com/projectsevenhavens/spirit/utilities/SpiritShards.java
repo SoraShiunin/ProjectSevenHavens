@@ -1,8 +1,11 @@
 package com.projectsevenhavens.spirit.utilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.GeneralMethods;
-import com.projectsevenhavens.ability.util.ChargeParticles;
 import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -49,24 +52,27 @@ public final class SpiritShards {
     /** Counter-rotating light and dark facets converge, then pulse in a steady ready ring. */
     public void beamCharge(SpiritAbility cast, long duration) {
         long age = cast.getRunningTicks();
-        double progress = ChargeParticles.progress(age, duration);
         double pulse = age >= duration ? Math.sin((age - duration) * .3) : 0;
-        double radius = .87 - .38 * progress + .04 * pulse;
-        double turn = (palette == SpiritPalette.DARK ? -1 : 1) * (.13 * Math.min(age, duration) + .04 * age);
-        Location center = cast.getPlayer().getLocation().add(0, .62 + .33 * progress, 0);
+        double[] frame = new double[6];
+        if (!BloodRules.soul_beam(age, duration, palette == SpiritPalette.DARK, pulse, frame)) return;
+        double radius = frame[0], turn = frame[1];
+        Location center = cast.getPlayer().getLocation().add(0, frame[2], 0);
         var world = center.getWorld();
         for (int i = 0; i < count && !cast.isRemoved(); i++) {
             double angle = turn + i * Math.TAU / count;
-            double lift = (i % 2 == 0 ? .27 : -.27) * (1 - progress);
+            double lift = i % 2 == 0 ? frame[3] : -frame[3];
             Location at = center.clone().add(radius * Math.cos(angle), lift, radius * Math.sin(angle));
-            if (at.getBlockY() < world.getMinHeight() || at.getBlockY() >= world.getMaxHeight()
-                    || !world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)
-                    || !world.getWorldBorder().isInside(at) || GeneralMethods.isRegionProtectedFromBuild(cast, at)) {
+            var gate2168 = BloodGate.SpiritShards_beamCharge_gate1.observe(at.getBlockY() < world.getMinHeight());
+            if (gate2168.probe == 2) gate2168 = gate2168.observe(at.getBlockY() >= world.getMaxHeight());
+            if (gate2168.probe == 3) gate2168 = gate2168.observe(!world.isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4));
+            if (gate2168.probe == 4) gate2168 = gate2168.observe(world.getWorldBorder().isInside(at));
+            if (gate2168.probe == 5) gate2168 = gate2168.observe(GeneralMethods.isRegionProtectedFromBuild(cast, at));
+            if (gate2168.accept()) {
                 hide(i);
                 continue;
             }
-            float length = (float) (.14 + .11 * progress + .04 * pulse);
-            place(i, at, palette.segment(i), .085F, length, .085F, -angle, (1 - progress) * .9);
+            float length = (float) frame[4];
+            place(i, at, palette.segment(i), .085F, length, .085F, -angle, frame[5]);
         }
     }
 

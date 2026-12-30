@@ -1,5 +1,10 @@
 package com.projectsevenhavens.earthbending.lava;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.ArrayList;
@@ -12,7 +17,6 @@ import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 
@@ -39,6 +43,14 @@ public class LavaFlow extends LavaAbility {
 
 	private final java.util.Map<java.util.UUID, Long> lastContact = new java.util.HashMap<>();
     private boolean removing;
+    private final int[] flowCells = new int[41 * 41];
+    private final double[] flowState = new double[2];
+    private final int[] probe = new int[4];
+    private final double[] chance = new double[1];
+    private final int[] downward = new int[16], upward = new int[8], links = new int[8];
+    private final int[] dryCell = new int[15], lavaCell = new int[15];
+    private final int[] bed = new int[8];
+    private final int coverDepth = BloodRules.hotstone_profile(downward, upward, links, dryCell, lavaCell, bed);
 	private boolean makeLava;
 	private boolean paid;
 	private int naturalCells;
@@ -96,7 +108,9 @@ public class LavaFlow extends LavaAbility {
 	 */
 	public LavaFlow(final Player player, final AbilityType type) {
 		super(player);
-		if (this.bPlayer == null || !this.bPlayer.canLavabend()) {
+		var gate1036 = BloodGate.LavaFlow_LavaFlow_gate1.observe(this.bPlayer == null);
+		if (gate1036.probe == 2) gate1036 = gate1036.observe(this.bPlayer.canLavabend());
+		if (gate1036.accept()) {
 			return;
 		}
 
@@ -112,7 +126,9 @@ public class LavaFlow extends LavaAbility {
 		this.affectedBlocks = new ArrayList<TempBlock>();
 		this.tasks = new ArrayList<BukkitRunnable>();
 		this.revertMaterial = Material.matchMaterial(getConfig().getString("Abilities.Earth.LavaFlow.RevertMaterial", "COAL_ORE"));
-		if (revertMaterial == null || !revertMaterial.isBlock()) revertMaterial = Material.COAL_ORE;
+		var effectGate177 = BloodGate.LavaFlow_LavaFlow_effect1.observe(revertMaterial == null);
+		if (effectGate177.probe == 2) effectGate177 = effectGate177.observe(revertMaterial.isBlock());
+		if (effectGate177.accept()) revertMaterial = Material.COAL_ORE;
 
 		this.shiftCooldown = getConfig().getLong("Abilities.Earth.LavaFlow.ShiftCooldown");
 		this.shiftPlatformRadius = getConfig().getDouble("Abilities.Earth.LavaFlow.ShiftPlatformRadius");
@@ -139,13 +155,10 @@ public class LavaFlow extends LavaAbility {
 		// A second Sneak press retires the held/released pool, even during recovery.
 		for (LavaFlow flow : getAbilities(player, LavaFlow.class)) {
 			if (flow.isRemoved()) continue;
-			if (flow.type == AbilityType.SHIFT) {
-				if (type == AbilityType.SHIFT) {
-					if (flow.ageTicks > 1 || flow.removing) flow.removeSlowly();
-					return;
-				}
-				if (!flow.removing) return;
-			} else if (!flow.paid) return; // Do not queue unpaid clicks during the melt delay.
+			int input = BloodRules.melt_flow_input(flow.type == AbilityType.SHIFT, flow.removing,
+					flow.ageTicks, flow.paid, type == AbilityType.SHIFT);
+			if (input == 2) flow.removeSlowly();
+			if (input != 0) return;
 		}
 		if (this.bPlayer.isOnCooldown("LavaFlow")) return;
 
@@ -153,96 +166,127 @@ public class LavaFlow extends LavaAbility {
 		TempBlock passive = null;
 		if (type == AbilityType.SHIFT) {
 			source = loadedBlock(player.getLocation().subtract(0, 1, 0));
-			if (source == null || TempBlock.isTempBlock(source)) return;
+			var gate1037 = BloodGate.LavaFlow_LavaFlow_gate2.observe(source == null);
+			if (gate1037.probe == 2) gate1037 = gate1037.observe(TempBlock.isTempBlock(source));
+			if (gate1037.accept()) return;
 		} else {
 			this.recalculateAttributes();
 			source = BlockSource.earthTarget(player, this.clickRange);
-			if (source == null || !BlockSource.permitted(player, source)) return;
+			var gate1038 = BloodGate.LavaFlow_LavaFlow_gate3.observe(source == null);
+			if (gate1038.probe == 2) gate1038 = gate1038.observe(BlockSource.permitted(player, source));
+			if (gate1038.accept()) return;
 			if (DensityShift.isPassiveSand(source)) passive = TempBlock.get(source);
 			this.makeLava = !isLava(source);
-			if (passive == null && TempBlock.isTempBlock(source)
-					&& (this.makeLava || !isLavaFlowBlock(TEMP_LAVA_BLOCKS, source))) return;
+			var decision583 = BloodGate.LavaFlow_LavaFlow_decision1.observe(passive == null);
+			if (decision583.probe == 2) decision583 = decision583.observe(TempBlock.isTempBlock(source));
+			boolean temporary = decision583.accept();
+			var decision584 = BloodGate.LavaFlow_LavaFlow_decision2.observe(temporary);
+			if (decision584.probe == 2) decision584 = decision584.observe(this.makeLava);
+			if (decision584.probe == 3) decision584 = decision584.observe(isLavaFlowBlock(TEMP_LAVA_BLOCKS, source));
+			boolean owned = decision584.accept();
+			if (!BloodRules.molten_source(passive != null, temporary, !this.makeLava, owned)) return;
 		}
-		if ((passive == null && !this.isEarthbendable(source)) || source.getState() instanceof org.bukkit.block.TileState
-				|| GeneralMethods.isRegionProtectedFromBuild(this, source.getLocation())) return;
+		var gate1039 = BloodGate.LavaFlow_LavaFlow_gate4.observe(passive == null);
+		if (gate1039.probe == 2) gate1039 = gate1039.observe(this.isEarthbendable(source));
+		if (gate1039.probe == 3) gate1039 = gate1039.observe(source.getState() instanceof org.bukkit.block.TileState);
+		if (gate1039.probe == 4) gate1039 = gate1039.observe(GeneralMethods.isRegionProtectedFromBuild(this, source.getLocation()));
+		if (gate1039.accept()) return;
 		this.origin = source.getLocation();
 		this.start(false);
-		if (passive != null && isStarted() && !isRemoved()) {
+		var gate1040 = BloodGate.LavaFlow_LavaFlow_gate5.observe(passive != null);
+		if (gate1040.probe == 2) gate1040 = gate1040.observe(isStarted());
+		if (gate1040.probe == 3) gate1040 = gate1040.observe(isRemoved());
+		if (gate1040.accept()) {
 			// Start listeners can veto the cast or replace the selected layer.
 			var original = passive.getState().getBlockData();
-			if (!BlockSource.permitted(player, source) || isRemoved() || TempBlock.get(source) != passive
-					|| !DensityShift.isPassiveSand(source)) {
+			var gate1041 = BloodGate.LavaFlow_LavaFlow_gate6.observe(BlockSource.permitted(player, source));
+			if (gate1041.probe == 2) gate1041 = gate1041.observe(isRemoved());
+			if (gate1041.probe == 3) gate1041 = gate1041.observe(TempBlock.get(source) != passive);
+			if (gate1041.probe == 4) gate1041 = gate1041.observe(DensityShift.isPassiveSand(source));
+			if (gate1041.accept()) {
 				remove();
 				return;
 			}
 			DensityShift.revertSand(source);
-			if (!BlockSource.loaded(source.getLocation()) || TempBlock.isTempBlock(source)
-					|| !source.getBlockData().equals(original) || !isEarthbendable(source)) remove();
+			var liveBranch329 = BloodGate.LavaFlow_open_branch1.observe(BlockSource.loaded(source.getLocation()));
+			if (liveBranch329.probe == 2) liveBranch329 = liveBranch329.observe(TempBlock.isTempBlock(source));
+			if (liveBranch329.probe == 3) liveBranch329 = liveBranch329.observe(source.getBlockData().equals(original));
+			if (liveBranch329.probe == 4) liveBranch329 = liveBranch329.observe(isEarthbendable(source));
+			if (liveBranch329.accept()) remove();
 		}
 	}
 
 	@Override
 	public void progress() {
-		if (isRemoved() || removing) return;
+		var gate1042 = BloodGate.LavaFlow_progress_gate1.observe(isRemoved());
+		if (gate1042.probe == 2) gate1042 = gate1042.observe(removing);
+		if (gate1042.accept()) return;
 		final boolean radial = type == AbilityType.SHIFT;
-		final long age = ++ageTicks;
-		final long lifetime = ticks(radial ? shiftRemoveDelay : makeLava ? clickLavaCleanupDelay : clickLandCleanupDelay);
-		if (age > lifetime || radial && shiftCounter > 0 || !player.isOnline() || player.isDead()
-				|| player.getWorld() != world || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		long[] clock = new long[2];
+		boolean running = BloodRules.melt_flow_clock(radial, makeLava, ageTicks, shiftCounter,
+				shiftRemoveDelay, clickLavaCleanupDelay, clickLandCleanupDelay, clock);
+		final long age = ageTicks = clock[0];
+		var gate1043 = BloodGate.LavaFlow_progress_gate2.observe(running);
+		if (gate1043.probe == 2) gate1043 = gate1043.observe(player.isOnline());
+		if (gate1043.probe == 3) gate1043 = gate1043.observe(player.isDead());
+		if (gate1043.probe == 4) gate1043 = gate1043.observe(player.getWorld() != world);
+		if (gate1043.probe == 5) gate1043 = gate1043.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate1043.accept()) {
 			removeSlowly();
 			return;
 		}
-		if (radial && !player.isSneaking()) {
-			releaseRadial();
-			return;
-		}
+		int end = BloodRules.melt_spread(radial, radial && player.isSneaking(), clickIsFinished, makeLava, age,
+				clickLavaDelay, clickLandDelay, currentRadius, clickLavaRadius, clickLandRadius, shiftMaxRadius,
+				shiftFlowSpeed, flowCells, flowState);
+		if (end == -2) { releaseRadial(); return; }
+		if (end == -3) return;
+		if (end < 0) throw new IllegalStateException("LavaFlow grid overflow");
 		if (radial) {
-			double limit = Math.clamp(shiftMaxRadius, 0, 20);
-			currentRadius = Math.clamp(currentRadius + shiftFlowSpeed, 0, limit);
-			shiftIsFinished = currentRadius >= limit;
-		} else if (clickIsFinished) return;
-
-		final double radius = radial ? currentRadius : Math.clamp(makeLava ? clickLavaRadius : clickLandRadius, 0, 20);
-		final int extent = (int) Math.ceil(radius);
-		final long delay = radial ? 0 : ticks(makeLava ? clickLavaDelay : clickLandDelay);
-		final double front = .5 + Math.max(0, age - delay) * .5;
+			currentRadius = flowState[0];
+			shiftIsFinished = flowState[1] != 0;
+		}
 		final var random = java.util.concurrent.ThreadLocalRandom.current();
 		boolean pending = false;
-		for (int x = -extent; x <= extent; x++) {
-			for (int z = -extent; z <= extent; z++) {
-				if (isRemoved() || removing) return;
-				// The platform is centred on the foundation cell, independently of sub-block player position.
-				double distance = x * x + z * z;
-				if (distance >= radius * radius || radial && distance <= shiftPlatformRadius * shiftPlatformRadius) continue;
-				Block cell = loadedSurface(origin.clone().add(x, 0, z));
-				if (cell == null || GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())) continue;
-				if (age < delay || !radial && makeLava && distance > front * front) {
-					pending = true;
-					if (random.nextDouble() < particleDensity / 5)
-						world.spawnParticle(Particle.LAVA, cell.getLocation().add(.5, 1, .5), 1, .3, .3, .3, 0);
-				} else if (radial) {
-					if (!isLava(cell) && (distance < shiftPlatformRadius * 4 || connected(cell))) createLava(cell);
-				} else if (makeLava && !isLava(cell)) {
-					pending = true;
-					if (random.nextDouble() < lavaCreateSpeed) createLava(cell);
-				} else if (!makeLava && isLava(cell)) {
-					pending = true;
-					if (random.nextDouble() < landCreateSpeed) removeLava(cell);
-				}
+		for (int i = 0; i < end; i++) {
+			var gate1044 = BloodGate.LavaFlow_progress_gate3.observe(isRemoved());
+			if (gate1044.probe == 2) gate1044 = gate1044.observe(removing);
+			if (gate1044.accept()) return;
+			int packed = flowCells[i];
+			if (!BloodRules.molten_probe(radial, packed, shiftPlatformRadius, downwardFlow, upwardFlow, probe)) continue;
+			Block cell = loadedSurface(origin.clone().add(probe[0], 0, probe[1]));
+			var gate1045 = BloodGate.LavaFlow_progress_gate4.observe(cell == null);
+			if (gate1045.probe == 2) gate1045 = gate1045.observe(GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation()));
+			if (gate1045.accept()) continue;
+			int action = BloodRules.molten_cell(radial, packed, shiftPlatformRadius, makeLava,
+					particleDensity, lavaCreateSpeed, landCreateSpeed, chance);
+			int policy = (action == BloodRules.MOLTEN_OP_SPARK || !isLava(cell) ? dryCell : lavaCell)[action];
+			if (policy == BloodRules.LAVABED_OP_IGNORE) continue;
+			if (policy == BloodRules.LAVABED_OP_ROLL) {
+				pending = true;
+				action = BloodRules.lavabed_draw(action, random.nextDouble(), chance[0]);
+			}
+			switch (action) {
+				case BloodRules.MOLTEN_OP_SEED -> createLava(cell);
+				case BloodRules.MOLTEN_OP_EXTEND -> { if (connected(cell)) createLava(cell); }
+				case BloodRules.MOLTEN_OP_SPARK ->
+					world.spawnParticle(Particle.LAVA, cell.getLocation().add(.5, 1, .5), 1, .3, .3, .3, 0);
+				case BloodRules.MOLTEN_OP_COOL -> removeLava(cell);
 			}
 		}
 		if (!radial) clickIsFinished = !pending;
 	}
 
 	private boolean connected(Block cell) {
-		for (BlockFace face : List.of(BlockFace.NORTH, BlockFace.EAST, BlockFace.SOUTH, BlockFace.WEST)) {
-			Block neighbor = loadedBlock(cell.getLocation().add(face.getModX(), 0, face.getModZ()));
-			if (neighbor != null && isLava(neighbor)) return true;
+		for (int i = 0; i < links.length; i += 2) {
+			Block neighbor = loadedBlock(cell.getLocation().add(links[i], 0, links[i+1]));
+			var gate1046 = BloodGate.LavaFlow_connected_gate1.observe(neighbor != null);
+			if (gate1046.probe == 2) gate1046 = gate1046.observe(isLava(neighbor));
+			if (gate1046.accept()) return true;
 		}
 		return false;
 	}
 	private static long ticks(double milliseconds) {
-		return Math.max(0, (long) Math.ceil(milliseconds / 50.0));
+		return BloodRules.molten_ticks(milliseconds);
 	}
 
 	private static Block loadedBlock(Location point) {
@@ -252,16 +296,18 @@ public class LavaFlow extends LavaAbility {
 	private Block loadedSurface(Location point) {
 		Block top = loadedBlock(point);
 		if (top == null) return null;
-		final boolean searchDown = top.getType().isAir();
-		final int limit = searchDown ? Math.clamp(this.downwardFlow, 0, 16) : Math.clamp(this.upwardFlow, 0, 8);
-		for (int delta = 1; delta <= limit; delta++) {
-			final Block next = loadedBlock(point.clone().add(0, searchDown ? -delta : delta, 0));
+		final int row = top.getType().isAir() ? 4 : 0;
+		final int[] offsets = bed[row+1] < 0 ? downward : upward;
+		final int limit = probe[bed[row]] * bed[row+1];
+		for (int index = 0; index < limit; index++) {
+			final Block next = loadedBlock(point.clone().add(0, offsets[index], 0));
 			if (next == null) return null;
-			if (!searchDown && next.getType().isAir()) break;
+			final int step = bed[row + (next.getType().isAir() ? 3 : 2)];
+			if (step == BloodRules.HOTSTONE_OP_LEAVE) break;
 			top = next;
-			if (searchDown && !next.getType().isAir()) break;
+			if (step == BloodRules.HOTSTONE_OP_TAKE) break;
 		}
-		for (int n = 0; n < 2 && (isPlant(top) || top.getType() == Material.SNOW); n++) {
+		for (int n = 0; n < coverDepth && (isPlant(top) || top.getType() == Material.SNOW); n++) {
 			top = loadedBlock(top.getLocation().subtract(0, 1, 0));
 			if (top == null) return null;
 		}
@@ -271,17 +317,37 @@ public class LavaFlow extends LavaAbility {
 	private boolean commitChange() {
 		if (paid) return true;
 		paid = com.projectsevenhavens.ability.util.Stamina.spend(this, false);
-		if (paid && type == AbilityType.CLICK) bPlayer.addCooldown("LavaFlow", makeLava ? clickLavaCooldown : clickLandCooldown);
-		if (!paid) removeSlowly();
-		return paid && !isRemoved() && !removing;
+		long[] timer = new long[1];
+		switch (BloodRules.molten_payment(paid, type == AbilityType.CLICK, makeLava, clickLavaCooldown, clickLandCooldown, timer)) {
+			case BloodRules.MOLTEN_OP_DELAY -> bPlayer.addCooldown("LavaFlow", timer[0]);
+			case BloodRules.MOLTEN_OP_STOP -> removeSlowly();
+		}
+		var decision585 = BloodGate.LavaFlow_commitChange_decision1.observe(paid);
+		if (decision585.probe == 2) decision585 = decision585.observe(isRemoved());
+		if (decision585.probe == 3) decision585 = decision585.observe(removing);
+		return decision585.accept();
 	}
 
 	private boolean editable(Block cell) {
-		return cell != null && cell.getWorld() == world && loadedBlock(cell.getLocation()) != null
-				&& !TempBlock.isTempBlock(cell) && !EarthAbility.getMovedEarth().containsKey(cell)
-				&& !(cell.getState() instanceof org.bukkit.block.TileState)
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation())
-				&& !isRemoved() && !removing && player.isOnline() && !player.isDead() && player.getWorld() == world;
+		var policy = BloodGate.LavaFlow_editable;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> cell != null;
+		        case 2 -> cell.getWorld() == world;
+		        case 3 -> loadedBlock(cell.getLocation()) != null;
+		        case 4 -> TempBlock.isTempBlock(cell);
+		        case 5 -> EarthAbility.getMovedEarth().containsKey(cell);
+		        case 6 -> cell.getState() instanceof org.bukkit.block.TileState;
+		        case 7 -> GeneralMethods.isRegionProtectedFromBuild(this, cell.getLocation());
+		        case 8 -> isRemoved();
+		        case 9 -> removing;
+		        case 10 -> player.isOnline();
+		        case 11 -> player.isDead();
+		        case 12 -> player.getWorld() == world;
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private void track(TempBlock layer, Map<Block, TempBlock> index) {
@@ -295,46 +361,68 @@ public class LavaFlow extends LavaAbility {
 	}
 
 	public void createLava(final Block block) {
-		if (naturalCells >= 1024 || !editable(block) || !block.getType().isSolid()
-				|| !(isEarth(block) || isSand(block) || isMetal(block))) return;
+		var decision586 = BloodGate.LavaFlow_createLava_decision1.observe(BloodRules.molten_terrain_limit(false, naturalCells));
+		if (decision586.probe == 2) decision586 = decision586.observe(editable(block));
+		if (decision586.probe == 3) decision586 = decision586.observe(block.getType().isSolid());
+		if (decision586.probe == 4) decision586 = decision586.observe(isEarth(block));
+		if (decision586.probe == 5) decision586 = decision586.observe(isSand(block));
+		if (decision586.probe == 6) decision586 = decision586.observe(isMetal(block));
+		if (decision586.accept()) return;
 
 		// Payment and protection hooks may replace the floor or its cover before the first write.
 		List<org.bukkit.block.BlockState> before = new ArrayList<>(3);
 		before.add(block.getState());
 		Block above = loadedBlock(block.getLocation().add(0, 1, 0));
 		if (above == null) return;
-		if (isPlant(above) || above.getType() == Material.SNOW) {
+		var gate1047 = BloodGate.LavaFlow_createLava_gate1.observe(isPlant(above));
+		if (gate1047.probe == 2) gate1047 = gate1047.observe(above.getType() == Material.SNOW);
+		if (gate1047.accept()) {
 			if (!editable(above)) return;
 			before.add(above.getState());
 			Block upper = loadedBlock(above.getLocation().add(0, 1, 0));
-			if (upper != null && isPlant(upper)) {
+			var gate1048 = BloodGate.LavaFlow_createLava_gate2.observe(upper != null);
+			if (gate1048.probe == 2) gate1048 = gate1048.observe(isPlant(upper));
+			if (gate1048.accept()) {
 				if (!editable(upper)) return;
 				before.add(upper.getState());
 			}
 		}
-		if (affectedBlocks.size() + before.size() > 1024 || !commitChange()) return;
+		int[] order = new int[3];
+		int count = BloodRules.molten_column(affectedBlocks.size(), before.size(), order);
+		int[] temporary = new int[3], natural = new int[3];
+		var decision587 = BloodGate.LavaFlow_createLava_decision2.observe(BloodRules.lavabed_install(count, order, temporary, natural));
+		if (decision587.probe == 2) decision587 = decision587.observe(commitChange());
+		if (decision587.accept()) return;
 		for (var state : before) {
-			if (!editable(state.getBlock()) || !state.getBlock().getBlockData().equals(state.getBlockData())) return;
+			var gate1049 = BloodGate.LavaFlow_createLava_gate3.observe(editable(state.getBlock()));
+			if (gate1049.probe == 2) gate1049 = gate1049.observe(state.getBlock().getBlockData().equals(state.getBlockData()));
+			if (gate1049.accept()) return;
 		}
 
 		List<TempBlock> changes = new ArrayList<>(before.size());
 		boolean installed = false;
 		try {
-			for (int index = before.size() - 1; index >= 0; index--) {
+			for (int n = 0; n < count; n++) {
+				int index = order[n];
 				var state = before.get(index);
 				Block cell = state.getBlock();
 				if (!editable(cell)) return;
 				var expected = state.getBlockData();
 				if (!cell.getBlockData().equals(expected)) return;
-				if (index == 0 && allowNaturalFlow) {
+				int action = (allowNaturalFlow ? natural : temporary)[n];
+				if (action == BloodRules.LAVABED_OP_NATURAL) {
 					block.setBlockData(GeneralMethods.getLavaData(0), true);
-					if (block.getType() != Material.LAVA) return;
+					// Physics callbacks may retire the cast before the cover is tracked.
+					if (isRemoved() || removing || block.getType() != Material.LAVA) return;
 					naturalCells++;
 				} else {
-					TempBlock change = new TempBlock(cell, index == 0 ? GeneralMethods.getLavaData(0) : Material.AIR.createBlockData(), this);
-				if (index == 0) change.surface(ElementalPart.LAVA, null);
+					TempBlock change = new TempBlock(cell, action == BloodRules.LAVABED_OP_LAVA ? GeneralMethods.getLavaData(0) : Material.AIR.createBlockData(), this);
+					if (action == BloodRules.LAVABED_OP_LAVA) change.surface(ElementalPart.LAVA, null);
 					changes.add(change);
-					if (isRemoved() || removing || !change.isExposed()) return;
+					var gate1050 = BloodGate.LavaFlow_createLava_gate4.observe(isRemoved());
+					if (gate1050.probe == 2) gate1050 = gate1050.observe(removing);
+					if (gate1050.probe == 3) gate1050 = gate1050.observe(change.isExposed());
+					if (gate1050.accept()) return;
 				}
 			}
 			// Oldest cells retire first. Within a column restore the floor before its cover.
@@ -352,7 +440,9 @@ public class LavaFlow extends LavaAbility {
 	 * @param testBlock the block to attempt to remove
 	 */
 	public void removeLava(final Block testBlock) {
-		if (!canSolidify(testBlock) || affectedBlocks.size() >= 1024) return;
+		var decision588 = BloodGate.LavaFlow_removeLava_decision1.observe(canSolidify(testBlock));
+		if (decision588.probe == 2) decision588 = decision588.observe(BloodRules.molten_terrain_limit(false, affectedBlocks.size()));
+		if (decision588.accept()) return;
 
 		final TempBlock exposed = TempBlock.get(testBlock);
 		final var observed = testBlock.getBlockData();
@@ -368,19 +458,28 @@ public class LavaFlow extends LavaAbility {
 		}
 
 		// Adding the click cooldown can call other plugins before the terrain changes.
-		if (!commitChange() || !canSolidify(testBlock) || TempBlock.get(testBlock) != exposed
-				|| !testBlock.getBlockData().equals(observed)) return;
-		if (original != null) {
-			if (TEMP_LAVA_BLOCKS.get(testBlock) == exposed && exposed.isExposed() && original.affectedBlocks.contains(exposed)) {
-				original.restore(exposed);
-			}
-			return;
-		}
-		if (isLavaFlowBlock(testBlock)) return;
+		var liveBranch330 = BloodGate.LavaFlow_removeLava_branch1.observe(commitChange());
+		if (liveBranch330.probe == 2) liveBranch330 = liveBranch330.observe(canSolidify(testBlock));
+		if (liveBranch330.probe == 3) liveBranch330 = liveBranch330.observe(TempBlock.get(testBlock) != exposed);
+		if (liveBranch330.probe == 4) liveBranch330 = liveBranch330.observe(testBlock.getBlockData().equals(observed));
+		if (liveBranch330.accept()) return;
+		var decision589 = BloodGate.LavaFlow_removeLava_decision2.observe(original != null);
+		if (decision589.probe == 2) decision589 = decision589.observe(TEMP_LAVA_BLOCKS.get(testBlock) == exposed);
+		boolean indexed = decision589.accept();
+		var decision590 = BloodGate.LavaFlow_removeLava_decision3.observe(indexed);
+		if (decision590.probe == 2) decision590 = decision590.observe(exposed.isExposed());
+		boolean current = decision590.accept();
+		int action = BloodRules.lavabed_cool(original != null, indexed, current,
+				current && original.affectedBlocks.contains(exposed), original == null && isLavaFlowBlock(testBlock));
+		if (action == BloodRules.LAVABED_OP_RESTORE) original.restore(exposed);
+		if (action != BloodRules.LAVABED_OP_SOLID) return;
 		final TempBlock cooled = new TempBlock(testBlock, this.revertMaterial.createBlockData(), this);
 		cooled.surface(ElementalPart.earth(revertMaterial,
 				ElementalPart.State.SETTLED), null);
-		if (isRemoved() || removing || !cooled.isExposed()) {
+		var gate1051 = BloodGate.LavaFlow_removeLava_gate1.observe(isRemoved());
+		if (gate1051.probe == 2) gate1051 = gate1051.observe(removing);
+		if (gate1051.probe == 3) gate1051 = gate1051.observe(cooled.isExposed());
+		if (gate1051.accept()) {
 			cooled.revertBlock();
 			return;
 		}
@@ -388,15 +487,40 @@ public class LavaFlow extends LavaAbility {
 	}
 
 	private boolean canSolidify(final Block block) {
-		return !isRemoved() && !this.removing && block != null && block.getWorld() == this.world
-				&& player.isOnline() && !player.isDead() && player.getWorld() == this.world
-				&& bPlayer.canBendIgnoreBindsCooldowns(this) && loadedBlock(block.getLocation()) != null
-				&& !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())
-				&& !isRemoved() && !removing && !EarthAbility.getMovedEarth().containsKey(block) && isLava(block);
+		var policy = BloodGate.LavaFlow_canSolidify;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isRemoved();
+		        case 2 -> this.removing;
+		        case 3 -> block != null;
+		        case 4 -> block.getWorld() == this.world;
+		        case 5 -> player.isOnline();
+		        case 6 -> player.isDead();
+		        case 7 -> player.getWorld() == this.world;
+		        case 8 -> bPlayer.canBendIgnoreBindsCooldowns(this);
+		        case 9 -> loadedBlock(block.getLocation()) != null;
+		        case 10 -> GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation());
+		        case 11 -> isRemoved();
+		        case 12 -> removing;
+		        case 13 -> EarthAbility.getMovedEarth().containsKey(block);
+		        case 14 -> isLava(block);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	public static boolean isLavaFlowBlock(final Block block) {
-		return isLavaFlowBlock(TEMP_AIR_BLOCKS, block) || isLavaFlowBlock(TEMP_LAND_BLOCKS, block) || isLavaFlowBlock(TEMP_LAVA_BLOCKS, block);
+		var policy = BloodGate.LavaFlow_isLavaFlowBlock;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> isLavaFlowBlock(TEMP_AIR_BLOCKS, block);
+		        case 2 -> isLavaFlowBlock(TEMP_LAND_BLOCKS, block);
+		        case 3 -> isLavaFlowBlock(TEMP_LAVA_BLOCKS, block);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
     /** Resolve native lava contact against the owned cells at the victim's hitbox. */
@@ -404,20 +528,26 @@ public class LavaFlow extends LavaAbility {
         if (!(event.getEntity() instanceof org.bukkit.entity.LivingEntity victim)) return false;
         var box = victim.getBoundingBox();
         LavaFlow owner = null;
-        for (int x = org.bukkit.util.NumberConversions.floor(box.getMinX()); x < box.getMaxX() && owner == null; x++) {
-            for (int z = org.bukkit.util.NumberConversions.floor(box.getMinZ()); z < box.getMaxZ() && owner == null; z++) {
-                for (int y = org.bukkit.util.NumberConversions.floor(box.getMinY()); y < box.getMaxY(); y++) {
-                    if (y < victim.getWorld().getMinHeight() || y >= victim.getWorld().getMaxHeight()
-                            || !victim.getWorld().isChunkLoaded(x >> 4, z >> 4)) continue;
-                    Block cell = victim.getWorld().getBlockAt(x, y, z);
-                    TempBlock lease = TEMP_LAVA_BLOCKS.get(cell);
-                    if (lease != null && lease.isExposed() && cell.getType() == Material.LAVA
-                            && lease.getAbility().orElse(null) instanceof LavaFlow flow) {
-                        owner = flow;
-                        break;
-                    }
+        int[] bounds = new int[9];
+        if (!BloodRules.melt_body(box.getMinX(), box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(),
+                box.getMaxZ(), victim.getWorld().getMinHeight(), victim.getWorld().getMaxHeight(), bounds)) return false;
+        int[] cells = new int[80];
+        int used = BloodRules.lavabed_voxels(true, bounds, cells);
+        while (used > 0) {
+            for (int i = 0; i < used; i += 5) {
+                if (!victim.getWorld().isChunkLoaded(cells[i+3], cells[i+4])) continue;
+                Block cell = victim.getWorld().getBlockAt(cells[i], cells[i+1], cells[i+2]);
+                TempBlock lease = TEMP_LAVA_BLOCKS.get(cell);
+                if (lease != null && lease.isExposed() && cell.getType() == Material.LAVA
+                        && lease.getAbility().orElse(null) instanceof LavaFlow flow) {
+                    owner = flow;
+                    break;
                 }
             }
+            var liveBranch331 = BloodGate.LavaFlow_handleOwnedContact_branch1.observe(owner != null);
+            if (liveBranch331.probe == 2) liveBranch331 = liveBranch331.observe(used < cells.length);
+            if (liveBranch331.accept()) break;
+            used = BloodRules.lavabed_voxels(false, bounds, cells);
         }
         if (owner == null) return false;
         owner.applyOwnedContact(event, victim);
@@ -438,12 +568,26 @@ public class LavaFlow extends LavaAbility {
             return;
         }
         long now = getCurrentTick();
-        lastContact.values().removeIf(tick -> now - tick >= 20);
-        if (lastContact.putIfAbsent(victim.getUniqueId(), now) != null) {
+        var id = victim.getUniqueId();
+        long[] ticks = new long[lastContact.size()];
+        int targetIndex = -1;
+        int n = 0;
+        for (var entry : lastContact.entrySet()) {
+            if (entry.getKey().equals(id)) targetIndex = n;
+            ticks[n++] = entry.getValue();
+        }
+        boolean allow = BloodRules.molten_contacts(now, targetIndex, ticks);
+        n = 0;
+        for (var it = lastContact.entrySet().iterator(); it.hasNext();) {
+            it.next();
+            if (ticks[n++] != 0) it.remove();
+        }
+        if (!allow) {
             event.setCancelled(true);
             return;
         }
-        event.setDamage(Math.max(0, getConfig().getDouble("Abilities.Earth.LavaFlow.LavaDamage", 4)));
+        lastContact.put(id, now);
+        event.setDamage(BloodRules.lavabed_damage(getConfig().getDouble("Abilities.Earth.LavaFlow.LavaDamage", BloodTuning.Read_Earth_LavaFlow_LavaDamage)));
         new com.projectsevenhavens.firebending.util.FireDamageTimer(victim, player, this, true);
     }
 	private static boolean isLavaFlowBlock(final Map<Block, TempBlock> map, final Block block) {
@@ -471,16 +615,15 @@ public class LavaFlow extends LavaAbility {
 				LavaFlow.this.removeSlowly();
 			}
 		};
-		br.runTaskLater(ProjectSevenHavens.plugin, Math.max(1L, ticks(this.shiftRemoveDelay) - ageTicks + 1));
+		br.runTaskLater(ProjectSevenHavens.plugin, BloodRules.molten_delay(ticks(this.shiftRemoveDelay), ageTicks));
 		this.tasks.add(br);
 	}
 
 	public void releaseRadial() {
-		if (type != AbilityType.SHIFT || isRemoved() || removing) return;
-		if (affectedBlocks.isEmpty() && naturalCells == 0) {
-			removeSlowly();
-			return;
-		}
+		int action = BloodRules.molten_release(type == AbilityType.SHIFT, isRemoved(), removing,
+				affectedBlocks == null || affectedBlocks.isEmpty(), naturalCells);
+		if (action == BloodRules.MOLTEN_OP_STOP) { removeSlowly(); return; }
+		if (action != BloodRules.MOLTEN_OP_DELAY) return;
 		removing = true;
 		removeOnDelay();
 		if (paid) bPlayer.addCooldown("LavaFlow", shiftCooldown);
@@ -498,17 +641,15 @@ public class LavaFlow extends LavaAbility {
 		super.remove();
 		for (BukkitRunnable task : tasks) task.cancel();
 		tasks.clear();
-        if (paid && type == AbilityType.SHIFT && !removing) bPlayer.addCooldown("LavaFlow", shiftCooldown);
+        if (BloodRules.molten_retirement(paid, type == AbilityType.SHIFT, removing)) bPlayer.addCooldown("LavaFlow", shiftCooldown);
         if (affectedBlocks.isEmpty()) return;
-        double speed = Math.clamp(shiftRemoveSpeed, .01, 2);
+        double speed = shiftRemoveSpeed;
         new BukkitRunnable() {
-            private double cleanupCredit;
+            private final double[] cleanupCredit = new double[1];
 
             @Override
             public void run() {
-                cleanupCredit += speed;
-                int count = Math.min(2, (int) cleanupCredit);
-                cleanupCredit -= count;
+                int count = BloodRules.melt_retire(speed, cleanupCredit);
                 while (count-- > 0 && !affectedBlocks.isEmpty()) {
                     TempBlock cell = affectedBlocks.getFirst();
                     restore(cell);
@@ -536,7 +677,9 @@ public class LavaFlow extends LavaAbility {
 		final ArrayList<Block> list = getAdjacentBlocks(loc);
 		for (int i = 0; i < list.size(); i++) {
 			final Block block = list.get(i);
-			if (loadedBlock(block.getLocation()) == null || !isLava(block)) {
+			var gate1052 = BloodGate.LavaFlow_getAdjacentLavaBlocks_gate1.observe(loadedBlock(block.getLocation()) == null);
+			if (gate1052.probe == 2) gate1052 = gate1052.observe(isLava(block));
+			if (gate1052.accept()) {
 				list.remove(i);
 				i--;
 			}
@@ -555,14 +698,10 @@ public class LavaFlow extends LavaAbility {
 		final ArrayList<Block> list = new ArrayList<Block>();
 		final Block block = loc.getBlock();
 
-		for (int x = -1; x <= 1; x++) {
-			for (int y = -2; y <= 1; y++) {
-				for (int z = -1; z <= 1; z++) {
-					if (!(x == 0 && y == 0 && z == 0)) {
-						list.add(block.getLocation().add(x, y, z).getBlock());
-					}
-				}
-			}
+		int[] offsets = new int[105];
+		int size = BloodRules.melt_neighbors(offsets);
+		for (int i = 0; i < size; i += 3) {
+			list.add(block.getLocation().add(offsets[i], offsets[i+1], offsets[i+2]).getBlock());
 		}
 		return list;
 	}
@@ -580,9 +719,13 @@ public class LavaFlow extends LavaAbility {
 	public static double distanceSquaredXZ(final Location l1, final Location l2) {
 		final Location temp1 = l1.clone();
 		final Location temp2 = l2.clone();
-		temp1.setY(0);
-		temp2.setY(0);
-		return temp1.distanceSquared(temp2);
+		// Delegate invalid world pairs to Bukkit for the original exception.
+		if (temp1.getWorld() == null || temp1.getWorld() != temp2.getWorld()) {
+			temp1.setY(0);
+			temp2.setY(0);
+			return temp1.distanceSquared(temp2);
+		}
+		return BloodRules.lavabed_distance(temp1.getX(), temp1.getZ(), temp2.getX(), temp2.getZ());
 	}
 
 	/**
@@ -596,7 +739,11 @@ public class LavaFlow extends LavaAbility {
 	public static ArrayList<LavaFlow> getLavaFlow(final Player player, final AbilityType type) {
 		final ArrayList<LavaFlow> list = new ArrayList<LavaFlow>();
 		for (final LavaFlow lf : getAbilities(LavaFlow.class)) {
-			if (lf.player != null && lf.player == player && lf.type != null && lf.type == type) {
+			var gate1053 = BloodGate.LavaFlow_getLavaFlow_gate1.observe(lf.player != null);
+			if (gate1053.probe == 2) gate1053 = gate1053.observe(lf.player == player);
+			if (gate1053.probe == 3) gate1053 = gate1053.observe(lf.type != null);
+			if (gate1053.probe == 4) gate1053 = gate1053.observe(lf.type == type);
+			if (gate1053.accept()) {
 				list.add(lf);
 			}
 		}
@@ -640,12 +787,12 @@ public class LavaFlow extends LavaAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.LavaFlow.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.LavaFlow.isHarmlessAbility;
 	}
 
 	@Override

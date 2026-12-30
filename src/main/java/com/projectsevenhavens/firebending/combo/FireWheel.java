@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.util.ProjectileContact;
 
 import java.util.ArrayList;
@@ -29,9 +35,11 @@ import com.projectsevenhavens.util.DamageHandler;
 
 public class FireWheel extends FireAbility implements ComboAbility {
 
-	private static final double FLAME_EDGE = .125;
+	private static final double FLAME_EDGE = BloodTuning.Constant_FireWheel_FLAME_EDGE;
 	private double launchAngle;
 	private double traveled;
+	private final double[] chord = new double[4];
+	private final double[] wheelMotion = new double[4];
 	private int age;
 	private Location location;
 	private Vector direction;
@@ -55,9 +63,13 @@ public class FireWheel extends FireAbility implements ComboAbility {
 	public FireWheel(final Player player) {
 		super(player);
 
-		if (bPlayer == null || !bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| bPlayer.isOnCooldown(this) && !bPlayer.isAvatarState()
-				|| hasAbility(player, FireWheel.class) || starting.contains(player.getUniqueId())) return;
+		var gate1411 = BloodGate.FireWheel_FireWheel_gate1.observe(bPlayer == null);
+		if (gate1411.probe == 2) gate1411 = gate1411.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate1411.probe == 3) gate1411 = gate1411.observe(bPlayer.isOnCooldown(this));
+		if (gate1411.probe == 4) gate1411 = gate1411.observe(bPlayer.isAvatarState());
+		if (gate1411.probe == 5) gate1411 = gate1411.observe(hasAbility(player, FireWheel.class));
+		if (gate1411.probe == 6) gate1411 = gate1411.observe(starting.contains(player.getUniqueId()));
+		if (gate1411.accept()) return;
 
 		this.damage = getConfig().getDouble("Abilities.Fire.FireWheel.Damage");
 		this.range = getConfig().getDouble("Abilities.Fire.FireWheel.Range");
@@ -69,14 +81,18 @@ public class FireWheel extends FireAbility implements ComboAbility {
 		this.affectedEntities = new ArrayList<>();
 		this.location = GeneralMethods.getBendingPosition(player);
 		this.direction = this.location.getDirection().setY(0);
-		if (direction.lengthSquared() < 1e-8) return;
-		direction.normalize();
+		double[] launch = new double[6];
+		if (!BloodRules.speed_launch(direction.getX(), direction.getZ(), launch)) return;
+		direction = new Vector(launch[0], launch[1], launch[2]);
 		this.launchAngle = Math.atan2(direction.getZ(), direction.getX());
-		this.location.add(direction.clone().multiply(1.2)).add(0, 1, 0);
-		if (support(location.clone().subtract(0, 1, 0), 3) == null
-				|| !allowedWheelPoint(location)) return;
-		if (getAbilities(FireWheel.class).size() + starting.size() >= 128 || hasAbility(player, FireWheel.class)
-				|| !starting.add(player.getUniqueId())) return;
+		this.location.add(launch[3], launch[4], launch[5]).add(0, 1, 0);
+		var gate1412 = BloodGate.FireWheel_FireWheel_gate2.observe(support(location.clone().subtract(0, 1, 0), 3) == null);
+		if (gate1412.probe == 2) gate1412 = gate1412.observe(allowedWheelPoint(location));
+		if (gate1412.accept()) return;
+		var decision751 = BloodGate.FireWheel_FireWheel_decision1.observe(BloodTuning.Quota_FireWheelCasts.admit(getAbilities(FireWheel.class).size() + starting.size()));
+		if (decision751.probe == 2) decision751 = decision751.observe(hasAbility(player, FireWheel.class));
+		if (decision751.probe == 3) decision751 = decision751.observe(starting.add(player.getUniqueId()));
+		if (decision751.accept()) return;
 		try {
 			this.start();
 		} finally {
@@ -104,29 +120,33 @@ public class FireWheel extends FireAbility implements ComboAbility {
 	@Override
 	public void progress() {
 		age = (int) getRunningTicks();
-		if (age >= 400 || traveled >= range || !this.bPlayer.canBendIgnoreBindsCooldowns(this)
-				|| !allowedWheelPoint(location)) {
+		var decision752 = BloodGate.FireWheel_progress_decision1.observe(BloodRules.combojet_wheel_live(age, traveled, range));
+		if (decision752.probe == 2) decision752 = decision752.observe(this.bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (decision752.probe == 3) decision752 = decision752.observe(allowedWheelPoint(location));
+		if (decision752.accept()) {
 			remove();
 			return;
 		}
-		double form = Math.min(1, age / 10.0);
-		radius = Math.max(.15, height * .5 * (.12 + .88 * form * form * (3 - 2 * form)));
-		if (player.isSneaking()) {
+		double[] flames = new double[52 * 4];
+		boolean rolling = BloodRules.combojet_wheel(age, height, speed, Math.PI, wheelMotion, flames);
+		radius = wheelMotion[0];
+		if (BloodGate.FireWheel_sneakEdge.observe(player.isSneaking()).accept()) {
 			Vector look = GeneralMethods.getBendingEye(player).getDirection();
 			double current = Math.atan2(direction.getZ(), direction.getX());
 			double relative = Math.IEEEremainder(Math.atan2(look.getZ(), look.getX()) - launchAngle, 2 * Math.PI);
-			double wanted = launchAngle + Math.clamp(relative, -Math.toRadians(35), Math.toRadians(35));
-			double turn = Math.IEEEremainder(wanted - current, 2 * Math.PI);
-			double angle = current + Math.clamp(turn, -Math.toRadians(2), Math.toRadians(2));
+			double angle = BloodRules.combojet_turn(launchAngle, current, relative, Math.toRadians(35), Math.toRadians(2), 2 * Math.PI);
 			direction = new Vector(Math.cos(angle), 0, Math.sin(angle));
 		}
-		if (age > 10) {
-			double step = Math.clamp(speed, 0, 2) * Math.min(1, (age - 10) / 8.0);
-			Location next = location.clone().add(direction.clone().multiply(step));
-			Block floor = support(next.clone().subtract(0, radius, 0), 2);
+		if (rolling) {
+			double[] stride = new double[4];
+			BloodRules.speed_step(direction.getX(), direction.getY(), direction.getZ(), wheelMotion[1], radius, stride);
+			Location next = location.clone().add(stride[0], stride[1], stride[2]);
+			Block floor = support(next.clone().add(0, stride[3], 0), 2);
 			if (floor == null) { remove(); return; }
 			next.setY(floor.getY() + 1 + radius);
-			if (!allowedWheelPoint(next) || !clear(next, .15)) { remove(); return; }
+			var gate1413 = BloodGate.FireWheel_progress_gate1.observe(allowedWheelPoint(next));
+			if (gate1413.probe == 2) gate1413 = gate1413.observe(clear(next, .15));
+			if (gate1413.accept()) { remove(); return; }
 			if (reactAlong(location, next.toVector().subtract(location.toVector()))) { remove(); return; }
 			TerrainReactions.thaw(this, floor);
 			Block above = floor.getRelative(0, 1, 0);
@@ -135,31 +155,59 @@ public class FireWheel extends FireAbility implements ComboAbility {
 			traveled += location.distance(next);
 			location = next;
 		}
-		for (int i = 0; i < 40; i++) {
-			double angle = i * Math.PI / 20 - age * .22;
-			ember(angle, radius * (1 + .025 * Math.sin(angle * 3 + age * .18)), 0, .035);
-			if (i % 13 == 0) for (int tail = 1; tail <= 3; tail++)
-				ember(angle + tail * .12, radius * (1 - tail * .08), tail * .035, .04);
+		double[] trig = new double[((int) wheelMotion[2] / 4) * 3];
+		for (int i = 0, j = 0; j < trig.length; i += 4, j += 3) {
+			trig[j] = Math.cos(flames[i]);
+			trig[j+1] = Math.sin(flames[i]);
+			trig[j+2] = Math.sin(flames[i+1]);
 		}
-		if (age % 8 == 0) location.getWorld().playSound(location, Sound.BLOCK_FIRE_AMBIENT, .5F, 1.15F);
-		double reach = radius + FLAME_EDGE;
-		for (Entity entity : location.getWorld().getNearbyEntities(location, reach, reach, reach)) {
-			if (isRemoved() || !allowedWheelPoint(location)) return;
-			if (!(entity instanceof LivingEntity living) || hit.contains(living.getUniqueId())
-					|| !loadedWheelPoint(living.getLocation()) || !canAffectTarget(this, living)) continue;
+		double reach = BloodRules.speed_embers(direction.getX(), direction.getY(), direction.getZ(), radius, FLAME_EDGE, trig, flames);
+		for (int i = 0, j = 0; j < trig.length; i += 4, j += 3) {
+			Location point = location.clone().add(flames[i], flames[i+1], flames[i+2]).add(0, trig[j], 0);
+			double spread = flames[i+3];
+			if (allowedWheelPoint(point)) playFirebendingParticles(point, 1, spread, spread, spread);
+		}
+		if (wheelMotion[3] != 0) location.getWorld().playSound(location, Sound.BLOCK_FIRE_AMBIENT, .5F, 1.15F);
+		targets: for (Entity entity : location.getWorld().getNearbyEntities(location, reach, reach, reach)) {
+			var gate1414 = BloodGate.FireWheel_progress_gate2.observe(isRemoved());
+			if (gate1414.probe == 2) gate1414 = gate1414.observe(allowedWheelPoint(location));
+			if (gate1414.accept()) return;
+			if (!(entity instanceof LivingEntity living)) continue;
+			var liveBranch413 = BloodGate.FireWheel_progress_branch1.observe(hit.contains(living.getUniqueId()));
+			if (liveBranch413.probe == 2) liveBranch413 = liveBranch413.observe(loadedWheelPoint(living.getLocation()));
+			if (liveBranch413.probe == 3) liveBranch413 = liveBranch413.observe(canAffectTarget(this, living));
+			if (liveBranch413.accept()) continue;
 			Location center = living.getLocation().add(0, living.getHeight() / 2, 0);
-			if (!touchesWheel(living) || GeneralMethods.isRegionProtectedFromBuild(this, center) || !clear(center, .10)
-                    || com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center) || com.projectsevenhavens.firebending.FireShield.isWithinShield(center, player)) continue;
+			var gate1415 = BloodGate.FireWheel_progress_gate3.observe(touchesWheel(living));
+			if (gate1415.probe == 2) gate1415 = gate1415.observe(GeneralMethods.isRegionProtectedFromBuild(this, center));
+			if (gate1415.probe == 3) gate1415 = gate1415.observe(clear(center, .10));
+			if (gate1415.probe == 4) gate1415 = gate1415.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center));
+			if (gate1415.probe == 5) gate1415 = gate1415.observe(com.projectsevenhavens.firebending.FireShield.isWithinShield(center, player));
+			if (gate1415.accept()) continue;
 			if (reactAt(center, direction)) { remove(); return; }
 			double health = living.getHealth() + living.getAbsorptionAmount();
-			DamageHandler.damageEntity(living, damage, this);
-			if (living.getHealth() + living.getAbsorptionAmount() >= health) continue;
-			hit.add(living.getUniqueId());
-			affectedEntities.add(living);
-			if (isRemoved() || !allowedWheelPoint(location)) return;
-			if (fireTicks <= 0 || !loadedWheelPoint(living.getLocation()) || !canAffectTarget(this, living)) continue;
-			if (living.getBoundingBox().getCenter().distanceSquared(center.toVector()) < .000001)
-				FireDamageTimer.ignite(this, living, Math.clamp((int) (fireTicks * 20), 1, 1200));
+			if (!DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
+			long actions = BloodRules.speed_hit(true, health, living.getHealth(), living.getAbsorptionAmount());
+			for (; actions != 0; actions >>>= 4) {
+				switch ((int) (actions & 15)) {
+					case BloodRules.SPEED_OP_RECORD -> {
+						hit.add(living.getUniqueId());
+						affectedEntities.add(living);
+					}
+					case BloodRules.SPEED_OP_CHECK_BURN -> {
+						var gate1416 = BloodGate.FireWheel_progress_gate4.observe(isRemoved());
+						if (gate1416.probe == 2) gate1416 = gate1416.observe(allowedWheelPoint(location));
+						if (gate1416.accept()) return;
+						var gate1417 = BloodGate.FireWheel_progress_gate5.observe(fireTicks <= 0);
+						if (gate1417.probe == 2) gate1417 = gate1417.observe(loadedWheelPoint(living.getLocation()));
+						if (gate1417.probe == 3) gate1417 = gate1417.observe(canAffectTarget(this, living));
+						if (gate1417.accept()) continue targets;
+						if (!BloodRules.speed_still(true, living.getBoundingBox().getCenter().distanceSquared(center.toVector()))) continue targets;
+					}
+					case BloodRules.SPEED_OP_IGNITE -> FireDamageTimer.ignite(this, living, BloodRules.fire_burn_ticks(fireTicks));
+					default -> throw new IllegalStateException("Unknown wheel contact action");
+				}
+			}
 		}
 	}
 
@@ -175,19 +223,23 @@ public class FireWheel extends FireAbility implements ComboAbility {
 	// only the chord between the front and back rim can touch the target.
 	private boolean touchesWheel(LivingEntity target) {
 		var body = target.getBoundingBox();
-		double y = Math.clamp(location.getY(), body.getMinY(), body.getMaxY());
-		double offset = y - location.getY();
-		if (Math.abs(offset) > radius) return false;
-		Vector half = direction.clone().multiply(Math.sqrt(Math.max(0, radius * radius - offset * offset)));
-		Location middle = location.clone().add(0, offset, 0);
+		if (!BloodRules.torches_chord(location.getY(), body.getMinY(), body.getMaxY(), radius,
+				direction.getX(), direction.getY(), direction.getZ(), chord)) return false;
+		Vector half = new Vector(chord[1], chord[2], chord[3]);
+		Location middle = location.clone().add(0, chord[0], 0);
 		return ProjectileContact.touches(middle.clone().subtract(half), middle.add(half), FLAME_EDGE, body);
 	}
 
 	private Block support(final Location feet, final int drop) {
-		for (int dy = 1; dy >= -drop; dy--) {
+		int[] levels = new int[5];
+		int count = BloodRules.speed_support(drop, levels);
+		for (int i = 0; i < count; i++) {
+			int dy = levels[i];
 			final Location footing = feet.clone().add(0, dy, 0);
 			final Location clearance = footing.clone().add(0, 1, 0);
-			if (!loadedWheelPoint(footing) || !loadedWheelPoint(clearance)) continue;
+			var gate1418 = BloodGate.FireWheel_support_gate1.observe(loadedWheelPoint(footing));
+			if (gate1418.probe == 2) gate1418 = gate1418.observe(loadedWheelPoint(clearance));
+			if (gate1418.accept()) continue;
 			final Block floor = footing.getBlock();
 			final Block above = clearance.getBlock();
 			if (floor.getType().isSolid() && !(floor.getState() instanceof org.bukkit.block.TileState)
@@ -199,39 +251,59 @@ public class FireWheel extends FireAbility implements ComboAbility {
 
 	private boolean loadedWheelPoint(final Location point) {
 		final var world = point.getWorld();
-		return world != null && world == player.getWorld()
-				&& point.getBlockY() >= world.getMinHeight() && point.getBlockY() < world.getMaxHeight()
-				&& world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+		var decision753 = BloodGate.FireWheel_loadedWheelPoint_decision1.observe(world != null);
+		if (decision753.probe == 2) decision753 = decision753.observe(world == player.getWorld());
+		if (decision753.probe == 3) decision753 = decision753.observe(point.getBlockY() >= world.getMinHeight());
+		if (decision753.probe == 4) decision753 = decision753.observe(point.getBlockY() < world.getMaxHeight());
+		if (decision753.probe == 5) decision753 = decision753.observe(world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4));
+		return decision753.accept();
 	}
 
 	private boolean allowedWheelPoint(final Location point) {
-		return loadedWheelPoint(point) && !GeneralMethods.isRegionProtectedFromBuild(this, point);
+		var policy = BloodGate.FireWheel_allowedWheelPoint;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> loadedWheelPoint(point);
+		        case 2 -> GeneralMethods.isRegionProtectedFromBuild(this, point);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean clear(Location to, double width) {
-		if (to.getWorld() != location.getWorld() || !loadedWheelPoint(to)) return false;
+		var gate1419 = BloodGate.FireWheel_clear_gate1.observe(to.getWorld() != location.getWorld());
+		if (gate1419.probe == 2) gate1419 = gate1419.observe(loadedWheelPoint(to));
+		if (gate1419.accept()) return false;
 		Vector delta = to.toVector().subtract(location.toVector());
 		var world = location.getWorld();
-		int steps = Math.max(1, (int) Math.ceil(delta.length() / .2));
-		for (int step = 1; step <= steps; step++) {
-			Vector sample = location.toVector().add(delta.clone().multiply(step / (double) steps));
-			var box = org.bukkit.util.BoundingBox.of(sample, width, width, width);
-			for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
-				for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
-					if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
-					for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
-						if (y < world.getMinHeight() || y >= world.getMaxHeight()) return false;
-						Block block = world.getBlockAt(x, y, z);
-						if (block.isLiquid() || !block.isPassable() && block.getBoundingBox().overlaps(box)) return false;
+		double[] samples = new double[16 * 3];
+		long first = 0;
+		int count;
+		do {
+			count = BloodRules.combojet_samples(delta.getX(), delta.getY(), delta.getZ(), first, samples);
+			for (int i = 0; i < 3 * count; i += 3) {
+				Vector sample = location.toVector().add(new Vector(samples[i], samples[i+1], samples[i+2]));
+				var box = org.bukkit.util.BoundingBox.of(sample, width, width, width);
+				for (int x = (int) Math.floor(box.getMinX()); x <= Math.floor(box.getMaxX()); x++) {
+					for (int z = (int) Math.floor(box.getMinZ()); z <= Math.floor(box.getMaxZ()); z++) {
+						if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+						for (int y = (int) Math.floor(box.getMinY()); y <= Math.floor(box.getMaxY()); y++) {
+							var gate1420 = BloodGate.FireWheel_clear_gate2.observe(y < world.getMinHeight());
+							if (gate1420.probe == 2) gate1420 = gate1420.observe(y >= world.getMaxHeight());
+							if (gate1420.accept()) return false;
+							Block block = world.getBlockAt(x, y, z);
+							var gate1421 = BloodGate.FireWheel_clear_gate3.observe(block.isLiquid());
+							if (gate1421.probe == 2) gate1421 = gate1421.observe(block.isPassable());
+							if (gate1421.probe == 3) gate1421 = gate1421.observe(block.getBoundingBox().overlaps(box));
+							if (gate1421.accept()) return false;
+						}
 					}
 				}
 			}
-		}
+			first += count;
+		} while (count == samples.length / 3);
 		return true;
-	}
-	private void ember(double angle, double size, double lift, double spread) {
-		Location point = location.clone().add(direction.clone().multiply(Math.cos(angle) * size)).add(0, Math.sin(angle) * size + lift, 0);
-		if (allowedWheelPoint(point)) playFirebendingParticles(point, 1, spread, spread, spread);
 	}
 	@Override
 	public long getCooldown() {
@@ -250,12 +322,12 @@ public class FireWheel extends FireAbility implements ComboAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.FireWheel.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.FireWheel.isHarmlessAbility;
 	}
 
 	public ArrayList<LivingEntity> getAffectedEntities() {

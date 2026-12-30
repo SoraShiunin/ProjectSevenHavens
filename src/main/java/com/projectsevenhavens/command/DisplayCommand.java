@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -75,7 +78,10 @@ public class DisplayCommand extends BendingCommand {
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
 		if (!this.hasPermission(sender)) return;
-        if (sender instanceof Player && args.size() == 1 && args.getFirst().equalsIgnoreCase("binds")) {
+        var liveBranch174 = BloodGate.DisplayCommand_execute_branch1.observe(sender instanceof Player);
+        if (liveBranch174.probe == 2) liveBranch174 = liveBranch174.observe(args.size() == 1);
+        if (liveBranch174.probe == 3) liveBranch174 = liveBranch174.observe(args.getFirst().equalsIgnoreCase("binds"));
+        if (liveBranch174.accept()) {
             displayBinds(sender);
             return;
         }
@@ -171,7 +177,10 @@ public class DisplayCommand extends BendingCommand {
 				final ComponentBuilder elements = new ComponentBuilder().appendLegacy(UiColors.NEGATIVE + this.invalidArgument).append("\nElements: ").color(UiColors.TITLE);
 				
 				for (final Element e : Element.getAllElements()) {
-					if (e instanceof SubElement || (sender instanceof Player && !sender.hasPermission("bending." + e.getName()))) {
+					var liveBranch175 = BloodGate.DisplayCommand_execute_branch2.observe(e instanceof SubElement);
+					if (liveBranch175.probe == 2) liveBranch175 = liveBranch175.observe(sender instanceof Player);
+					if (liveBranch175.probe == 3) liveBranch175 = liveBranch175.observe(sender.hasPermission("bending." + e.getName()));
+					if (liveBranch175.accept()) {
 						continue;
 					}
 					
@@ -186,7 +195,9 @@ public class DisplayCommand extends BendingCommand {
 				
 				final ComponentBuilder subelements = new ComponentBuilder().append("SubElements: ").color(UiColors.TITLE);
 				for (final SubElement e : Element.getAllSubElements()) {
-					if (sender instanceof Player && !sender.hasPermission("bending." + e.getParentElement().getName() + "." + e.getName())) {
+					var liveBranch176 = BloodGate.DisplayCommand_execute_branch3.observe(sender instanceof Player);
+					if (liveBranch176.probe == 2) liveBranch176 = liveBranch176.observe(BendingPlayer.hasSubElementPermission(sender, e.getParentElement(), e));
+					if (liveBranch176.accept()) {
 						continue;
 					}
 					
@@ -280,7 +291,10 @@ public class DisplayCommand extends BendingCommand {
 		
 		this.iterateAbilities(sender, abilities);
 
-		if (!(combos.isEmpty() || passives.isEmpty()) && ChatColor.stripColor(this.comboPassiveHeader).length() > 0) {
+		var liveBranch177 = BloodGate.DisplayCommand_displayElement_branch1.observe(combos.isEmpty());
+		if (liveBranch177.probe == 2) liveBranch177 = liveBranch177.observe(passives.isEmpty());
+		if (liveBranch177.probe == 3) liveBranch177 = liveBranch177.observe(ChatColor.stripColor(this.comboPassiveHeader).length() > 0);
+		if (liveBranch177.accept()) {
 			sender.spigot().sendMessage(TextComponent.fromLegacyText(ChatUtil.multiline(mainColor + ChatUtil.color(this.comboPassiveHeader
 					.replaceAll("\\{(?i)element}", label).replaceAll("\\{(?i)element_?color}", mainColor.toString())))));
 		}
@@ -306,7 +320,10 @@ public class DisplayCommand extends BendingCommand {
 			final ComponentBuilder message = new ComponentBuilder();
 			for (final SubElement sub : Element.getSubElements(element)) {
 				final int count = this.filterAbilities(sender, this.getAbilities(sub)).size();
-				if ((!(sender instanceof Player) || sender.hasPermission("bending." + elementName.toLowerCase() + "." + sub.getName().toLowerCase() + sub.getType().getBending())) && count > 0) {
+				var liveBranch178 = BloodGate.DisplayCommand_displayElement_branch2.observe(sender instanceof Player);
+				if (liveBranch178.probe == 2) liveBranch178 = liveBranch178.observe(BendingPlayer.hasSubElementPermission(sender, element, sub));
+				if (liveBranch178.probe == 3) liveBranch178 = liveBranch178.observe(count > 0);
+				if (liveBranch178.accept()) {
 					final ChatColor color = sub.getColor();
 					final String name = sub.getName();
 					
@@ -352,9 +369,14 @@ public class DisplayCommand extends BendingCommand {
 
 		for (int i = 1; i <= 9; i++) {
 			final String ability = abilities.get(i);
-            if (ability == null || ability.isBlank()) continue;
+            var liveBranch179 = BloodGate.DisplayCommand_displayBinds_branch1.observe(ability == null);
+            if (liveBranch179.probe == 2) liveBranch179 = liveBranch179.observe(ability.isBlank());
+            if (liveBranch179.accept()) continue;
             CoreAbility coreAbil = CoreAbility.getAbility(ability);
-            if (coreAbil == null || !coreAbil.isEnabled() || coreAbil.isHiddenAbility()) continue;
+            var liveBranch180 = BloodGate.DisplayCommand_displayBinds_branch2.observe(coreAbil == null);
+            if (liveBranch180.probe == 2) liveBranch180 = liveBranch180.observe(coreAbil.isEnabled());
+            if (liveBranch180.probe == 3) liveBranch180 = liveBranch180.observe(coreAbil.isHiddenAbility());
+            if (liveBranch180.accept()) continue;
             var row = UiColors.text(i + ". ", UiColors.TITLE);
             row.addExtra(ListCommand.abilityLabel(coreAbil));
             if (sender.hasPermission("bending.command.help"))
@@ -367,7 +389,14 @@ public class DisplayCommand extends BendingCommand {
 		final List<String> filteredAbilities = new ArrayList<>();
 		for (String ability : abilities) {
 			final CoreAbility coreAbil = CoreAbility.getAbility(ability);
-			if (coreAbil == null || filteredAbilities.contains(coreAbil.getName()) || !coreAbil.isEnabled() || (!(coreAbil instanceof PassiveAbility) && coreAbil.isHiddenAbility()) || (sender instanceof Player && !sender.hasPermission("bending.ability." + coreAbil.getName()))) {
+			var liveBranch181 = BloodGate.DisplayCommand_filterAbilities_branch1.observe(coreAbil == null);
+			if (liveBranch181.probe == 2) liveBranch181 = liveBranch181.observe(filteredAbilities.contains(coreAbil.getName()));
+			if (liveBranch181.probe == 3) liveBranch181 = liveBranch181.observe(coreAbil.isEnabled());
+			if (liveBranch181.probe == 4) liveBranch181 = liveBranch181.observe(coreAbil instanceof PassiveAbility);
+			if (liveBranch181.probe == 5) liveBranch181 = liveBranch181.observe(coreAbil.isHiddenAbility());
+			if (liveBranch181.probe == 6) liveBranch181 = liveBranch181.observe(sender instanceof Player);
+			if (liveBranch181.probe == 7) liveBranch181 = liveBranch181.observe(sender.hasPermission("bending.ability." + coreAbil.getName()));
+			if (liveBranch181.accept()) {
 				continue;
 			}
 			filteredAbilities.add(coreAbil.getName());
@@ -376,29 +405,28 @@ public class DisplayCommand extends BendingCommand {
 	}
 	
 	private List<String> getAbilities(final Element element) {
-		final List<String> abilities = new ArrayList<>();
-		for (CoreAbility coreAbil : CoreAbility.getAbilitiesByElement(element)) {
-			if (!coreAbil.getElement().equals(element) || !coreAbil.isEnabled()|| coreAbil.isHiddenAbility() || abilities.contains(coreAbil.getName()) || coreAbil instanceof ComboAbility || coreAbil instanceof PassiveAbility) {
-				continue;
-			}
-			abilities.add(coreAbil.getName());
-		}
-		return abilities;
+		return registered(element, false);
 	}
-	
+
 	private List<String> getCombos(final Element element) {
-		if (element instanceof SubElement) {
-			final List<String> combos = new ArrayList<>();
-			for (CoreAbility coreAbil : CoreAbility.getAbilitiesByElement(element)) {
-				if (!(coreAbil instanceof ComboAbility) || !coreAbil.isEnabled() || coreAbil.isHiddenAbility() || combos.contains(coreAbil.getName())) {
-					continue;
-				}
-				combos.add(coreAbil.getName());
-			}
-			return combos;
-		} else {
-			return ComboManager.getCombosForElement(element);
+		return element instanceof SubElement ? registered(element, true) : ComboManager.getCombosForElement(element);
+	}
+
+	private List<String> registered(Element element, boolean combos) {
+		var moves = CoreAbility.getAbilitiesByElement(element);
+		int[] flags = new int[moves.size()], indices = new int[moves.size()];
+		for (int i = 0; i < moves.size(); i++) {
+			CoreAbility move = moves.get(i);
+			boolean combo = move instanceof ComboAbility;
+			boolean same = !combos && move.getElement().equals(element);
+			boolean enabled = (combos ? combo : same) && move.isEnabled();
+			flags[i] = (enabled ? 1 : 0) | (enabled && move.isHiddenAbility() ? 2 : 0)
+					| (combo ? 4 : 0) | (move instanceof PassiveAbility ? 8 : 0) | (same ? 16 : 0);
 		}
+		int count = BloodRules.commands_display(combos, flags, indices);
+		var names = new java.util.LinkedHashSet<String>();
+		for (int i = 0; i < count; i++) names.add(moves.get(indices[i]).getName());
+		return new ArrayList<>(names);
 	}
 
 	@Override

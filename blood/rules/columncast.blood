@@ -1,0 +1,214 @@
+// EarthPillars. Each path is materialized once. Branches map live false/true
+// observations to the next query, refusal (0) or acceptance (-1). No world data is cached.
+
+// The first physical step can borrow its exact snow cover. Subsequent fronts need air.
+priv const columncast_op_covered: i32 = 1
+priv const columncast_op_above: i32 = 2
+priv const columncast_op_surface: i32 = 3
+priv const columncast_op_snow: i32 = 4
+priv const columncast_op_air: i32 = 5
+
+priv fn columncast_front(mut path: [i32]) -> () {
+    path[0] = columncast_op_covered
+    gestures_edge(mut path, columncast_op_covered.to_u64(), columncast_op_air, columncast_op_above)
+    gestures_edge(mut path, columncast_op_above.to_u64(), 0, columncast_op_surface)
+    gestures_edge(mut path, columncast_op_surface.to_u64(), 0, columncast_op_snow)
+    gestures_edge(mut path, columncast_op_snow.to_u64(), 0, -1)
+    gestures_edge(mut path, columncast_op_air.to_u64(), 0, -1)
+}
+
+// A display-only front requires an open surface. Physical terrain must pass the cover check.
+priv const columncast_op_depth: i32 = 1
+priv const columncast_op_target: i32 = 2
+priv const columncast_op_edit: i32 = 3
+priv const columncast_op_physical: i32 = 4
+priv const columncast_op_front: i32 = 5
+priv const columncast_op_exposed: i32 = 6
+priv const columncast_op_intact: i32 = 7
+priv const columncast_op_floor: i32 = 8
+
+priv fn columncast_ready(mut path: [i32]) -> () {
+    path[0] = columncast_op_depth
+    gestures_edge(mut path, columncast_op_depth.to_u64(), 0, columncast_op_target)
+    gestures_edge(mut path, columncast_op_target.to_u64(), 0, columncast_op_edit)
+    gestures_edge(mut path, columncast_op_edit.to_u64(), 0, columncast_op_physical)
+    gestures_edge(mut path, columncast_op_physical.to_u64(), columncast_op_exposed, columncast_op_front)
+    gestures_edge(mut path, columncast_op_front.to_u64(), 0, columncast_op_intact)
+    gestures_edge(mut path, columncast_op_exposed.to_u64(), 0, columncast_op_intact)
+    gestures_edge(mut path, columncast_op_intact.to_u64(), 0, columncast_op_floor)
+    gestures_edge(mut path, columncast_op_floor.to_u64(), 0, -1)
+}
+
+// Do not edit a vanished lease. A lease is usable if exposed and owned, or still settled and borrowed.
+priv const columncast_op_dry: i32 = 1
+priv const columncast_op_layer: i32 = 2
+priv const columncast_op_absent: i32 = 3
+priv const columncast_op_recovery: i32 = 4
+priv const columncast_op_owned: i32 = 5
+priv const columncast_op_uncovered: i32 = 6
+priv const columncast_op_borrowed: i32 = 7
+priv const columncast_op_settled: i32 = 8
+
+priv fn columncast_editable(mut path: [i32]) -> () {
+    path[0] = columncast_op_dry
+    gestures_edge(mut path, columncast_op_dry.to_u64(), 0, columncast_op_layer)
+    gestures_edge(mut path, columncast_op_layer.to_u64(), columncast_op_absent, columncast_op_owned)
+    gestures_edge(mut path, columncast_op_absent.to_u64(), columncast_op_recovery, 0)
+    gestures_edge(mut path, columncast_op_recovery.to_u64(), -1, 0)
+    gestures_edge(mut path, columncast_op_owned.to_u64(), columncast_op_borrowed, columncast_op_uncovered)
+    gestures_edge(mut path, columncast_op_uncovered.to_u64(), columncast_op_borrowed, -1)
+    gestures_edge(mut path, columncast_op_borrowed.to_u64(), 0, columncast_op_settled)
+    gestures_edge(mut path, columncast_op_settled.to_u64(), 0, -1)
+}
+
+// Preserve the support snapshot. The caster must occupy the sampled cell until the first release.
+priv const columncast_op_open: i32 = 1
+priv const columncast_op_liquid: i32 = 2
+priv const columncast_op_water: i32 = 3
+priv const columncast_op_temporary: i32 = 4
+priv const columncast_op_pending: i32 = 5
+priv const columncast_op_lease: i32 = 6
+priv const columncast_op_changed: i32 = 7
+priv const columncast_op_record: i32 = 8
+priv const columncast_op_matches: i32 = 9
+priv const columncast_op_stable: i32 = 10
+priv const columncast_op_admitted: i32 = 11
+priv const columncast_op_initial: i32 = 12
+priv const columncast_op_standing: i32 = 13
+
+priv fn columncast_support(mut path: [i32]) -> () {
+    path[0] = columncast_op_open
+    gestures_edge(mut path, columncast_op_open.to_u64(), 0, columncast_op_liquid)
+    gestures_edge(mut path, columncast_op_liquid.to_u64(), columncast_op_water, 0)
+    gestures_edge(mut path, columncast_op_water.to_u64(), columncast_op_temporary, 0)
+    gestures_edge(mut path, columncast_op_temporary.to_u64(), columncast_op_pending, 0)
+    gestures_edge(mut path, columncast_op_pending.to_u64(), columncast_op_lease, 0)
+    gestures_edge(mut path, columncast_op_lease.to_u64(), columncast_op_changed, columncast_op_matches)
+    gestures_edge(mut path, columncast_op_changed.to_u64(), columncast_op_record, 0)
+    gestures_edge(mut path, columncast_op_record.to_u64(), columncast_op_admitted, 0)
+    gestures_edge(mut path, columncast_op_matches.to_u64(), 0, columncast_op_stable)
+    gestures_edge(mut path, columncast_op_stable.to_u64(), 0, columncast_op_admitted)
+    gestures_edge(mut path, columncast_op_admitted.to_u64(), 0, columncast_op_initial)
+    gestures_edge(mut path, columncast_op_initial.to_u64(), -1, columncast_op_standing)
+    gestures_edge(mut path, columncast_op_standing.to_u64(), 0, -1)
+}
+
+// Player-only opposition checks are ordered and share no snapshot across permission callbacks.
+priv const columncast_op_visible: i32 = 1
+priv const columncast_op_creative: i32 = 2
+priv const columncast_op_spectator: i32 = 3
+priv const columncast_op_pvp: i32 = 4
+priv const columncast_op_immune: i32 = 5
+
+priv fn columncast_player(mut path: [i32]) -> () {
+    path[0] = columncast_op_visible
+    gestures_edge(mut path, columncast_op_visible.to_u64(), 0, columncast_op_creative)
+    gestures_edge(mut path, columncast_op_creative.to_u64(), columncast_op_spectator, 0)
+    gestures_edge(mut path, columncast_op_spectator.to_u64(), columncast_op_pvp, 0)
+    gestures_edge(mut path, columncast_op_pvp.to_u64(), 0, columncast_op_immune)
+    gestures_edge(mut path, columncast_op_immune.to_u64(), -1, 0)
+}
+
+// Refuse missing worlds and out-of-height samples before checking the loaded chunk.
+priv const columncast_op_world: i32 = 1
+priv const columncast_op_lower: i32 = 2
+priv const columncast_op_upper: i32 = 3
+priv const columncast_op_chunk: i32 = 4
+
+priv fn columncast_loaded(mut path: [i32]) -> () {
+    path[0] = columncast_op_world
+    gestures_edge(mut path, columncast_op_world.to_u64(), 0, columncast_op_lower)
+    gestures_edge(mut path, columncast_op_lower.to_u64(), 0, columncast_op_upper)
+    gestures_edge(mut path, columncast_op_upper.to_u64(), 0, columncast_op_chunk)
+    gestures_edge(mut path, columncast_op_chunk.to_u64(), 0, -1)
+}
+
+// After velocity hooks, validate the original launch or the occupied rising front, then recheck movement.
+priv const columncast_op_identity: i32 = 1
+priv const columncast_op_vertical: i32 = 2
+priv const columncast_op_rider: i32 = 3
+priv const columncast_op_launch: i32 = 4
+priv const columncast_op_supported: i32 = 5
+priv const columncast_op_prepared: i32 = 6
+priv const columncast_op_solid: i32 = 7
+priv const columncast_op_allowed: i32 = 8
+priv const columncast_op_clear: i32 = 9
+priv const columncast_op_overlap: i32 = 10
+priv const columncast_op_active: i32 = 11
+priv const columncast_op_sameworld: i32 = 12
+priv const columncast_op_contact: i32 = 13
+
+priv fn columncast_lift(mut path: [i32]) -> () {
+    path[0] = columncast_op_identity
+    gestures_edge(mut path, columncast_op_identity.to_u64(), 0, columncast_op_vertical)
+    gestures_edge(mut path, columncast_op_vertical.to_u64(), 0, columncast_op_rider)
+    gestures_edge(mut path, columncast_op_rider.to_u64(), 0, columncast_op_launch)
+    gestures_edge(mut path, columncast_op_launch.to_u64(), columncast_op_solid, columncast_op_supported)
+    gestures_edge(mut path, columncast_op_supported.to_u64(), 0, columncast_op_prepared)
+    gestures_edge(mut path, columncast_op_prepared.to_u64(), 0, columncast_op_active)
+    gestures_edge(mut path, columncast_op_solid.to_u64(), 0, columncast_op_allowed)
+    gestures_edge(mut path, columncast_op_allowed.to_u64(), 0, columncast_op_clear)
+    gestures_edge(mut path, columncast_op_clear.to_u64(), 0, columncast_op_overlap)
+    gestures_edge(mut path, columncast_op_overlap.to_u64(), 0, columncast_op_active)
+    gestures_edge(mut path, columncast_op_active.to_u64(), 0, columncast_op_sameworld)
+    gestures_edge(mut path, columncast_op_sameworld.to_u64(), 0, columncast_op_contact)
+    gestures_edge(mut path, columncast_op_contact.to_u64(), 0, -1)
+}
+
+// Never query a floor for a nonliving, airborne or ineligible entity.
+priv const columncast_op_living: i32 = 1
+priv const columncast_op_grounded: i32 = 2
+priv const columncast_op_valid: i32 = 3
+
+priv fn columncast_grounded(mut path: [i32]) -> () {
+    path[0] = columncast_op_living
+    gestures_edge(mut path, columncast_op_living.to_u64(), 0, columncast_op_grounded)
+    gestures_edge(mut path, columncast_op_grounded.to_u64(), 0, columncast_op_valid)
+    gestures_edge(mut path, columncast_op_valid.to_u64(), 0, -1)
+}
+
+// Bending and support may change while enumerating candidates. Recheck both before payment.
+priv const columncast_op_minimum: i32 = 1
+priv const columncast_op_permitted: i32 = 2
+priv const columncast_op_base: i32 = 3
+
+priv fn columncast_admission(mut path: [i32]) -> () {
+    path[0] = columncast_op_minimum
+    gestures_edge(mut path, columncast_op_minimum.to_u64(), 0, columncast_op_permitted)
+    gestures_edge(mut path, columncast_op_permitted.to_u64(), 0, columncast_op_base)
+    gestures_edge(mut path, columncast_op_base.to_u64(), 0, -1)
+}
+
+// A lost support must skip readiness entirely. Run again after confirmed damage.
+priv const columncast_op_support: i32 = 1
+priv const columncast_op_ready: i32 = 2
+
+priv fn columncast_strike(mut path: [i32]) -> () {
+    path[0] = columncast_op_support
+    gestures_edge(mut path, columncast_op_support.to_u64(), 0, columncast_op_ready)
+    gestures_edge(mut path, columncast_op_ready.to_u64(), 0, -1)
+}
+
+pub fn columncast_paths(mut front_rows: [i32], mut ready_rows: [i32], mut editable_rows: [i32], mut support_rows: [i32], mut player_rows: [i32], mut loaded_rows: [i32], mut lift_rows: [i32], mut grounded_rows: [i32], mut admission_rows: [i32], mut strike_rows: [i32]) -> bool {
+    if front_rows.len() < 12 { return false }
+    if ready_rows.len() < 18 { return false }
+    if editable_rows.len() < 18 { return false }
+    if support_rows.len() < 28 { return false }
+    if player_rows.len() < 12 { return false }
+    if loaded_rows.len() < 10 { return false }
+    if lift_rows.len() < 28 { return false }
+    if grounded_rows.len() < 8 { return false }
+    if admission_rows.len() < 8 { return false }
+    if strike_rows.len() < 6 { return false }
+    columncast_front(mut front_rows)
+    columncast_ready(mut ready_rows)
+    columncast_editable(mut editable_rows)
+    columncast_support(mut support_rows)
+    columncast_player(mut player_rows)
+    columncast_loaded(mut loaded_rows)
+    columncast_lift(mut lift_rows)
+    columncast_grounded(mut grounded_rows)
+    columncast_admission(mut admission_rows)
+    columncast_strike(mut strike_rows)
+    true
+}

@@ -1,5 +1,11 @@
 package com.projectsevenhavens.airbending.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
+import org.bukkit.GameEvent;
+import org.bukkit.Material;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -17,25 +23,31 @@ public final class QuietStep extends AirAbility implements PassiveAbility {
     }
 
     public static boolean cushions(Player player, Block listener) {
-        if (!player.isOnline() || player.isDead() || listener.getWorld() != player.getWorld()) return false;
-        switch (listener.getType()) {
-            case SCULK_SENSOR, CALIBRATED_SCULK_SENSOR, SCULK_SHRIEKER -> {
-                var passive = getAbility(QuietStep.class);
-                var profile = BendingPlayer.getBendingPlayer(player);
-                return profile != null && PassiveManager.hasPassive(player, passive) && profile.canUsePassive(passive)
-                        && !RegionProtection.isRegionProtected(player, listener.getLocation(), passive);
-            }
-            default -> { return false; }
-        }
+        return cushions(player, listener, GameEvent.STEP);
+    }
+
+    public static boolean cushions(Player player, Block listener, GameEvent vibration) {
+        Material material = listener.getType();
+        if (!BloodRules.wind_quiet_step(vibration == GameEvent.STEP, vibration == GameEvent.HIT_GROUND,
+                material == Material.SCULK_SENSOR, material == Material.CALIBRATED_SCULK_SENSOR,
+                material == Material.SCULK_SHRIEKER, player.isOnline(), player.isDead(),
+                listener.getWorld() == player.getWorld())) return false;
+        var passive = getAbility(QuietStep.class);
+        var profile = BendingPlayer.getBendingPlayer(player);
+        var decision263 = BloodGate.QuietStep_cushions_decision1.observe(profile != null);
+        if (decision263.probe == 2) decision263 = decision263.observe(PassiveManager.hasPassive(player, passive));
+        if (decision263.probe == 3) decision263 = decision263.observe(profile.canUsePassive(passive));
+        if (decision263.probe == 4) decision263 = decision263.observe(RegionProtection.isRegionProtected(player, listener.getLocation(), passive));
+        return decision263.accept();
     }
 
     @Override public String getName() { return "QuietStep"; }
     @Override public void progress() {}
     @Override public Location getLocation() { return null; }
-    @Override public long getCooldown() { return 0; }
-    @Override public boolean isInstantiable() { return false; }
-    @Override public boolean isProgressable() { return false; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public long getCooldown() { return com.projectsevenhavens.util.BloodCatalog.QuietStep.getCooldown; }
+    @Override public boolean isInstantiable() { return com.projectsevenhavens.util.BloodCatalog.QuietStep.isInstantiable; }
+    @Override public boolean isProgressable() { return com.projectsevenhavens.util.BloodCatalog.QuietStep.isProgressable; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.QuietStep.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.QuietStep.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.QuietStep.isHarmlessAbility; }
 }

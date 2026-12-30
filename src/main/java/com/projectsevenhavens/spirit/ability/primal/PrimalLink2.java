@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.ability.primal;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -61,23 +65,58 @@ public final class PrimalLink2 extends PrimalLink {
             this.recipient = recipient;
             this.pending = new PrimalLink2(caster);
             this.world = caster.getWorld();
-            this.expiry = getCurrentTick() + ticks;
+            this.expiry = BloodRules.healers_deadline(getCurrentTick(), ticks, true);
         }
 
         boolean ready() {
-            if (getCurrentTick() >= expiry || caster.getWorld() != world
-                    || !PrimalConnectionLease.available(caster, recipient, true)) return false;
-            var profile = BendingPlayer.getBendingPlayer(caster);
-            var combo = getAbility(PrimalLink2.class);
-            return profile != null && profile == pending.bPlayer && combo != null && PrimalConnectionLease.authorizedCaster(caster, combo)
-                    && profile.canBendIgnoreBinds(combo)
-                    && TetherAbility.tripleTargets(caster).contains(recipient)
-                    && PrimalConnectionLease.canOffer(caster, recipient, pending);
+            return check(0, getCurrentTick(), false, null);
+        }
+
+        // Every check runs against the live pair. Permission and line-of-sight
+        // callbacks can invalidate either entry before the gesture is queued.
+        private boolean check(int stage, long now, boolean ready, PlayerInteractEntityEvent click) {
+            int[] checks = new int[7];
+            int count = BloodRules.healers_offer(stage, now, expiry, acceptAt, ready, checks);
+            BendingPlayer profile = null;
+            com.projectsevenhavens.ability.CoreAbility combo = null;
+            for (int i = 0; i < count; i++) {
+                boolean allowed = switch (checks[i]) {
+                    case 0 -> caster.getWorld() == world;
+                    case 1 -> PrimalConnectionLease.available(caster, recipient, true);
+                    case 2 -> {
+                        profile = BendingPlayer.getBendingPlayer(caster);
+                        combo = getAbility(PrimalLink2.class);
+                        yield profile != null && profile == pending.bPlayer && combo != null;
+                    }
+                    case 3 -> PrimalConnectionLease.authorizedCaster(caster, combo);
+                    case 4 -> profile.canBendIgnoreBinds(combo);
+                    case 5 -> TetherAbility.tripleTargets(caster).contains(recipient);
+                    case 6 -> PrimalConnectionLease.canOffer(caster, recipient, pending);
+                    case 7 -> !caster.isSneaking();
+                    case 8 -> !recipient.isSneaking();
+                    case 9 -> ready();
+                    case 10 -> recipient.hasLineOfSight(caster);
+                    case 11 -> OFFERS.get(caster.getUniqueId()) == this && OFFERS.get(recipient.getUniqueId()) == this;
+                    case 12 -> {
+                        acceptance = click;
+                        acceptAt = BloodRules.healers_deadline(getCurrentTick(), 0, false);
+                        yield true;
+                    }
+                    case 13 -> close();
+                    case 14 -> acceptance != null && acceptance.isCancelled();
+                    case 15 -> pending.begin(recipient, true);
+                    default -> false;
+                };
+                if (!allowed) return false;
+            }
+            return count > 0;
         }
 
         boolean close() {
             boolean held = OFFERS.remove(caster.getUniqueId(), this);
-            return OFFERS.remove(recipient.getUniqueId(), this) && held;
+            var decision936 = BloodGate.PrimalLink2_close_decision1.observe(OFFERS.remove(recipient.getUniqueId(), this));
+            if (decision936.probe == 2) decision936 = decision936.observe(held);
+            return decision936.accept();
         }
     }
 
@@ -87,26 +126,27 @@ public final class PrimalLink2 extends PrimalLink {
     public static boolean awaiting(Player participant) {
         if (participant == null) return false;
         var offer = OFFERS.get(participant.getUniqueId());
-        return offer != null && (offer.caster == participant || offer.recipient == participant);
+        var decision937 = BloodGate.PrimalLink2_awaiting_decision1.observe(offer != null);
+        if (decision937.probe == 2) decision937 = decision937.observe(offer.caster == participant);
+        if (decision937.probe == 3) decision937 = decision937.observe(offer.recipient == participant);
+        return decision937.accept();
     }
 
     /** Both Bukkit entity-interact paths reserve the exact offer before ordinary right-click routing. */
     public static boolean reservesAcceptance(Player recipient, Entity target, EquipmentSlot hand) {
         if (hand != EquipmentSlot.HAND || !(target instanceof Player caster)) return false;
         var offer = OFFERS.get(caster.getUniqueId());
-        return offer != null && offer.caster == caster && offer.recipient == recipient
-                && OFFERS.get(recipient.getUniqueId()) == offer && getCurrentTick() < offer.expiry;
+        var decision938 = BloodGate.PrimalLink2_reservesAcceptance_decision1.observe(offer != null);
+        if (decision938.probe == 2) decision938 = decision938.observe(BloodRules.ghosts_accept(offer.caster == caster, offer.recipient == recipient, OFFERS.get(recipient.getUniqueId()) == offer, getCurrentTick(), offer.expiry));
+        return decision938.accept();
     }
 
     public static void cleanOffers() {
         PrimalConnectionLease.retryDismounts();
         if (OFFERS.isEmpty()) return;
         for (var offer : new HashSet<>(OFFERS.values())) {
-            if (!offer.ready()) { offer.close(); continue; }
-            if (getCurrentTick() < offer.acceptAt || !offer.close()) continue;
-            if (offer.acceptance != null && offer.acceptance.isCancelled() && !offer.caster.isSneaking()
-                    && !offer.recipient.isSneaking() && offer.recipient.hasLineOfSight(offer.caster))
-                offer.pending.begin(offer.recipient, true);
+            boolean ready = offer.ready();
+            offer.check(2, getCurrentTick(), ready, null);
         }
     }
 
@@ -116,13 +156,18 @@ public final class PrimalLink2 extends PrimalLink {
     }
 
     public boolean offer(Player caster) {
-        if (OFFERS.containsKey(caster.getUniqueId()) || OFFERS.size() >= 256 || PrimalConnectionLease.occupied(caster)) return false;
-        Player recipient = closest(caster, 4);
+        double[] invitation = new double[2];
+        int ticks = BloodRules.finalsymbiosis_invite(OFFERS.containsKey(caster.getUniqueId()), OFFERS.size(),
+                SpiritModule.getConfig().getInt(path() + "ConsentTicks", 200), invitation);
+        var gate1972 = BloodGate.PrimalLink2_offer_gate1.observe(ticks == 0);
+        if (gate1972.probe == 2) gate1972 = gate1972.observe(PrimalConnectionLease.occupied(caster));
+        if (gate1972.accept()) return false;
+        Player recipient = closest(caster, invitation[0]);
         if (recipient == null) return false;
-        int ticks = Math.clamp(SpiritModule.getConfig().getInt(path() + "ConsentTicks", 200), 20, 600);
         var offer = new Offer(caster, recipient, ticks);
-        if (!offer.ready() || OFFERS.containsKey(caster.getUniqueId()) || OFFERS.containsKey(recipient.getUniqueId())
-                || OFFERS.size() >= 256) return false;
+        var decision939 = BloodGate.PrimalLink2_offer_decision1.observe(offer.ready());
+        if (decision939.probe == 2) decision939 = decision939.observe(BloodRules.ghosts_offer(OFFERS.containsKey(caster.getUniqueId()), OFFERS.containsKey(recipient.getUniqueId()), OFFERS.size(), ticks) == 0);
+        if (decision939.accept()) return false;
         OFFERS.put(caster.getUniqueId(), offer);
         OFFERS.put(recipient.getUniqueId(), offer);
         String ability = getElement().getColor() + getName() + UiColors.TEXT;
@@ -130,7 +175,7 @@ public final class PrimalLink2 extends PrimalLink {
                 + UiColors.TEXT + ". Release sneak and wait for acceptance.");
         recipient.sendMessage(UiColors.LINK + caster.getName() + UiColors.TEXT + " offers " + ability
                 + ". Both release sneak, then right-click them within " + UiColors.WARNING
-                + (ticks / 20.0) + " seconds." + UiColors.TEXT + " Sneak again to leave.");
+                + invitation[1] + " seconds." + UiColors.TEXT + " Sneak again to leave.");
         return true;
     }
 
@@ -139,21 +184,21 @@ public final class PrimalLink2 extends PrimalLink {
         return null;
     }
     @Override public ArrayList<AbilityInformation> getCombination() {
-        var result = new ArrayList<AbilityInformation>();
-        result.add(new AbilityInformation("SpiritTether", ClickType.LEFT_CLICK));
-        result.add(new AbilityInformation("LightTether", ClickType.LEFT_CLICK));
-        result.add(new AbilityInformation("DarkTether", ClickType.LEFT_CLICK));
-        return result;
+        return com.projectsevenhavens.ability.util.ComboUtil.spiritSequence(
+                com.projectsevenhavens.util.BloodRules.ASTRAL_OP_PRIMAL_LINK2);
     }
     @Override public String getName() { return "PrimalLink2"; }
     @Override public long getCooldown() {
-        return Math.clamp(SpiritModule.getConfig().getLong(path() + "Cooldown", 5000), 0, 120000);
+        return BloodRules.healers_link_limit(SpiritModule.getConfig().getLong(path() + "Cooldown", 5000));
     }
-    @Override public boolean consumesSustainedStamina() { return PrimalConnectionLease.controlsCaster(player); }
+    @Override public boolean consumesSustainedStamina() { return BloodGate.PrimalLink2_consumesSustainedStamina.observe(PrimalConnectionLease.controlsCaster(player)).accept(); }
 
     private static void forgetOffer(Player player) {
         Offer offer = OFFERS.get(player.getUniqueId());
-        if (offer != null && (offer.caster == player || offer.recipient == player)) offer.close();
+        var effectGate365 = BloodGate.PrimalLink2_forgetOffer_effect1.observe(offer != null);
+        if (effectGate365.probe == 2) effectGate365 = effectGate365.observe(offer.caster == player);
+        if (effectGate365.probe == 3) effectGate365 = effectGate365.observe(offer.recipient == player);
+        if (effectGate365.accept()) offer.close();
     }
 
     private static void forget(Player player) {
@@ -182,12 +227,7 @@ public final class PrimalLink2 extends PrimalLink {
             Player caster = (Player) event.getRightClicked();
             Offer offer = OFFERS.get(caster.getUniqueId());
             event.setCancelled(true);
-            if (offer.acceptAt != Long.MAX_VALUE || caster.isSneaking() || recipient.isSneaking()
-                    || !offer.ready() || !recipient.hasLineOfSight(caster)
-                    || OFFERS.get(caster.getUniqueId()) != offer || OFFERS.get(recipient.getUniqueId()) != offer) return;
-            // PSH consumes this gesture. Never merge if another plugin reclaimed that same click.
-            offer.acceptance = event;
-            offer.acceptAt = getCurrentTick() + 1;
+            offer.check(1, 0, false, event);
         }
         @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
         public void sneak(PlayerToggleSneakEvent event) {

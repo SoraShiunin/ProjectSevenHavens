@@ -1,0 +1,103 @@
+// The construction bar remembers a one-based binding even while the
+// overlay supplies zero-based modes. Recheck the live token and world
+// after the bend hooks, and never run those hooks on an expired session.
+pub fn finallandscape_open(distance: f64) -> f64 {
+    std.num.clamp(distance, 2.0, 16.0)
+}
+
+priv const finallandscape_op_bound: i32 = 1
+priv const finallandscape_op_bend: i32 = 2
+priv const finallandscape_op_live: i32 = 3
+priv const finallandscape_op_token: i32 = 4
+priv const finallandscape_op_world: i32 = 5
+pub fn finallandscape_session(tick: i64, duration: i32, mut checks: [i32]) -> i32 {
+    if tick >= duration.to_i64() { return -1 }
+    checks[0] = finallandscape_op_bound
+    checks[1] = finallandscape_op_bend
+    checks[2] = finallandscape_op_live
+    checks[3] = finallandscape_op_token
+    checks[4] = finallandscape_op_world
+    5
+}
+
+// Direct callers supply an exact limit. Selection allows one block of
+// tolerance, while connected neighbors can extend four blocks out.
+pub fn finallandscape_reach(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, reach: f64, purpose: i32) -> bool {
+    let limit = if purpose == 1 { reach + 1.0 } else if purpose == 2 { reach + 4.0 } else { reach }
+    shape_distance(x, y, z, bx, by, bz, limit, false) != 0.0
+}
+
+// Project at a constant horizontal speed irrespective of pitch. Only
+// a drag may start without a debit, deferring it to a confirmed pickup.
+pub fn finallandscape_grab(drag: bool, sine: f64, cosine: f64, mut path: [f64]) -> bool {
+    path[0] = -sine * 0.75
+    path[1] = cosine * 0.75
+    path[2] = 0.4
+    path[3] = 1.0
+    !drag
+}
+
+// Harvest callbacks can change the range before the entity query.
+// Probe ground below each item and convert collectible arrows singly.
+pub fn finallandscape_pickup(reach: f64, mut probe: [i32]) -> f64 {
+    probe[0] = 1
+    probe[1] = 1
+    if reach > 80.0 { 80.0 } else { reach }
+}
+
+// Source selection and returning a raised shard use different rays.
+// Keep the original display quaternion's half-angle reversal.
+pub fn finallandscape_shards(limit: i32, mut rays: [f64]) -> i32 {
+    rays[0] = 8.0
+    rays[1] = 6.0
+    rays[2] = -2.0
+    std.num.clamp(limit, 1, 9)
+}
+
+// Keep Spigot's float rounding for the fall bonus before combining
+// it with double knockup. A nonphysical impact uses the support center.
+pub fn finallandscape_pillars(fall: bool, terrain: bool, distance: f32, threshold: f64, radius: f64, damage: f64, kick: f64, enabled: bool, mut plan: [f64]) -> bool {
+    let unit: f32 = 100.0
+    let bonus = distance / unit
+    plan[3] = 0.5
+    plan[4] = 1.0
+    plan[5] = 3.0
+    sand_pillars(fall, terrain, bonus.to_f64(), threshold, radius, damage, kick, enabled, mut plan)
+}
+
+// Stage 1 commits a paid wave, stage 2 settles the last column. A
+// physical wave continues charging until settlement. Only a settled
+// physical wave reads the owner-configured terrain duration.
+pub fn finallandscape_clock(stage: i32, valid: bool, count: i32, first: bool, terrain: bool, finished: i64, tick: i64, mut clock: [i64]) -> i32 {
+    let action = quake_cast(stage, valid, count, first, terrain, finished, tick, mut clock)
+    if action < 0 { return action }
+    let end_time = if action == 2 || action == 5 { clock[0] } else { finished }
+    clock[2] = if end_time >= 0 { 1 } else { 0 }
+    clock[3] = if end_time < 0 && (!first || stage == 1) { 1 } else { 0 }
+    clock[4] = if terrain && end_time >= 0 { 1 } else { 0 }
+    action
+}
+
+// Expired rides must not query a potentially cross-world location.
+// Check displacement only when the stage admits the current frame.
+pub fn finallandscape_ride(age: i64, duration: i32, sneaking: bool) -> f64 {
+    if !smash_surf_stage(false, age, duration, sneaking, 0.0) { return -1.0 }
+    4.0
+}
+
+// The lip of a step must be supported. Snapshot its minimum height
+// before querying the riser since region checks may re-enter the cast.
+pub fn finallandscape_surface(level: f64, rise: f64, eps: f64, y: i32, height: f64, mut probe: [f64]) -> i32 {
+    let action = smash_surface(level, rise, eps, y, height)
+    if action == 2 { probe[0] = y.to_f64() - eps }
+    action
+}
+
+// Return the momentum probe thresholds together with the live slope
+// plan. Use actual motion after callbacks to decide if velocity is read.
+pub fn finallandscape_slope(y: f64, count: i32, x: f64, vertical: f64, z: f64, mut scan: [f64], mut coast: [f64]) -> i32 {
+    coast[0] = 0.001
+    coast[1] = 0.0
+    hover_slope(y, count, x, vertical, z, mut scan)
+}
+

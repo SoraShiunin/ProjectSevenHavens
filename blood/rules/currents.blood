@@ -1,0 +1,329 @@
+// AirStream carries, AirSweep launch plans, Twister, SwiftStream and Flight.
+// Plan slots 0..1 hold the live limits and 2..7 hold heading and tick displacement.
+pub fn currents_channel(age: i64, closed: bool, range: f64, speed: f64, mut plan: [f64]) -> bool {
+    plan[0] = wind_clip(range, 0.0, 128.0)
+    plan[1] = wind_clip(speed, 0.0, 4.0)
+    !closed && age <= 1200
+}
+
+pub fn currents_channel_valid(online: bool, dead: bool, sneaking: bool, same_world: bool, same_stream: bool) -> bool {
+    online && !dead && sneaking && same_world && same_stream
+}
+
+pub fn currents_carry_time(age: i64, first: i64, duration: f64) -> bool {
+    first < 0 || !(age.wrapping_sub(first).wrapping_mul(50).to_f64() >= duration)
+}
+
+pub fn currents_capture_tick(stamp: i64, age: i64, now: i64) -> i64 {
+    if stamp <= 0 { return -1 }
+    std.num.max(0, age.wrapping_sub(std.num.max(0, now.wrapping_sub(stamp)) / 50))
+}
+
+pub fn currents_steer(x: f64, y: f64, z: f64, mut plan: [f64]) -> bool {
+    let square = wind_size(x,y,z)
+    if square < 0.000000000001 { return false }
+    let distance = std.f64.sqrt(square)
+    plan[2] = x / distance
+    plan[3] = y / distance
+    plan[4] = z / distance
+    for i in 2..5 { plan[i+3] = plan[i] * plan[1] }
+    true
+}
+
+pub fn currents_in_reach(distance: f64, reach: f64, ascent: f64, height: f64) -> bool {
+    !(distance > reach * reach || ascent > std.f64.minimum(64.0, height))
+}
+
+pub fn currents_body(distance: f64, mounted: bool, occupied: bool, display: bool, interaction: bool) -> bool {
+    !(distance > 128.0 * 128.0 || mounted || occupied || display || interaction)
+}
+
+pub fn currents_target(distance: f64, best: f64, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64) -> bool {
+    !(distance > best) && wind_aim(x,y,z,ax,ay,az,reach,width)
+}
+
+// The exact threshold belongs to Twister but is excluded from AirStream.
+pub fn currents_pull(x: f64, y: f64, z: f64, speed: f64, lift: bool, mut impulse: [f64]) -> bool {
+    let square = wind_size(x,y,z)
+    if square < 0.0000000001 || (!lift && square == 0.0000000001) { return false }
+    let length = std.f64.sqrt(square)
+    let scale = if lift { 0.3 } else { wind_clip(speed, 0.0, 4.0) }
+    impulse[0] = x / length * scale
+    impulse[1] = y / length * scale
+    impulse[2] = z / length * scale
+    true
+}
+
+// spacing is 0.2 for carry/sweep routes and 0.25 for Twister center checks.
+pub fn currents_samples(square: f64, kind: i32) -> i32 {
+    if kind == 0 && !std.f64.is_finite(square) { return -1 }
+    let length = std.f64.sqrt(square)
+    if kind == 1 && length > 128.0 { return -1 }
+    if std.f64.is_nan(length) { return 1 }
+    let spacing: f64 = if kind == 2 { 0.25 } else { 0.2 }
+    wind_clip(std.f64.ceil(length / spacing), 1.0, 2147483647.0).to_i32()
+}
+
+// Build the orthonormal ring frame once, including the vertical aim case.
+pub fn currents_ring(age: i64, x: f64, y: f64, z: f64, mut basis: [f64]) -> i64 {
+    let a = y*0.0 - z
+    let b = z*0.0 - x*0.0
+    let c = x - y*0.0
+    let size = wind_size(a,b,c)
+    if size < 0.000000001 {
+        basis[0] = 1.0
+        basis[1] = 0.0
+        basis[2] = 0.0
+    } else {
+        let length = std.f64.sqrt(size)
+        basis[0] = a / length
+        basis[1] = b / length
+        basis[2] = c / length
+    }
+    basis[3] = basis[1]*z - basis[2]*y
+    basis[4] = basis[2]*x - basis[0]*z
+    basis[5] = basis[0]*y - basis[1]*x
+    let norm = std.f64.sqrt(wind_size(basis[3],basis[4],basis[5]))
+    for i in 3..6 { basis[i] /= norm }
+    age.wrapping_sub(18)
+}
+
+pub fn currents_mist(age: i64, born: i64, radius: f64, x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64, ux: f64, uy: f64, uz: f64, table: [f64], mut points: [f64]) -> i32 {
+    if age.wrapping_sub(born) % 2 != 0 { return 0 }
+    for i in 0..9 {
+        let side = radius * table[2*i]
+        let rise = radius * table[2*i+1]
+        points[3*i] = x + sx*side + ux*rise
+        points[3*i+1] = y + sy*side + uy*rise
+        points[3*i+2] = z + sz*side + uz*rise
+    }
+    27
+}
+
+// The eight-tick windup still captures the starting direction on the first tick.
+pub fn currents_sweep_phase(tick: i32, dead: bool, online: bool) -> i32 {
+    if tick > 800 || dead || !online { return -1 }
+    // The host compares the live counter after protection hooks.
+    8
+}
+
+// Keep the original spoke index even if the fan passes through the hand.
+// The server schedules only emitted spokes and checks live contacts in that order.
+pub fn currents_fan(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, hx: f64, hy: f64, hz: f64, same_world: bool, mut schedule: [i32], mut paths: [f64]) -> i32 {
+    let count: u64 = 0
+    for i in 0..30 {
+        let t = i.to_f64() / 30.0
+        let px = x + (tx-x)*t
+        let py = y + (ty-y)*t
+        let pz = z + (tz-z)*t
+        if same_world && px == hx && py == hy && pz == hz { continue }
+        paths[3*count] = px-hx
+        paths[3*count+1] = py-hy
+        paths[3*count+2] = pz-hz
+        schedule[2*count] = (i.to_f64() / 2.5).to_i32()
+        schedule[2*count+1] = i.to_i32()
+        count += 1
+    }
+    count.to_i32()
+}
+
+pub fn currents_sweep_contact(tick: i32, launch: i32, index: i32, cancelled: bool) -> bool {
+    tick >= launch && !cancelled && index % 3 == 0
+}
+
+pub fn currents_sweep_hit(drift: f64, count: i32, damage: f64) -> i32 {
+    if drift > 0.000001 || count >= 128 { return 0 }
+    if damage > 0.0 { 2 } else { 1 }
+}
+
+// Spout links sample twice per block, visuals only once, up to eight clouds.
+pub fn currents_trace(link: bool, endpoint: bool, mut travel: [f64]) -> i32 {
+    let square = wind_size(travel[0],travel[1],travel[2])
+    if !link && !endpoint && square <= 1.0 { return 0 }
+    let distance = if std.f64.is_nan(square) { 0.0 } else { std.f64.sqrt(square) }
+    let samples = if link {
+        wind_clip(std.f64.ceil(distance * 2.0), 1.0, 2147483647.0)
+    } else {
+        std.f64.minimum(8.0, std.f64.ceil(distance))
+    }
+    if samples == 0.0 { return 0 }
+    for i in 0..3 { travel[i] *= 1.0 / samples }
+    samples.to_i32()
+}
+
+pub fn currents_wake_bounds(mut bounds: [f64]) -> f64 {
+    bounds[1] = wind_clip(bounds[1], 0.0, 8.0)
+    bounds[2] = wind_clip(bounds[2], 0.0, 12.0)
+    wind_clip(bounds[0], 0.0, 5.0)
+}
+
+pub fn currents_duration(duration: i32, tailwind: bool) -> i32 {
+    std.num.clamp(duration, 1, if tailwind { 2400 } else { 1200 })
+}
+
+pub fn currents_launch(drift: f64, power: f64, limit: f64) -> bool {
+    drift < 0.000001 && power > 0.000001 && power <= limit*limit + 0.000001
+}
+
+// A spent wake stays alive while a wall impact is still being observed.
+pub fn currents_wake(age: i64, duration: i32, clear: bool) -> i32 {
+    if age > duration.to_i64() {
+        if clear { return -1 }
+        return 0
+    }
+    if age > 0 { 1 } else { 0 }
+}
+
+// Twister projects the normalized gaze onto XZ without renormalizing.
+// A near-vertical launch therefore has a shorter horizontal travel budget.
+pub fn currents_twister_path(range: f64, x: f64, y: f64, z: f64, mut path: [f64]) -> f64 {
+    let length = std.f64.sqrt(wind_size(x,y,z))
+    let reach = wind_clip(range,0.0,128.0)
+    let launch = std.f64.minimum(2.0, reach)
+    path[0] = x / length
+    path[1] = z / length
+    for i in 0..2 {
+        path[i+2] = path[i] * launch
+        path[i+4] = path[i] * reach
+    }
+    reach
+}
+
+pub fn currents_twister_phase(moving: bool, now: i64, stopped: i64, delay: f64) -> i32 {
+    if moving { return 1 }
+    let elapsed = now.wrapping_sub(stopped)
+    if delay <= 0.0 || std.f64.is_nan(delay) {
+        return if elapsed >= 0 { -1 } else { 0 }
+    }
+    let ticks = std.f64.ceil(delay / 50.0)
+    if ticks >= 9223372036854775808.0 { return if elapsed == std.i64.MAX { -1 } else { 0 } }
+    if elapsed >= ticks.to_i64() { -1 } else { 0 }
+}
+
+// Compute the angle sequence once. The JVM supplies its exact trigonometric
+// values for each angle, reused across every layer of the vortex.
+pub fn currents_twister_angles(increment: f64, mut table: [f64]) -> i32 {
+    let step = gust_limit(increment, 1.0, 90.0)
+    let angle: f64 = -180.0
+    let size: u64 = 0
+    while angle <= 180.0 && size < table.len() {
+        table[size] = angle
+        angle += step
+        size += 2
+    }
+    size.to_i32()
+}
+
+// First two entries store the top and the actual entity query radius.
+pub fn currents_column(height: f64, radius: f64, rise: f64, table: [f64], end: i32, mut column: [f64]) -> i32 {
+    let top = gust_limit(height, 0.1, 32.0)
+    let width = gust_limit(radius, 0.0, 16.0)
+    let step = gust_limit(rise, 0.1, 8.0)
+    column[0] = top
+    column[1] = width * 0.75
+    let next: u64 = 2
+    let y: f64 = 0.0
+    while y < top && next < column.len() {
+        let span = (width / top) * y
+        let i: u64 = 0
+        while i < end.to_u64() && next < column.len() {
+            column[next] = (table[i] - table[i+1]) * span
+            column[next+1] = y
+            column[next+2] = (table[i+1] + table[i]) * span
+            next += 3
+            i += 2
+        }
+        y += step
+    }
+    next.to_i32()
+}
+
+// Flight. Permission, visibility and region callbacks are checked on the host.
+pub fn currents_flight_settings(levels: i32, mut hover: [f64]) -> i32 {
+    hover[0] = gust_limit(hover[0]*0.1, 0.01, 1.0)
+    std.num.clamp(levels, 1, 5)
+}
+
+pub fn currents_cycle(level: i32, levels: i32) -> i32 {
+    if levels <= 0 { return -1 }
+    (level + 1) % levels
+}
+
+pub fn currents_takeoff(mounted: bool, occupied: bool, gliding: bool, ground: bool) -> bool {
+    !mounted && !occupied && !gliding && !ground
+}
+
+pub fn currents_route(same_world: bool, square: f64) -> i32 {
+    if !same_world || !std.f64.is_finite(square) || square > 25.0 { return -1 }
+    if square < 0.000001 { 0 } else { 1 }
+}
+
+pub fn currents_strike(drift: f64, distance: f64) -> bool {
+    !(drift > 0.000001) && distance <= 1.3 * 1.3
+}
+
+pub fn currents_passenger(online: bool, dead: bool, same_world: bool, riding: bool, local_rider: bool, connected: bool, valid: bool, fallen: bool, spectator: bool, sneaking: bool, flying: bool) -> bool {
+    online && !dead && same_world && !riding && local_rider && connected && valid
+        && !fallen && !spectator && !sneaking && !flying
+}
+
+pub fn currents_mount(distance: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut lift: [f64]) -> bool {
+    if !(distance <= 16.0) { return false }
+    lift[0] = tx + 0.0 - x
+    lift[1] = ty + 1.5 - y
+    lift[2] = tz + 0.0 - z
+    true
+}
+
+pub fn currents_requested(carrier: bool, rider: bool, mounted: bool, now: i64, expires: i64) -> bool {
+    carrier && rider && !mounted && now < expires
+}
+
+// A handler can revoke or replace the offer during addPassenger. Only
+// detach the old passenger if the physical attachment actually succeeded.
+pub fn currents_attached(closing: bool, same_rider: bool, attached: bool) -> i32 {
+    if closing || !same_rider {
+        if attached { return -2 }
+        return -1
+    }
+    if attached { 1 } else { 0 }
+}
+
+pub fn currents_dismount_pending(attached: bool, carrier_online: bool, rider_online: bool, offered: bool) -> bool {
+    attached && carrier_online && rider_online && !offered
+}
+
+pub fn currents_agility_settings(mut power: [i32]) -> bool {
+    for i in 0..2 { power[i] = std.num.clamp(power[i], 0, 16) - 1 }
+    power[0] >= 0 || power[1] >= 0
+}
+
+pub fn currents_sprint(allowed: bool, sprint: bool, now: i64, last: i64) -> i64 {
+    if !allowed { return now.wrapping_sub(10) }
+    if sprint { now } else { last }
+}
+
+pub fn currents_sweep_limits(mut limits: [f64]) -> f64 {
+    limits[1] = gust_limit(limits[1], 0.0, 8.0)
+    gust_limit(limits[0], 0.0, 128.0)
+}
+
+// Preserve the normalized initial heading separately from the ten-block
+// offsets. The last heading comes from the hand instead of the bending eye.
+pub fn currents_anchor(x: f64, y: f64, z: f64, mut aim: [f64]) -> f64 {
+    let length = std.f64.sqrt(wind_size(x,y,z))
+    aim[0] = x / length
+    aim[1] = y / length
+    aim[2] = z / length
+    for i in 0..3 { aim[i+3] = aim[i] * 10.0 }
+    length
+}
+
+pub fn currents_twister_active(dead: bool, online: bool, age: i64, same_world: bool) -> bool {
+    !dead && online && age <= 2400 && same_world
+}
+
+pub fn currents_accept(now: i64, direct: bool, veto: bool, matching_player: bool, matching_click: bool, main_hand: bool) -> i64 {
+    if !direct && (veto || !matching_player || !matching_click || !main_hand) { return -1 }
+    now.wrapping_add(1)
+}

@@ -1,0 +1,480 @@
+// Air movement and gust contact in tick units. Bukkit supplies world samples and
+// applies the resulting motion only after all route and event checks succeed.
+priv fn wind_clip(v: f64, lo: f64, hi: f64) -> f64 {
+    std.f64.maximum(lo, std.f64.minimum(v, hi))
+}
+
+priv fn wind_size(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+priv fn wind_limit(mut v: [f64], limit: f64) {
+    let square = wind_size(v[0], v[1], v[2])
+    if square > limit * limit {
+        let scale = std.f64.sqrt(square)
+        for i in 0..3 {
+            v[i] = v[i] / scale * limit
+        }
+    }
+}
+
+// Common projection for Flight passenger requests, Taming and AirStream.
+pub fn wind_aim(x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64) -> bool {
+    let t = wind_clip(x*ax + y*ay + z*az, 0.0, reach)
+    let radius = std.f64.maximum(0.8, width / 2.0)
+    !(wind_size(x - ax*t, y - ay*t, z - az*t) > radius*radius)
+}
+
+pub fn wind_flight(glide: bool, glide_speed: f64, base_speed: f64, level: i32, increment: f64, mut v: [f64]) -> f64 {
+    let speed = wind_clip(if glide { glide_speed } else { base_speed + level.to_f64()*increment }, 0.0, 4.0)
+    if glide {
+        v[1] = std.f64.minimum(-0.04, v[1])
+        let length = std.f64.sqrt(wind_size(v[0], v[1], v[2]))
+        for i in 0..3 {
+            v[i] = v[i] / length
+        }
+    }
+    for i in 0..3 {
+        v[i] *= speed
+    }
+    speed
+}
+
+pub fn wind_step(power: f64, mut v: [f64]) -> f64 {
+    v[1] = 0.0
+    // Original threshold is 0.64, slightly different from 0.8 * 0.8.
+    let square = wind_size(v[0], 0.0, v[2])
+    if square > 0.64 {
+        let length = std.f64.sqrt(square)
+        v[0] = v[0] / length * 0.8
+        v[2] = v[2] / length * 0.8
+    }
+    v[1] = wind_clip(power, 0.1, 1.6)
+    v[1]
+}
+
+pub fn wind_stride(dx: f64, dz: f64, x: f64, z: f64, distance: f64, strides: i32, mut motion: [f64]) -> bool {
+    let travel = dx*x + dz*z
+    if travel < -0.15 || travel >= distance || std.f64.abs(dx*z - dz*x) > 0.4 { return false }
+    let stride = std.f64.minimum(distance / strides.to_f64(), distance - travel)
+    motion[0] = x * stride
+    motion[2] = z * stride
+    true
+}
+
+pub fn wind_stop_stride(x: f64, z: f64, distance: f64, strides: i32, mut v: [f64]) -> bool {
+    let forward = v[0]*x + v[1]*0.0 + v[2]*z
+    if forward <= 0.0 || forward > distance / strides.to_f64() + 0.05 { return false }
+    v[0] -= x * forward
+    v[2] -= z * forward
+    true
+}
+
+// AirGlide projects a pitched direction after scaling. Unlike Flight glide,
+// vertical gaze slows the horizontal component without introducing lift.
+pub fn wind_glide(speed: f64, fall: f64, mut v: [f64]) -> f64 {
+    let scale = wind_clip(speed, 0.0, 3.0)
+    v[0] *= scale
+    v[1] = -fall
+    v[2] *= scale
+    scale
+}
+
+// Waiting for ground keeps refreshing the cooldown but cannot extend the hard limit.
+// -1 remove, 0 wait, 1 refresh, 2 steer, 3 stop gliding.
+pub fn wind_glide_phase(age: i64, duration: i32, limit: i32, waiting: bool, grounded: bool, same_world: bool, now: i64, refresh_at: i64) -> i32 {
+    if waiting {
+        if grounded || !same_world || age >= limit.to_i64() { return -1 }
+        if now >= refresh_at { return 1 }
+        return 0
+    }
+    if age >= limit.to_i64() || (duration > 0 && age >= duration.to_i64()) { return 3 }
+    if age > 0 { 2 } else { 0 }
+}
+
+// Support kind: 0 ordinary terrain, 1 open waterline, 2 continuing water, 3 bank.
+pub fn wind_hover(gap: f64, rise: f64, step_lift: f64, support: i32) -> f64 {
+    let base: f64 = if gap > 1.75 { -0.25 } else if gap < 1.0 { 0.25 } else { 0.0 }
+    if support == 1 { return base - 0.1 }
+    if support == 3 { return base + 0.7 }
+    if support == 2 || rise <= 0.0001 || rise > 1.0001 { return base }
+    if rise <= 0.5001 {
+        if gap - rise < 1.0 {
+            return std.f64.maximum(base, std.f64.minimum(step_lift, 1.0 + rise - gap))
+        }
+        if gap - rise <= 1.75 { return 0.0 }
+        return base
+    }
+    base + 0.7
+}
+
+pub fn wind_column(previous: f64, ground: f64, height: f64, feet: f64, jump: bool, sneak: bool, forward: f64, left: f64, cosine: f64, sine: f64, mut motion: [f64]) -> f64 {
+    let up: f64 = if jump { 0.2 } else { 0.0 }
+    let down: f64 = if sneak { 0.2 } else { 0.0 }
+    let target = wind_clip(previous + up - down, ground + 0.15, ground + wind_clip(height, 0.15, 24.0))
+    let x = left * cosine - forward * sine
+    let z = forward * cosine + left * sine
+    let square = x*x + z*z
+    motion[0] = x
+    motion[2] = z
+    if square > 0.0 {
+        let length = std.f64.sqrt(square)
+        motion[0] = x / length * 0.2
+        motion[2] = z / length * 0.2
+    }
+    motion[1] = wind_clip((target - feet) * 0.5, -0.4, 0.4)
+    target
+}
+
+pub fn wind_sway(dx: f64, dz: f64, mut trail: [f64]) -> f64 {
+    let x = dx * 2.0
+    let z = dz * 2.0
+    let square = x*x + z*z
+    let length = std.f64.sqrt(square)
+    let tx = if square > 0.36 { x / length * 0.6 } else { x }
+    let tz = if square > 0.36 { z / length * 0.6 } else { z }
+    let sx = trail[0] * 0.72 + tx * 0.28
+    let sz = trail[1] * 0.72 + tz * 0.28
+    let magnitude = sx*sx + sz*sz
+    trail[0] = if magnitude < 0.00000001 { 0.0 } else { sx }
+    trail[1] = if magnitude < 0.00000001 { 0.0 } else { sz }
+    magnitude
+}
+
+pub fn wind_agility(sprint: bool, now: i64, last: i64) -> i32 {
+    if sprint { return 10 }
+    let elapsed = now - last
+    if elapsed >= 10 { return 0 }
+    if elapsed <= 0 { return 10 }
+    (10 - elapsed).to_i32()
+}
+
+// A present external effect wins. Never start a new grant during the coast.
+pub fn wind_boost(amplifier: i32, sprinting: bool, granted: bool, removed: bool, present: bool) -> i32 {
+    if amplifier < 0 || (!sprinting && !granted) || removed { return -1 }
+    if present { return -2 }
+    if amplifier > 15 { 15 } else { amplifier }
+}
+
+pub fn wind_saturation(value: f64) -> f64 {
+    if std.f64.is_finite(value) { wind_clip(value, 0.0, 1.0) } else { 1.0 }
+}
+
+// Reject lateral deflections, reversals, unaccounted acceleration and teleportation.
+// Result codes -1 end, 0 initial delay, 1 continue, 2 probe for wall, 3 last probe, 4 retire.
+// state holds distance then potential wall damage. The caller owns the wall query.
+pub fn wind_impact(age: i64, delay: i32, ax: f64, az: f64, mx: f64, my: f64, mz: f64, vx: f64, vz: f64, px: f64, py: f64, pz: f64, minimum: f64, cap: f64, rate: f64, mut state: [f64]) -> i32 {
+    let along = mx*ax + mz*az
+    let facing = vx*ax + vz*az
+    let speed = std.f64.sqrt(px*px + pz*pz)
+    let current = std.f64.sqrt(vx*vx + vz*vz)
+    let previous = std.f64.sqrt(wind_size(px, py, pz))
+    if std.f64.sqrt(wind_size(mx, my, mz)) > std.f64.maximum(0.75, previous*1.35 + 0.2)
+            || along < -0.03 || wind_size(mx - ax*along, 0.0, mz - az*along) > 0.0324
+            || current > speed + 0.12 || facing < -0.03
+            || wind_size(vx - ax*facing, 0.0, vz - az*facing) > 0.0324 {
+        return -1
+    }
+    let distance = state[0] + std.f64.maximum(0.0, along)
+    state[0] = distance
+    if age < delay.to_i64() { return 0 }
+    let slowed = current < speed*0.5 || std.f64.sqrt(mx*mx + mz*mz) < speed*0.4
+    let finished = speed < 0.04 || distance > 128.0
+    if distance >= minimum && slowed {
+        state[1] = std.f64.minimum(cap, std.f64.maximum(0.0, distance - minimum)*rate)
+        return if finished { 3 } else { 2 }
+    }
+    if finished { 4 } else { 1 }
+}
+
+// Momentum transfer differs between suction and blast. Both cap the final
+// three-dimensional velocity, including the inherited vertical component.
+pub fn wind_gust(mx: f64, my: f64, mz: f64, power: f64, pull: bool, mut v: [f64]) -> f64 {
+    let length = std.f64.sqrt(wind_size(v[0], v[1], v[2]))
+    let x = v[0] / length
+    let y = v[1] / length
+    let z = v[2] / length
+    v[0] = x*power
+    v[1] = y*power
+    v[2] = z*power
+    let dot = mx*v[0] + my*v[1] + mz*v[2]
+    let speed = std.f64.sqrt(wind_size(mx, my, mz))
+    if std.f64.abs(dot) > power && (pull || mx/speed*x + my/speed*y + mz/speed*z < 0.5) {
+        let square = wind_size(x+mx, y+my, z+mz)
+        if square > 0.000001 {
+            let divisor = if pull { std.f64.sqrt(square) } else { 1.0 }
+            v[0] = (x+mx) / divisor * power
+            v[1] = (y+my) / divisor * power
+            v[2] = (z+mz) / divisor * power
+        }
+    }
+    wind_limit(mut v, 5.0)
+    dot
+}
+
+// Sweep one tick of a projectile against the moving crosswind cylinder.
+// contact[0..3] is lateral, [3] axial displacement, [4] approach time.
+// A negative approach time denotes a body that was already inside.
+pub fn wind_crosswind(ax: f64, ay: f64, az: f64, length: f64, radius: f64, projectile: bool, vx: f64, vy: f64, vz: f64, mut contact: [f64]) -> bool {
+    let t = contact[0]*ax + contact[1]*ay + contact[2]*az
+    let x = contact[0] - ax*t
+    let y = contact[1] - ay*t
+    let z = contact[2] - az*t
+    contact[0] = x
+    contact[1] = y
+    contact[2] = z
+    contact[3] = t
+    contact[4] = -1.0
+    if t >= 0.0 && t <= length && wind_size(x,y,z) <= radius*radius { return true }
+    let speed = wind_size(vx,vy,vz)
+    if !projectile || !std.f64.is_finite(speed) || speed > 25.0 { return false }
+    let drift = vx*ax + vy*ay + vz*az
+    let sx = vx - ax*drift
+    let sy = vy - ay*drift
+    let sz = vz - az*drift
+    let first: f64 = 0.0
+    let last: f64 = 1.0
+    if std.f64.abs(drift) > 0.00000001 {
+        let a = -t / drift
+        let b = (length - t) / drift
+        first = std.f64.maximum(0.0, std.f64.minimum(a,b))
+        last = std.f64.minimum(1.0, std.f64.maximum(a,b))
+        if first > last { return false }
+    } else if t < 0.0 || t > length { return false }
+    let square = wind_size(sx,sy,sz)
+    let time = if square < 0.00000001 { first } else { wind_clip(-(x*sx + y*sy + z*sz) / square, first, last) }
+    contact[0] = x + sx*time
+    contact[1] = y + sy*time
+    contact[2] = z + sz*time
+    contact[3] = t + drift*time
+    contact[4] = time
+    !(wind_size(contact[0],contact[1],contact[2]) > radius*radius)
+}
+
+pub fn wind_carry(ax: f64, ay: f64, az: f64, strength: f64, mut v: [f64]) -> bool {
+    let gain = std.f64.minimum(wind_clip(strength, 0.03, 1.4), 1.6 - (v[0]*ax + v[1]*ay + v[2]*az))
+    if gain <= 0.0 { return false }
+    v[0] += ax*gain
+    v[1] += ay*gain
+    v[2] += az*gain
+    wind_limit(mut v, 5.0)
+    true
+}
+
+pub fn wind_launch(speed: f64, limit: f64, mut v: [f64]) -> f64 {
+    let scale = wind_clip(speed, 0.0, 12.0)
+    v[0] *= scale
+    v[1] = v[1]*scale + 0.2
+    v[2] *= scale
+    wind_limit(mut v, limit)
+    scale
+}
+
+pub fn wind_wake(drag: f64, mut v: [f64]) -> bool {
+    v[0] *= drag
+    v[1] += 0.15
+    v[2] *= drag
+    let speed = wind_size(v[0], v[1], v[2])
+    std.f64.is_finite(speed) && speed <= 4096.0
+}
+
+pub fn wind_kick(offset: f64, power: f64, grounded: bool, vertical: f64, mut v: [f64]) -> f64 {
+    let force = if offset < 0.0 { -power } else { power }
+    v[0] *= force
+    v[1] = if grounded { std.f64.maximum(0.4, vertical) } else { vertical }
+    v[2] *= force
+    force
+}
+
+pub fn wind_spin(dx: f64, dy: f64, dz: f64, mut v: [f64]) -> i32 {
+    v[0] += (dx - v[0]*0.05)*0.75
+    v[1] += (dy - v[1]*0.05)*0.75
+    v[2] += (dz - v[2]*0.05)*0.75
+    for i in 0..3 { v[i+3] = v[i]*0.05 }
+    let distance = std.f64.sqrt(wind_size(v[3],v[4],v[5]))
+    let samples = if std.f64.is_nan(distance) { 1.0 } else { wind_clip(std.f64.ceil(distance / 0.25), 1.0, 64.0) }
+    for i in 3..6 { v[i] *= 1.0 / samples }
+    samples.to_i32()
+}
+
+// GaleGust steers by averaging the old heading with the new one. An exact
+// reversal uses the requested heading. The second triple is the sampled step.
+pub fn wind_gale(steering: bool, speed: f64, push: f64, ax: f64, ay: f64, az: f64, mut v: [f64]) -> i32 {
+    if steering {
+        let x = v[0] + ax
+        let y = v[1] + ay
+        let z = v[2] + az
+        let square = wind_size(x,y,z)
+        let length = std.f64.sqrt(square)
+        v[0] = if square < 0.00000001 { ax } else { x/length }
+        v[1] = if square < 0.00000001 { ay } else { y/length }
+        v[2] = if square < 0.00000001 { az } else { z/length }
+    }
+    let distance = std.f64.minimum(3.0, if steering { push } else { speed })
+    if !(distance > 0.0) { return 0 }
+    let count = std.f64.ceil(distance / 0.25)
+    for i in 0..3 { v[i+3] = v[i]*(distance / count) }
+    count.to_i32()
+}
+
+pub fn wind_scout_warning(distance: f64, range: f64, age: i64, last: i64) -> i32 {
+    let fraction = distance / range
+    if fraction < 0.70 { return -1 }
+    if last < 0 {
+        return if fraction < 0.75 { 0 } else { 2 }
+    }
+    let cadence: i64 = if fraction > 0.90 { 8 } else { 15 }
+    if age - last < cadence { 0 } else { 1 }
+}
+
+// The tornado follows the horizontal projection of aim. Return the stride
+// separately because altitude follows the next legal terrain sample.
+pub fn wind_twister(dx: f64, dz: f64, travelled: f64, speed: f64, mut v: [f64]) -> f64 {
+    let remaining = std.f64.sqrt(dx*dx + dz*dz) - travelled
+    let length = std.f64.sqrt(wind_size(v[0],v[1],v[2]))
+    let stride = std.f64.minimum(remaining, wind_clip(speed, 0.0, 4.0) * length)
+    v[3] = remaining - stride
+    if stride > 0.0001 {
+        for i in 0..3 { v[i] = v[i] / length * stride }
+    }
+    stride
+}
+
+pub fn wind_sweep(power: f64, mut force: [f64]) -> f64 {
+    let length = std.f64.sqrt(wind_size(force[0], force[1], force[2]))
+    let speed = wind_clip(power, 0.0, 32.0)
+    for i in 0..3 { force[i] = force[i] / length * speed }
+    speed
+}
+
+// Resolve a thrown target's center at first contact, then project back
+// onto the original, unexpanded body of the bystander.
+pub fn wind_slam(distance_squared: f64, tx: f64, ty: f64, tz: f64, mut hit: [f64]) -> f64 {
+    let x = tx - hit[0]
+    let y = ty - hit[1]
+    let z = tz - hit[2]
+    if distance_squared > 0.0 {
+        let length = std.f64.sqrt(wind_size(x,y,z))
+        let travel = std.f64.sqrt(distance_squared)
+        hit[0] += x / length * travel
+        hit[1] += y / length * travel
+        hit[2] += z / length * travel
+    }
+    for i in 0..3 {
+        hit[i] = wind_clip(hit[i], hit[3+i], hit[6+i])
+    }
+    distance_squared
+}
+
+// Hovering wisps must count damage absorbed by golden hearts as an interruption.
+pub fn wind_interrupted(damage: f64, absorbed: f64) -> bool {
+    let loss = damage - std.f64.minimum(0.0, absorbed)
+    loss > 0.0 && std.f64.is_finite(loss)
+}
+
+// -1 expire, 0 idle, 1 refresh movement, 2 also draw the ring.
+pub fn wind_meditate(now: i64, boosted: i64, duration: i32) -> i32 {
+    let elapsed = now - boosted
+    if elapsed >= duration.to_i64() { return -1 }
+    if elapsed % 20 == 0 { return 2 }
+    if elapsed % 10 == 0 { 1 } else { 0 }
+}
+
+pub fn wind_counter(push: f64, lift: f64, mut motion: [f64]) -> f64 {
+    let force = wind_clip(push, 0.0, 3.0)
+    motion[0] *= force
+    motion[1] = wind_clip(lift, 0.0, 1.0)
+    motion[2] *= force
+    force
+}
+
+// Preserve the point where a sound reaches the surface and its second tap five ticks later.
+pub fn wind_echo(age: i64, travel: i32, mut path: [f64]) -> i32 {
+    let fraction = std.f64.minimum(1.0, age.to_f64() / travel.to_f64())
+    for i in 0..3 { path[i] *= fraction }
+    let arrival = travel.to_i64()
+    if age < arrival { return 1 }
+    if age == arrival { return 2 }
+    if age == arrival + 5 { return 3 }
+    if age > arrival + 5 { return -1 }
+    0
+}
+
+pub fn wind_sonic(range: f64, travelled: f64, mut step: [f64]) -> f64 {
+    let advance = std.f64.minimum(1.0, std.f64.minimum(96.0, range) - travelled)
+    if !(advance > 0.000001) { return 0.0 }
+    for i in 0..3 { step[i] *= advance / 5.0 }
+    advance
+}
+
+// Fixed-angle crescents share a precomputed Java sin/cos table for exact
+// sample positions on block faces. Keep the two additions in orbital order.
+pub fn wind_blade(distance: f64, basis: [f64], angles: [f64], mut arc: [f64]) -> f64 {
+    let growth = std.f64.minimum(6.0, 1.0 + 0.125*distance)
+    for i in 0..(angles.len()/2) {
+        let side = growth * angles[i*2]
+        let rise = growth * angles[i*2+1]
+        for j in 0..3 {
+            arc[i*3+j] = basis[j] + basis[j+3]*side + basis[j+6]*rise
+        }
+    }
+    growth
+}
+
+pub fn wind_draft(age: i64, ready: i64, duration: i32, radius: f64, mut samples: [f64]) -> i32 {
+    let holding = ready < 0
+    let left = if holding { duration.to_i64() } else { duration.to_i64() - (age - ready) }
+    if left <= 0 { return -1 }
+    if age % 3 != 0 && left > 10 && age != ready { return 0 }
+    let count: u64 = if holding { 8 } else { 13 }
+    let size = radius * std.f64.minimum(1.0, left.to_f64() / 10.0)
+    for i in 0..count {
+        let t = i.to_f64()
+        let n = count.to_f64()
+        samples[i*3] = age.to_f64()*0.16 + t*std.f64.PI*2.0/n
+        samples[i*3+1] = size * (if holding { 1.0 } else { 0.45 + 0.55*t/n })
+        samples[i*3+2] = 0.08 + 0.1*t/n
+    }
+    count.to_i32()
+}
+
+pub fn wind_scout_return(spectator: bool, flying: bool, allow: bool, speed: f32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32) -> bool {
+    !spectator && (!flying || allow) && std.f32.abs(speed) <= 1.0
+        && std.f64.abs(x) <= 30000000.0 && std.f64.abs(z) <= 30000000.0
+        && std.f64.is_finite(y) && std.f32.is_finite(yaw) && std.f32.is_finite(pitch)
+}
+
+pub fn wind_hearing(distance2: f64, reach: f64, range: f64) -> i32 {
+    if distance2 > reach * reach { return if reach >= range + 2.0 { -1 } else { 0 } }
+    1
+}
+
+// Wind gestures may share the same button. Consume only the selected
+// technique's gesture, and release a meditation only while it is charging.
+pub fn wind_gesture(stance: bool, glide: bool, meditate: bool, punch: bool, down: bool, up: bool, charging: bool) -> i32 {
+    if punch && stance { return 1 }
+    if down && glide { return 2 }
+    if down && meditate { return 3 }
+    if up && meditate && charging { return 4 }
+    0
+}
+
+pub fn wind_deflect(self_hit: bool, melee: bool, sweep: bool, bending: bool) -> bool {
+    !self_hit && (melee || sweep) && !bending
+}
+
+// QuietStep masks movement at the listening block, leaving other sensors
+// and other kinds of vibration unaffected. Permission hooks run afterwards.
+pub fn wind_quiet_step(step: bool, landing: bool, sensor: bool, calibrated: bool, shrieker: bool, online: bool, dead: bool, same_world: bool) -> bool {
+    (step || landing) && (sensor || calibrated || shrieker) && online && !dead && same_world
+}
+
+// Duration is clamped after the start event. Zero speed is reserved for
+// termination, and the final tick of a paid boost remains active.
+pub fn wind_tailwind(age: i64, duration: i32, level: i32, feet_wet: bool, eyes_wet: bool) -> i32 {
+    let ticks = if duration < 1 { 1 } else if duration > 2400 { 2400 } else { duration }
+    if age > ticks.to_i64() || (feet_wet && eyes_wet) { return 0 }
+    if level < 1 { return 1 }
+    if level > 13 { return 13 }
+    level
+}

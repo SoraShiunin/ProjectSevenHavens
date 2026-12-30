@@ -1,0 +1,140 @@
+// SpiritBeam. Trace one uninterrupted curve, publish its clipped volume,
+// then resolve team handoffs and opposing contacts before any direct hit.
+
+priv const umbra_op_trace: i32 = 1
+priv const umbra_op_dark: i32 = 2
+priv const umbra_op_light: i32 = 3
+priv const umbra_op_clash: i32 = 4
+priv const umbra_op_display: i32 = 5
+
+// The frame owns the encounter order, never the live permission results.
+// Each row holds an operation and a beam index. Shared tip passes have
+// no owner. The final owner still needs the clash-phase permission check.
+pub fn umbra_round(count: i32, mut actions: [i32]) -> i32 {
+    if count <= 0 || actions.len() < count.to_u64()*6+4 { return 0 }
+    let n = count.to_u64()
+    for i in 0..n {
+        let k = 2*i
+        actions[k] = umbra_op_trace
+        actions[k+1] = i.to_i32()
+        actions[k+2*n+4] = umbra_op_clash
+        actions[k+2*n+5] = i.to_i32()
+        actions[k+4*n+4] = umbra_op_display
+        actions[k+4*n+5] = i.to_i32()
+    }
+    actions[2*n] = umbra_op_dark
+    actions[2*n+1] = -1
+    actions[2*n+2] = umbra_op_light
+    actions[2*n+3] = -1
+    (n*6+4).to_i32()
+}
+
+// The initial enqueue advances the clock. A later trace resamples the
+// bending eye after barriers advance without aging the cast a second time.
+pub fn umbra_aim(advance: bool, age: i32, reach: f64, damage: f64, width: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 78 { return 0 }
+    let tick = age
+    if advance {
+        tick = age.wrapping_add(1)
+        let quarters = summon_beam(tick, reach, damage, width, mut plan)
+        plan[70] = quarters.to_f64()
+    }
+    plan[71] = x + dx * plan[5]
+    plan[72] = y + dy * plan[5]
+    plan[73] = z + dz * plan[5]
+    plan[74] = 0.08
+    plan[75] = 0.05
+    plan[76] = 0.01
+    plan[77] = (tick & 1).to_f64()
+    tick
+}
+
+// Endpoints use the original quarter grid. A stopped origin retains a
+// single collision row, but has no rendered segments or outgoing team tip.
+// Envelope input is the origin, aim and live tip. Output is tight min/max followed
+// by the expanded clash limits. The tip flags request chips and distinguish stopped origins.
+pub fn umbra_publish(accepted: i32, axes: [f64], samples: [f64], old_count: i32, old_tail: f64, wall: bool, moved_sq: f64, age: i32, next: i32, margin: f64, mut ends: [f64], mut rows: [f64], mut limits: [f64], mut tip: [i32]) -> i32 {
+    if limits.len() < 12 || tip.len() < 4 || accepted < 0 || accepted > 256 { return 0 }
+    let segments = summon_clip(accepted, samples, mut ends)
+    let count = std.num.max(1, segments)
+    if rows.len() != 13*count.to_u64() || axes.len() < 3*segments.to_u64() { return 0 }
+    for k in 0..3 {
+        let base = limits[k]
+        let axis = limits[3+k]
+        let live = limits[6+k]
+        let low = std.f64.minimum(base, live)
+        let high = std.f64.maximum(base, live)
+        for i in 0..count.to_u64() {
+            let at = i*13
+            let endpoint = if segments == 0 { live } else { ends[i*4+k] }
+            rows[at+k] = base
+            rows[at+3+k] = if segments == 0 { axis } else { axes[i*3+k] }
+            rows[at+7+k] = std.f64.minimum(base, endpoint)
+            rows[at+10+k] = std.f64.maximum(base, endpoint)
+            low = std.f64.minimum(low, endpoint)
+            high = std.f64.maximum(high, endpoint)
+            base = endpoint
+        }
+        limits[k] = low
+        limits[k+3] = high
+        limits[k+6] = low - (margin + 0.00000001)
+        limits[k+9] = high + (margin + 0.00000001)
+    }
+    for i in 0..count.to_u64() {
+        rows[13*i+6] = if segments == 0 { 0.0 } else { ends[4*i+3] }
+    }
+    let burst = channel_tip(old_count, old_tail, count, wall, moved_sq, age, next, mut tip)
+    tip[2] = if burst { 1 } else { 0 }
+    tip[3] = if segments > 0 { 1 } else { 0 }
+    segments
+}
+
+// A rejected short connecting ray resumes with the next ordered span
+// pair. Return both local indices and the midpoint for the world hooks.
+pub fn umbra_contact(left: [f64], right: [f64], cursor: i32, mut points: [f64]) -> i32 {
+    if points.len() < 17 { return 0 }
+    let found = channel_clash(left, right, cursor, mut points)
+    if found == 0 { return 0 }
+    let columns = (right.len() / 13).to_i32()
+    points[12] = ((found - 1) / columns).to_f64()
+    points[13] = ((found - 1) % columns).to_f64()
+    for i in 0..3 { points[14+i] = (points[i] + points[i+3]) / 2.0 }
+    found
+}
+
+// A key release always interrupts. Rebinding only interrupts the same
+// original slot, and only when its saved parent ability actually changes.
+// Mark the origin first, even during the synchronous start callback.
+pub fn umbra_interrupt(slot: i32, original: i32, has_origin: bool, same: bool) -> i32 {
+    if slot != 0 && (!has_origin || slot != original || same) { return 0 }
+    if has_origin { 2 } else { 1 }
+}
+
+// Short rays run off the clipped curve to a body or clash midpoint.
+// Keep the original step for the entire query. If a world hook changes
+// an intermediate sample the host resumes from that changed position.
+// The final point is always the caller's exact destination handle.
+pub fn umbra_bridge(remaining: i32, distance: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut route: [f64]) -> i32 {
+    if route.len() < 7 { return 0 }
+    let left = remaining
+    if left < 0 {
+        route[0] = tx - x
+        route[1] = ty - y
+        route[2] = tz - z
+        left = summon_bridge(distance, mut route) - 1
+    }
+    let count = std.num.min(left.to_u64(), (route.len() - 4) / 3)
+    route[3] = left.to_f64()
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count {
+        px += route[0]
+        py += route[1]
+        pz += route[2]
+        route[4 + i*3] = px
+        route[5 + i*3] = py
+        route[6 + i*3] = pz
+    }
+    count.to_i32()
+}

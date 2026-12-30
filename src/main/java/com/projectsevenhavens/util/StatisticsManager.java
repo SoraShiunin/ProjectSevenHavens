@@ -8,7 +8,6 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.List;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Set;
 import java.util.UUID;
 
@@ -157,11 +156,27 @@ public class StatisticsManager extends Manager implements Runnable {
     private void mergeBaseline(UUID uuid, boolean wait) {
         var query = reads.get(uuid);
         if (query == null) return;
-        if (wait && !query.isDone()) DBConnection.sql.flush();
-        if (!query.isDone() || query.isCompletedExceptionally()) return;
+        var effectGate452 = BloodGate.StatisticsManager_mergeBaseline_effect1.observe(wait);
+        if (effectGate452.probe == 2) effectGate452 = effectGate452.observe(query.isDone());
+        if (effectGate452.accept()) DBConnection.sql.flush();
+        var gate2351 = BloodGate.StatisticsManager_mergeBaseline_gate1.observe(query.isDone());
+        if (gate2351.probe == 2) gate2351 = gate2351.observe(query.isCompletedExceptionally());
+        if (gate2351.accept()) return;
         reads.remove(uuid);
         var current = STATISTICS.get(uuid);
-        query.join().forEach((key, value) -> current.merge(key, value, Long::sum));
+        var baseline = query.join();
+        if (baseline.isEmpty()) return;
+        int[] keys = new int[baseline.size()];
+        long[] pairs = new long[Math.multiplyExact(keys.length, 2)];
+        int index = 0;
+        for (var entry : baseline.entrySet()) {
+            keys[index] = entry.getKey();
+            pairs[2 * index] = current.getOrDefault(keys[index], 0L);
+            pairs[2 * index + 1] = entry.getValue();
+            index++;
+        }
+        int count = BloodRules.records_baseline(pairs);
+        for (int i = 0; i < count; i++) current.put(keys[i], pairs[i]);
     }
 
     private boolean dirty(UUID uuid) {
@@ -172,15 +187,23 @@ public class StatisticsManager extends Manager implements Runnable {
         var pending = writes.get(uuid);
         if (pending == null) return;
         if (wait) DBConnection.sql.flush();
-        pending.removeIf(write -> {
-            if (!write.done().isDone()) return false;
-            if (!write.done().isCompletedExceptionally()) {
-                DELTA.get(uuid).merge(write.key(), -write.amount(), Long::sum);
-            } else {
-                deferredSaves.add(uuid);
-            }
-            return true;
-        });
+        long[] rows = new long[Math.multiplyExact(pending.size(), 3)];
+        var changes = DELTA.get(uuid);
+        for (int i = 0; i < pending.size(); i++) {
+            var write = pending.get(i);
+            if (!write.done().isDone()) continue;
+            rows[i * 3] = write.done().isCompletedExceptionally() ? 2 : 1;
+            rows[i * 3 + 1] = changes.getOrDefault(write.key(), 0L);
+            rows[i * 3 + 2] = write.amount();
+        }
+        if (BloodRules.records_acknowledge(rows)) deferredSaves.add(uuid);
+        int kept = 0;
+        for (int i = 0; i < pending.size(); i++) {
+            var write = pending.get(i);
+            if (rows[i * 3] == 0) pending.set(kept++, write);
+            if (rows[i * 3] == 1) changes.put(write.key(), rows[i * 3 + 1]);
+        }
+        pending.subList(kept, pending.size()).clear();
         if (pending.isEmpty()) writes.remove(uuid);
     }
 
@@ -193,20 +216,28 @@ public class StatisticsManager extends Manager implements Runnable {
         // Never allow a later baseline retry to include our own additions a second time.
         mergeBaseline(uuid, !async);
         settle(uuid, !async);
-        if (reads.containsKey(uuid) || writes.containsKey(uuid)) {
+        long[] pairs = new long[Math.multiplyExact(changes.size(), 2)];
+        int offset = 0;
+        for (var entry : changes.entrySet()) {
+            pairs[offset++] = entry.getKey();
+            pairs[offset++] = entry.getValue();
+        }
+        int used = BloodRules.records_save(reads.containsKey(uuid), writes.containsKey(uuid), pairs);
+        if (used < 0) {
             deferredSaves.add(uuid);
             return;
         }
         deferredSaves.remove(uuid);
-        if (!dirty(uuid)) return;
+        if (used == 0) return;
         var db = DBConnection.sql;
         String upsert = "INSERT INTO psh_stats (statId, uuid, statValue) VALUES (?, ?, ?)"
                 + (db instanceof MySQL
                 ? " ON DUPLICATE KEY UPDATE statValue = statValue + ?"
                 : " ON CONFLICT(statId, uuid) DO UPDATE SET statValue = statValue + ?");
         List<Write> pending = new ArrayList<>();
-        changes.forEach((key, value) -> {
-            if (value == 0) return;
+        for (int i = 0; i < used; i += 2) {
+            int key = (int) pairs[i];
+            long value = pairs[i + 1];
             var done = db.submit(connection -> {
                 try (var query = connection.prepareStatement(upsert)) {
                     query.setInt(1, key);
@@ -217,12 +248,13 @@ public class StatisticsManager extends Manager implements Runnable {
                 }
             });
             pending.add(new Write(key, value, done));
-        });
+        }
         writes.put(uuid, pending);
         if (!async) settle(uuid, true);
     }
 
     public long getStatisticDelta(final UUID uuid, final int statId) {
+        if (statId == -1) return 0;
 		// If the player is offline, pull value from database.
 		if (!this.DELTA.containsKey(uuid)) {
 			return 0;
@@ -233,11 +265,14 @@ public class StatisticsManager extends Manager implements Runnable {
 	}
 
 	public long getStatisticCurrent(final UUID uuid, final int statId) {
+        if (statId == -1) return 0;
         mergeBaseline(uuid, true);
 		// If the player is offline, pull value from database.
 		if (!this.STATISTICS.containsKey(uuid)) {
 			try (ResultSet rs = DBConnection.sql.readQuery("SELECT statValue FROM psh_stats WHERE uuid = ? AND statId = ?;", uuid.toString(), statId)) {
-				if (rs != null && rs.next()) {
+				var liveBranch670 = BloodGate.StatisticsManager_getStatisticCurrent_branch1.observe(rs != null);
+				if (liveBranch670.probe == 2) liveBranch670 = liveBranch670.observe(rs.next());
+				if (liveBranch670.accept()) {
 					return rs.getLong("statValue");
 				}
 			} catch (final SQLException e) {
@@ -251,12 +286,17 @@ public class StatisticsManager extends Manager implements Runnable {
 	}
 
 	public void addStatistic(final UUID uuid, final int statId, final long statDelta) {
+        // A failed key lookup must never combine unrelated scores under a shared ID.
+        if (statId == -1) return;
 		if (!this.STATISTICS.containsKey(uuid) || !this.DELTA.containsKey(uuid)) {
 			return;
 		}
-		this.STATISTICS.get(uuid).merge(statId, statDelta, Long::sum);
-		this.DELTA.get(uuid).put(statId, this.getStatisticDelta(uuid, statId) + statDelta);
-
+		var current = STATISTICS.get(uuid);
+		var changes = DELTA.get(uuid);
+		long[] pair = {current.getOrDefault(statId, 0L), changes.getOrDefault(statId, 0L)};
+		if (!BloodRules.records_increment(pair, statDelta)) throw new IllegalStateException("Invalid statistic counters");
+		current.put(statId, pair[0]);
+		changes.put(statId, pair[1]);
 	}
 
 	public Map<Integer, Long> getStatisticsMap(final UUID uuid) {
@@ -291,13 +331,14 @@ public class StatisticsManager extends Manager implements Runnable {
         for (UUID uuid : Set.copyOf(writes.keySet())) settle(uuid, false);
         for (UUID uuid : Set.copyOf(deferredSaves)) save(uuid, true);
         for (UUID uuid : Set.copyOf(STORAGE)) {
-            if (org.bukkit.Bukkit.getPlayer(uuid) != null || !DELTA.containsKey(uuid)) {
-                STORAGE.remove(uuid);
-                continue;
-            }
-            if (reads.containsKey(uuid)) continue;
+            int action = BloodRules.records_logout(org.bukkit.Bukkit.getPlayer(uuid) != null, DELTA.containsKey(uuid),
+                    reads.containsKey(uuid), false, false, false);
+            if (action == BloodRules.RECORDS_OP_CANCEL) STORAGE.remove(uuid);
+            if (action != BloodRules.RECORDS_OP_SAVE) continue;
             save(uuid, true);
-            if (writes.containsKey(uuid) || dirty(uuid)) continue;
+            boolean writing = writes.containsKey(uuid);
+            if (BloodRules.records_logout(false, true, false, true, writing, !writing && dirty(uuid))
+                    != BloodRules.RECORDS_OP_FORGET) continue;
             STORAGE.remove(uuid);
             DELTA.remove(uuid);
             STATISTICS.remove(uuid);
@@ -308,7 +349,9 @@ public class StatisticsManager extends Manager implements Runnable {
 
     /** Snapshot Bukkit data before the single ordered SQL pass. Never read live maps on its worker. */
     public CompletableFuture<List<Score>> leaderboard(Statistic statistic, Object scope) {
-        if (!ProjectSevenHavens.isStatisticsEnabled() || !DBConnection.isOpen())
+        var effectGate453 = BloodGate.StatisticsManager_leaderboard_effect1.observe(ProjectSevenHavens.isStatisticsEnabled());
+        if (effectGate453.probe == 2) effectGate453 = effectGate453.observe(DBConnection.isOpen());
+        if (effectGate453.accept())
             return CompletableFuture.completedFuture(List.of());
         Set<Integer> ids = new HashSet<>();
         for (CoreAbility ability : CoreAbility.getAbilitiesByName()) {
@@ -322,8 +365,10 @@ public class StatisticsManager extends Manager implements Runnable {
         Map<UUID, Long> partial = new HashMap<>();
         STATISTICS.forEach((uuid, current) -> {
             mergeBaseline(uuid, false);
-            long total = 0;
-            for (var entry : current.entrySet()) if (ids.contains(entry.getKey())) total += entry.getValue();
+            long[] selected = new long[current.size()];
+            int count = 0;
+            for (var entry : current.entrySet()) if (ids.contains(entry.getKey())) selected[count++] = entry.getValue();
+            long total = count == 0 ? 0L : BloodRules.ledger_total(selected, count);
             (reads.containsKey(uuid) ? partial : full).put(uuid, total);
         });
         return DBConnection.sql.submit(connection -> {
@@ -342,11 +387,26 @@ public class StatisticsManager extends Manager implements Runnable {
                     }
                 }
             }
-            partial.forEach((uuid, delta) -> totals.merge(uuid, delta, Long::sum));
+            // Full snapshots already contain their baseline. Only pending reads
+            // contribute a separate in-memory delta to the ordered SQL pass.
+            partial.keySet().forEach(uuid -> totals.putIfAbsent(uuid, 0L));
             totals.putAll(full);
-            return totals.entrySet().stream().filter(entry -> entry.getValue() > 0)
-                    .map(entry -> new Score(entry.getKey(), entry.getValue()))
-                    .sorted(Comparator.comparingLong(Score::value).reversed().thenComparing(Score::uuid)).toList();
+            if (totals.isEmpty()) return List.of();
+            long[] entries = new long[Math.multiplyExact(totals.size(), 4)];
+            int offset = 0;
+            for (var entry : totals.entrySet()) {
+                UUID uuid = entry.getKey();
+                entries[offset++] = uuid.getMostSignificantBits();
+                entries[offset++] = uuid.getLeastSignificantBits();
+                entries[offset++] = entry.getValue();
+                entries[offset++] = partial.getOrDefault(uuid, 0L);
+            }
+            int count = BloodRules.ledger_rank(entries);
+            List<Score> ranking = new ArrayList<>(count);
+            for (int i = 0; i < count * 3; i += 3) {
+                ranking.add(new Score(new UUID(entries[i], entries[i + 1]), entries[i + 2]));
+            }
+            return List.copyOf(ranking);
         });
     }
 

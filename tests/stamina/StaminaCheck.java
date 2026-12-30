@@ -11,6 +11,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
@@ -24,6 +25,7 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.permissions.PermissibleBase;
 import org.bukkit.permissions.Permission;
 import org.bukkit.permissions.ServerOperator;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -38,6 +40,7 @@ import com.projectsevenhavens.event.AbilityDamageEntityEvent;
 import com.projectsevenhavens.firebending.FireBurst;
 import com.projectsevenhavens.firebending.TrainingInputs;
 import com.projectsevenhavens.firebending.passive.FieryCalm;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.wilds.Wilds;
 
 public final class StaminaCheck extends JavaPlugin {
@@ -66,6 +69,10 @@ public final class StaminaCheck extends JavaPlugin {
         Class.forName("com.projectsevenhavens.ability.util.Stamina$Meter", true, plugin);
         Class.forName("com.projectsevenhavens.Element$MultiSubElement", true, plugin);
         Class.forName("com.projectsevenhavens.interaction.ContactFields", true, plugin);
+        // Let Spigot convert the training helpers against the real CraftServer.
+        Class.forName("com.projectsevenhavens.BendingPlayer$Query", false, plugin);
+        Class.forName("com.projectsevenhavens.ability.CoreAbility$AttributeFrame", false, plugin);
+        Class.forName("com.projectsevenhavens.wilds.Wilds$HitChecks", false, plugin);
         Field serverField = Bukkit.class.getDeclaredField("server");
         serverField.setAccessible(true);
 
@@ -126,6 +133,7 @@ public final class StaminaCheck extends JavaPlugin {
             require(bypass.player.hasPermission(BYPASS), "explicit permission grants bypass");
             require(Stamina.enabled(), "packaged stamina enabled");
             equal(1000, Stamina.maximum(), "packaged maximum");
+            fastLogout(config.getLong("RegenerationDelayTicks"), config.getLong("ExhaustionTicks"), 50);
             config.set("ShowBossBar", false);
             double packagedCost = config.getDouble("Abilities.FireBlast.Activation");
             require(packagedCost > 0, "configured FireBlast activation is positive");
@@ -190,6 +198,13 @@ public final class StaminaCheck extends JavaPlugin {
             for (int i = 0; i < 5; i++) Stamina.tick();
             equal(5, Stamina.remaining(operator.player), "exact payment exhaustion expires once");
 
+            fastLogout(3, 5, 4);
+            reconnect(operator);
+            donation(operator.player, regular.player);
+            double[] frame = new double[5];
+            int tint = BloodRules.chain_meter(2147483648d, 4294967296d, 0, 0, false, -1, 0, 0, frame);
+            require(tint == 1 && frame[1] == Integer.MAX_VALUE && frame[2] == Integer.MAX_VALUE
+                    && frame[4] == 1, "oversized meter labels saturate while tint tracks half capacity");
             training(operator, regular);
 
             config.set("Enabled", false);
@@ -198,6 +213,146 @@ public final class StaminaCheck extends JavaPlugin {
             equal(40, Stamina.remaining(operator.player), "disabled stamina leaves full display balance");
         } finally {
             serverField.set(null, real);
+            Stamina.clear();
+        }
+    }
+
+    private void fastLogout(long delay, long duration, long offlineTicks) {
+        // Fixed wall times let a rejoin fall strictly between the ordinary
+        // spend delay and the end of exhaustion without a real sleep.
+        long clock = 100, now = 50_000, rejoin = now + offlineTicks * 50;
+        long recovery = BloodRules.stamina_deadline(clock, now, clock + delay, false);
+        long pending = BloodRules.stamina_pending_deadline(clock, now, 0, duration);
+        require(recovery < rejoin && rejoin < pending && pending == now + (duration + 1) * 50,
+                "fast logout spans the normal delay with exhaustion still owed (" + duration + " ticks)");
+        long[] gates = new long[3];
+        double[] pool = {BloodRules.stamina_restore(clock, rejoin, recovery, 0, pending, 0, 100, 1000, gates)};
+        require(pool[0] == 0 && BloodRules.stamina_pending_deadline(clock, rejoin, gates[2], duration) == pending,
+                "fast rejoin cannot earn early stamina or reset the pending deadline");
+        int stage = BloodRules.fatigue_tick(clock + 1, delay, 1000, 100, 0, pool[0],
+                false, false, -1, 1, 1, pool, gates);
+        require(stage == BloodRules.FATIGUE_OP_EMPTY, "fast rejoin requests the unpaid penalty");
+        long effects = BloodRules.fatigue_penalty(clock + 1, duration, pool, gates);
+        require((effects >>> 20) == duration - offlineTicks && gates[0] == gates[1] && gates[2] == 0,
+                "fast rejoin serves only the remaining " + (duration - offlineTicks) + " ticks");
+        pool[0] = BloodRules.stamina_restore(clock, pending - 1, recovery, 0, pending, 0, 100, 1000, gates);
+        stage = BloodRules.fatigue_tick(clock + 1, delay, 1000, 100, 0, pool[0],
+                false, false, -1, 1, 1, pool, gates);
+        require(stage == BloodRules.FATIGUE_OP_READY && gates[2] == 0,
+                "pending penalty expiring on the first live tick goes straight to recovery");
+        equal(5, BloodRules.stamina_restore(clock, pending + 50, recovery, 0, pending, 0, 100, 1000, gates),
+                "offline recovery starts after the exact-depletion penalty");
+    }
+
+    private void reconnect(SyntheticPlayer subject) {
+        Stamina.clear();
+        Player player = subject.player;
+        var cast = new FireBlastCost(player);
+        var data = player.getPersistentDataContainer();
+        var balance = new NamespacedKey("projectsevenhavens", "stamina_remaining");
+        var recovery = new NamespacedKey("projectsevenhavens", "stamina_regeneration_at");
+        var exhaustion = new NamespacedKey("projectsevenhavens", "stamina_exhaustion_ends");
+        var pending = new NamespacedKey("projectsevenhavens", "stamina_pending_exhaustion_ends");
+        var config = ConfigManager.staminaConfig.get();
+        Object rate = config.get("RegenerationPerSecond");
+        Object duration = config.get("ExhaustionTicks");
+        try {
+            config.set("ExhaustionTicks", 1200);
+            require(Stamina.spendAmount(cast, 40), "spend final point just before disconnect");
+            Stamina.leave(player);
+            long resume = data.getOrDefault(recovery, PersistentDataType.LONG, 0L);
+            require(Long.valueOf(0).equals(data.get(exhaustion, PersistentDataType.LONG))
+                    && data.getOrDefault(pending, PersistentDataType.LONG, 0L) == resume + (1201 - 3) * 50L,
+                    "logout records a pending penalty distinct from a served one");
+            // Advance the synthetic player's ordinary deadline into the past.
+            data.set(recovery, PersistentDataType.LONG, 1L);
+            require(!Stamina.exhausted(player) && Stamina.remaining(player) == 0
+                    && !data.has(pending, PersistentDataType.LONG), "pending penalty survives rejoin without early regeneration");
+            int warnings = subject.messages.size(), effects = subject.effects.size();
+            Stamina.tick();
+            require(Stamina.exhausted(player) && subject.messages.size() == warnings + 1
+                    && subject.effects.size() == effects + 2, "rejoin applies the pending penalty once");
+
+            Stamina.clear();
+            config.set("ExhaustionTicks", duration);
+            require(!Stamina.spendAmount(cast, 41) && Stamina.exhausted(player), "start a five-tick penalty before sprinting");
+            warnings = subject.messages.size();
+            effects = subject.effects.size();
+            subject.sprinting = true;
+            for (int i = 0; i < 4; i++) Stamina.tick();
+            subject.sprinting = false;
+            Stamina.leave(player);
+            long end = data.getOrDefault(exhaustion, PersistentDataType.LONG, 0L);
+            require(end > 0 && data.getOrDefault(recovery, PersistentDataType.LONG, 0L) > end,
+                    "sprint delays recovery beyond the active penalty");
+            data.set(exhaustion, PersistentDataType.LONG, 1L);
+            data.set(recovery, PersistentDataType.LONG, System.currentTimeMillis() + 60_000);
+            Stamina.tick();
+            require(!Stamina.exhausted(player) && Stamina.remaining(player) == 0
+                    && subject.messages.size() == warnings && subject.effects.size() == effects,
+                    "served exhaustion stays expired when rejoining before sprint recovery");
+            Stamina.leave(player);
+            require(data.getOrDefault(exhaustion, PersistentDataType.LONG, 0L) > 0,
+                    "a second disconnect preserves the served penalty");
+            config.set("RegenerationPerSecond", 0);
+            data.set(recovery, PersistentDataType.LONG, 1L);
+            data.set(exhaustion, PersistentDataType.LONG, 1L);
+            Stamina.tick();
+            require(!Stamina.exhausted(player) && Stamina.remaining(player) == 0
+                    && subject.messages.size() == warnings, "zero regeneration cannot repeat a served penalty");
+            config.set("RegenerationPerSecond", rate);
+            Stamina.tick();
+            equal(5, Stamina.remaining(player), "recovery resumes after served exhaustion");
+            require(Stamina.spendAmount(cast, 5), "spend newly recovered points");
+            Stamina.tick();
+            require(Stamina.exhausted(player) && subject.messages.size() == warnings + 1,
+                    "a fresh depletion can exhaust again");
+        } finally {
+            subject.sprinting = false;
+            config.set("RegenerationPerSecond", rate);
+            config.set("ExhaustionTicks", duration);
+            data.remove(balance);
+            data.remove(recovery);
+            data.remove(exhaustion);
+            data.remove(pending);
+            Stamina.clear();
+        }
+    }
+
+    private void donation(Player donor, Player recipient) {
+        Stamina.clear();
+        // Model the accepted opening cast without attaching a synthetic ability to the server's cast list.
+        var opening = new FireBlastCost(donor, true);
+        var receiver = new FireBlastCost(recipient);
+        double[] receipt = new double[2];
+        try {
+            require(BloodRules.finalsymbiosis_donate(5, 80, 200, 0, receipt) == 1
+                    && receipt[0] == 20 && receipt[1] == .0001, "EnergyTransfer opening offer and minimum gain");
+            require(Stamina.spendAmount(opening, 8), "open donor recovery window");
+            Stamina.tick();
+            require(Stamina.spendAmount(receiver, .00005), "recipient missing less than the minimum gain");
+            double before = Stamina.remaining(recipient);
+            double gain = Stamina.transfer(donor, recipient, receipt[0], .8, 9, opening, receipt[1]);
+            require(gain == 0 && BloodRules.halo_transfer_commit(gain, .8, 0, 200, receipt) < 0
+                    && Stamina.remaining(donor) == 32 && Stamina.remaining(recipient) == before,
+                    "rejected transfer pays neither activation nor donation");
+            Stamina.tick();
+            Stamina.tick();
+            equal(37, Stamina.remaining(donor), "rejected transfer preserves the donor recovery deadline");
+            double small = Stamina.transfer(donor, recipient, 1, .8, 9);
+            require(small > 0 && small < .0001 && Stamina.remaining(recipient) == 40
+                    && Stamina.remaining(donor) < 37, "ordinary transfer still accepts a small positive gain");
+
+            Stamina.clear();
+            require(Stamina.spendAmount(receiver, 20), "make room for a useful transfer");
+            gain = Stamina.transfer(donor, recipient, receipt[0], .8, 9, opening, receipt[1]);
+            require(gain == 12 && Stamina.remaining(donor) == 9 && Stamina.remaining(recipient) == 32,
+                    "accepted transfer pays activation once and preserves the donor reserve");
+            require(BloodRules.halo_transfer_commit(gain, .8, 0, 200, receipt) == 0 && receipt[0] == 15,
+                    "EnergyTransfer records only the donated amount");
+            require(Stamina.transfer(donor, recipient, 1, .8, 9) == 0 && Stamina.remaining(donor) == 9
+                    && Stamina.remaining(recipient) == 32, "donor at reserve cannot give another point");
+        } finally {
             Stamina.clear();
         }
     }
@@ -382,7 +537,10 @@ public final class StaminaCheck extends JavaPlugin {
 
     private static final class FireBlastCost extends FireAbility {
         final Player caster;
-        FireBlastCost(Player caster) { super(null); this.caster = caster; }
+        final boolean selected;
+        FireBlastCost(Player caster) { this(caster, false); }
+        FireBlastCost(Player caster, boolean selected) { super(null); this.caster = caster; this.selected = selected; }
+        @Override public boolean isStarted() { return selected || super.isStarted(); }
         @Override public Player getPlayer() { return caster; }
         @Override public String getName() { return "FireBlast"; }
         @Override public Element getElement() { return Element.FIRE; }

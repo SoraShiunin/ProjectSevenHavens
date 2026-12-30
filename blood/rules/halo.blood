@@ -1,0 +1,354 @@
+// LightSpirit channel schedules and combat. Native steps return a plan for
+// each live operation. Permission and event callbacks stay between plans.
+priv fn halo_finite(value: f64, low: f64, high: f64, fallback: f64) -> f64 {
+    if !value.is_finite() { return fallback }
+    light_bound(value, low, high)
+}
+
+// The spirits vanish at the duration boundary, but their existing beams may
+// still be in flight. A failed attack leaves the next shot immediately due.
+pub fn halo_awakening(age: i64, duration: i64, particles: bool, radius: f64, interval: i32, mut frame: [f64]) -> i32 {
+    if frame.len() < 3 || age >= std.num.clamp(duration / 50, 1, 1200) { return -1 }
+    frame[0] = std.num.min(4.0, radius * 0.5)
+    frame[1] = std.num.max(1.0, std.f64.floor(radius))
+    frame[2] = if interval == 5 { 20.0 } else { std.num.clamp(interval, 1, 1200).to_f64() }
+    if age % 4 == 1 { return 1 }
+    if particles && age % 4 == 0 { return 2 }
+    0
+}
+
+pub fn halo_summon(maximum: i32, living: i32, attempts: i32, forms: i32) -> i32 {
+    let limit = std.num.clamp(maximum, 1, 16)
+    if living >= limit || attempts >= limit * 4 || forms <= 0 { return -1 }
+    attempts % forms
+}
+
+// A sight line through a newly protected target must leave the previous
+// candidate intact. The host commits the squared distance after visibility.
+pub fn halo_beam_aim(dx: f64, dy: f64, dz: f64, best: f64, mut aim: [f64]) -> f64 {
+    let square = dx * dx + dy * dy + dz * dz
+    if square <= 0.000001 || square > best || aim.len() < 3 { return -1.0 }
+    let distance = std.f64.sqrt(square)
+    aim[0] = dx / distance
+    aim[1] = dy / distance
+    aim[2] = dz / distance
+    square
+}
+
+// First two entries carry the current and remaining range. Separate tracks
+// preserve the shorter interception sweep and the three visible motes.
+pub fn halo_beam(left: f64, mut flight: [f64]) -> i32 {
+    if flight.len() < 8 { return 0 }
+    let distance = std.num.min(0.6, left)
+    let count = std.num.max(1.0, -std.f64.floor(-(distance / 0.2))).to_u64()
+    flight[0] = distance
+    flight[1] = left - distance
+    for i in 0..count {
+        flight[2 + i] = distance * (i + 1).to_f64() / count.to_f64()
+    }
+    for i in 0..3 {
+        flight[5 + i] = distance * (i + 1).to_f64() / 3.0
+    }
+    count.to_i32()
+}
+
+// A held blessing remains in preparation even after the ready cue. Zero is
+// the commit request. Positive values encode one plus the ring sample count.
+pub fn halo_enlighten(tick: i64, rounded: i64, held: bool, radius: f64, mut ring: [f64]) -> i32 {
+    let charge = std.num.max(1, rounded)
+    if tick > std.num.max(200, charge) || ring.len() < 18 { return -1 }
+    if !held { return if tick < charge { -1 } else { 0 } }
+    if !radius.is_finite() { return 1 }
+    let ready = tick >= charge
+    let fraction = combo_progress(tick, charge)
+    ring[0] = fraction
+    ring[1] = radius * fraction
+    let cadence: i64 = if ready { 4 } else { 2 }
+    if tick != charge && tick % cadence != 0 { return 1 }
+    let count: i32 = if ready { 16 } else { 4 + (8.0 * fraction).to_i32() }
+    for i in 0..count.to_u64() {
+        ring[2 + i] = i.to_f64() * 2.0 * 3.141592653589793 / count.to_f64() + tick.to_f64() * 0.06
+    }
+    count + 1
+}
+
+pub fn halo_shield(age: i64, duration: i32, advance: bool, radius: f64, limit: f64, mut field: [f64]) -> i32 {
+    if age >= duration.to_i64() || field.len() < 1 { return -1 }
+    if !advance { return 0 }
+    field[0] = radius + 0.325
+    if field[0] <= limit { 2 } else { 1 }
+}
+
+// Convert saturation before damage. Integer division of saturation is
+// deliberate. Preserve the Java effect amplifier sum, including overflow.
+pub fn halo_hunger(before: f32, base: f64, mut hit: [f64]) -> bool {
+    if !before.is_finite() || before < 0.0 || before > 20.0 || hit.len() < 3 { return false }
+    let saturation = before.to_i32()
+    hit[0] = saturation.to_f64()
+    hit[1] = (saturation * 20).to_f64()
+    hit[2] = base + (saturation / 2).to_f64()
+    true
+}
+
+pub fn halo_wither(mut effects: [i32]) -> i32 {
+    if effects.len() < 6 { return 0 }
+    let duration: i64 = 0
+    let level: i32 = 0
+    for i in 0..3 {
+        duration += std.num.max(0, effects[2 * i]).to_i64()
+        level = level.wrapping_add(std.num.max(0, effects[2 * i + 1]))
+    }
+    effects[0] = std.num.min(254, level)
+    std.num.min(72000, duration).to_i32()
+}
+
+pub fn halo_rejuvenate(player: bool, monster: bool, dark: bool, light: bool, against_mobs: bool, against_dark: bool, damage: f64, ticks: i32, power: i32, mut potion: [i32]) -> i32 {
+    let hostile = if player { against_dark && dark && !light } else { against_mobs && monster }
+    if hostile { return if damage.is_finite() && damage > 0.0 { -1 } else { 0 } }
+    if potion.len() < 2 { return 0 }
+    potion[0] = std.num.clamp(ticks, 1, 12000)
+    potion[1] = std.num.clamp(power, 0, 10)
+    1
+}
+
+// Alleviate compares a projected world point. EnergyTransfer compares
+// relative coordinates. Shelter uses the full segment and accepts tied
+// distances. Retain the distinct precision and tie rules in a single pass.
+pub fn halo_aim(mode: i32, x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, vx: f64, vy: f64, vz: f64, reach: f64, width: f64, best: f64) -> f64 {
+    let dx = px - x
+    let dy = py - y
+    let dz = pz - z
+    let square = dx * dx + dy * dy + dz * dz
+    if mode == 2 {
+        let precision = std.num.max(0.8, width / 2.0)
+        if square > best || light_segment(dx, dy, dz, vx, vy, vz) >= precision * precision { return -1.0 }
+        return square
+    }
+    let distance = if mode == 0 { std.f64.sqrt(square) } else { square }
+    if distance >= best || (mode == 0 && distance > reach) { return -1.0 }
+    let t = light_bound(dx * vx + dy * vy + dz * vz, 0.0, reach)
+    if mode == 0 {
+        let a = x + vx * t - px
+        let b = y + vy * t - py
+        let c = z + vz * t - pz
+        if std.f64.sqrt(a * a + b * b + c * c) >= 0.8 { return -1.0 }
+    } else {
+        let a = dx - vx * t
+        let b = dy - vy * t
+        let c = dz - vz * t
+        let radius = width / 2.0 + 0.25
+        if a * a + b * b + c * c > radius * radius { return -1.0 }
+    }
+    distance
+}
+
+pub fn halo_lumen_ray(x: f64, y: f64, z: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, reach: f64, mut vector: [f64]) -> bool {
+    if vector.len() < 3 { return false }
+    let dx = light_bound(x, x0, x1) - x
+    let dy = light_bound(y, y0, y1) - y
+    let dz = light_bound(z, z0, z1) - z
+    vector[0] = dx
+    vector[1] = dy
+    vector[2] = dz
+    std.f64.sqrt(dx * dx + dy * dy + dz * dz) <= reach
+}
+
+// Transfer settings are sampled once. Only accepted gains accrue a debt
+// and trigger recovery. Emit the final transfer before ending the channel.
+pub fn halo_transfer(cooldown: i64, mut settings: [f64]) -> i64 {
+    if settings.len() < 5 { return 0 }
+    settings[0] = halo_finite(settings[0], 1.0, 32.0, 8.0)
+    settings[1] = halo_finite(settings[1], 1.0, 200.0, 80.0)
+    settings[2] = halo_finite(settings[2], 0.1, 0.95, 0.8)
+    settings[3] = halo_finite(settings[3], 1.0, 1000.0, 50.0)
+    settings[4] = halo_finite(settings[4], 1.0, 1000.0, 200.0)
+    std.num.clamp(cooldown, 0, 60000)
+}
+
+pub fn halo_transfer_commit(gained: f64, efficiency: f64, donated: f64, maximum: f64, mut receipt: [f64]) -> i32 {
+    if !gained.is_finite() || gained <= finalsymbiosis_minimum_gain || receipt.len() < 1 { return -1 }
+    receipt[0] = donated + gained / efficiency
+    if receipt[0] >= maximum - 0.0001 { 1 } else { 0 }
+}
+
+// Sanctuary applies its vertical lift before normalizing, then adds the
+// impulse to existing motion. Shelter replaces velocity and lifts afterwards.
+pub fn halo_repel(wave: bool, strength: f64, dx: f64, dy: f64, dz: f64, mut velocity: [f64]) -> bool {
+    if velocity.len() < 3 { return false }
+    let vertical = dy
+    if wave { vertical = 0.5 } else if dx * dx + dy * dy + dz * dz <= 0.0000000001 { vertical = 1.0 }
+    let length = std.f64.sqrt(dx * dx + vertical * vertical + dz * dz)
+    velocity[0] += dx / length * strength
+    velocity[1] += vertical / length * strength
+    velocity[2] += dz / length * strength
+    if !wave { velocity[1] += 0.1 }
+    true
+}
+
+// Gather overlapping samples in original spoke/layer order. Only Bukkit
+// can tell which of these paths is clear, so do not discard later contacts.
+pub fn halo_contacts(cx: f64, cy: f64, cz: f64, radius: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, points: [f64], count: i32, mut indices: [i32]) -> i32 {
+    if count <= 0 || !soul_field_overlap(0, radius, cx, cy, cz, x0, y0, z0, x1, y1, z1) { return 0 }
+    let selected: u64 = 0
+    for i in 0..std.num.min(count.to_u64(), points.len() / 3) {
+        let x = points[i * 3]
+        let y = points[i * 3 + 1]
+        let z = points[i * 3 + 2]
+        if x0 < x + 2.5 && x1 > x - 2.5 && y0 < y + 2.5 && y1 > y - 2.5 && z0 < z + 2.5 && z1 > z - 2.5 {
+            if selected >= indices.len() { break }
+            indices[selected] = i.to_i32()
+            selected += 1
+        }
+    }
+    selected.to_i32()
+}
+
+// For an ordinary wish the host applies Java's round to the deficit.
+// Wish2 grants the unrounded fraction of the updated maximum after healing.
+pub fn halo_wish(maximum: f64, fraction: f64, current: f64, second: bool, mut effects: [i32]) -> f64 {
+    if effects.len() < 4 { return 0.0 }
+    for i in 0..2 {
+        effects[i * 2] = std.num.clamp(effects[i * 2], 0, 12000)
+        effects[i * 2 + 1] = std.num.clamp(effects[i * 2 + 1], 0, 15)
+    }
+    let amount = maximum * light_bound(fraction, 0.0, 1.0)
+    if second { amount } else { amount - current }
+}
+
+pub fn halo_blast_target(caster_sq: f64, origin_sq: f64, reach: f64, healing: bool, age: i64, duration: i64) -> bool {
+    let square = reach * reach
+    caster_sq <= square && origin_sq <= square && (healing || age * 50 <= duration)
+}
+
+pub fn halo_blast_seek(vx: f64, vy: f64, vz: f64, speed: f64, mut direction: [f64]) -> f64 {
+    let square = vx * vx + vy * vy + vz * vz
+    if square <= 0.000001 || direction.len() < 3 { return -1.0 }
+    let length = std.f64.sqrt(square)
+    direction[0] = vx / length
+    direction[1] = vy / length
+    direction[2] = vz / length
+    std.f64.minimum(speed, length)
+}
+
+// Alleviate's legacy duration is in seconds. Use it only when ChannelTicks
+// is absent. Convert millisecond intervals upward to complete game ticks.
+pub fn halo_channel(personal: bool, channel_set: bool, blessing_set: bool, mut timers: [i64], mut costs: [f64]) -> bool {
+    if timers.len() < 8 || costs.len() < 2 { return false }
+    timers[0] = std.num.clamp(timers[0], 0, 120000)
+    timers[1] = (std.num.clamp(timers[1], 0, 60000) + 49) / 50
+    let legacy: i64 = if personal { std.num.clamp(timers[2], 1, 60) * 20 } else { 120 }
+    timers[3] = if channel_set { std.num.clamp(timers[3], 1, 1200) } else { legacy }
+    timers[4] = std.num.max(1, (std.num.clamp(timers[4], 0, 60000) + 49) / 50)
+    timers[5] = if blessing_set { std.num.clamp(timers[5], 1, 1200) } else { timers[3] }
+    timers[6] = std.num.clamp(timers[6], 0, 10)
+    timers[7] = std.num.clamp(timers[7], 0, 60) * 20
+    costs[0] = halo_finite(costs[0], 0.0, 40.0, 1.0)
+    costs[1] = halo_finite(costs[1], 0.0, 40.0, 1.0)
+    true
+}
+
+pub fn halo_channel_pay(health: f64, cost: f64, reserve: f64, mut debit: [f64]) -> i32 {
+    if debit.len() < 1 || health < reserve + cost { return -1 }
+    if cost <= 0.0 { return 0 }
+    debit[0] = health - cost
+    1
+}
+
+pub fn halo_orb_settings(mut timers: [i64], mut shape: [f64]) -> bool {
+    if timers.len() < 8 || shape.len() < 3 { return false }
+    timers[0] = std.num.clamp(timers[0], 0, 120000)
+    for i in 1..4 { timers[i] = std.num.clamp(timers[i], 0, 60000) }
+    timers[4] = std.num.clamp(timers[4], 1, 48)
+    timers[5] = std.num.clamp(timers[5], 0, 1200)
+    timers[6] = std.num.clamp(timers[6], 0, 1200)
+    timers[7] = std.num.clamp(timers[7], 0, 5)
+    shape[0] = halo_finite(shape[0], 0.0, 200.0, 4.0)
+    shape[1] = halo_finite(shape[1], 0.0, 12.0, 2.0)
+    shape[2] = halo_finite(shape[2], 0.0, 16.0, 3.0)
+    true
+}
+
+// Stop at the first contact or obstruction in Java. Relative distances
+// use the original quarter-block spacing, without accumulating motion.
+pub fn halo_orb_path(reach: i32, vx: f64, vy: f64, vz: f64, mut path: [f64]) -> i32 {
+    let count = std.num.min(path.len() / 3, std.num.max(0, reach).to_u64() * 4)
+    for i in 0..count {
+        let step = (i + 1).to_f64() * 0.25
+        path[i * 3] = vx * step
+        path[i * 3 + 1] = vy * step
+        path[i * 3 + 2] = vz * step
+    }
+    count.to_i32()
+}
+
+pub fn halo_shelter_settings(mut times: [i64], mut values: [f64]) -> bool {
+    if times.len() < 3 || values.len() < 7 { return false }
+    times[0] = std.num.clamp(times[0], 50, 60000)
+    times[1] = std.num.clamp(times[1], 0, 60000)
+    times[2] = std.num.clamp(times[2], 0, 60000) / 50
+    values[0] = halo_finite(values[0], 0.1, 16.0, 5.0)
+    values[1] = halo_finite(values[1], 0.1, 12.0, 3.0)
+    values[2] = halo_finite(values[2], 0.0, 2.0, 1.0)
+    values[3] = halo_finite(values[3], 0.1, 64.0, 5.0)
+    values[4] = halo_finite(values[4], 0.0, 200.0, 1.0)
+    values[5] = halo_finite(values[5], 0.0, 200.0, 0.0)
+    values[6] = halo_finite(values[6], 0.0, 200.0, 0.0)
+    true
+}
+
+// Determine damage and reserve its next legal tick in one pass. A full
+// table still permits refreshes of an existing recipient.
+pub fn halo_shelter_hit(age: i64, previous: i64, known: bool, full: bool, base: f64, monster: bool, hostile: f64, dark: bool, bonus: f64, mut next: [i64]) -> f64 {
+    let damage = base + (if monster { hostile } else { 0.0 })
+    if dark { damage += bonus }
+    if !(damage > 0.0) || previous > age || (!known && full) || next.len() == 0 { return 0.0 }
+    next[0] = age.wrapping_add(20)
+    damage
+}
+
+pub fn halo_afterglow_path(x: f64, y: f64, z: f64, height: f64, ox: f64, oy: f64, oz: f64, mut path: [f64]) -> bool {
+    if path.len() < 3 { return false }
+    path[0] = x - ox
+    path[1] = y + std.f64.minimum(1.0, height / 2.0) - oy
+    path[2] = z - oz
+    true
+}
+
+pub fn halo_dome_edges(age: i32, release: i32, radius: f64, mut edges: [f64]) -> bool {
+    if edges.len() < 6 || !(radius >= 0.5) { return false }
+    if release < 0 {
+        if age % 8 != 0 { return false }
+    } else if (age - release + 1) % 4 != 0 { return false }
+    let edge = std.num.max(0.0, radius - 0.12)
+    edges[0] = edge
+    edges[1] = std.num.min(0.6, edge * 0.5)
+    edges[2] = -edge * 0.65
+    for i in 0..3 {
+        edges[3 + i] = (i.to_f64() - 1.0) * 0.7 * edge
+    }
+    true
+}
+
+// Afterglow's age was incremented on entry, before candidate lookup.
+// Encode the fourth-tick cue with the bounded candidate count.
+pub fn halo_afterglow_pulse(age: i32, distances: [f64], mut order: [i32]) -> i32 {
+    let count = ray_priority(distances, mut order)
+    if age % 4 == 0 { count + 128 } else { count }
+}
+
+// The dome has flat faces. Exact boundary points remain inside.
+pub fn halo_dome_inside(dx: f64, dy: f64, dz: f64, radius: f64) -> bool {
+    std.f64.abs(dx) <= radius && std.f64.abs(dy) <= radius && std.f64.abs(dz) <= radius
+}
+
+// Float preserves lateral velocity. Leaving Float grants a brief slow fall,
+// distinct from a sustained Hover fragment.
+pub fn halo_float(y: f64, origin: f64, height: f64) -> f64 {
+    let cap = halo_finite(height, 1.0, 32.0, 16.0)
+    if y - origin < cap { 0.1 } else { 0.0 }
+}
+
+pub fn halo_shelter_shell(traveling: bool, age: i64, formed: i64, radius: f64) -> f64 {
+    if traveling { return 0.0 }
+    contact_reach(age - formed + 1, 1.0, halo_finite(radius, 0.1, 12.0, 3.0))
+}

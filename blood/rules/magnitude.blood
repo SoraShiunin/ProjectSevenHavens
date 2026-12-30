@@ -1,0 +1,169 @@
+// SelfScale. Snapshot the selected mode once after the exit and beam gates.
+// Each instruction samples fresh lease, timer and stamina state as it runs.
+priv const magnitude_drop_health: i32 = 1
+priv const magnitude_grow: i32 = 2
+priv const magnitude_shrink: i32 = 3
+priv const magnitude_traits: i32 = 4
+priv const magnitude_landing: i32 = 5
+priv const magnitude_windup: i32 = 6
+priv const magnitude_charge: i32 = 7
+
+pub fn magnitude_body(slot: i32, mut phases: [i32]) -> i32 {
+    if phases.len() < 6 { return 0 }
+    let i: u64 = 0
+    if slot == 0 {
+        phases[0] = magnitude_grow
+        i = 1
+    } else if slot == 5 {
+        phases[0] = magnitude_drop_health
+        phases[1] = magnitude_shrink
+        i = 2
+    }
+    phases[i] = magnitude_traits
+    phases[i+1] = magnitude_landing
+    phases[i+2] = magnitude_windup
+    phases[i+3] = magnitude_charge
+    i.to_i32()+4
+}
+
+// Release stores the pre-restore growth. These steps are committed only
+// after safe restoration succeeds and a second live check passes.
+priv const magnitude_store: i32 = 0
+priv const magnitude_speed: i32 = 2
+priv const magnitude_fire: i32 = 3
+priv const magnitude_recover: i32 = 4
+priv const magnitude_pay: i32 = 5
+
+pub fn magnitude_release(tick: i64, ready: i32, recovering: bool, mut effects: [i32], mut times: [i64]) -> i32 {
+    if ready == 0 || recovering || effects.len() < 6 || times.len() < 3 { return 0 }
+    effects[0] = magnitude_store
+    effects[1] = magnitude_drop_health
+    effects[2] = magnitude_speed
+    effects[3] = magnitude_fire
+    effects[4] = magnitude_recover
+    effects[5] = magnitude_pay
+    times[0] = -1
+    times[1] = -1
+    times[2] = tick
+    6
+}
+
+pub fn magnitude_health(wanted: bool, paired: bool) -> i32 {
+    if wanted == paired { return 0 }
+    if wanted { 2 } else { 1 }
+}
+
+pub fn magnitude_cooldown(beam: i64, standard: i64, released: i32) -> i64 {
+    if beam < 0 { return standard }
+    std.num.max(standard, released.to_i64())
+}
+
+// Horizontal impulse reference, contact budget and ring height.
+pub fn magnitude_plane(x: f64, z: f64, mut plane: [f64]) -> i32 {
+    let n = size_flat_length(x, z)
+    plane[0] = if n == 0.0 { 0.0 } else { x/n }
+    plane[1] = if n == 0.0 { 0.0 } else { z/n }
+    plane[2] = 0.2
+    plane[3] = 0.05
+    128
+}
+
+// Only the unoccluded part of a pulse can damage targets. Keep the
+// per-victim damage read after the protection and sight hooks.
+pub fn magnitude_pulse(enabled: f64, reach: f64, mut bounds: [f64]) -> i32 {
+    if enabled == 0.0 || reach < tuning_Constant_SelfScale_EPS { return 0 }
+    bounds[0] = 0.3
+    bounds[1] = 0.1
+    128
+}
+
+pub fn magnitude_damage(value: f64, scale: f64) -> f64 {
+    let base = if std.f64.is_finite(value) { std.num.clamp(value, 0.0, 200.0) } else { 1.0 }
+    base * scale
+}
+
+// SphereShot. Config defaults, initial heading and contact response. Only
+// a burning shot reads the fire control setting. Trail codes distinguish
+// cosmetic cloud, fire and water and shots without a point trail.
+pub fn magnitude_launch(mode: i32, x: f64, y: f64, z: f64, mut setup: [f64], mut actions: [i32]) -> bool {
+    if setup.len() < 7 || actions.len() < 9 { return false }
+    let stream = mode == 4
+    setup[0] = 20.0
+    setup[1] = if stream { 8.0 } else { 3.0 }
+    setup[2] = if stream { 1.2 } else if mode == 3 { 2.0 } else { 3.0 }
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    setup[3] = x/length
+    setup[4] = y/length
+    setup[5] = z/length
+    setup[6] = 0.5
+    actions[7] = match mode {
+        0 => 1,
+        2 => 2,
+        3 => 3,
+        _ => 0,
+    }
+    actions[8] = if stream { 3 } else { 1 }
+    mode == 2
+}
+
+// Plan collision spans in one batch per sweep. Each pass still consults
+// live blocks, including tall shapes in the row below the head. Mark an
+// unavailable head with -1, a plain stop with 0 and a terrain impact with 1.
+pub fn magnitude_hulls(steps: i32, width: f64, bottom: i32, top: i32, pierces: bool, path: [f64], mut cells: [i32], mut hull: [f64]) -> i32 {
+    if steps <= 0 { return 0 }
+    let count = steps.to_u64()
+    if path.len() < count*4 || cells.len() < count*7 || hull.len() < count*6 { return 0 }
+    let pad = width - 0.00001
+    for i in 0..count {
+        let c = 7*i
+        let p = 6*i
+        let x = path[4*i]
+        let y = path[4*i+1]
+        let z = path[4*i+2]
+        let low = y-pad
+        let high = y+pad
+        if low < bottom.to_f64() || high >= top.to_f64() {
+            cells[c+6] = -1
+            continue
+        }
+        hull[p] = x-pad
+        hull[p+1] = low
+        hull[p+2] = z-pad
+        hull[p+3] = x+pad
+        hull[p+4] = high
+        hull[p+5] = z+pad
+        cells[c] = soil_floor(hull[p])
+        cells[c+1] = soil_floor(hull[p+3])
+        cells[c+2] = soil_floor(hull[p+2])
+        cells[c+3] = soil_floor(hull[p+5])
+        cells[c+4] = std.num.max(bottom, soil_floor(low).wrapping_sub(1))
+        cells[c+5] = std.num.min(top.wrapping_sub(1), soil_floor(high))
+        cells[c+6] = if pierces { 1 } else { 0 }
+    }
+    steps
+}
+
+// Prepare the visibility rays in the same frame as the four helical
+// strands. A short ray terminates its strand at the first missing segment.
+pub fn magnitude_rays(count: i32, mut strands: [f64]) -> i32 {
+    if count <= 0 || strands.len() < 7*count.to_u64() { return 0 }
+    let start = 3*count.to_u64()
+    for i in 0..count.to_u64() {
+        let j = 3*i
+        let k = start + 4*i
+        let x = strands[j]
+        let y = strands[j+1]
+        let z = strands[j+2]
+        let square = x*x + y*y + z*z
+        if square < 1e-8 {
+            strands[k] = -1.0
+        } else {
+            let length = std.f64.sqrt(square)
+            strands[k] = length
+            strands[k+1] = x/length
+            strands[k+2] = y/length
+            strands[k+3] = z/length
+        }
+    }
+    start.to_i32()
+}

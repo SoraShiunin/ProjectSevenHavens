@@ -1,0 +1,75 @@
+// Fire combo ribbons check every chunk in the expanded footprint, not
+// just the two endpoint chunks. Both vertical limits use world coordinates.
+pub fn fires_loaded(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, margin: f64, bottom: i32, top: i32, mut chunks: [i32]) -> bool {
+    if chunks.len() < 4 || std.f64.minimum(y,ty)-margin < bottom.to_f64() || std.f64.maximum(y,ty)+margin >= top.to_f64() { return false }
+    chunks[0] = shell_floor(std.f64.minimum(x,tx)-margin) >> 4
+    chunks[1] = shell_floor(std.f64.maximum(x,tx)+margin) >> 4
+    chunks[2] = shell_floor(std.f64.minimum(z,tz)-margin) >> 4
+    chunks[3] = shell_floor(std.f64.maximum(z,tz)+margin) >> 4
+    true
+}
+
+// 1 wall probe, 2 advance, 3 spin impulse, 4 victim line of sight.
+// Never reuse the wall probe after a Bukkit callback. The legacy stream
+// writes the normalized and scaled direction back into its original vector.
+pub fn fires_vector(mode: i32, x: f64, y: f64, z: f64, strength: f64, mut ray: [f64]) -> bool {
+    if ray.len() < 4 { return false }
+    let square = moving_norm2(x,y,z)
+    if mode == 1 && square < 0.0000000001 { return false }
+    if mode == 4 && !(square > 0.0001) { return false }
+    let distance = std.f64.sqrt(square)
+    ray[0] = x / distance * strength
+    ray[1] = y / distance * strength
+    ray[2] = z / distance * strength
+    ray[3] = distance
+    true
+}
+
+// The last swept position remains available for one owner contact pass.
+// One-shot streams retire only after the actual contact callbacks.
+pub fn fires_endpoint(reach: f64, traveled: f64, sweep: bool, single: bool, counter: i32, mut frame: [i32]) -> bool {
+    if sweep { return reach - traveled <= 0.0000001 }
+    if frame.len() > 0 { frame[0] = counter.wrapping_add(1) }
+    single
+}
+
+// FireWheel ends on its first new ignition. JetBlaze can continue. Duration
+// must be sampled after damage listeners, with Java's narrowing semantics.
+pub fn fires_ignite(wheel: bool, duration: f64, mut plan: [i32]) -> bool {
+    if plan.len() < 1 { return false }
+    plan[0] = combojet_int(duration * 20.0)
+    wheel
+}
+
+// A successful boost claim starts a new carrier only if needed. Close the
+// displaced owner after launch, then recheck the new carrier in the host.
+pub fn fires_claim(tick: i64, window: i64, created: bool, displaced: bool, mut timer: [i64]) -> i64 {
+    if timer.len() < 1 { return 0 }
+    timer[0] = tick.wrapping_add(window)
+    let plan: i64 = 3
+    if displaced { plan = 2 + 16 * plan }
+    if created { plan = 1 + 16 * plan }
+    plan
+}
+
+// Inclusive boost deadline. A carrier created for the combo ends with
+// its owner. An independent jet resumes its unextended lifetime.
+pub fn fires_boost(releasing: bool, matches: bool, carrier: bool, tick: i64, deadline: i64) -> i32 {
+    if !matches { return 0 }
+    if releasing { return if carrier { 3 } else { 2 } }
+    if tick <= deadline { 1 } else { 0 }
+}
+
+// Reject an illegal launch before terrain, water and protection hooks.
+pub fn fires_depart(dx: f64, dy: f64, dz: f64, y: i32, bottom: i32, top: i32) -> bool {
+    let squared = moving_norm2(dx,dy,dz)
+    squared.is_finite() && squared >= 0.000001 && squared <= 25.0 && y >= bottom && y < top
+}
+
+// A prior gliding state belongs only to a started flight. The borrowed
+// carrier must never pay a second cooldown after the combo owner exits.
+pub fn fires_land(started: bool, restore: bool, borrowed: bool) -> i64 {
+    if !started { return 0 }
+    let plan: i64 = if borrowed { 2 } else { 2 + 16 * 3 }
+    if restore { 1 + 16 * plan } else { plan }
+}

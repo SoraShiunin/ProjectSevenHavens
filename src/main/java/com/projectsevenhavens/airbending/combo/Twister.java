@@ -1,5 +1,11 @@
 package com.projectsevenhavens.airbending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirWallImpact;
@@ -60,11 +66,16 @@ public class Twister extends AirAbility implements ComboAbility {
 
 		
 
-		if (this.bPlayer == null || !this.bPlayer.canBendIgnoreBindsCooldowns(this)) {
+		var gate336 = BloodGate.Twister_Twister_gate1.observe(this.bPlayer == null);
+		if (gate336.probe == 2) gate336 = gate336.observe(this.bPlayer.canBendIgnoreBindsCooldowns(this));
+		if (gate336.accept()) {
 			return;
 		}
 
-		if (this.bPlayer.isOnCooldown(this) || hasAbility(player, Twister.class) || getAbilities(Twister.class).size() >= 256) {
+		var decision236 = BloodGate.Twister_Twister_decision1.observe(this.bPlayer.isOnCooldown(this));
+		if (decision236.probe == 2) decision236 = decision236.observe(hasAbility(player, Twister.class));
+		if (decision236.probe == 3) decision236 = decision236.observe(BloodTuning.Quota_TwisterCasts.admit(getAbilities(Twister.class).size()));
+		if (decision236.accept()) {
 			return;
 		}
 
@@ -80,7 +91,9 @@ public class Twister extends AirAbility implements ComboAbility {
 		this.recalculateAttributes();
 		if (!this.setTravelPath()) return;
 		this.start();
-		if (isStarted() && !isRemoved()) {
+		var gate337 = BloodGate.Twister_Twister_gate2.observe(isStarted());
+		if (gate337.probe == 2) gate337 = gate337.observe(isRemoved());
+		if (gate337.accept()) {
 			com.projectsevenhavens.airbending.Tornado.release(player);
 			this.bPlayer.addCooldown(this);
 		}
@@ -93,15 +106,19 @@ public class Twister extends AirAbility implements ComboAbility {
 
 	@Override
 	public void progress() {
-		if (this.player.isDead() || !this.player.isOnline() || getRunningTicks() > 2400
-				|| player.getWorld() != currentLoc.getWorld() || !this.allowedCenter(this.currentLoc)) {
+		var decision237 = BloodGate.Twister_progress_decision1.observe(!BloodRules.currents_twister_active(player.isDead(), player.isOnline(), getRunningTicks(), player.getWorld() == currentLoc.getWorld()));
+		if (decision237.probe == 2) decision237 = decision237.observe(allowedCenter(currentLoc));
+		if (decision237.accept()) {
 			this.remove();
 			return;
 		}
 		long now = getCurrentTick();
-		long linger = this.twisterRemoveDelay <= 0 ? 0 : (long) Math.ceil(this.twisterRemoveDelay / 50d);
-		if ((this.state == AbilityState.TWISTER_STATIONARY && now - this.stationaryTick >= linger)
-				|| (this.state == AbilityState.TWISTER_MOVING && !this.advanceCenter(now))) {
+		int phase = BloodRules.currents_twister_phase(state == AbilityState.TWISTER_MOVING,
+				now, stationaryTick, twisterRemoveDelay);
+		var gate338 = BloodGate.Twister_progress_gate1.observe(phase < 0);
+		if (gate338.probe == 2) gate338 = gate338.observe(phase > 0);
+		if (gate338.probe == 3) gate338 = gate338.observe(advanceCenter(now));
+		if (gate338.accept()) {
 			this.remove();
 			return;
 		}
@@ -110,28 +127,34 @@ public class Twister extends AirAbility implements ComboAbility {
 			return;
 		}
 
-		final double height = Math.max(.1, Math.min(32, this.twisterHeight));
-		final double radius = Math.max(0, Math.min(16, this.twisterRadius));
-		int particles = 0;
-		for (double y = 0; y < height && particles < 1024; y += Math.max(.1, Math.min(8, this.twisterHeightParticles))) {
-			final double animRadius = ((radius / height) * y);
-			for (double i = -180; i <= 180 && particles < 1024; i += Math.max(1, Math.min(90, this.twisterDegreeParticles))) {
-				final Vector animDir = GeneralMethods.rotateXZ(new Vector(1, 0, 1), i);
-				final Location animLoc = this.currentLoc.clone().add(animDir.multiply(animRadius));
-				animLoc.add(0, y, 0);
-				particles++;
-				if (this.allowedCenter(animLoc)) playAirbendingParticles(animLoc, 1, 0, 0, 0);
-			}
+		double[] angles = new double[722];
+		int end = BloodRules.currents_twister_angles(twisterDegreeParticles, angles);
+		for (int i = 0; i < end; i += 2) {
+			double angle = Math.toRadians(angles[i]);
+			angles[i] = Math.cos(angle);
+			angles[i + 1] = Math.sin(angle);
+		}
+		double[] column = new double[2 + 3 * 1024];
+		int[] slices = new int[3 + 11];
+		int limit = BloodRules.vortexes_column(twisterHeight, twisterRadius, twisterHeightParticles, angles, end, column, slices);
+		final double height = column[0], radius = column[1];
+		for (int i = 2; i < limit; i += 3) {
+			Location animLoc = currentLoc.clone().add(column[i], column[i + 1], column[i + 2]);
+			if (allowedCenter(animLoc)) playAirbendingParticles(animLoc, 1, 0, 0, 0);
 		}
 		if (getConfig().getBoolean("Properties.Air.PlaySound")) this.currentLoc.getWorld().playSound(this.currentLoc, org.bukkit.Sound.ENTITY_CREEPER_HURT, 1, 2);
 
-		for (int i = 0; i < height; i += 3) {
-			Location slice = this.currentLoc.clone().add(0, i, 0);
+		for (int i = 3; i < slices[2]; i++) {
+			Location slice = this.currentLoc.clone().add(0, slices[i], 0);
 			if (!loaded(slice)) continue;
-			if (this.allowedCenter(slice) && reactAt(slice)) { remove(); return; }
+			var gate339 = BloodGate.Twister_progress_gate2.observe(this.allowedCenter(slice));
+			if (gate339.probe == 2) gate339 = gate339.observe(reactAt(slice));
+			if (gate339.accept()) { remove(); return; }
 			int seen = 0;
-			for (final Entity entity : slice.getWorld().getNearbyEntities(slice, radius * .75, radius * .75, radius * .75)) {
-				if (++seen > 128 || affectedEntities.size() >= 64) break;
+			for (final Entity entity : slice.getWorld().getNearbyEntities(slice, radius, radius, radius)) {
+				var liveBranch48 = BloodGate.Twister_progress_branch1.observe(++seen > slices[0]);
+				if (liveBranch48.probe == 2) liveBranch48 = liveBranch48.observe(affectedEntities.size() >= slices[1]);
+				if (liveBranch48.accept()) break;
 				if (exposed(entity, slice.clone().add(0, .1, 0))) {
 					this.affectedEntities.add(entity);
 				}
@@ -140,10 +163,13 @@ public class Twister extends AirAbility implements ComboAbility {
 
 		Location top = currentLoc.clone().add(0, height, 0);
 		affectedEntities.removeIf(entity -> !exposed(entity, top));
+		double[] columnImpulse = new double[3];
 		for (Entity entity : java.util.List.copyOf(affectedEntities)) {
-			Vector lift = top.toVector().subtract(entity.getLocation().toVector());
-			if (lift.lengthSquared() < 1e-10) continue;
-			GeneralMethods.trySetVelocity(this, entity, lift.normalize().multiply(.3), (affected, actual) ->
+			Location feet = entity.getLocation();
+			if (!BloodRules.airstream_transport(feet.getX(), feet.getY(), feet.getZ(),
+					top.getX(), top.getY(), top.getZ(), 0, true, columnImpulse)) continue;
+			Vector lift = new Vector(columnImpulse[0], columnImpulse[1], columnImpulse[2]);
+			GeneralMethods.trySetVelocity(this, entity, lift, (affected, actual) ->
 					affected == entity && !isRemoved() && exposed(entity, top)
 							&& AirMovementRoute.permitsImpulse(this, entity, actual));
 			if (isRemoved()) return;
@@ -153,38 +179,49 @@ public class Twister extends AirAbility implements ComboAbility {
 	private boolean setTravelPath() {
 		if (!Double.isFinite(this.range)) return false;
 		Location feet = this.player.getLocation();
-		double reach = Math.clamp(this.range, 0, 128);
-		this.direction = GeneralMethods.getBendingEye(this.player).getDirection().normalize().setY(0);
-		Location launch = feet.clone().add(this.direction.clone().multiply(Math.min(2, reach)));
+		Vector look = GeneralMethods.getBendingEye(this.player).getDirection();
+		double[] path = new double[6];
+		BloodRules.currents_twister_path(range, look.getX(), look.getY(), look.getZ(), path);
+		this.direction = new Vector(path[0], 0, path[1]);
+		Location launch = feet.clone().add(path[2], 0, path[3]);
 		if (!this.allowedCenter(launch)) return false;
 		this.currentLoc = this.aboveSupport(launch);
 		if (!this.allowedCenter(this.currentLoc)) return false;
 		this.origin = this.currentLoc.clone();
-		this.destination = feet.clone().add(this.direction.clone().multiply(reach));
+		this.destination = feet.clone().add(path[4], 0, path[5]);
 		this.state = AbilityState.TWISTER_MOVING;
 		return true;
 	}
 
 	private boolean advanceCenter(long now) {
-		if (!Double.isFinite(this.speed)) return false;
-		double remaining = this.origin.toVector().setY(0).distance(this.destination.toVector().setY(0)) - this.travelDistance;
-		double stride = Math.min(remaining, Math.clamp(this.speed, 0, 4) * this.direction.length());
-		if (stride <= .0001) {
+		double[] deltaXZ = {direction.getX(), direction.getY(), direction.getZ(), 0, 0, 0, 0};
+		int action = BloodRules.airstream_stride(origin.getX(), origin.getZ(), destination.getX(), destination.getZ(),
+				travelDistance, speed, deltaXZ);
+		if (action < 0) return false;
+		if (action == 0) {
 			this.beginLinger(now);
 			return true;
 		}
-		Location at = this.currentLoc.clone().add(this.direction.clone().normalize().multiply(stride));
+		Location at = this.currentLoc.clone().add(new Vector(deltaXZ[0], deltaXZ[1], deltaXZ[2]));
 		if (!this.allowedCenter(at)) return false;
 		Location next = this.aboveSupport(at);
-		Vector delta = next.toVector().subtract(this.currentLoc.toVector());
-		int samples = Math.max(1, (int) Math.ceil(delta.length() / .25));
-		for (int i = 1; i <= samples; i++) {
-            Location sample = this.currentLoc.clone().add(delta.clone().multiply((double) i / samples));
-            if (!this.allowedCenter(sample) || AirShield.blocksAttack(this, sample.add(0, 1, 0))) return false;
+		double[] delta = new double[3];
+		int samples = BloodRules.airstream_support_path(currentLoc.getX(), currentLoc.getY(), currentLoc.getZ(),
+				next.getX(), next.getY(), next.getZ(), delta);
+		double[] path = new double[4 + 3 * Math.min(samples, 32)];
+		for (long first = 1; first <= samples; first += 32) {
+			int end = BloodRules.vortexes_route(2, samples, (int) first, delta[0], delta[1], delta[2], path);
+			for (int i = 4; i < end; i += 3) {
+				Location sample = currentLoc.clone().add(path[i], path[i+1], path[i+2]);
+				var gate340 = BloodGate.Twister_advanceCenter_gate1.observe(allowedCenter(sample));
+				if (gate340.probe == 2) gate340 = gate340.observe(AirShield.blocksAttack(this, sample.add(0, deltaXZ[6], 0)));
+				if (gate340.accept()) return false;
+			}
 		}
 		this.currentLoc = next;
-		this.travelDistance += stride;
-		if (remaining - stride <= .0001) this.beginLinger(now);
+		boolean linger = BloodRules.airstream_commit(travelDistance, action, deltaXZ);
+		this.travelDistance = deltaXZ[5];
+		if (linger) this.beginLinger(now);
 		return true;
 	}
 
@@ -194,12 +231,19 @@ public class Twister extends AirAbility implements ComboAbility {
 	}
 
 	private Location aboveSupport(final Location at) {
-		for (int y = 3; y >= -3; y--) {
-			Location feet = at.clone().add(0, y, 0);
-			Location above = feet.clone().add(0, 1, 0);
+		double[] scan = new double[14];
+		int end = BloodRules.vortexes_support(at.getY(), scan);
+		for (int i = 0; i < end; i += 2) {
+			Location feet = at.clone();
+			feet.setY(scan[i]);
+			Location above = feet.clone();
+			above.setY(scan[i+1]);
 			if (!loaded(feet) || !loaded(above)) continue;
 			Block floor = feet.getBlock();
-			if (floor.getType().isSolid() && !floor.isLiquid() && floor.getRelative(BlockFace.UP).isPassable()) {
+			var gate341 = BloodGate.Twister_aboveSupport_gate1.observe(floor.getType().isSolid());
+			if (gate341.probe == 2) gate341 = gate341.observe(floor.isLiquid());
+			if (gate341.probe == 3) gate341 = gate341.observe(floor.getRelative(BlockFace.UP).isPassable());
+			if (gate341.accept()) {
 				Location center = at.clone();
 				center.setY(floor.getY() + 1);
 				return center;
@@ -217,36 +261,62 @@ public class Twister extends AirAbility implements ComboAbility {
 	}
 
 	private boolean allowedCenter(final Location at) {
-		return loaded(at) && !GeneralMethods.isRegionProtectedFromBuild(this, at);
+		var policy = BloodGate.Twister_allowedCenter;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> loaded(at);
+		        case 2 -> GeneralMethods.isRegionProtectedFromBuild(this, at);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean exposed(Entity entity, Location from) {
-		if (!canLift(entity) || from.getWorld() != entity.getWorld()) return false;
+		var gate342 = BloodGate.Twister_exposed_gate1.observe(canLift(entity));
+		if (gate342.probe == 2) gate342 = gate342.observe(from.getWorld() != entity.getWorld());
+		if (gate342.accept()) return false;
 		Location contact = entity.getBoundingBox().getCenter().toLocation(entity.getWorld());
-		return !AirShield.blocksAttack(this, contact)
-				&& AirMovementRoute.clear(this, from, contact.toVector().subtract(from.toVector()), .1);
+		var decision238 = BloodGate.Twister_exposed_decision1.observe(AirShield.blocksAttack(this, contact));
+		if (decision238.probe == 2) decision238 = decision238.observe(AirMovementRoute.clear(this, from, contact.toVector().subtract(from.toVector()), .1));
+		return decision238.accept();
+	}
+
+	private boolean withinLiftRange(Entity entity) {
+		boolean self = entity.equals(player);
+		var decision239 = BloodGate.Twister_withinLiftRange_decision1.observe(self);
+		if (decision239.probe == 2) decision239 = decision239.observe(entity.isInsideVehicle());
+		boolean mounted = decision239.accept();
+		var decision240 = BloodGate.Twister_withinLiftRange_decision2.observe(self);
+		if (decision240.probe == 2) decision240 = decision240.observe(mounted);
+		if (decision240.probe == 3) decision240 = decision240.observe(entity.getWorld().equals(player.getWorld()));
+		boolean same = decision240.accept();
+		return BloodRules.vortexes_lift_target(self, mounted, same,
+				same ? entity.getLocation().distanceSquared(player.getLocation()) : 0);
 	}
 
 	private boolean canLift(Entity entity) {
 		if (!entity.isValid() || entity.isDead() || entity.hasMetadata("BendingImmunity") || !entity.getPassengers().isEmpty()
 				|| entity instanceof Player target && (target.getGameMode() == org.bukkit.GameMode.SPECTATOR || Commands.invincible.contains(target.getName()))
                 || entity instanceof org.bukkit.entity.Projectile projectile && !AirWallImpact.opposingProjectile(this, projectile)
-				|| entity.equals(player) || entity.isInsideVehicle() || !entity.getWorld().equals(player.getWorld())
-				|| entity.getLocation().distanceSquared(player.getLocation()) > 128 * 128
+				|| !withinLiftRange(entity)
 				|| GeneralMethods.isRegionProtectedFromBuild(this, entity.getLocation())) return false;
 		String type = entity.getType().name();
-		return !type.endsWith("_DISPLAY") && !type.equals("INTERACTION")
-				&& (!(entity instanceof org.bukkit.entity.LivingEntity living) || com.projectsevenhavens.airbending.AirWallImpact.allowed(this, living));
+		int kind = BloodRules.airstream_kind(entity instanceof org.bukkit.entity.LivingEntity,
+				false, false, type.endsWith("_DISPLAY"), type.equals("INTERACTION"));
+		if (kind == BloodRules.AIRSTREAM_OP_LIVING)
+			return AirWallImpact.allowed(this, (org.bukkit.entity.LivingEntity) entity);
+		return kind == BloodRules.AIRSTREAM_OP_LOOSE;
 	}
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.Twister.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.Twister.isHarmlessAbility;
 	}
 
 	@Override

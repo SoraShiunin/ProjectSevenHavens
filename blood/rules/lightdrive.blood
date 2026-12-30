@@ -1,0 +1,169 @@
+// LightForm. Combine material choices with a small lookup for the
+// display lifecycle. A failed spawn suppresses future retries, while
+// a missing, visible fragment always receives its initial pose.
+pub fn lightdrive_visuals(a: i32, b: i32, c: i32, d: i32, mut slots: [i32]) -> i32 {
+    if slots.len() < 16 { return 0 }
+    let mask = shine_jobs(a, b, c, d, mut slots)
+    for i in 0..8 {
+        let flags = i.to_i32()
+        let due = (flags & 1) != 0
+        let absent = (flags & 2) != 0
+        let hidden = (flags & 4) != 0
+        let draw: i32 = if due || absent { 1 } else { 0 }
+        slots[8 + i] = if absent && !hidden { draw | 2 } else { draw }
+    }
+    mask
+}
+
+// Resolve the fragment and mode for each operation before running any
+// cooldown hooks. A release must still inspect the live remaining jobs.
+pub fn lightdrive_punch(mode: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 20 { return 7 }
+    let stop = finalcoronas_jobs(mode, mut plan)
+    for i in 7..stop.to_u64() {
+        let action = plan[i]
+        if action == 3 || action == 4 { plan[i + 5] = plan[i - 7] }
+        if action == 2 { plan[i + 5] = mode }
+        if action == 5 { plan[i + 5] = plan[4] }
+    }
+    plan[17] = mode
+    plan[18] = 0
+    plan[19] = if plan[5] != 0 { 1 } else { 0 }
+    stop
+}
+
+// Enlightenment. Keep charge and launch separate from the field step.
+// The host samples current shield settings again after the blessing
+// callbacks, which can close the cast or change its attributes.
+pub fn lightdrive_enlighten(tick: i64, begun: i64, rounded: i64, held: bool, radius: f64, mut sweep: [f64], mut ops: [i32]) -> i32 {
+    if ops.len() < 8 { return 0 }
+    if begun >= 0 {
+        ops[0] = 7
+        return 1
+    }
+    let phase = halo_enlighten(tick, rounded, held, radius, mut sweep)
+    if phase < 0 {
+        ops[0] = -1
+        return 1
+    }
+    if phase > 0 {
+        if !radius.is_finite() { return 0 }
+        ops[0] = 1
+        ops[1] = 2
+        ops[6] = phase - 1
+        return 2
+    }
+    ops[0] = 3
+    ops[1] = 4
+    ops[2] = 5
+    ops[3] = 6
+    ops[4] = 7
+    ops[7] = if tick >= 0 { 1 } else { 0 }
+    5
+}
+
+pub fn lightdrive_shield(tick: i64, begun: i64, duration: i32, releasing: bool, enabled: bool, shield: f64, limit: f64, mut field: [f64]) -> i32 {
+    let step = halo_shield(tick.wrapping_sub(begun), duration, !releasing && enabled, shield, limit, mut field)
+    if step < 0 { return -1 }
+    if step == 0 { return 1 }
+    if step == 1 { return 3 }
+    7
+}
+
+// Exact trig is supplied by the host. Alternate gold and pearl rays,
+// retaining the small minimum ring even for a zero-radius cast.
+pub fn lightdrive_rays(tick: i64, progress: f64, ring: f64, tau: f64, mut poses: [f64]) -> i32 {
+    if poses.len() < 6 { return 0 }
+    let count = (poses.len() - 6) / 3
+    poses[0] = std.f64.maximum(0.45, ring)
+    poses[1] = 0.13
+    poses[2] = 0.04
+    poses[3] = 0.065
+    poses[4] = 0.095
+    poses[5] = 0.35 * (1.0 - progress)
+    for i in 0..count {
+        let row = 6 + i * 3
+        let gold = i % 2 == 0
+        poses[row] = tick.to_f64() * 0.06 + i.to_f64() * tau / count.to_f64()
+        poses[row + 1] = 0.14 + (if gold { 0.33 } else { 0.13 }) * progress
+        poses[row + 2] = if gold { 1.0 } else { 0.0 }
+    }
+    count.to_i32()
+}
+
+// Shelter must query protection only for a body within the old shell.
+// The second live protects() check can relocate or close that shell.
+pub fn lightdrive_block(delivering: bool, age: i64, formed: i64, radius: f64, square: f64, impact: bool) -> i32 {
+    let limit = finalcoronas_shell(delivering, age, formed, radius, true)
+    if square > limit { return 0 }
+    if impact { 2 } else { 1 }
+}
+
+// Inspect each arrow in the original order. Required live tests stop
+// on failure, and ownership and reservation run only after the PvP veto.
+// Keep scan capacity distinct from the number already intercepted.
+pub fn lightdrive_arrows(size: f64, cap: i32, mut checks: [i32]) -> f64 {
+    if checks.len() < 17 { return 0.0 }
+    checks[0] = cap
+    checks[1] = cap
+    // Already seen, valid, dead, embedded and location permission.
+    checks[2] = -1
+    checks[3] = 2
+    checks[4] = -3
+    checks[5] = -4
+    checks[6] = 5
+    // Caster, protected recipient, incoming path, shooter snapshot,
+    // PvP, teammate veto, commitment, ownership and atomic reservation.
+    checks[7] = -6
+    checks[8] = -7
+    checks[9] = 8
+    checks[10] = 9
+    checks[11] = 10
+    checks[12] = -11
+    checks[13] = 12
+    checks[14] = 13
+    checks[15] = 14
+    checks[16] = 8
+    size + 2.0
+}
+
+// LightBlast. Build the short-circuit target probe order at launch,
+// once per cast. A positive entry requires a true answer. A negative
+// entry is a veto. Player-only tests are skipped for ordinary entities.
+// The final row selects capture or multi-target impact.
+pub fn lightdrive_blast(reach: f64, radius: f64, initial: f64, speed: f64, click: bool, mut probes: [i32]) -> bool {
+    if probes.len() < 21 || !finalribbon_launch(reach, radius, initial, speed, click, mut probes) { return false }
+    // Identity and entity state, then worlds and location protection.
+    probes[3] = -1
+    probes[4] = -2
+    probes[5] = 3
+    probes[6] = -4
+    probes[7] = 5
+    probes[8] = 6
+    probes[9] = -7
+    // Player visibility and game modes. Creative is allowed for healing.
+    probes[10] = 8
+    probes[11] = 9
+    probes[12] = if probes[1] == 0 { -10 } else { 0 }
+    probes[13] = if probes[2] == 0 { -11 } else { 0 }
+    if probes[0] == 2 {
+        // Damage immunity comes after visibility. Emit feedback before
+        // damage and check cancellation between consecutive contacts.
+        probes[14] = -12
+        probes[15] = -13
+        probes[16] = 14
+        probes[17] = 2
+        probes[18] = 3
+        probes[19] = 4
+        probes[20] = 5
+    } else {
+        probes[14] = 0
+        probes[15] = 0
+        probes[16] = 0
+        probes[17] = 1
+        probes[18] = 0
+        probes[19] = 0
+        probes[20] = 0
+    }
+    true
+}

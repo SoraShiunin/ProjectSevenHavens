@@ -1,0 +1,170 @@
+// LavaFlow. Compile the vertical probes, cardinal links, and draw policy
+// once per cast. Actual reach and material still come from each live cell.
+priv const lavabed_op_ignore: i32 = 1
+priv const lavabed_op_roll: i32 = 2
+priv const lavabed_op_direct: i32 = 3
+priv const lavabed_op_clear: i32 = 4
+priv const lavabed_op_lava: i32 = 5
+priv const lavabed_op_natural: i32 = 6
+priv const lavabed_op_restore: i32 = 7
+priv const lavabed_op_solid: i32 = 8
+
+pub fn lavabed_profile(mut descend: [i32], mut ascend: [i32], mut links: [i32], mut dry: [i32], mut wet: [i32]) -> i32 {
+    if descend.len() < 16 || ascend.len() < 8 || links.len() < 8 || dry.len() < 15 || wet.len() < 15 { return -1 }
+    for i in 0..16 { descend[i] = -1-i.to_i32() }
+    for i in 0..8 { ascend[i] = 1+i.to_i32() }
+    links[0] = 0
+    links[1] = -1
+    links[2] = 1
+    links[3] = 0
+    links[4] = 0
+    links[5] = 1
+    links[6] = -1
+    links[7] = 0
+    for i in 0..15 {
+        dry[i] = lavabed_op_ignore
+        wet[i] = lavabed_op_ignore
+    }
+    wet[molten_op_spark.to_u64()] = lavabed_op_roll
+    dry[molten_op_spark.to_u64()] = lavabed_op_roll
+    dry[molten_op_seed.to_u64()] = lavabed_op_direct
+    dry[molten_op_extend.to_u64()] = lavabed_op_direct
+    dry[molten_op_heat.to_u64()] = lavabed_op_roll
+    wet[molten_op_cool.to_u64()] = lavabed_op_roll
+    2
+}
+
+// An unsuccessful draw leaves the click pending. The next valid seed can
+// spread immediately. An extension depends on the earlier links this tick.
+pub fn lavabed_draw(action: i32, sample: f64, chance: f64) -> i32 {
+    if !(sample < chance) { return lavabed_op_ignore }
+    if action == molten_op_heat { return molten_op_seed }
+    action
+}
+
+// Plan both permitted installation modes before payment. The live natural
+// flow setting may change in a protection hook before the final floor write.
+pub fn lavabed_install(count: i32, order: [i32], mut temporary: [i32], mut natural: [i32]) -> bool {
+    if count <= 0 || count.to_u64() > order.len() || temporary.len() < order.len() || natural.len() < order.len() { return false }
+    for i in 0..count.to_u64() {
+        let floor_cell = order[i] == 0
+        temporary[i] = if floor_cell { lavabed_op_lava } else { lavabed_op_clear }
+        natural[i] = if floor_cell { lavabed_op_natural } else { lavabed_op_clear }
+    }
+    true
+}
+
+pub fn lavabed_cool(has_owner: bool, owns_layer: bool, exposed: bool, tracked: bool, occupied: bool) -> i32 {
+    if has_owner {
+        if owns_layer && exposed && tracked { return lavabed_op_restore }
+        return lavabed_op_ignore
+    }
+    if occupied { lavabed_op_ignore } else { lavabed_op_solid }
+}
+
+// Walk a half-open hitbox in X/Z/Y priority. Page through oversized entities
+// without asking Bukkit for any cell past the first exposed lava owner.
+pub fn lavabed_voxels(first: bool, mut bounds: [i32], mut cells: [i32]) -> i32 {
+    if bounds.len() < 9 { return 0 }
+    let x = if first { bounds[0] } else { bounds[6] }
+    let y = if first { bounds[1] } else { bounds[7] }
+    let z = if first { bounds[2] } else { bounds[8] }
+    let used: u64 = 0
+    while x < bounds[3] && used + 5 <= cells.len() {
+        cells[used] = x
+        cells[used+1] = y
+        cells[used+2] = z
+        cells[used+3] = x >> 4
+        cells[used+4] = z >> 4
+        used += 5
+        y += 1
+        if y >= bounds[4] {
+            y = bounds[1]
+            z += 1
+            if z >= bounds[5] {
+                z = bounds[2]
+                x += 1
+            }
+        }
+    }
+    bounds[6] = x
+    bounds[7] = y
+    bounds[8] = z
+    used.to_i32()
+}
+
+pub fn lavabed_damage(amount: f64) -> f64 {
+    if amount <= 0.0 { 0.0 } else { amount }
+}
+
+pub fn lavabed_distance(ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
+    let dx = ax - bx
+    let dz = az - bz
+    dx*dx + dz*dz
+}
+
+// LavaSurgeWave. Preparation may retire a stationary focus or break the
+// moving crest. A second punch during flight cannot reclaim its source.
+priv const lavabed_op_break: i32 = 9
+priv const lavabed_op_remove: i32 = 10
+priv const lavabed_op_launch: i32 = 11
+priv const lavabed_op_keep: i32 = 12
+priv const lavabed_op_claim: i32 = 13
+priv const lavabed_op_scan: i32 = 14
+
+pub fn lavabed_input(replacing: bool, moving: bool, removed: bool) -> i32 {
+    if replacing {
+        if moving { return lavabed_op_break }
+        return lavabed_op_remove
+    }
+    if removed || moving { return lavabed_op_ignore }
+    lavabed_op_launch
+}
+
+pub fn lavabed_focus(gap: f64) -> bool {
+    gap <= 1.0
+}
+
+// Decide the center and rim material rules before traversing a disk.
+// 0 blocked, 1 air, 2 fire, 3 plant, 4 lava, 5 exposed own layer.
+// The host samples the center with isLava and the rim with isLavabendable.
+pub fn lavabed_wave(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mut next: [f64], mut center: [i32], mut rim: [i32]) -> bool {
+    if next.len() < 3 || center.len() < 6 || rim.len() < 6 { return false }
+    next[0] = x + vx
+    next[1] = y + vy
+    next[2] = z + vz
+    for i in 0..6 {
+        center[i] = if i >= 1 && i <= 4 { lavabed_op_scan } else { lavabed_op_ignore }
+        rim[i] = if i == 5 { lavabed_op_keep }
+                 else if i == 1 || i == 2 || i == 4 { lavabed_op_claim }
+                 else { lavabed_op_ignore }
+    }
+    true
+}
+
+// Emit a bounded page plus the exact successor of its last ring. Retain the
+// successor when a hook changes the radius, even if it shrinks to zero.
+pub fn lavabed_rings(first: f64, limit: f64, stride: f64, mut rings: [f64]) -> i32 {
+    if rings.len() < 2 || !(stride > 0.0) { return 0 }
+    let distance = first
+    let i: u64 = 0
+    while distance <= limit && i+1 < rings.len() {
+        rings[i] = distance
+        distance += stride
+        i += 1
+    }
+    rings[i] = distance
+    i.to_i32()
+}
+
+// Re-read the current crest after reversion, installation and fire reactions.
+// A completely absorbed wave ends before any entity query or final expansion.
+pub fn lavabed_crest(empty: bool, radius: f64, scale: f64, mut next: [f64]) -> i32 {
+    if empty || next.len() == 0 { return lavabed_op_break }
+    next[0] = scale*radius
+    lavabed_op_scan
+}
+
+pub fn lavabed_contains(distance: f64, radius: f64) -> bool {
+    distance <= 2.0*radius
+}

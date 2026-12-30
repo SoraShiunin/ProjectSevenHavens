@@ -1,0 +1,144 @@
+// Earth follow-up controls. Technique and intent IDs match EarthInput.
+// Only the bound family asks for an intent. CONSUME claims a gesture
+// without spawning a cast or passing a missed return to another ability.
+priv const shell_pass: i32 = 0
+priv const shell_consume: i32 = 1
+priv const shell_start: i32 = 2
+priv const shell_release: i32 = 3
+priv const shell_remove: i32 = 4
+priv const shell_return_shard: i32 = 5
+priv const shell_add_source: i32 = 6
+priv const shell_strike: i32 = 7
+priv const shell_recall: i32 = 8
+priv const shell_tap: i32 = 9
+priv const shell_hold: i32 = 10
+priv const shell_close_crack: i32 = 11
+priv const shell_punch_overlay: i32 = 12
+priv const shell_sneak_overlay: i32 = 13
+priv const shell_save_press: i32 = 14
+
+pub fn shell_gesture(technique: i32, action: i32, active: bool, alternate: bool) -> i32 {
+    let punch = action == 1
+    let down = action == 2
+    let up = action == 3
+    if !punch && !down && !up { return shell_pass }
+    // EarthKick, EarthLaunch, EarthLine, EarthShard
+    if technique == 0 { return if down { shell_start } else { shell_pass } }
+    if technique == 1 {
+        if down { return shell_start }
+        if !active { return shell_pass }
+        return if punch { shell_release } else { shell_remove }
+    }
+    if technique == 2 {
+        if down { return if active || alternate { shell_consume } else { shell_start } }
+        return if active && punch { shell_release } else { shell_pass }
+    }
+    if technique == 3 {
+        if down {
+            if alternate { return if active { shell_return_shard } else { shell_consume } }
+            return if active { shell_add_source } else { shell_start }
+        }
+        return if active && punch { shell_release } else { shell_pass }
+    }
+    // Fissure, LavaFlux, LavaDisc, LavaThrow
+    if technique == 4 {
+        if punch { return shell_start }
+        return if down && active { shell_tap } else { shell_pass }
+    }
+    if technique == 5 { return if punch { shell_start } else { shell_pass } }
+    if technique == 6 {
+        if down { return if active { shell_recall } else { shell_start } }
+        return if up && active { shell_release } else { shell_pass }
+    }
+    if technique == 7 {
+        if !punch { return shell_pass }
+        return if active { shell_strike } else { shell_start }
+    }
+    // OrePull, QuickWeld, MetalGloves, MetalStrips, Shrapnel
+    if technique == 8 { return if up { shell_remove } else if down { shell_hold } else { shell_start } }
+    if technique == 9 { return if up { shell_remove } else if down { shell_start } else { shell_pass } }
+    if technique == 10 { return if down { shell_hold } else if punch { shell_strike } else { shell_pass } }
+    if technique == 11 {
+        if punch { return shell_strike }
+        if !active { return shell_pass }
+        return if down { shell_hold } else { shell_release }
+    }
+    if technique == 12 { return if punch { shell_strike } else { shell_pass } }
+    // Repressure, ShapeIce, ShapeEarth
+    if technique == 13 { return if down { shell_hold } else if punch { shell_start } else { shell_pass } }
+    if technique == 14 || technique == 15 {
+        if up { return shell_pass }
+        if active { return if punch { shell_punch_overlay } else { shell_sneak_overlay } }
+        return if down { shell_start } else { shell_pass }
+    }
+    // Shockwave release, Bulldoze, Dig, EarthMole
+    if technique == 16 { return if up && active { shell_close_crack } else { shell_pass } }
+    if technique == 17 || technique == 18 || technique == 19 {
+        if down { return shell_start }
+        if !up || !active { return shell_pass }
+        return if technique == 18 { shell_remove } else { shell_release }
+    }
+    // SandDome, SandSurge, EarthSurf
+    if technique == 20 || technique == 21 {
+        if down { return shell_start }
+        if !punch || !active { return shell_pass }
+        return if technique == 20 { shell_strike } else { shell_release }
+    }
+    if technique == 22 { return if down && active && alternate { shell_save_press } else { shell_pass } }
+    shell_pass
+}
+
+// Release-only ownership is narrower than ongoing steering. A single
+// EarthSmash scan records all four states so siblings are never conflated.
+pub fn shell_reserved(selected: i32, release_only: bool, surf: bool, pending: bool, forming: bool, wave: bool, drag: bool, drill: bool, start: bool, lifting: bool, flying: bool, grabbed: bool, radial: bool) -> bool {
+    if selected != 1 && pending { return true }
+    if selected != 2 && forming { return true }
+    if selected != 3 && (start || lifting) { return true }
+    if release_only { return false }
+    (selected != 4 && surf) || (selected != 5 && wave) || (selected != 6 && drag) || (selected != 7 && drill) || (selected != 3 && (flying || grabbed)) || (selected != 8 && radial)
+}
+
+
+// Sweep one server step up to the nearest point to the shell. A projectile
+// starting outside the radius also needs a permitted path to contact.
+pub fn shell_incoming(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, radius: f64, dome: bool, mut path: [f64]) -> i32 {
+    if path.len() < 3 { return 0 }
+    let approach = -(x * vx + y * vy + z * vz)
+    let speed_sq = vx * vx + vy * vy + vz * vz
+    let dist_sq = x * x + y * y + z * z
+    if approach <= 0.0 || speed_sq < 0.000001 || speed_sq > 25.0 || dist_sq < 0.001 { return 0 }
+    let step = std.num.min(1.0, approach / speed_sq)
+    path[0] = vx * step
+    path[1] = vy * step
+    path[2] = vz * step
+    let nx = x + path[0]
+    let ny = y + path[1]
+    let nz = z + path[2]
+    let limit = radius * radius
+    if nx * nx + ny * ny + nz * nz > limit || (dome && std.num.max(y, ny) < -0.5) { return 0 }
+    if dist_sq > limit { 2 } else { 1 }
+}
+
+priv fn shell_ceil(v: f64) -> i32 {
+    let n = v.to_i32()
+    if n < 2147483647 && n.to_f64() < v { n + 1 } else { n }
+}
+
+priv fn shell_floor(v: f64) -> i32 {
+    let n = v.to_i32()
+    if n > -2147483647 - 1 && n.to_f64() > v { n - 1 } else { n }
+}
+
+// Exclusive upper bounds keep adjacent lava out at integral faces.
+// Only magma can make contact just below the floor of a bounding box.
+pub fn shell_heat(x: f64, y: f64, z: f64, high_x: f64, high_y: f64, high_z: f64, bottom: i32, top: i32, magma: bool, mut bounds: [i32]) -> bool {
+    if bounds.len() < 6 || high_x - x > 8.0 || high_z - z > 8.0 || high_y - y > 16.0 { return false }
+    let floor_y = shell_floor(if magma { y - 0.01 } else { y })
+    bounds[0] = shell_floor(x)
+    bounds[1] = std.num.max(floor_y, bottom)
+    bounds[2] = shell_floor(z)
+    bounds[3] = shell_ceil(high_x)
+    bounds[4] = std.num.min(top, shell_ceil(high_y))
+    bounds[5] = shell_ceil(high_z)
+    true
+}

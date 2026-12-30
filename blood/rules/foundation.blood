@@ -1,0 +1,53 @@
+// Read-only presets are named in hotbar order. User presets and their YAML
+// overrides never enter the default table. Each string is ASCII and has its
+// own length, so no separator or locale conversion can change slot contents.
+priv fn foundation_row(row: i32) -> str {
+    if row == 0 { return "default_air AirBlast AirSwipe AirSuction AirShield AirBurst Crosswind AirStep AirScooter AirSpout" }
+    if row == 1 { return "default_water WaterManipulation Torrent Surge WaterRing OctopusForm WaterArms WaterSpout WaterBubble Purify" }
+    if row == 2 { return "default_earth EarthBlast RaiseEarth Push Pull EarthArmor EarthGrab EarthSurf Catapult Collapse" }
+    if row == 3 { return "default_fire FireBlast FireShots FireBreath FireShield FireBurst Backdraft FireJet HeatControl WallOfFire" }
+    if row == 4 { return "default_chi RapidPunch QuickStrike SwiftKick Paralyze Smokescreen RopeArrow HighJump AcrobatStance WarriorStance" }
+    if row == 5 { return "default_spirit SpiritStruck EnergyScreech SpiritTether Vortex Swap Vanish Agility2 Float2 SelfScale" }
+    if row == 6 { return "default_light Lumen LightAgility LightBeam LightBarrier Alleviate LightTether Shelter LightForm LightShot" }
+    if row == 7 { return "default_dark Strike DarkAgility DarkBeam Shackle Sap DarkTether Onslaught Shadow Intoxicate" }
+    ""
+}
+
+pub fn foundation_starter(index: i32, mut chars: [i32]) -> i32 {
+    let line = foundation_row(index)
+    if chars.len() < line.len() { return -1 }
+    for i in 0..line.len() { chars[i] = line.byte(i).to_i32() }
+    line.len().to_i32()
+}
+
+// Registration order also decides execution order on shared ticks. Tick
+// clocks run before family services. Expiry and air-block cleanup follow.
+priv const foundation_op_frame: i32 = 1
+priv const foundation_op_air: i32 = 2
+priv const foundation_op_water: i32 = 3
+priv const foundation_op_earth: i32 = 4
+priv const foundation_op_fire: i32 = 5
+priv const foundation_op_chi: i32 = 6
+priv const foundation_op_expiry: i32 = 7
+priv const foundation_op_revert: i32 = 8
+
+pub fn foundation_services(mut tasks: [i32]) -> i32 {
+    if tasks.len() < 24 { return -1 }
+    tasks[0] = foundation_op_frame
+    tasks[3] = foundation_op_air
+    tasks[6] = foundation_op_water
+    tasks[9] = foundation_op_earth
+    tasks[12] = foundation_op_fire
+    tasks[15] = foundation_op_chi
+    for row in 0..6 {
+        tasks[row*3+1] = 0
+        tasks[row*3+2] = 1
+    }
+    tasks[18] = foundation_op_expiry
+    tasks[19] = 20
+    tasks[20] = 20
+    tasks[21] = foundation_op_revert
+    tasks[22] = 0
+    tasks[23] = 200
+    24
+}

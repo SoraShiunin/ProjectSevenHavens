@@ -1,5 +1,10 @@
 package com.projectsevenhavens.waterbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -36,29 +41,34 @@ import com.projectsevenhavens.wilds.Wilds;
 import com.projectsevenhavens.wilds.WildsInput;
 
 public final class BloodInputs implements WildsInput {
+    private static final int CONTROL = 0, RIP = 1;
+    private static final int CONSUME = 1, START = 2, PUNCH = 3, RELEASE = 4;
     private record Collapse(World world, long until) {}
     private static final Map<Player, Collapse> COLLAPSED = new IdentityHashMap<>();
     private final Set<EntityDamageByEntityEvent> suppressed = Collections.newSetFromMap(new WeakHashMap<>());
 
     @Override public boolean handle(Player player, String name, Action action, Entity target, Block block) {
-        if ("BloodControl".equalsIgnoreCase(name)) {
-            var control = CoreAbility.getAbility(player, BloodControl.class);
-            if (control == null) {
-                if (action != Action.SNEAK_DOWN) return false;
-                new BloodControl(player);
-            } else if (action == Action.PUNCH) control.punch();
-            else if (action != Action.SNEAK_DOWN && action != Action.SNEAK_UP) return false;
-            return true;
-        }
-        if ("BloodRip".equalsIgnoreCase(name)) {
-            if (action == Action.SNEAK_DOWN) new BloodRip(player);
-            else if (action == Action.SNEAK_UP) {
+        boolean controlInput = "BloodControl".equalsIgnoreCase(name);
+        var decision1153 = BloodGate.BloodInputs_handle_decision1.observe(controlInput);
+        if (decision1153.probe == 2) decision1153 = decision1153.observe("BloodRip".equalsIgnoreCase(name));
+        if (decision1153.accept()) return false;
+        BloodControl control = controlInput ? CoreAbility.getAbility(player, BloodControl.class) : null;
+        int transition = BloodRules.pulse_input(controlInput ? CONTROL : RIP, action == Action.PUNCH,
+                action == Action.SNEAK_DOWN, action == Action.SNEAK_UP, control != null, false);
+        switch (transition) {
+            case CONSUME -> { return true; }
+            case START -> {
+                if (controlInput) new BloodControl(player);
+                else new BloodRip(player);
+            }
+            case PUNCH -> control.punch();
+            case RELEASE -> {
                 var cast = CoreAbility.getAbility(player, BloodRip.class);
                 if (cast != null) cast.release();
-            } else return false;
-            return true;
+            }
+            default -> { return false; }
         }
-        return false;
+        return true;
     }
 
     /** Called before the normal bending restrictions, even when the victim has an empty hotbar. */
@@ -89,12 +99,25 @@ public final class BloodInputs implements WildsInput {
     public void markMelee(EntityDamageByEntityEvent event) {
         if (event.getCause() != DamageCause.ENTITY_ATTACK && event.getCause() != DamageCause.ENTITY_SWEEP_ATTACK
                 || !(event.getDamager() instanceof LivingEntity source)) return;
-        if (event.getEntity() instanceof LivingEntity target
-                && (DamageHandler.isReceivingDamage(target) || BloodControl.compelled(source, target))) return;
-        if (held(source)) suppressed.add(event);
-        else if (source instanceof Player player) {
-            var control = CoreAbility.getAbility(player, BloodControl.class);
-            if (control != null && Wilds.flag(control, "suppresses-melee", true)) suppressed.add(event);
+        long plan = BloodRules.binds_melee(event.getEntity() instanceof LivingEntity, source instanceof Player);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case 1 -> { if (DamageHandler.isReceivingDamage((LivingEntity) event.getEntity())) return; }
+                case 2 -> { if (BloodControl.compelled(source, (LivingEntity) event.getEntity())) return; }
+                case 3 -> {
+                    if (held(source)) {
+                        suppressed.add(event);
+                        return;
+                    }
+                }
+                case 4 -> {
+                    var control = CoreAbility.getAbility((Player) source, BloodControl.class);
+                    var liveBranch702 = BloodGate.BloodInputs_markMelee_branch1.observe(control != null);
+                    if (liveBranch702.probe == 2) liveBranch702 = liveBranch702.observe(Wilds.flag(control, "suppresses-melee", BloodTuning.Wilds_BloodInputs_SuppressesMelee));
+                    if (liveBranch702.accept())
+                        suppressed.add(event);
+                }
+            }
         }
     }
 
@@ -107,8 +130,10 @@ public final class BloodInputs implements WildsInput {
         if (!CastChecks.active(cast)) return;
         Player player = cast.getPlayer();
         CastChecks.moveSelf(cast, new Vector());
-        if (!CastChecks.active(cast) || COLLAPSED.containsKey(player)) return;
-        COLLAPSED.put(player, new Collapse(player.getWorld(), CoreAbility.getCurrentTick() + ticks));
+        var gate2392 = BloodGate.BloodInputs_collapse_gate1.observe(CastChecks.active(cast));
+        if (gate2392.probe == 2) gate2392 = gate2392.observe(COLLAPSED.containsKey(player));
+        if (gate2392.accept()) return;
+        COLLAPSED.put(player, new Collapse(player.getWorld(), BloodRules.binds_deadline(CoreAbility.getCurrentTick(), ticks)));
         ChatUtil.sendActionBar(UiColors.NEGATIVE + "BloodControl · Collapsed from hunger", player);
     }
 
@@ -124,30 +149,57 @@ public final class BloodInputs implements WildsInput {
         for (Player player : List.copyOf(COLLAPSED.keySet())) {
             var state = COLLAPSED.get(player);
             if (state == null) continue;
-            if (CoreAbility.getCurrentTick() >= state.until() || !player.isOnline()
-                    || player.isDead() || player.getWorld() != state.world()) {
-                recover(player);
-                continue;
+            long plan = BloodRules.binds_collapse(CoreAbility.getCurrentTick(), state.until());
+            for (; plan != 0; plan >>>= 4) {
+                int action = (int) (plan & 15);
+                var gate2393 = BloodGate.BloodInputs_tick_gate1.observe(action == 1);
+                if (gate2393.probe == 2) gate2393 = gate2393.observe(action == 2);
+                if (gate2393.probe == 3) gate2393 = gate2393.observe(player.isOnline());
+                if (gate2393.probe == 4) gate2393 = gate2393.observe(action == 3);
+                if (gate2393.probe == 5) gate2393 = gate2393.observe(player.isDead());
+                if (gate2393.probe == 6) gate2393 = gate2393.observe(action == 4);
+                if (gate2393.probe == 7) gate2393 = gate2393.observe(player.getWorld() != state.world());
+                if (gate2393.accept()) {
+                    recover(player);
+                    break;
+                }
+                var gate2394 = BloodGate.BloodInputs_tick_gate2.observe(action == 5);
+                if (gate2394.probe == 2) gate2394 = gate2394.observe(action == 6);
+                if (gate2394.accept()) {
+                    int amplifier = (int) ((plan >>> 4) & 15);
+                    if (action == 5) SpiritBuffs.maintain(player, state, PotionEffectType.SLOWNESS, amplifier);
+                    else if (COLLAPSED.get(player) == state) SpiritBuffs.maintain(player, state, PotionEffectType.MINING_FATIGUE, amplifier);
+                    plan >>>= 4;
+                }
             }
-            SpiritBuffs.maintain(player, state, PotionEffectType.SLOWNESS, 9);
-            if (COLLAPSED.get(player) == state) SpiritBuffs.maintain(player, state, PotionEffectType.MINING_FATIGUE, 9);
         }
     }
 
     @Override public void leave(Player player) {
         BloodControl.releaseBody(player);
         recover(player);
-        for (var type : List.of(BloodControl.class, BloodRip.class, Siphon.class)) {
-            for (var cast : List.copyOf(CoreAbility.getAbilities(player, type))) {
-                if (cast.getPlayer() == player) cast.remove();
+        removeCasts(player, false);
+    }
+
+    private static void removeCasts(Player player, boolean all) {
+        for (long plan = BloodRules.binds_cleanup(6, false); plan != 0; plan >>>= 4) {
+            Class<? extends CoreAbility> type = switch ((int) (plan & 15)) {
+                case 1 -> BloodControl.class;
+                case 2 -> BloodRip.class;
+                case 3 -> Siphon.class;
+                default -> throw new IllegalStateException("Unknown blood cast");
+            };
+            var casts = all ? CoreAbility.getAbilities(type) : CoreAbility.getAbilities(player, type);
+            for (var cast : List.copyOf(casts)) {
+                var effectGate462 = BloodGate.BloodInputs_removeCasts_effect1.observe(all);
+                if (effectGate462.probe == 2) effectGate462 = effectGate462.observe(cast.getPlayer() == player);
+                if (effectGate462.accept()) cast.remove();
             }
         }
     }
 
     @Override public void clear() {
-        for (var type : List.of(BloodControl.class, BloodRip.class, Siphon.class)) {
-            for (var cast : List.copyOf(CoreAbility.getAbilities(type))) cast.remove();
-        }
+        removeCasts(null, true);
         for (var player : List.copyOf(COLLAPSED.keySet())) recover(player);
         suppressed.clear();
     }

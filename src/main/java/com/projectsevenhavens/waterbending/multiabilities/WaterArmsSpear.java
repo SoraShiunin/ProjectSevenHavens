@@ -1,5 +1,8 @@
 package com.projectsevenhavens.waterbending.multiabilities;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import com.projectsevenhavens.airbending.AirShield;
@@ -35,6 +38,7 @@ public class WaterArmsSpear extends WaterAbility {
 	private org.bukkit.entity.LivingEntity trapped;
 	private com.projectsevenhavens.util.FootRestraint hold;
 	private long expires;
+	private final int[] trapArea = new int[2];
 	private final List<TempBlock> trapLayers = new ArrayList<>();
 	private ArmShot shot;
 	private static final Map<Block, TempBlock> layers = new ConcurrentHashMap<>();
@@ -94,44 +98,72 @@ public class WaterArmsSpear extends WaterAbility {
 
     private void createInstance() {
         waterArms = WaterArms.active(player);
-        if (waterArms == null || !waterArms.hasFormedFreezeArms() || waterArms.exhausted()) return;
-        Arm preferred = waterArms.getActiveArm() == Arm.LEFT ? Arm.RIGHT : Arm.LEFT;
-        if (!available(preferred) && !available(preferred == Arm.LEFT ? Arm.RIGHT : Arm.LEFT)) return;
-        if (!Double.isFinite(spearRange) || spearRange <= 0) return;
+        var gate2950 = BloodGate.WaterArmsSpear_createInstance_gate1.observe(waterArms == null);
+        if (gate2950.probe == 2) gate2950 = gate2950.observe(waterArms.hasFormedFreezeArms());
+        if (gate2950.probe == 3) gate2950 = gate2950.observe(waterArms.exhausted());
+        if (gate2950.accept()) return;
+        Arm previous = waterArms.getActiveArm();
+        int[] order = new int[2];
+        int hands = BloodRules.lances_hands(previous == null ? -1 : previous.ordinal(), false, order);
+        int index = 0;
+        while (index < hands && !available(order[index] == 1 ? Arm.LEFT : Arm.RIGHT)) index++;
+        if (index == hands) return;
+        double radius = BloodRules.lances_radius(false, spearRange);
+        if (radius == 0) return;
 		int slot = player.getInventory().getHeldItemSlot();
 		Vector direction = GeneralMethods.getBendingEye(player).getDirection();
 		reserved = true;
         if (arm == Arm.LEFT) waterArms.setLeftArmCooldown(true);
         else waterArms.setRightArmCooldown(true);
         start(false);
-        if (!isStarted() || isRemoved() || WaterArms.active(player) != waterArms
-                || !waterArms.hasFormedFreezeArms() || waterArms.exhausted()
-                || !player.hasPermission("bending.ability.WaterArms.Spear") || player.getInventory().getHeldItemSlot() != slot
-				|| !bPlayer.canBendIgnoreBindsCooldowns(waterArms) || AirShield.blocksAttack(this, location)
-                || !loaded(location) || GeneralMethods.isRegionProtectedFromBuild(this, location)) {
+        var gate2951 = BloodGate.WaterArmsSpear_createInstance_gate2.observe(isStarted());
+        if (gate2951.probe == 2) gate2951 = gate2951.observe(isRemoved());
+        if (gate2951.probe == 3) gate2951 = gate2951.observe(WaterArms.active(player) != waterArms);
+        if (gate2951.probe == 4) gate2951 = gate2951.observe(waterArms.hasFormedFreezeArms());
+        if (gate2951.probe == 5) gate2951 = gate2951.observe(waterArms.exhausted());
+        if (gate2951.probe == 6) gate2951 = gate2951.observe(player.hasPermission("bending.ability.WaterArms.Spear"));
+        if (gate2951.probe == 7) gate2951 = gate2951.observe(player.getInventory().getHeldItemSlot() != slot);
+        if (gate2951.probe == 8) gate2951 = gate2951.observe(bPlayer.canBendIgnoreBindsCooldowns(waterArms));
+        if (gate2951.probe == 9) gate2951 = gate2951.observe(AirShield.blocksAttack(this, location));
+        if (gate2951.probe == 10) gate2951 = gate2951.observe(loaded(location));
+        if (gate2951.probe == 11) gate2951 = gate2951.observe(GeneralMethods.isRegionProtectedFromBuild(this, location));
+        if (gate2951.accept()) {
             releaseArm();
-            if (isStarted() && !isRemoved()) remove();
+            var effectGate560 = BloodGate.WaterArmsSpear_createInstance_effect1.observe(isStarted());
+            if (effectGate560.probe == 2) effectGate560 = effectGate560.observe(isRemoved());
+            if (effectGate560.accept()) remove();
             return;
         }
-        shot = new ArmShot(waterArms, this, direction, "Spear", 2);
-		waterArms.setActiveArm(arm);
-        if (arm == Arm.LEFT) waterArms.setLeftArmConsumed(true);
-        else waterArms.setRightArmConsumed(true);
-        waterArms.setMaxUses(waterArms.getMaxUses() - 1);
+        shot = new ArmShot(waterArms, this, direction, "Spear", radius);
+		waterArms.commitHand(arm, BloodRules.ARMS_OP_SPEAR);
         waterArms.detachSpentArms();
         if (usageCooldownEnabled) bPlayer.addCooldown(arm == Arm.LEFT ? "WaterArms_LEFT" : "WaterArms_RIGHT", usageCooldown);
     }
 
     private boolean available(Arm side) {
-        boolean left = side == Arm.LEFT;
-        if (!waterArms.free(side)) return false;
-        Location point = left ? waterArms.getLeftArmEnd() : waterArms.getRightArmEnd();
-        if (!ArmAnchor.clear(waterArms, waterArms.shoulder(side), point)) return false;
-        if (!loaded(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
-        arm = side;
-        location = point;
-        initLocation = point.clone();
-        return true;
+        int[] route = new int[5];
+        int count = BloodRules.spearcast_hand(waterArms.free(side), side == Arm.LEFT, route);
+        Location point = null;
+        for (int i = 0; i < count; i++) {
+            switch (route[i]) {
+                case BloodRules.SPEARCAST_OP_LEFT -> point = waterArms.getLeftArmEnd();
+                case BloodRules.SPEARCAST_OP_RIGHT -> point = waterArms.getRightArmEnd();
+                case BloodRules.SPEARCAST_OP_CLEAR -> {
+                    if (!ArmAnchor.clear(waterArms, waterArms.shoulder(side), point)) return false;
+                }
+                case BloodRules.SPEARCAST_OP_LOADED -> { if (!loaded(point)) return false; }
+                case BloodRules.SPEARCAST_OP_REGION -> {
+                    if (GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+                }
+                case BloodRules.SPEARCAST_OP_COMMIT -> {
+                    arm = side;
+                    location = point;
+                    initLocation = point.clone();
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void releaseArm() {
@@ -148,70 +180,101 @@ public class WaterArmsSpear extends WaterAbility {
 
 	@Override
 	public void progress() {
-		if (hold != null) {
-			if (getCurrentTick() >= expires || !validTrap() || !hold.progress()) remove();
+		boolean held = hold != null;
+		var decision1397 = BloodGate.WaterArmsSpear_progress_decision1.observe(held);
+		if (decision1397.probe == 2) decision1397 = decision1397.observe(shot != null);
+		if (decision1397.probe == 3) decision1397 = decision1397.observe(waterArms.hasFormedFreezeArms());
+		if (decision1397.probe == 4) decision1397 = decision1397.observe(loaded(location));
+		if (decision1397.probe == 5) decision1397 = decision1397.observe(player.hasPermission("bending.ability.WaterArms.Spear"));
+		boolean valid = decision1397.accept();
+		double[] budget = new double[1];
+		int flight = BloodRules.arms_flight(held, held ? getCurrentTick() : 0, expires, valid, spearRange,
+				distanceTravelled, valid ? getRunningTicks() : 0, false, budget);
+		if (flight == BloodRules.ARMS_OP_HOLD) {
+			var effectGate561 = BloodGate.WaterArmsSpear_progress_effect1.observe(validTrap());
+			if (effectGate561.probe == 2) effectGate561 = effectGate561.observe(hold.progress());
+			if (effectGate561.accept()) remove();
 			return;
 		}
-		if (shot == null || !waterArms.hasFormedFreezeArms() || !loaded(location)
-				|| !player.hasPermission("bending.ability.WaterArms.Spear") || distanceTravelled >= Math.min(64, spearRange)) {
-			remove();
-			return;
+		if (flight == 0) { remove(); return; }
+		var step = shot.advance(location, budget[0]);
+		int impact = BloodRules.arms_impact(false, step.blocked(), step.terrain(), isRemoved(), step.target() != null,
+				step.terrain() && step.end().equals(location), distanceTravelled, 0, 0, 0, budget);
+		int[] plan = new int[3];
+		int count = BloodRules.lances_transition(false, impact, plan);
+		for (int i = 0; i < count; i++) {
+			switch (plan[i]) {
+				case BloodRules.LANCES_OP_END -> remove();
+				case BloodRules.LANCES_OP_TRACE -> recordTravel(step.end());
+				case BloodRules.LANCES_OP_WALL -> {
+					var effectGate562 = BloodGate.WaterArmsSpear_progress_effect2.observe(canFreeze);
+					if (effectGate562.probe == 2) effectGate562 = effectGate562.observe(bPlayer.canIcebend());
+					if (effectGate562.accept()) createSpear();
+					remove();
+				}
+				case BloodRules.LANCES_OP_HIT -> strikeTarget(step);
+				case BloodRules.LANCES_OP_TRAIL -> shot.display(location, true, canFreeze && bPlayer.canIcebend());
+			}
 		}
-		var step = shot.advance(location, Math.min(64, spearRange) - distanceTravelled);
-		if (step.blocked() || isRemoved()) {
-			remove();
-			return;
-		}
-		if (step.terrain()) {
-			// Include the clear part of the impact tick, even on a first-step hit.
-			if (!step.end().equals(location)) recordTravel(step.end());
-			if (canFreeze && bPlayer.canIcebend()) createSpear();
-			remove();
-			return;
-		}
+	}
+
+	private void strikeTarget(ArmShot.Step step) {
 		var target = step.target();
-		if (target != null) {
-			hitEntity = true;
-			location = step.end();
-			if (shot.touches(location, target) && (!spearDamageEnabled || spearDamage <= 0
-					|| DamageHandler.damageEntityConfirmed(target, spearDamage, this))
-					&& shot.touches(location, target) && canFreeze && bPlayer.canIcebend()) {
-				location = target.getLocation();
-				trapped = target;
-				if (spearSphereRadius > 0 && validTrap()) {
-					hold = com.projectsevenhavens.util.FootRestraint.apply(target, this, this::remove);
-					if (hold != null) {
-						expires = getCurrentTick() + Math.clamp(Math.round(spearDuration / 50.0), 1L, 1200L);
-						createIceBall();
-						return;
-					}
+		hitEntity = true;
+		location = step.end();
+		int strike = BloodRules.arms_strike(shot.touches(location, target), spearDamageEnabled, spearDamage);
+		var decision1398 = BloodGate.WaterArmsSpear_strikeTarget_decision1.observe(strike == BloodRules.ARMS_OP_CHECK);
+		if (decision1398.probe == 2) decision1398 = decision1398.observe(strike == BloodRules.ARMS_OP_DAMAGE);
+		if (decision1398.probe == 3) decision1398 = decision1398.observe(DamageHandler.damageEntityConfirmed(target, spearDamage, this));
+		boolean accepted = decision1398.accept();
+		var decision1399 = BloodGate.WaterArmsSpear_strikeTarget_decision2.observe(accepted);
+		if (decision1399.probe == 2) decision1399 = decision1399.observe(shot.touches(location, target));
+		boolean contact = decision1399.accept();
+		if (BloodRules.arms_effect(contact, false, contact && canFreeze && bPlayer.canIcebend(), 0) == BloodRules.ARMS_OP_HOLD) {
+			location = target.getLocation();
+			trapped = target;
+			var gate2952 = BloodGate.WaterArmsSpear_strikeTarget_gate1.observe(spearSphereRadius > 0);
+			if (gate2952.probe == 2) gate2952 = gate2952.observe(validTrap());
+			if (gate2952.accept()) {
+				hold = com.projectsevenhavens.util.FootRestraint.apply(target, this, this::remove);
+				if (hold != null) {
+					expires = BloodRules.arms_trap(getCurrentTick(), spearDuration, spearSphereRadius, trapArea);
+					createIceBall();
+					return;
 				}
 			}
-			remove();
-			return;
 		}
-		recordTravel(step.end());
-		shot.display(location, true, canFreeze && bPlayer.canIcebend());
+		remove();
 	}
 
 	private void recordTravel(Location end) {
 		Vector travel = end.toVector().subtract(location.toVector());
-		distanceTravelled += travel.length();
-		int samples = Math.max(1, (int) Math.ceil(travel.length() - .000001));
-		for (int i = 1; i <= samples; ++i) {
-			Location cell = location.clone().add(travel.clone().multiply(i / (double) samples));
-			spearLocations.add(cell);
-		}
+		// Sixteen travel samples followed by cumulative distance.
+		double[] offsets = new double[16 * 3 + 1];
+		int samples = BloodRules.arms_trace(distanceTravelled, travel.getX(), travel.getY(), travel.getZ(), offsets);
+		distanceTravelled = offsets[48];
+		for (int p = 0; p < samples * 3; p += 3)
+			spearLocations.add(location.clone().add(offsets[p], offsets[p + 1], offsets[p + 2]));
 		location = end;
 	}
 
 	private boolean validTrap() {
-		if (isRemoved() || trapped == null || !trapped.isValid() || trapped.isDead() || trapped.isInvulnerable() || trapped.hasMetadata("BendingImmunity")
-				|| !waterArms.hasFormedFreezeArms() || !player.hasPermission("bending.ability.WaterArms.Spear")
-				|| !bPlayer.canIcebend() || !loaded(trapped.getLocation()) || trapped.getLocation().distanceSquared(player.getLocation()) > 48 * 48
-				|| GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())
-				|| GeneralMethods.isRegionProtectedFromBuild(this, trapped.getLocation())
-				|| BendingBoardManager.isTeammate(player, trapped)) return false;
+		var decision1400 = BloodGate.WaterArmsSpear_validTrap_decision1.observe(isRemoved());
+		if (decision1400.probe == 2) decision1400 = decision1400.observe(trapped == null);
+		if (decision1400.probe == 3) decision1400 = decision1400.observe(trapped.isValid());
+		if (decision1400.probe == 4) decision1400 = decision1400.observe(trapped.isDead());
+		if (decision1400.probe == 5) decision1400 = decision1400.observe(trapped.isInvulnerable());
+		if (decision1400.probe == 6) decision1400 = decision1400.observe(trapped.hasMetadata("BendingImmunity"));
+		if (decision1400.probe == 7) decision1400 = decision1400.observe(waterArms.hasFormedFreezeArms());
+		if (decision1400.probe == 8) decision1400 = decision1400.observe(player.hasPermission("bending.ability.WaterArms.Spear"));
+		if (decision1400.probe == 9) decision1400 = decision1400.observe(bPlayer.canIcebend());
+		if (decision1400.probe == 10) decision1400 = decision1400.observe(loaded(trapped.getLocation()));
+		if (decision1400.probe == 11) decision1400 = decision1400.observe(BloodRules.lances_distance(BloodRules.ARMS_OP_SPEAR, trapped.getLocation().distanceSquared(player.getLocation())) == 0);
+		if (decision1400.probe == 12) decision1400 = decision1400.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+		if (decision1400.probe == 13) decision1400 = decision1400.observe(GeneralMethods.isRegionProtectedFromBuild(this, trapped.getLocation()));
+		if (decision1400.probe == 14) decision1400 = decision1400.observe(BendingBoardManager.isTeammate(player, trapped));
+		// A protection hook may have removed the spear and released its hold.
+		if (decision1400.accept() || isRemoved() || trapped.getWorld() != player.getWorld()) return false;
 		return !(trapped instanceof Player other) || other.isOnline() && player.canSee(other) && player.getWorld().getPVP()
 				&& other.getGameMode() != org.bukkit.GameMode.CREATIVE && other.getGameMode() != org.bukkit.GameMode.SPECTATOR
 				&& !Commands.invincible.contains(other.getName());
@@ -224,42 +287,51 @@ public class WaterArmsSpear extends WaterAbility {
 	}
 
 	private void createSpear() {
-		for (int i = Math.max(0, this.spearLocations.size() - this.spearLength); i < this.spearLocations.size(); i++) {
-			if (i >= 0) {
-				final Location point = this.spearLocations.get(i);
-				if (!loaded(point)) continue;
-				final Block block = point.getBlock();
-				if (this.canPlaceBlock(block)) {
-					playIcebendingSound(block.getLocation());
-					freeze(block);
-				}
+		for (int i = BloodRules.arms_tail(spearLocations.size(), spearLength); i < spearLocations.size(); i++) {
+			Location point = spearLocations.get(i);
+			if (!loaded(point)) continue;
+			Block block = point.getBlock();
+			if (canPlaceBlock(block)) {
+				playIcebendingSound(block.getLocation());
+				freeze(block);
 			}
 		}
 	}
 
 	private void freeze(Block block) {
-		if ((!block.isEmpty() && block.getType() != Material.WATER) || TempBlock.isTempBlock(block) || isRemoved()
-				|| !waterArms.hasFormedFreezeArms() || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) return;
-		long lifetime = hold == null ? Math.clamp(spearDuration, 1L, Long.MAX_VALUE - System.currentTimeMillis() - 1000L)
-				: Math.max(1L, expires - getCurrentTick()) * 50;
+		var gate2953 = BloodGate.WaterArmsSpear_freeze_gate1.observe(block.isEmpty());
+		if (gate2953.probe == 2) gate2953 = gate2953.observe(block.getType() != Material.WATER);
+		if (gate2953.probe == 3) gate2953 = gate2953.observe(TempBlock.isTempBlock(block));
+		if (gate2953.probe == 4) gate2953 = gate2953.observe(isRemoved());
+		if (gate2953.probe == 5) gate2953 = gate2953.observe(waterArms.hasFormedFreezeArms());
+		if (gate2953.probe == 6) gate2953 = gate2953.observe(GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()));
+		if (gate2953.accept()) return;
+		long lifetime = BloodRules.glacier_lifetime(hold != null, spearDuration,
+				hold == null ? System.currentTimeMillis() : getCurrentTick(), expires);
 		TempBlock layer = new TempBlock(block, Material.ICE.createBlockData(), this).setCanSuffocate(false)
 		    .surface(ElementalPart.ICE, null);
-		if (!layer.isExposed() || isRemoved()) {
+		var gate2954 = BloodGate.WaterArmsSpear_freeze_gate2.observe(layer.isExposed());
+		if (gate2954.probe == 2) gate2954 = gate2954.observe(isRemoved());
+		if (gate2954.accept()) {
 			layer.revertBlock();
 			return;
 		}
 		if (hold != null) trapLayers.add(layer);
 		layers.put(block, layer);
-		ICE_BLOCKS.put(block, System.currentTimeMillis() + lifetime);
+		long[] timer = new long[1];
+		ICE_BLOCKS.put(block, BloodRules.lances_layer(System.currentTimeMillis(), lifetime, timer));
 		layer.setRevertTask((Runnable) () -> {
 			if (layers.remove(block, layer)) ICE_BLOCKS.remove(block);
 		});
-		if (hold == null) layer.setRevertTime(Math.max(1L, lifetime));
+		if (hold == null) layer.setRevertTime(timer[0]);
 	}
 
 	public static boolean canThaw(final Block block) {
 		TempBlock layer = layers.get(block);
-		return layer != null && layer.isExposed() && block.getType() == Material.ICE;
+		var decision1401 = BloodGate.WaterArmsSpear_canThaw_decision1.observe(layer != null);
+		if (decision1401.probe == 2) decision1401 = decision1401.observe(layer.isExposed());
+		if (decision1401.probe == 3) decision1401 = decision1401.observe(block.getType() == Material.ICE);
+		return decision1401.accept();
 	}
 
 	public static void thaw(final Block block) {
@@ -273,31 +345,62 @@ public class WaterArmsSpear extends WaterAbility {
 	}
 
 	private void createIceBall() {
-		int radius = Math.clamp(spearSphereRadius, 1, 6);
-		var neighbors = location.getWorld().getNearbyEntities(location, radius + 3, radius + 3, radius + 3,
+		int radius = trapArea[0];
+		var neighbors = location.getWorld().getNearbyEntities(location, trapArea[1], trapArea[1], trapArea[1],
 				entity -> entity instanceof org.bukkit.entity.LivingEntity);
+		int[] probes = new int[9];
+		int count = BloodRules.spearcast_trap(probes);
 		for (Block block : GeneralMethods.getBlocksAroundPoint(location, radius)) {
-			if (!validTrap()) {
-				remove();
-				return;
+			org.bukkit.util.BoundingBox box = null;
+			for (int i = 0; i < count; i++) {
+				int probe = probes[i];
+				boolean passed = switch (Math.abs(probe)) {
+					case BloodRules.SPEARCAST_OP_VALID -> validTrap();
+					case BloodRules.SPEARCAST_OP_LOADED -> loaded(block.getLocation());
+					case BloodRules.SPEARCAST_OP_CLEAR -> block.isEmpty() || block.getType() == Material.WATER;
+					case BloodRules.SPEARCAST_OP_TEMPORARY -> !TempBlock.isTempBlock(block);
+					case BloodRules.SPEARCAST_OP_REGION -> !GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation());
+					case BloodRules.SPEARCAST_OP_TARGET -> {
+						box = org.bukkit.util.BoundingBox.of(block);
+						yield !trapped.getBoundingBox().overlaps(box);
+					}
+					case BloodRules.SPEARCAST_OP_OWNER -> !player.getBoundingBox().overlaps(box);
+					case BloodRules.SPEARCAST_OP_NEIGHBORS -> {
+						final var bounds = box;
+						yield neighbors.stream().noneMatch(entity -> entity.getBoundingBox().overlaps(bounds));
+					}
+					case BloodRules.SPEARCAST_OP_FREEZE -> { freeze(block); yield true; }
+					default -> throw new IllegalStateException("Unknown spear trap probe");
+				};
+				if (!passed) {
+					if (probe < 0) { remove(); return; }
+					break;
+				}
 			}
-			if (!loaded(block.getLocation()) || !block.isEmpty() && block.getType() != Material.WATER
-					|| TempBlock.isTempBlock(block) || GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation())) continue;
-			var box = org.bukkit.util.BoundingBox.of(block);
-			if (trapped.getBoundingBox().overlaps(box) || player.getBoundingBox().overlaps(box)
-					|| neighbors.stream().anyMatch(entity -> entity.getBoundingBox().overlaps(box))) continue;
-			freeze(block);
 		}
 		if (!isRemoved()) playIcebendingSound(location);
 	}
 
 	private boolean canPlaceBlock(final Block block) {
-		if (!isTransparent(this.player, block) && !((isWater(block) || this.isIcebendable(block)) && (TempBlock.isTempBlock(block) && !getIceBlocks().containsKey(block)))) {
+		var gate2955 = BloodGate.WaterArmsSpear_canPlaceBlock_gate1.observe(isTransparent(this.player, block));
+		if (gate2955.probe == 2) gate2955 = gate2955.observe(isWater(block));
+		if (gate2955.probe == 3) gate2955 = gate2955.observe(this.isIcebendable(block));
+		if (gate2955.probe == 4) gate2955 = gate2955.observe(TempBlock.isTempBlock(block));
+		if (gate2955.probe == 5) gate2955 = gate2955.observe(getIceBlocks().containsKey(block));
+		if (gate2955.accept()) {
 			return false;
-		} else if (GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()) || GeneralMethods.isSolid(block)) {
+		} else {
+			var liveBranch760 = BloodGate.WaterArmsSpear_canPlaceBlock_branch1.observe(GeneralMethods.isRegionProtectedFromBuild(this, block.getLocation()));
+			if (liveBranch760.probe == 2) liveBranch760 = liveBranch760.observe(GeneralMethods.isSolid(block));
+			if (liveBranch760.accept()) {
 			return false;
-		} else if (WaterArms.isUnbreakable(block) && !isWater(block)) {
+		} else {
+			var liveBranch761 = BloodGate.WaterArmsSpear_canPlaceBlock_branch2.observe(WaterArms.isUnbreakable(block));
+			if (liveBranch761.probe == 2) liveBranch761 = liveBranch761.observe(isWater(block));
+			if (liveBranch761.accept()) {
 			return false;
+		}
+		}
 		}
 		return true;
 	}
@@ -318,7 +421,7 @@ public class WaterArmsSpear extends WaterAbility {
 
 	@Override
 	public boolean isHiddenAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WaterArmsSpear.isHiddenAbility;
 	}
 
 	@Override
@@ -342,12 +445,12 @@ public class WaterArmsSpear extends WaterAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.WaterArmsSpear.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.WaterArmsSpear.isHarmlessAbility;
 	}
 
 	public boolean isHitEntity() {

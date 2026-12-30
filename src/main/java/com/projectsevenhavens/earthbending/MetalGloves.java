@@ -1,5 +1,10 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -45,38 +50,57 @@ public final class MetalGloves extends MetalVolley {
     static void clearHands() { LEFT.clear(); }
 
     private boolean fire() {
-        if (shots.size() >= 2 || getRunningTicks() < nextThrow || bPlayer.isOnCooldown(THROW)) return false;
+        var decision487 = BloodGate.MetalGloves_fire_decision1.observe(BloodRules.finalgauntlet_glove(true, shots.size(), getRunningTicks(), nextThrow));
+        if (decision487.probe == 2) decision487 = decision487.observe(bPlayer.isOnCooldown(THROW));
+        if (decision487.accept()) return false;
         MetalSupply iron = MetalSupply.ingot(player);
         if (iron == null) return false;
         boolean left = LEFT.contains(player.getUniqueId());
         Location eye = GeneralMethods.getBendingEye(player);
-        Vector side = CastChecks.horizontal(player).crossProduct(new Vector(0, 1, 0));
-        Location hand = player.getLocation().add(0, .8, 0).add(side.multiply(left ? -.5 : .5));
+        Vector forward = CastChecks.horizontal(player);
+        Location hand = player.getLocation();
+        double[] xyz = new double[3];
+        BloodRules.ore_hand(left, hand.getX(), hand.getY(), hand.getZ(), forward.getX(), forward.getY(), forward.getZ(), xyz);
+        hand.setX(xyz[0]); hand.setY(xyz[1]); hand.setZ(xyz[2]);
         if (!SourceExit.clear(this, eye, hand, getCollisionRadius())) return false;
-        double reach = Math.clamp(Wilds.number(this, "range", 20), 1, 40);
-        Location aim = BlockSource.projectileAim(player, reach, .5,
+        double reach = Math.clamp(Wilds.number(this, "range", BloodTuning.Wilds_MetalGloves_Range), GLOVE_MIN_REACH, GLOVE_MAX_REACH);
+        Location aim = BlockSource.projectileAim(player, reach, GLOVE_AIM_RADIUS,
                 living -> !(living instanceof ArmorStand) && Wilds.hostile(this, living));
-        if (aim == null || aim.distanceSquared(hand) < 1e-6) return false;
+        var gate802 = BloodGate.MetalGloves_fire_gate1.observe(aim == null);
+        if (gate802.probe == 2) gate802 = gate802.observe(aim.distanceSquared(hand) < MOTION_TOLERANCE_SQ);
+        if (gate802.accept()) return false;
         Glove glove = new Glove(hand, aim.toVector().subtract(hand.toVector()), reach);
-        if (!launch(List.of(glove), iron, !paid, Wilds.number(this, "throw-cost", 8))) return false;
+        if (!launch(List.of(glove), iron, !paid, Wilds.number(this, "throw-cost", BloodTuning.Wilds_MetalGloves_ThrowCost))) return false;
         if (left) LEFT.remove(player.getUniqueId()); else LEFT.add(player.getUniqueId());
-        int delay = Math.clamp(Wilds.ticks(this, "throw-cooldown", 20), 0, 2400);
-        nextThrow = getRunningTicks() + delay;
-        if (delay > 0) bPlayer.addCooldown(THROW, delay * 50L);
+        int delay = Wilds.ticks(this, "throw-cooldown", BloodTuning.Wilds_MetalGloves_ThrowCooldown);
+        long[] clock = new long[1];
+        long millis = BloodRules.ore_delay(true, getRunningTicks(), delay, clock);
+        nextThrow = clock[0];
+        if (millis > 0) bPlayer.addCooldown(THROW, millis);
         return true;
     }
 
     private static final double COUNTER_COS = Math.cos(Math.toRadians(35));
 
     private double alignment(MetalGloves other, Glove glove, Location eye) {
-        if (other.player == player || !glove.live() || glove.returning || glove.at.getWorld() != eye.getWorld()) return -1;
+        var gate803 = BloodGate.MetalGloves_alignment_gate1.observe(other.player == player);
+        if (gate803.probe == 2) gate803 = gate803.observe(glove.live());
+        if (gate803.probe == 3) gate803 = gate803.observe(glove.returning);
+        if (gate803.probe == 4) gate803 = gate803.observe(glove.at.getWorld() != eye.getWorld());
+        if (gate803.accept()) return -1;
         Vector offset = glove.at.toVector().subtract(eye.toVector());
-        double distance = offset.lengthSquared();
-        if (distance < 1e-8 || distance > 64 || glove.direction.dot(offset) >= 0) return -1;
-        double cosine = eye.getDirection().dot(offset) / Math.sqrt(distance);
-        if (cosine < COUNTER_COS || !Wilds.hostile(this, other.player)
-                || !CastChecks.permitted(other, glove.at) || !CastChecks.permitted(this, glove.at)
-                || !SourceExit.clear(this, eye, glove.at, .1) || !glove.live() || glove.returning) return -1;
+        Vector direction = glove.direction;
+        Vector aim = eye.getDirection();
+        double cosine = BloodRules.finalgauntlet_incoming(offset.getX(), offset.getY(), offset.getZ(),
+                direction.getX(), direction.getY(), direction.getZ(), aim.getX(), aim.getY(), aim.getZ(), COUNTER_COS);
+        var gate804 = BloodGate.MetalGloves_alignment_gate2.observe(cosine < 0);
+        if (gate804.probe == 2) gate804 = gate804.observe(Wilds.hostile(this, other.player));
+        if (gate804.probe == 3) gate804 = gate804.observe(CastChecks.permitted(other, glove.at));
+        if (gate804.probe == 4) gate804 = gate804.observe(CastChecks.permitted(this, glove.at));
+        if (gate804.probe == 5) gate804 = gate804.observe(SourceExit.clear(this, eye, glove.at, .1));
+        if (gate804.probe == 6) gate804 = gate804.observe(glove.live());
+        if (gate804.probe == 7) gate804 = gate804.observe(glove.returning);
+        if (gate804.accept()) return -1;
         return cosine;
     }
 
@@ -86,26 +110,27 @@ public final class MetalGloves extends MetalVolley {
         Location eye = GeneralMethods.getBendingEye(player);
         MetalGloves incoming = null;
         Glove selected = null;
-        double best = -1, nearest = Double.POSITIVE_INFINITY;
+        double[] score = {-1, Double.POSITIVE_INFINITY};
         for (MetalGloves other : List.copyOf(getAbilities(MetalGloves.class))) {
             for (Head head : List.copyOf(other.shots)) {
                 if (!(head instanceof Glove glove)) continue;
                 double aim = alignment(other, glove, eye);
                 if (aim < 0) continue;
                 double distance = eye.distanceSquared(glove.at);
-                if (aim > best + 1e-9 || Math.abs(aim - best) <= 1e-9 && distance < nearest) {
+                if (BloodRules.ore_counter(aim, distance, score)) {
                     incoming = other;
                     selected = glove;
-                    best = aim;
-                    nearest = distance;
                 }
             }
         }
         if (selected == null) return false;
         Location point = selected.at.clone();
-        if (!mayBreak(incoming, point) || !bPlayer.canBend(this)
-                || alignment(incoming, selected, GeneralMethods.getBendingEye(player)) < 0
-                || !selected.at.equals(point) || !iron.commit(this, !paid, 0)) return false;
+        var gate805 = BloodGate.MetalGloves_counter_gate1.observe(mayBreak(incoming, point));
+        if (gate805.probe == 2) gate805 = gate805.observe(bPlayer.canBend(this));
+        if (gate805.probe == 3) gate805 = gate805.observe(alignment(incoming, selected, GeneralMethods.getBendingEye(player)) < 0);
+        if (gate805.probe == 4) gate805 = gate805.observe(selected.at.equals(point));
+        if (gate805.probe == 5) gate805 = gate805.observe(iron.commit(this, !paid, 0));
+        if (gate805.accept()) return false;
         paid = true;
         selected.close();
         selected.chips(7);
@@ -118,7 +143,7 @@ public final class MetalGloves extends MetalVolley {
         private boolean returning;
 
         Glove(Location hand, Vector heading, double reach) {
-            super(hand, heading, reach, 1.2, Material.IRON_BLOCK, 2);
+            super(hand, heading, reach, GLOVE_SPEED, Material.IRON_BLOCK, 2);
         }
 
         @Override void draw(Location anchor) {
@@ -129,17 +154,27 @@ public final class MetalGloves extends MetalVolley {
 
         @Override boolean hit(Entity entity) {
             LivingEntity target = (LivingEntity) entity;
-            if (player.isSneaking() && !target.hasMetadata("BendingMovementImmunity")
-                    && !MovementHandler.isStopped(target) && !target.isInsideVehicle()) {
+            boolean sneak = player.isSneaking();
+            var decision488 = BloodGate.MetalGloves_hit_decision1.observe(sneak);
+            if (decision488.probe == 2) decision488 = decision488.observe(target.hasMetadata("BendingMovementImmunity"));
+            boolean immune = decision488.accept();
+            var decision489 = BloodGate.MetalGloves_hit_decision2.observe(sneak);
+            if (decision489.probe == 2) decision489 = decision489.observe(immune);
+            if (decision489.probe == 3) decision489 = decision489.observe(MovementHandler.isStopped(target));
+            boolean stopped = decision489.accept();
+            if (BloodRules.ore_catch(sneak, immune, stopped, sneak && !immune && !stopped && target.isInsideVehicle())) {
                 caught = target;
                 returning = true;
                 return retrieve();
             }
             Location before = target.getLocation();
-            double damage = Math.clamp(Wilds.number(MetalGloves.this, "damage", 1), 0, 100);
-            if (DamageHandler.rapidDamage(target, damage, MetalGloves.this) && live()
-                    && Wilds.hostile(MetalGloves.this, target) && before.getWorld() == target.getWorld()
-                    && before.distanceSquared(target.getLocation()) < .000001)
+            double damage = Math.clamp(Wilds.number(MetalGloves.this, "damage", BloodTuning.Wilds_MetalGloves_Damage), 0, GLOVE_MAX_DAMAGE);
+            var liveBranch354 = BloodGate.MetalGloves_hit_branch1.observe(DamageHandler.rapidDamage(target, damage, MetalGloves.this));
+            if (liveBranch354.probe == 2) liveBranch354 = liveBranch354.observe(live());
+            if (liveBranch354.probe == 3) liveBranch354 = liveBranch354.observe(Wilds.hostile(MetalGloves.this, target));
+            if (liveBranch354.probe == 4) liveBranch354 = liveBranch354.observe(before.getWorld() == target.getWorld());
+            if (liveBranch354.probe == 5) liveBranch354 = liveBranch354.observe(before.distanceSquared(target.getLocation()) < MOTION_TOLERANCE_SQ);
+            if (liveBranch354.accept())
                 CastChecks.move(MetalGloves.this, target, new Vector());
             chips(5);
             return false;
@@ -154,54 +189,71 @@ public final class MetalGloves extends MetalVolley {
 
         @Override boolean step() {
             double distance = player.getLocation().distance(at);
-            if (distance > range + 5) { chips(5); return false; }
-            if (distance > range) returning = true;
+            int leg = BloodRules.rocks_glove(distance, range, returning);
+            if (leg < 0) { chips(5); return false; }
+            returning = leg == 1;
             return returning ? retrieve() : super.step();
         }
 
         private boolean retrieve() {
-            if (!player.isSneaking()) { chips(5); return false; }
+            if (BloodGate.MetalGloves_sneakEdge.observe(player.isSneaking()).accept()) { chips(5); return false; }
             Location eye = GeneralMethods.getBendingEye(player);
-            Location goal = eye.clone().add(eye.getDirection().multiply(1.5));
+            Vector aim = eye.getDirection();
             if (caught != null) {
                 if (!Wilds.hostile(MetalGloves.this, caught)) return false;
                 Location center = caught.getBoundingBox().getCenter().toLocation(caught.getWorld());
-                if (center.distanceSquared(at) > 25 || !follow(center)) return false;
+                var gate806 = BloodGate.MetalGloves_retrieve_gate1.observe(center.distanceSquared(at) > GLOVE_TETHER_SQ);
+                if (gate806.probe == 2) gate806 = gate806.observe(follow(center));
+                if (gate806.accept()) return false;
             }
-            Vector delta = goal.toVector().subtract(at.toVector());
-            if (delta.lengthSquared() < 1) {
+            double[] course = new double[6];
+            if (!BloodRules.ore_return(eye.getX(), eye.getY(), eye.getZ(), aim.getX(), aim.getY(), aim.getZ(),
+                    at.getX(), at.getY(), at.getZ(), speed, caught != null, course)) {
                 if (caught != null) CastChecks.move(MetalGloves.this, caught, new Vector());
                 return false;
             }
-            direction = delta.normalize();
+            direction = new Vector(course[0], course[1], course[2]);
+            Vector travel = new Vector(course[3], course[4], course[5]);
             if (caught == null) {
-                if (!follow(at.clone().add(direction.clone().multiply(speed)))) return false;
-            } else if (!CastChecks.move(MetalGloves.this, caught, direction.clone().multiply(.6))) return false;
+                if (!follow(at.clone().add(travel))) return false;
+            } else if (!CastChecks.move(MetalGloves.this, caught, travel)) return false;
             if (!live()) return false;
             draw(at);
             return true;
         }
 
         private boolean follow(Location to) {
-            if (!SourceExit.clear(MetalGloves.this, at, to, getCollisionRadius())
-                    || AirShield.blocksAttack(MetalGloves.this, at, to) || !live()) return false;
-            Vector motion = to.toVector().subtract(at.toVector());
-            int samples = Math.max(1, (int) Math.ceil(motion.length() / .18));
+            var gate807 = BloodGate.MetalGloves_follow_gate1.observe(SourceExit.clear(MetalGloves.this, at, to, getCollisionRadius()));
+            if (gate807.probe == 2) gate807 = gate807.observe(AirShield.blocksAttack(MetalGloves.this, at, to));
+            if (gate807.probe == 3) gate807 = gate807.observe(live());
+            if (gate807.accept()) return false;
+            double[] path = new double[32 * 3]; // caught center stays within five blocks
+            int samples = BloodRules.ore_follow(at.getX(), at.getY(), at.getZ(), to.getX(), to.getY(), to.getZ(), path);
+            if (samples == 0) return false;
+            Vector motion = new Vector(path[0], path[1], path[2]);
             for (int step = 1; step <= samples; step++) {
-                Location point = at.clone().add(motion.clone().multiply(step / (double) samples));
-                if (reactAt(point, ElementalPart.METAL_SHOT, motion) || !live()) return false;
+                Location point = at.clone();
+                point.setX(path[step*3]); point.setY(path[step*3+1]); point.setZ(path[step*3+2]);
+                var gate808 = BloodGate.MetalGloves_follow_gate2.observe(reactAt(point, ElementalPart.METAL_SHOT, motion));
+                if (gate808.probe == 2) gate808 = gate808.observe(live());
+                if (gate808.accept()) return false;
             }
             at = to;
             return true;
         }
     }
 
-    @Override boolean advance() { return !shots.isEmpty() || getRunningTicks() < nextThrow; }
+    @Override boolean advance() {
+        int count = shots.size();
+        return BloodRules.finalgauntlet_glove(false, count, count == 0 ? getRunningTicks() : 0, nextThrow);
+    }
     @Override void finish() {
-        if (paid && getCooldown() > 0) bPlayer.addCooldown(this);
+        var effectGate135 = BloodGate.MetalGloves_finish_effect1.observe(paid);
+        if (effectGate135.probe == 2) effectGate135 = effectGate135.observe(getCooldown() > 0);
+        if (effectGate135.accept()) bPlayer.addCooldown(this);
     }
 
     @Override public String getName() { return "MetalGloves"; }
-    @Override public double getCollisionRadius() { return .18; }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 0); }
+    @Override public double getCollisionRadius() { return com.projectsevenhavens.util.BloodCatalog.MetalGloves.getCollisionRadius; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.MetalGloves.getCooldown); }
 }

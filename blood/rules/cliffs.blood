@@ -1,0 +1,294 @@
+// Earth columns, shaped terrain, stone and sand attacks.
+// Flight is integrated before world checks. Impulse and drag use post-callback velocities.
+
+pub fn cliffs_push_limits(speed: f64, reach: f64, damage: f64, push: f64, mut limits: [f64]) -> bool {
+    if limits.len() < 4 || !speed.is_finite() || !reach.is_finite() || !damage.is_finite() || !push.is_finite() { return false }
+    limits[0] = rock_clamp(speed, 0.2, 4.0)
+    limits[1] = rock_clamp(reach, 1.0, 48.0)
+    limits[2] = rock_clamp(damage, 0.0, 100.0)
+    limits[3] = rock_clamp(push, 0.0, 4.0)
+    true
+}
+
+pub fn cliffs_push_path(step: f64, x: f64, y: f64, z: f64, mut path: [f64]) -> i32 {
+    if !(step > 0.0) || step > 4.0 { return 0 }
+    let count = stone_ceil(step / 0.2)
+    if path.len() < count.to_u64() * 3 { return 0 }
+    for i in 0..count.to_u64() {
+        let d = step * (i + 1).to_f64() / count.to_f64()
+        path[3*i] = x * d
+        path[3*i+1] = y * d
+        path[3*i+2] = z * d
+    }
+    count
+}
+
+// A waypoint arrival never finishes the hold until the next hand approach.
+pub fn cliffs_retrieve(waypoint: bool, squared: f64, settled: bool) -> i32 {
+    if waypoint { return if squared < 0.000001 { -1 } else { 0 } }
+    if settled && squared < 0.02 { 1 } else { 0 }
+}
+
+pub fn cliffs_column(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, first: i32, distance: i32, mut cells: [f64]) -> i32 {
+    if first < 0 || first >= distance { return 0 }
+    let n = std.num.min((distance - first).to_u64(), cells.len() / 3)
+    for i in 0..n {
+        let t = (-(first + i.to_i32())).to_f64()
+        cells[3*i] = x + dx*t
+        cells[3*i+1] = y + dy*t
+        cells[3*i+2] = z + dz*t
+    }
+    n.to_i32()
+}
+
+// Preserve both normalization passes before snapping the wall to the grid.
+pub fn cliffs_wall(x: f64, z: f64, width: i32, mut offsets: [f64]) -> i32 {
+    let squared = z*z + x*x
+    if squared < 0.000001 { return 0 }
+    let norm = std.f64.sqrt(squared)
+    let ox = -z / norm
+    let oz = x / norm
+    let length = std.f64.sqrt(ox*ox + oz*oz)
+    stone_wall(ox / length, 0.0, oz / length, 0.25, width, mut offsets)
+}
+
+@overflow(wrap)
+pub fn cliffs_weld_tick(now: i64, valid: bool, due: i64, applied: bool, interval: i32) -> i64 {
+    if !valid { return -1 }
+    if !applied { return if now < due { 0 } else { 1 } }
+    now + std.num.clamp(interval, 1, 1200).to_i64()
+}
+
+pub fn cliffs_crest_hit(before: f64, after: f64, dx: f64, dz: f64, push: f64, mut impulse: [f64]) -> bool {
+    if after >= before || impulse.len() < 3 { return false }
+    let norm = std.f64.sqrt(dx*dx + 0.25 + dz*dz)
+    impulse[0] = dx / norm * push
+    impulse[1] = 0.5 / norm * push
+    impulse[2] = dz / norm * push
+    true
+}
+
+pub fn cliffs_shatter(ticks: i64, duration: i32, reach: f64) -> f64 {
+    let deadline = std.f64.maximum(duration.to_f64(), std.f64.ceil(reach / 1.25) + 1.0)
+    if ticks.to_f64() >= deadline { return -1.0 }
+    if !reach.is_finite() { return 0.0 }
+    contact_reach(ticks, 1.25, reach)
+}
+
+// Exit, inactive preview, cancel and maintain respectively. Access checks stay lazy on the host.
+pub fn cliffs_preview(valid: bool, held: bool, slot: i32) -> i32 {
+    if !valid { return -1 }
+    if !held { return 0 }
+    if slot != 6 { return 1 }
+    2
+}
+
+// Successful selection and terrain commits share a four-tick gate. Only edits update history.
+@overflow(wrap)
+pub fn cliffs_journal(now: i64, mode: i32, size: i32, mut journal: [i64]) -> i64 {
+    if journal.len() > 0 {
+        journal[0] = if mode == 7 { -1 } else if size >= 8 { 2 } else { 1 }
+    }
+    now + 4
+}
+
+pub fn cliffs_shape_cost(edit: bool, committed: bool, activation: f64) -> f64 {
+    let cost: f64 = if edit { 1.5 } else { 0.0 }
+    if committed { return cost }
+    cost + (if activation < 0.0 { 0.0 } else { activation })
+}
+
+pub fn cliffs_shape_aim(depth: f64, reach: f64, dx: f64, dy: f64, dz: f64, mut offset: [f64]) -> bool {
+    if offset.len() < 3 || reach < depth - 0.000001 { return false }
+    offset[0] = dx*depth
+    offset[1] = dy*depth
+    offset[2] = dz*depth
+    true
+}
+
+// Quantize the current grain's movement to a sequence of equally spaced collision checks.
+pub fn cliffs_surge_step(vx: f64, vy: f64, vz: f64, launched: bool, remaining: f64, pace: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 3 { return 0 }
+    let x = vx * pace
+    let y = vy * pace
+    let z = vz * pace
+    let length = std.f64.sqrt(x*x + y*y + z*z)
+    if launched && length > remaining {
+        let d = std.f64.maximum(0.0, remaining)
+        x = x / length * d
+        y = y / length * d
+        z = z / length * d
+    }
+    let samples = std.num.max(1, stone_ceil(std.f64.sqrt(x*x + y*y + z*z) / 0.18))
+    let scale = 1.0 / samples.to_f64()
+    motion[0] = x * scale
+    motion[1] = y * scale
+    motion[2] = z * scale
+    samples
+}
+
+pub fn cliffs_surge_drag(vx: f64, vy: f64, vz: f64, traveled: f64, distance: f64, pace: f64, drag: f64, mut motion: [f64]) -> f64 {
+    if motion.len() < 3 { return traveled }
+    motion[0] = vx * drag
+    motion[1] = (vy - 0.04 * pace) * drag
+    motion[2] = vz * drag
+    traveled + distance
+}
+
+pub fn cliffs_surge_active(age: i64, launched: i64, duration: i32) -> bool {
+    if age >= 2400 { return false }
+    if launched < 0 { age < duration.to_i64() } else { age - launched < 200 }
+}
+
+pub fn cliffs_deposit(mut cells: [i32]) -> i32 {
+    if cells.len() < 441 { return 0 }
+    let p: u64 = 0
+    for ring in 0..4 {
+        let r = ring.to_i32()
+        let x = -r
+        while x <= r {
+            let z = -r
+            while z <= r {
+                if x == r || x == -r || z == r || z == -r {
+                    for depth in 0..3 {
+                        cells[p] = x
+                        cells[p+1] = -depth.to_i32()
+                        cells[p+2] = z
+                        p += 3
+                    }
+                }
+                z += 1
+            }
+            x += 1
+        }
+    }
+    p.to_i32()
+}
+
+// Per-tick action flags. Exiting and dissolving preempt both rendering and repulsion.
+pub fn cliffs_dome_phase(collapsing: bool, exiting: bool, hardened: bool, ticks: i64, formation: i32) -> i32 {
+    if collapsing { return -1 }
+    if exiting { return -2 }
+    if hardened { return 0 }
+    let elapsed = ticks - formation.to_i64()
+    let action: i32 = if elapsed >= 0 { 2 } else { 0 }
+    if ticks % 2 == 0 || (elapsed >= 0 && elapsed % 3 == 0) { action += 1 }
+    action
+}
+
+// Emit radius, height, angle and dust spread. The host checks exposure for every sample.
+pub fn cliffs_dome_screen(radius: f64, ticks: i64, formation: i32, pi: f64, bands: [i32], latitude: [f64], mut screen: [f64]) -> i32 {
+    if latitude.len() < 2 * bands.len() { return 0 }
+    let rise = std.f64.minimum(1.0, (ticks.to_f64() + 1.0) / formation.to_f64())
+    let p: u64 = 0
+    for band in 0..bands.len() {
+        let r = radius * latitude[2*band]
+        let h = std.f64.maximum(0.13, radius * latitude[2*band+1] * rise)
+        if bands[band] < 0 || p + bands[band].to_u64() * 4 > screen.len() { return 0 }
+        for sample in 0..bands[band].to_u64() {
+            let index = (p / 4).to_i64()
+            let angle = (sample.to_f64() + 0.5 * band.to_f64()) * 2.0 * pi / bands[band].to_f64() + ticks.to_f64() * 0.018
+            let dust: f64 = 0.0
+            if ticks < formation.to_i64() {
+                if (index + ticks / 2) % 6 == 0 { dust = 0.08 }
+            } else if (ticks == formation.to_i64() || ticks % 2 == 0) && (index + ticks) % 4 == 0 {
+                dust = 0.13
+            }
+            screen[p] = r
+            screen[p+1] = h
+            screen[p+2] = angle
+            screen[p+3] = dust
+            p += 4
+        }
+    }
+    p.to_i32()
+}
+
+pub fn cliffs_dome_force(x: f64, y: f64, z: f64, shot: bool, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 { return false }
+    let distance = std.f64.sqrt(x*x + y*y + z*z)
+    let speed: f64 = if shot { 0.25 } else { 0.28 }
+    impulse[0] = x / distance * speed
+    impulse[1] = if shot { -0.12 } else { 0.08 }
+    impulse[2] = z / distance * speed
+    true
+}
+
+pub fn cliffs_gap(ticks: i64, ready: i64, dx: i32, dz: i32, mut sides: [f64]) -> bool {
+    if ticks >= ready || sides.len() < 6 { return false }
+    for i in 0..2 {
+        let d: f64 = if i == 0 { -0.55 } else { 0.55 }
+        sides[3*i] = 0.5 + d * dx.to_f64()
+        sides[3*i+1] = 0.2 + (ready - ticks).to_f64() * 0.27
+        sides[3*i+2] = 0.5 + d * dz.to_f64()
+    }
+    true
+}
+
+pub fn cliffs_dissolve(radius: f64, height: f64, ticks: i32, duration: i32, pi: f64, mut ring: [f64]) -> f64 {
+    let ceiling = height * (1.0 - ticks.to_f64() / duration.to_f64())
+    if ticks < duration && ring.len() >= 19 {
+        ring[0] = std.f64.sqrt(std.f64.maximum(0.0, radius*radius - ceiling*ceiling))
+        for i in 0..18 {
+            ring[i+1] = i.to_f64() * pi / 9.0 + ticks.to_f64() * 0.04
+        }
+    }
+    ceiling
+}
+
+priv fn cliffs_suffix(text: [i32], word: str) -> bool {
+    if text.len() < word.len() { return false }
+    let start = text.len() - word.len()
+    for i in 0..word.len() {
+        if text[start+i] != word.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+// Derived stairs, slabs and walls may use the singular form of a plural block.
+priv fn cliffs_rock(text: [i32], n: u64, key: str) -> bool {
+    if key.len() != n && !(n < text.len() && key.len() == n+1 && key.byte(n) == 83) { return false }
+    for i in 0..n {
+        if text[i] != key.byte(i).to_i32() { return false }
+    }
+    true
+}
+
+pub fn cliffs_erosion(text: [i32]) -> i32 {
+    if breeze_word(text, "GRAVEL") { return 2 }
+    let n = text.len()
+    if cliffs_suffix(text, "_SLAB") || cliffs_suffix(text, "_WALL") { n -= 5 }
+    else if cliffs_suffix(text, "_STAIRS") { n -= 7 }
+    if cliffs_rock(text, n, "STONE") || cliffs_rock(text, n, "COBBLESTONE") || cliffs_rock(text, n, "MOSSY_COBBLESTONE") { return 1 }
+    if cliffs_rock(text, n, "GRANITE") || cliffs_rock(text, n, "POLISHED_GRANITE") || cliffs_rock(text, n, "DIORITE") { return 1 }
+    if cliffs_rock(text, n, "POLISHED_DIORITE") || cliffs_rock(text, n, "ANDESITE") || cliffs_rock(text, n, "POLISHED_ANDESITE") { return 1 }
+    if cliffs_rock(text, n, "DEEPSLATE") || cliffs_rock(text, n, "COBBLED_DEEPSLATE") || cliffs_rock(text, n, "POLISHED_DEEPSLATE") { return 1 }
+    if cliffs_rock(text, n, "DEEPSLATE_BRICKS") || cliffs_rock(text, n, "CRACKED_DEEPSLATE_BRICKS") || cliffs_rock(text, n, "DEEPSLATE_TILES") { return 1 }
+    if cliffs_rock(text, n, "CRACKED_DEEPSLATE_TILES") || cliffs_rock(text, n, "CHISELED_DEEPSLATE") || cliffs_rock(text, n, "STONE_BRICKS") { return 1 }
+    if cliffs_rock(text, n, "MOSSY_STONE_BRICKS") || cliffs_rock(text, n, "CRACKED_STONE_BRICKS") || cliffs_rock(text, n, "CHISELED_STONE_BRICKS") { return 1 }
+    if cliffs_rock(text, n, "SMOOTH_STONE") || cliffs_rock(text, n, "TUFF") || cliffs_rock(text, n, "POLISHED_TUFF") { return 1 }
+    if cliffs_rock(text, n, "TUFF_BRICKS") || cliffs_rock(text, n, "CHISELED_TUFF") || cliffs_rock(text, n, "CHISELED_TUFF_BRICKS") { return 1 }
+    if cliffs_rock(text, n, "BLACKSTONE") || cliffs_rock(text, n, "POLISHED_BLACKSTONE") || cliffs_rock(text, n, "POLISHED_BLACKSTONE_BRICKS") { return 1 }
+    if cliffs_rock(text, n, "CRACKED_POLISHED_BLACKSTONE_BRICKS") || cliffs_rock(text, n, "CHISELED_POLISHED_BLACKSTONE") || cliffs_rock(text, n, "BASALT") { return 1 }
+    if cliffs_rock(text, n, "SMOOTH_BASALT") || cliffs_rock(text, n, "POLISHED_BASALT") || cliffs_rock(text, n, "GRASS_BLOCK") { return 1 }
+    if cliffs_rock(text, n, "DIRT") || cliffs_rock(text, n, "COARSE_DIRT") || cliffs_rock(text, n, "PODZOL") { return 1 }
+    if cliffs_rock(text, n, "ROOTED_DIRT") || cliffs_rock(text, n, "MYCELIUM") || cliffs_rock(text, n, "DIRT_PATH") { return 1 }
+    if cliffs_rock(text, n, "MUD") || cliffs_rock(text, n, "PACKED_MUD") { return 1 }
+    0
+}
+
+// Preflight includes the final point. The permission pass starts at zero and stops short of the hit.
+pub fn cliffs_trace(x: f64, y: f64, z: f64, start: f64, limit: f64, preflight: bool, mut points: [f64]) -> i32 {
+    let t = start
+    let p: u64 = 0
+    while t < limit && p + 4 <= points.len() {
+        if preflight { t = std.f64.minimum(limit, t + 0.25) }
+        points[p] = x*t
+        points[p+1] = y*t
+        points[p+2] = z*t
+        if !preflight { t += 0.2 }
+        points[p+3] = t
+        p += 4
+    }
+    p.to_i32()
+}

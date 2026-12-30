@@ -1,0 +1,116 @@
+// The stationary screen has separate occupancy, exit, and repulsion ranges.
+// A listener may adjust the effective radius between any two world queries.
+priv fn finalstratum_ranges(radius: f64, mut limits: [f64]) -> bool {
+    if limits.len() < 9 { return false }
+    limits[4] = radius
+    limits[5] = radius*radius
+    limits[6] = radius + 1.0
+    limits[7] = radius + 5.0
+    limits[8] = 128.0
+    true
+}
+
+pub fn finalstratum_dome(resize: bool, radius: f64, formation: i32, collapse: i32, cost: f64, mut limits: [f64]) -> bool {
+    if !resize { return finalstratum_ranges(radius, mut limits) }
+    if !shape_sand_limits(radius, formation, collapse, cost, mut limits) { return false }
+    let size = limits[0]
+    finalstratum_ranges(size, mut limits)
+}
+
+// Collapse time is distinct from the ability age. Retire the last layer
+// before removal on the final tick, suppressing the ordinary dust ring.
+pub fn finalstratum_dissolve(radius: f64, height: f64, prior: i32, duration: i32, pi: f64, center: f64, mut levels: [i32], mut ring: [f64]) -> i32 {
+    if ring.len() < 21 { return 0 }
+    let tick = prior.wrapping_add(1)
+    ring[20] = tick.to_f64()
+    if shape_fall(radius, height, tick, duration, pi, center, mut levels, mut ring) { return 0 }
+    18
+}
+
+// Resolve selection, rising clearance, and the heavy broad phase alongside
+// the surge's ordinary damage and collision settings.
+pub fn finalstratum_surge(select_range: f64, dispersion: f64, mut values: [f64], mut sizes: [i32]) -> i32 {
+    if values.len() < 8 || !flyrock_sand(mut values, mut sizes) { return 0 }
+    values[5] = select_range + 1.0
+    values[6] = 0.04
+    values[7] = if values[4] < dispersion { dispersion } else { values[4] }
+    64
+}
+
+pub fn finalstratum_stride(vx: f64, vy: f64, vz: f64, launch_tick: i64, reach: f64, travelled: f64, pace: f64, mut motion: [f64]) -> i32 {
+    cliffs_surge_step(vx, vy, vz, launch_tick >= 0, reach - travelled, pace, mut motion)
+}
+
+// Integrate only the actual displacement after moving the display. A punch
+// from a movement callback can begin charging range during this very step.
+pub fn finalstratum_drag(vx: f64, vy: f64, vz: f64, travelled: f64, launch_tick: i64, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, pace: f64, drag: f64, mut motion: [f64]) -> f64 {
+    if motion.len() < 4 { return travelled }
+    motion[3] = 0.0
+    let walked: f64 = 0.0
+    if launch_tick >= 0 {
+        motion[3] = 1.0
+        let dx = ax - bx
+        let dy = ay - by
+        let dz = az - bz
+        walked = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    }
+    cliffs_surge_drag(vx, vy, vz, travelled, walked, pace, drag, mut motion)
+}
+
+// Preserve the draw deadline's short circuit before touching the inventory.
+// Each gate can synchronously change the live pool, weapon or sightline.
+priv const finalstratum_op_slot: i32 = 1
+priv const finalstratum_op_maintain: i32 = 2
+priv const finalstratum_op_weapon: i32 = 3
+priv const finalstratum_op_pool: i32 = 4
+priv const finalstratum_op_sight: i32 = 5
+
+pub fn finalstratum_draw(now: i64, deadline: i64) -> i64 {
+    if now >= deadline { return 0 }
+    let gates = players_first(finalstratum_op_pool, finalstratum_op_sight.to_i64())
+    gates = players_first(finalstratum_op_weapon, gates)
+    gates = players_first(finalstratum_op_maintain, gates)
+    players_first(finalstratum_op_slot, gates)
+}
+
+// The disc may be recalled by a collision listener between substeps.
+// Measure its distance only upon returning or when the source has formed.
+// A negative response defers world validation to Bukkit on that path only.
+pub fn finalstratum_arrive(attack: bool, returning: bool, paid: bool, age: i32, formation: i32, ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64, travelled: f64, flight: i32, radius: f64, mut motion: [f64]) -> i32 {
+    let measure = if attack { returning } else { !paid && age >= formation }
+    let gap: f64 = 0.0
+    if measure {
+        let dx = ax - bx
+        let dy = ay - by
+        let dz = az - bz
+        gap = dx*dx + dy*dy + dz*dz
+    }
+    let action = molten_arrive(attack, returning, paid, age, formation, gap, travelled, flight, radius, mut motion)
+    if measure { -1-action } else { action }
+}
+
+// Keep the launch direction based on the source but extend the moving
+// destination from the exact focus position, which may have been relocated.
+pub fn finalstratum_wave(gap: f64, ax: f64, ay: f64, az: f64, tx: f64, ty: f64, tz: f64, reach: f64, px: f64, py: f64, pz: f64, mut path: [f64]) -> i32 {
+    let action = volcano_launch(false, gap, ax, ay, az, tx, ty, tz, reach, mut path)
+    if action == volcano_op_advance {
+        path[3] = px + path[3]
+        path[4] = py + path[4]
+        path[5] = pz + path[5]
+    }
+    action
+}
+
+// Recheck contact immunity per victim before dispatching hostility and
+// damage events. Keep a missing victim's baseline separate from tick zero.
+priv const finalstratum_op_active: i32 = 6
+priv const finalstratum_op_heat: i32 = 7
+priv const finalstratum_op_hostile: i32 = 8
+priv const finalstratum_op_damage: i32 = 9
+
+pub fn finalstratum_contact(damage: f64) -> i64 {
+    if damage <= 0.0 { return 0 }
+    let gates = players_first(finalstratum_op_hostile, finalstratum_op_damage.to_i64())
+    gates = players_first(finalstratum_op_heat, gates)
+    players_first(finalstratum_op_active, gates)
+}

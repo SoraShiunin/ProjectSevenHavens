@@ -1,5 +1,11 @@
 package com.projectsevenhavens.spirit.ability.spirit.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -33,7 +39,8 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     private static final String PATH = "Abilities.Spirits.Neutral.Combo.Skyrocket.";
 
     private final long cooldown;
-    private final long restoreTicks;
+    private final long[] timing = new long[4];
+    private final double[] shape = new double[10];
     private final double speed;
     private final double damage;
     private final double radius;
@@ -43,28 +50,38 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     public Skyrocket(Player player) {
         super(player);
         var config = SpiritModule.getConfig();
-        cooldown = Math.clamp(config.getLong(PATH + "Cooldown", 3000), 0, 60_000);
-        restoreTicks = com.projectsevenhavens.ability.util.CastTiming.ticksFromMillis(
-                Math.clamp(config.getLong(PATH + "RegenTime", 120000), 50, 600_000));
-        speed = sane(config.getDouble(PATH + "Speed", 1.5), 2, 1.5);
-        damage = sane(config.getDouble(PATH + "Damage", 5), 200, 5);
-        radius = sane(config.getDouble(PATH + "Radius", 3), 8, 3);
+        boolean launchable = BloodRules.finalsentinel_launch(
+                config.getLong(PATH + "Cooldown", BloodTuning.Read_Skyrocket_Cooldown),
+                config.getLong(PATH + "RegenTime", BloodTuning.Read_Skyrocket_RegenTime),
+                config.getDouble(PATH + "Speed", BloodTuning.Read_Skyrocket_Speed),
+                config.getDouble(PATH + "Damage", BloodTuning.Read_Skyrocket_Damage),
+                config.getDouble(PATH + "Radius", BloodTuning.Read_Skyrocket_Radius), timing, shape);
+        cooldown = timing[0];
+        speed = shape[0];
+        damage = shape[1];
+        radius = shape[2];
         origin = player == null ? null : player.getWorld();
-        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || flying(player)
-                || getAbilities(Skyrocket.class).size() >= 128 || speed <= 0 || !mayMove(player, new Vector(0, speed, 0))) return;
+        var decision975 = BloodGate.Skyrocket_Skyrocket_decision1.observe(bPlayer == null);
+        if (decision975.probe == 2) decision975 = decision975.observe(bPlayer.canBendIgnoreBinds(this));
+        if (decision975.probe == 3) decision975 = decision975.observe(flying(player));
+        if (decision975.probe == 4) decision975 = decision975.observe(BloodTuning.Quota_SkyrocketCasts.admit(getAbilities(Skyrocket.class).size()));
+        if (decision975.probe == 5) decision975 = decision975.observe(launchable);
+        if (decision975.probe == 6) decision975 = decision975.observe(mayMove(player, new Vector(0, speed, 0)));
+        if (decision975.accept()) return;
         start();
-        if (!isStarted() || isRemoved()) return;
+        var gate2084 = BloodGate.Skyrocket_Skyrocket_gate1.observe(isStarted());
+        if (gate2084.probe == 2) gate2084 = gate2084.observe(isRemoved());
+        if (gate2084.accept()) return;
         if (!push(player, new Vector(0, speed, 0))) { remove(); return; }
         player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, .2f, 2f);
     }
 
-    private static double sane(double n, double max, double fallback) {
-        return Double.isFinite(n) ? Math.clamp(n, 0, max) : fallback;
-    }
-
     private static Skyrocket launch(Player player) {
         for (Skyrocket sky : getAbilities(player, Skyrocket.class)) {
-            if (!sky.landed && !sky.closing && sky.origin == player.getWorld()) return sky;
+            var gate2085 = BloodGate.Skyrocket_launch_gate1.observe(sky.landed);
+            if (gate2085.probe == 2) gate2085 = gate2085.observe(sky.closing);
+            if (gate2085.probe == 3) gate2085 = gate2085.observe(sky.origin == player.getWorld());
+            if (gate2085.accept()) return sky;
         }
         return null;
     }
@@ -74,25 +91,38 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     public static boolean dive(Player player) {
         Skyrocket sky = launch(player);
         if (sky == null) return false;
-        if (sky.getRunningTicks() > 0) sky.diving = true;
+        sky.diving = (BloodRules.astral_flight(sky.getRunningTicks(), true, sky.diving, sky.timing[2], sky.timing[3],
+                sky.radius, sky.damage) & BloodRules.ASTRAL_OP_DIVE) != 0;
         return true;
     }
 
     public static boolean protectsFromFall(Player player) { return flying(player); }
 
     private boolean mayMove(LivingEntity target, Vector velocity) {
-        if (closing || isRemoved() || target.isDead() || target.getWorld() != origin || player.getWorld() != origin
-                || !Double.isFinite(velocity.lengthSquared()) || velocity.lengthSquared() > 49) return false;
-        int steps = Math.max(1, (int)Math.ceil(velocity.length() / .2));
+        var gate2086 = BloodGate.Skyrocket_mayMove_gate1.observe(closing);
+        if (gate2086.probe == 2) gate2086 = gate2086.observe(isRemoved());
+        if (gate2086.probe == 3) gate2086 = gate2086.observe(target.isDead());
+        if (gate2086.probe == 4) gate2086 = gate2086.observe(target.getWorld() != origin);
+        if (gate2086.probe == 5) gate2086 = gate2086.observe(player.getWorld() != origin);
+        if (gate2086.accept()) return false;
+        double[] path = new double[108];
+        int samples = BloodRules.finalsentinel_sweep(velocity.getX(), velocity.getY(), velocity.getZ(), path);
+        if (samples == 0) return false;
         Location at = target.getLocation();
-        for (int i = 0; i <= steps; i++) {
-            Location point = at.clone().add(velocity.clone().multiply(i / (double)steps));
-            if (point.getY() < origin.getMinHeight() || point.getY() >= origin.getMaxHeight()
-                    || !origin.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
-                    || !origin.getWorldBorder().isInside(point) || GeneralMethods.isRegionProtectedFromBuild(this, point)) return false;
+        for (int i = 0; i < samples; i++) {
+            Location point = at.clone().add(path[3*i], path[3*i+1], path[3*i+2]);
+            var gate2087 = BloodGate.Skyrocket_mayMove_gate2.observe(point.getY() < origin.getMinHeight());
+            if (gate2087.probe == 2) gate2087 = gate2087.observe(point.getY() >= origin.getMaxHeight());
+            if (gate2087.probe == 3) gate2087 = gate2087.observe(!origin.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4));
+            if (gate2087.probe == 4) gate2087 = gate2087.observe(origin.getWorldBorder().isInside(point));
+            if (gate2087.probe == 5) gate2087 = gate2087.observe(GeneralMethods.isRegionProtectedFromBuild(this, point));
+            if (gate2087.accept()) return false;
         }
-        return !isRemoved() && player.getWorld() == origin && target.getWorld() == origin
-                && at.distanceSquared(target.getLocation()) < .000001;
+        var decision976 = BloodGate.Skyrocket_mayMove_decision1.observe(isRemoved());
+        if (decision976.probe == 2) decision976 = decision976.observe(player.getWorld() == origin);
+        if (decision976.probe == 3) decision976 = decision976.observe(target.getWorld() == origin);
+        if (decision976.probe == 4) decision976 = decision976.observe(at.distanceSquared(target.getLocation()) < shape[9]);
+        return decision976.accept();
     }
 
     private boolean push(LivingEntity target, Vector motion) {
@@ -101,89 +131,135 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     }
 
     private boolean canHit(LivingEntity target) {
-        return !closing && !isRemoved() && player.getWorld() == origin && target.getWorld() == origin
-                && Methods.canHarm(this, target);
+        var policy = BloodGate.Skyrocket_canHit;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> closing;
+                case 2 -> isRemoved();
+                case 3 -> player.getWorld() == origin;
+                case 4 -> target.getWorld() == origin;
+                case 5 -> Methods.canHarm(this, target);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     @Override public void progress() {
         long age = getRunningTicks();
-        if (closing || isRemoved() || landed) return;
-        if (!player.isOnline() || player.isDead() || origin != player.getWorld() || age > 100
-                || !bPlayer.canBendIgnoreBindsCooldowns(this)) {
+        var gate2088 = BloodGate.Skyrocket_progress_gate1.observe(closing);
+        if (gate2088.probe == 2) gate2088 = gate2088.observe(isRemoved());
+        if (gate2088.probe == 3) gate2088 = gate2088.observe(landed);
+        if (gate2088.accept()) return;
+        int flight = BloodRules.astral_flight(age, false, diving, timing[2], timing[3], radius, damage);
+        var decision977 = BloodGate.Skyrocket_progress_decision1.observe(player.isOnline());
+        if (decision977.probe == 2) decision977 = decision977.observe(player.isDead());
+        if (decision977.probe == 3) decision977 = decision977.observe(origin != player.getWorld());
+        if (decision977.probe == 4) decision977 = decision977.observe((flight & BloodRules.ASTRAL_OP_TRANSIT) == 0);
+        if (decision977.probe == 5) decision977 = decision977.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (decision977.accept()) {
             remove();
             return;
         }
-        airborne |= !player.isOnGround();
-        if (airborne && player.isOnGround()) {
+        int action = BloodRules.finalsentinel_rocket(age, airborne, player.isOnGround(), diving);
+        int state = action & 3;
+        airborne = state != 0;
+        if (state == 3) {
             landed = true;
             player.setFallDistance(0);
             bPlayer.addCooldown(this);
-            if (!isRemoved() && !GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) slam();
+            var effectGate393 = BloodGate.Skyrocket_progress_effect1.observe(isRemoved());
+            if (effectGate393.probe == 2) effectGate393 = effectGate393.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+            if (effectGate393.accept()) slam(flight);
             if (!isRemoved()) remove();
             return;
         }
-        if (airborne && (diving || age > 12)) {
-            Vector dive = flatUnit(GeneralMethods.getBendingEye(player).getDirection()).multiply(.3).setY(-speed);
+        if (state == 2) {
+            Vector dive = impulse(GeneralMethods.getBendingEye(player).getDirection(), true);
             push(player, dive);
         }
-        if (age % 2 == 0) Methods.spawnParticle(Particle.ENCHANTED_HIT, player.getLocation(), 3, .2, .2, .2, 0);
+        if ((action & 4) != 0) Methods.spawnParticle(Particle.ENCHANTED_HIT, player.getLocation(), 3, .2, .2, .2, 0);
     }
 
     static Vector flatUnit(Vector direction) {
-        Vector flat = direction.clone().setY(0);
-        return flat.lengthSquared() > 1e-10 ? flat.normalize() : new Vector();
+        double[] unit = new double[2];
+        return BloodRules.primal_flat(direction.getX(), direction.getZ(), unit) ? new Vector(unit[0], 0, unit[1]) : new Vector();
     }
 
-    private void slam() {
+    private Vector impulse(Vector direction, boolean dive) {
+        double[] velocity = new double[3];
+        if (!BloodRules.finalsentinel_push(dive, speed, direction.getX(), direction.getZ(), velocity))
+            throw new IllegalStateException("Missing Skyrocket velocity");
+        return new Vector(velocity[0], velocity[1], velocity[2]);
+    }
+
+    private void slam(int flight) {
         Location center = player.getLocation();
-        Location impact = center.clone().add(0, 1, 0);
-        if (radius > 0) {
+        Location impact = center.clone().add(0, shape[4], 0);
+        if ((flight & BloodRules.ASTRAL_OP_SLAM) != 0) {
             var targets = origin.getNearbyEntities(impact, radius, radius, radius).stream()
                     .filter(LivingEntity.class::isInstance).map(LivingEntity.class::cast)
                     .filter(this::canHit)
                     .sorted(Comparator.comparingDouble(entity -> entity.getLocation().distanceSquared(impact))).toList();
             int checked = 0;
-            Location ray = impact.clone().add(0, .2, 0);
+            Location ray = impact.clone().add(0, shape[5], 0);
             for (LivingEntity target : targets) {
-                if (isRemoved() || player.getWorld() != origin) return;
+                var gate2089 = BloodGate.Skyrocket_slam_gate1.observe(isRemoved());
+                if (gate2089.probe == 2) gate2089 = gate2089.observe(player.getWorld() != origin);
+                if (gate2089.accept()) return;
                 Vector boxCenter = target.getBoundingBox().getCenter();
                 Vector relative = boxCenter.clone().subtract(impact.toVector());
-                if (relative.lengthSquared() > radius * radius || !canHit(target)
-                        || !com.projectsevenhavens.airbending.AirMovementRoute.clear(this, ray, boxCenter.subtract(ray.toVector()), .05)) continue;
-                if (++checked > 64) break;
-                if (!DamageHandler.isReceivingDamage(target) && damage > 0 && DamageHandler.damageEntityConfirmed(target, damage, this)
-                        && canHit(target)) push(target, flatUnit(relative).multiply(.6).setY(.6));
+                var gate2090 = BloodGate.Skyrocket_slam_gate2.observe(relative.lengthSquared() > shape[3]);
+                if (gate2090.probe == 2) gate2090 = gate2090.observe(canHit(target));
+                if (gate2090.probe == 3) gate2090 = gate2090.observe(com.projectsevenhavens.airbending.AirMovementRoute.clear(this, ray, boxCenter.subtract(ray.toVector()), shape[6]));
+                if (gate2090.accept()) continue;
+                if (++checked > shape[7]) break;
+                var liveBranch588 = BloodGate.Skyrocket_slam_branch1.observe(DamageHandler.isReceivingDamage(target));
+                if (liveBranch588.probe == 2) liveBranch588 = liveBranch588.observe((flight & BloodRules.ASTRAL_OP_HIT) != 0);
+                if (liveBranch588.probe == 3) liveBranch588 = liveBranch588.observe(DamageHandler.damageEntityConfirmed(target, damage, this));
+                if (liveBranch588.probe == 4) liveBranch588 = liveBranch588.observe(canHit(target));
+                if (liveBranch588.accept()) push(target, impulse(relative, false));
             }
         }
         var debris = new ExplosionDebris(this, center, SpiritPalette.SPIRIT.body);
         int changed = 0;
-        int bound = (int) Math.ceil(radius);
-        for (int x = -bound; x <= bound && changed < 64; x++) {
-            for (int z = -bound; z <= bound && changed < 64; z++) {
-                if (closing || isRemoved() || player.getWorld() != origin) return;
-                int dist2 = x * x + z * z;
-                if (dist2 < 1 || dist2 > radius * radius) continue;
-                Block ground = supportAt(center.getBlockX() + x, center.getBlockY(), center.getBlockZ() + z);
-                if (ground == null || !EarthAbility.isEarthbendable(ground.getType(), false, true, false, false)
-                        || ground.getState() instanceof TileState || TempBlock.isTempBlock(ground)
-                        || !origin.getWorldBorder().isInside(ground.getLocation())
-                        || GeneralMethods.isRegionProtectedFromBuild(this, ground.getLocation())) continue;
-                if (isRemoved() || player.getWorld() != origin) return;
-                var data = ground.getBlockData();
-                Location debrisAt = ground.getLocation().add(.5, 0, .5);
-                var lease = new TempBlock(ground, Material.AIR);
-                if (isRemoved()) { lease.revertBlock(); return; }
-                if (!lease.isExposed()) { lease.revertBlock(); continue; }
-                debris.changed(ground, data);
-                // Debris can disappear long before the crater repairs itself.
-                lease.setRevertTime(restoreTicks * 50L);
-                Methods.spawnParticle(Particle.BLOCK, debrisAt.add(0, 1, 0), 4, .2, .2, .2, 0, data);
-                changed++;
-            }
+        int[] offsets = new int[578];
+        int[] levels = new int[2];
+        int end = BloodRules.finalsentinel_crater(radius, center.getBlockY(), origin.getMinHeight(),
+                origin.getMaxHeight(), offsets, levels);
+        for (int i = 0; i < end && changed < shape[8]; i += 2) {
+            var gate2091 = BloodGate.Skyrocket_slam_gate3.observe(closing);
+            if (gate2091.probe == 2) gate2091 = gate2091.observe(isRemoved());
+            if (gate2091.probe == 3) gate2091 = gate2091.observe(player.getWorld() != origin);
+            if (gate2091.accept()) return;
+            int x = offsets[i], z = offsets[i + 1];
+            Block ground = supportAt(center.getBlockX() + x, levels, center.getBlockZ() + z);
+            var gate2092 = BloodGate.Skyrocket_slam_gate4.observe(ground == null);
+            if (gate2092.probe == 2) gate2092 = gate2092.observe(EarthAbility.isEarthbendable(ground.getType(), false, true, false, false));
+            if (gate2092.probe == 3) gate2092 = gate2092.observe(ground.getState() instanceof TileState);
+            if (gate2092.probe == 4) gate2092 = gate2092.observe(TempBlock.isTempBlock(ground));
+            if (gate2092.probe == 5) gate2092 = gate2092.observe(origin.getWorldBorder().isInside(ground.getLocation()));
+            if (gate2092.probe == 6) gate2092 = gate2092.observe(GeneralMethods.isRegionProtectedFromBuild(this, ground.getLocation()));
+            if (gate2092.accept()) continue;
+            var gate2093 = BloodGate.Skyrocket_slam_gate5.observe(isRemoved());
+            if (gate2093.probe == 2) gate2093 = gate2093.observe(player.getWorld() != origin);
+            if (gate2093.accept()) return;
+            var data = ground.getBlockData();
+            Location debrisAt = ground.getLocation().add(.5, 0, .5);
+            var lease = new TempBlock(ground, Material.AIR);
+            if (isRemoved()) { lease.revertBlock(); return; }
+            if (!lease.isExposed()) { lease.revertBlock(); continue; }
+            debris.changed(ground, data);
+            // Debris can disappear long before the crater repairs itself.
+            lease.setRevertTime(timing[1]);
+            Methods.spawnParticle(Particle.BLOCK, debrisAt.add(0, 1, 0), 4, .2, .2, .2, 0, data);
+            changed++;
         }
-        for (int i = 0; i < 32; i++) {
-            double y = 1 - 2 * (i + .5) / 32, ring = Math.sqrt(1 - y * y), angle = i * 2.399963229728653;
-            Location puff = center.clone().add(radius * ring * Math.cos(angle), .5 + radius * y, radius * ring * Math.sin(angle));
+        double[] points = new double[96];
+        int samples = BloodRules.ghosts_slam(radius, points);
+        for (int i = 0; i < samples; i++) {
+            double ring = points[3 * i], angle = points[3 * i + 2];
+            Location puff = center.clone().add(ring * Math.cos(angle), points[3 * i + 1], ring * Math.sin(angle));
             origin.spawnParticle(Particle.CLOUD, puff, 1, 0, 0, 0, 0);
         }
         Methods.spawnParticle(Particle.EXPLOSION, center.clone().add(0, .3, 0), 1, 0, 0, 0, 0);
@@ -191,10 +267,14 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     }
 
     @Override public void remove() {
-        if (closing || isRemoved()) return;
+        var gate2094 = BloodGate.Skyrocket_remove_gate1.observe(closing);
+        if (gate2094.probe == 2) gate2094 = gate2094.observe(isRemoved());
+        if (gate2094.accept()) return;
         closing = true;
         try {
-            if (!landed && isStarted()) bPlayer.addCooldown(this);
+            var effectGate394 = BloodGate.Skyrocket_remove_effect1.observe(landed);
+            if (effectGate394.probe == 2) effectGate394 = effectGate394.observe(isStarted());
+            if (effectGate394.accept()) bPlayer.addCooldown(this);
         } finally {
             super.remove();
         }
@@ -204,11 +284,14 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
         for (Skyrocket sky : List.copyOf(getAbilities(Skyrocket.class))) sky.remove();
     }
 
-    private Block supportAt(int x, int y, int z) {
+    private Block supportAt(int x, int[] levels, int z) {
         if (!origin.isChunkLoaded(x >> 4, z >> 4)) return null;
-        for (int by = Math.min(y, origin.getMaxHeight() - 1); by >= Math.max(y - 2, origin.getMinHeight()); by--) {
+        for (int by = levels[0]; by >= levels[1]; by--) {
             Block block = origin.getBlockAt(x, by, z);
-            if (by + 1 >= origin.getMaxHeight() || block.getState() instanceof TileState || block.isPassable()) continue;
+            var gate2095 = BloodGate.Skyrocket_supportAt_gate1.observe(by + 1 >= origin.getMaxHeight());
+            if (gate2095.probe == 2) gate2095 = gate2095.observe(block.getState() instanceof TileState);
+            if (gate2095.probe == 3) gate2095 = gate2095.observe(block.isPassable());
+            if (gate2095.accept()) continue;
             Block above = origin.getBlockAt(x, by + 1, z);
             if (above.isPassable() && !above.isLiquid() && !(above.getBlockData() instanceof org.bukkit.block.data.Waterlogged wet && wet.isWaterlogged()))
                 return block;
@@ -219,23 +302,18 @@ public final class Skyrocket extends SpiritAbility implements ComboAbility {
     @Override public Object createNewComboInstance(Player player) { return new Skyrocket(player); }
 
     @Override public ArrayList<AbilityInformation> getCombination() {
-        var combo = new ArrayList<AbilityInformation>();
-        combo.add(new AbilityInformation("Agility2", ClickType.SHIFT_DOWN));
-        combo.add(new AbilityInformation("Agility2", ClickType.SHIFT_UP));
-        combo.add(new AbilityInformation("Agility2", ClickType.SHIFT_DOWN));
-        combo.add(new AbilityInformation("Agility2", ClickType.SHIFT_UP));
-        combo.add(new AbilityInformation("Agility2", ClickType.LEFT_CLICK));
-        return combo;
+        return com.projectsevenhavens.ability.util.ComboUtil.spiritSequence(
+                com.projectsevenhavens.util.BloodRules.ASTRAL_OP_SKYROCKET);
     }
 
     @Override public long getCooldown() { return cooldown; }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
     @Override public String getName() { return "Skyrocket"; }
     @Override public String getAbilityType() { return MOBILITY; }
-    @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", true); }
-    @Override public boolean consumesSustainedStamina() { return !landed; }
-    @Override public boolean isSneakAbility() { return false; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isExplosiveAbility() { return false; }
-    @Override public boolean isIgniteAbility() { return false; }
+    @Override public boolean isEnabled() { return SpiritModule.getConfig().getBoolean(PATH + "Enabled", BloodTuning.Read_Skyrocket_Enabled); }
+    @Override public boolean consumesSustainedStamina() { return BloodGate.Skyrocket_consumesSustainedStamina.observe(landed).accept(); }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Skyrocket.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Skyrocket.isHarmlessAbility; }
+    @Override public boolean isExplosiveAbility() { return com.projectsevenhavens.util.BloodCatalog.Skyrocket.isExplosiveAbility; }
+    @Override public boolean isIgniteAbility() { return com.projectsevenhavens.util.BloodCatalog.Skyrocket.isIgniteAbility; }
 }

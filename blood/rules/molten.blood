@@ -1,0 +1,216 @@
+// LavaDisc gesture and flight transitions. Keep queries that may invoke a
+// plugin between the intent, path, contact and final accounting steps.
+priv const molten_op_stop: i32 = 1
+priv const molten_op_queue: i32 = 2
+priv const molten_op_launch: i32 = 3
+priv const molten_op_cancel: i32 = 4
+priv const molten_op_recall: i32 = 5
+priv const molten_op_take: i32 = 6
+priv const molten_op_catch: i32 = 7
+priv const molten_op_steam: i32 = 8
+priv const molten_op_cut: i32 = 9
+
+pub fn molten_input(recall: bool, flying: bool, returning: bool, maintained: bool, paid: bool, recalls: i32, maximum: i32) -> i32 {
+    if recall {
+        if !flying { return molten_op_cancel }
+        if returning || recalls >= std.num.min(8, maximum) { return 0 }
+        return molten_op_recall
+    }
+    if flying { return 0 }
+    if !maintained { return molten_op_stop }
+    if !paid { return molten_op_queue }
+    molten_op_launch
+}
+
+pub fn molten_age(age: i32, lifetime: i32) -> i32 {
+    let next = age.wrapping_add(1)
+    if next > lifetime { return -1 }
+    next
+}
+
+// Keep the cast's exact velocity for the broad-phase query and its shorter
+// sweep increments for ordered live contacts. Do not book a failed step.
+pub fn molten_route(attack: bool, returning: bool, paid: bool, x: f64, y: f64, z: f64, gx: f64, gy: f64, gz: f64, speed: f64, reach: f64, travelled: f64, mut motion: [f64], mut stride: [f64]) -> i32 {
+    if melt_disc_stride(attack, returning, paid, gx-x, gy-y, gz-z, speed, reach-travelled, mut motion) == 0 { return 0 }
+    melt_samples(motion[0], motion[1], motion[2], mut stride)
+}
+
+pub fn molten_arrive(attack: bool, returning: bool, paid: bool, age: i32, formation: i32, gap_sq: f64, travelled: f64, flight: i32, radius: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 4 { return molten_op_stop }
+    if attack {
+        motion[0] = travelled + motion[3]
+        motion[1] = flight.wrapping_add(1).to_f64()
+        if returning && gap_sq < 0.000001 { return molten_op_catch }
+    } else if !paid && age >= formation && gap_sq < 0.16 {
+        motion[2] = radius * 0.32
+        return molten_op_take
+    }
+    0
+}
+
+// Project every footprint sample just inside its associated voxel, including
+// cells that only touch the very edge of the disc.
+pub fn molten_footprint(x: f64, y: f64, z: f64, radius: f64, half: f64, first_x: i32, first_y: i32, first_z: i32, mut cells: [i32], mut samples: [f64]) -> i32 {
+    let end = magma_disc_cells(x, y, z, radius, half, first_x, first_y, first_z, mut cells)
+    if end < 0 || end.to_u64() > samples.len() { return -1 }
+    for i in 0..end.to_u64() {
+        let low = cells[i].to_f64()
+        let axis = if i % 3 == 0 { x } else if i % 3 == 1 { y } else { z }
+        samples[i] = magma_bound(axis, low + 0.001, low + 0.999)
+    }
+    end
+}
+
+pub fn molten_obstruction(attack: bool, returning: bool, water: bool) -> i32 {
+    if !attack { return molten_op_stop }
+    if returning || water { return molten_op_steam }
+    molten_op_cut
+}
+
+pub fn molten_strike(age: i32, prior: i32) -> bool {
+    age.wrapping_sub(prior) >= 10
+}
+
+pub fn molten_wound(px: f64, py: f64, pz: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, r: f64, half: f64, mut contact: [f64]) -> i32 {
+    if contact.len() < 4 { return 0 }
+    if !melt_rim(px, py, pz, lx, ly, lz, hx, hy, hz, r, half, mut contact) { return 0 }
+    if contact[3] > 0.001 { 2 } else { 1 }
+}
+
+// Twelve overlapping rim plates and four counter-rotating inner layers.
+// Preserve single-precision display math and Java's double spin accumulation.
+pub fn molten_plates(r: f32, radius: f64, old: f32, returning: bool, flying: bool, paid: bool, draw: bool, mut pose: [f64]) -> f32 {
+    let rise: f32 = 0.07
+    let gain: f32 = 0.065
+    let active: f32 = if returning { -0.21 } else if flying { 0.20 } else { 0.135 }
+    let step = if returning || flying || paid { active.to_f64() } else { rise.to_f64() + (gain*r).to_f64()/radius }
+    let spin = (old.to_f64()+step).to_f32()
+    if !draw || pose.len() < 96 { return spin }
+    let height: f32 = std.num.min(1.0, r/0.7)
+    for i in 0..16 {
+        let k = i*6
+        if i < 12 {
+            let angle = spin + (i.to_f64()*std.f64.PI*2.0/12.0).to_f32()
+            let thick: f32 = 0.132 + (i%3).to_f32()*0.023
+            pose[k] = angle.to_f64()
+            pose[k+1] = (r*0.8).to_f64()
+            pose[k+2] = (r*0.5).to_f64()
+            pose[k+3] = (height*thick).to_f64()
+            pose[k+4] = (r*0.32).to_f64()
+            pose[k+5] = if i%3 == 0 { 2.0 } else { 1.0 }
+        } else {
+            let layer = i-12
+            let angle = -spin*0.52 + layer.to_f32()*std.f64.PI.to_f32()/4.0
+            let scale: f32 = if layer < 2 { 1.30 } else if layer == 2 { 0.82 } else { 0.46 }
+            let thick: f32 = 0.096 + layer.to_f32()*0.031
+            pose[k] = angle.to_f64()
+            pose[k+1] = 0.0
+            pose[k+2] = (r*scale).to_f64()
+            pose[k+3] = (height*thick).to_f64()
+            pose[k+4] = pose[k+2]
+            pose[k+5] = layer.to_f64()
+        }
+    }
+    spin
+}
+
+pub fn molten_wake(model: bool, flying: bool, returning: bool, age: i32, spin: f32, r: f32, mut sparks: [f64]) -> i32 {
+    let count: u64 = if !model { 14 } else if flying || age%3 == 0 { 2 } else { 0 }
+    if sparks.len() < count + 3 { return 0 }
+    sparks[0] = r.to_f64()*0.89
+    sparks[1] = if returning { 0.035 } else { -0.035 }
+    sparks[2] = if flying && age%3 == 0 { 1.0 } else { 0.0 }
+    for i in 0..count {
+        sparks[i+3] = spin.to_f64() + i.to_f64()*std.f64.PI*2.0/count.to_f64()
+    }
+    count.to_i32()
+}
+
+// LavaFlow checks live platform radius and direction on either side of
+// protection callbacks. A rejected or unloaded cell never consumes an RNG draw.
+priv const molten_op_spark: i32 = 10
+priv const molten_op_seed: i32 = 11
+priv const molten_op_extend: i32 = 12
+priv const molten_op_heat: i32 = 13
+priv const molten_op_cool: i32 = 14
+priv const molten_op_delay: i32 = 15
+
+pub fn molten_probe(radial: bool, packed: i32, platform: f64, downward: i32, upward: i32, mut route: [i32]) -> bool {
+    if route.len() < 4 { return false }
+    let distance = ((packed >> 12) & 1023).to_f64()
+    if radial && distance <= platform*platform { return false }
+    route[0] = (packed & 63)-20
+    route[1] = ((packed >> 6) & 63)-20
+    route[2] = -std.num.clamp(downward, 0, 16)
+    route[3] = std.num.clamp(upward, 0, 8)
+    true
+}
+
+pub fn molten_cell(radial: bool, packed: i32, platform: f64, heat: bool, density: f64, create: f64, cool: f64, mut chance: [f64]) -> i32 {
+    if chance.len() == 0 { return 0 }
+    let timing = packed >> 22
+    if timing == 2 || (timing == 1 && heat) {
+        chance[0] = density/5.0
+        return molten_op_spark
+    }
+    if radial {
+        let distance = ((packed >> 12) & 1023).to_f64()
+        if distance < platform*4.0 { return molten_op_seed }
+        return molten_op_extend
+    }
+    chance[0] = if heat { create } else { cool }
+    if heat { molten_op_heat } else { molten_op_cool }
+}
+
+pub fn molten_payment(success: bool, click: bool, heat: bool, lava_time: i64, land_time: i64, mut timer: [i64]) -> i32 {
+    if !success || timer.len() == 0 { return molten_op_stop }
+    if !click { return 0 }
+    timer[0] = if heat { lava_time } else { land_time }
+    molten_op_delay
+}
+
+pub fn molten_column(current: i32, count: i32, mut sequence: [i32]) -> i32 {
+    if count <= 0 || count.to_u64() > sequence.len() || current > 1024-count { return 0 }
+    for i in 0..count.to_u64() { sequence[i] = count-1-i.to_i32() }
+    count
+}
+
+pub fn molten_release(radial: bool, removed: bool, removing: bool, empty: bool, natural: i32) -> i32 {
+    if !radial || removed || removing { return 0 }
+    if empty && natural == 0 { return molten_op_stop }
+    molten_op_delay
+}
+
+pub fn molten_ticks(ms: f64) -> i64 {
+    melt_ticks(ms)
+}
+
+pub fn molten_delay(delay: i64, age: i64) -> i64 {
+    std.num.max(1, delay.wrapping_sub(age).wrapping_add(1))
+}
+
+// Schedule the cooldown just once. A released pool has already paid it.
+pub fn molten_retirement(paid: bool, shift: bool, removing: bool) -> bool {
+    paid && shift && !removing
+}
+
+pub fn molten_source(passive: bool, temporary: bool, lava: bool, owned: bool) -> bool {
+    passive || !temporary || (lava && owned)
+}
+
+pub fn molten_terrain_limit(disc: bool, occupied: i32) -> bool {
+    if disc { return occupied <= 256 }
+    occupied < 1024
+}
+
+// Expire every stale contact, even when this particular victim is immune
+// for the remainder of the one-second window.
+pub fn molten_contacts(now: i64, target: i32, mut ticks: [i64]) -> bool {
+    let allow = true
+    for i in 0..ticks.len() {
+        let expired = now.wrapping_sub(ticks[i]) >= 20
+        if !expired && target == i.to_i32() { allow = false }
+        ticks[i] = if expired { 1 } else { 0 }
+    }
+    allow
+}

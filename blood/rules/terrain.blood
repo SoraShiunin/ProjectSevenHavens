@@ -1,0 +1,235 @@
+// Temporary terrain leases, viewer lights and timed entity effects.
+// Bukkit owns world handles, block snapshots and persistent recovery receipts.
+// All elapsed tick arithmetic retains the server's signed 64-bit semantics.
+pub fn terrain_recovery_time(duration: i64) -> i64 {
+    std.num.clamp(duration, 50, 600000)
+}
+
+pub fn terrain_revert_tick(clock: i64, duration: i64) -> i64 {
+    if duration <= 0 { return clock }
+    clock.wrapping_add(1 + (duration - 1) / 50)
+}
+
+pub fn terrain_revert_time(clock: i64, deadline: i64, now: i64) -> i64 {
+    let ticks = std.num.max(0, deadline.wrapping_sub(clock))
+    if ticks > std.i64.MAX.wrapping_sub(now) / 50 { return std.i64.MAX }
+    now.wrapping_add(ticks * 50)
+}
+
+// Reject protected cells, allow same-material tile toggles without a proof,
+// and share the existing proof only for an identical visible ordinary block.
+// 0 rejects, 1 needs a new proof, 2 shares the proof, 3 toggles a tile.
+pub fn terrain_borrow(container: bool, jukebox: bool, tile: bool, same_kind: bool, same_layer: bool) -> i32 {
+    if container || jukebox { return 0 }
+    if tile { return if same_kind { 3 } else { 0 } }
+    if same_layer { 2 } else { 1 }
+}
+
+// Hidden layers retire without a block write, even in unloaded chunks.
+// A superseding foreign edit retires the entire stack before any callbacks.
+// 0 detach, 1 defer, 2 retire stack, 3 expose lower lease, 4 restore original.
+pub fn terrain_unwind(exposed: bool, readable: bool, replaced: bool, depth: i32) -> i32 {
+    if readable && replaced { return 2 }
+    if !exposed { return 0 }
+    if !readable { return 1 }
+    if depth > 1 { 3 } else { 4 }
+}
+
+pub fn terrain_manual_lease(reverted: bool, scheduled: bool, callback: bool, attached: bool, depth: i32, first: bool) -> bool {
+    !reverted && !scheduled && !callback && !attached && depth == 1 && first
+}
+
+// Snapshots are ordered from the exposed layer down. Values are 1 for
+// flame, -1 for pending flame, 0 for air and 2 for any other material.
+pub fn terrain_flame_depth(layers: [i32], air_base: bool) -> i32 {
+    let depth: u64 = 0
+    while depth < layers.len() {
+        let kind = layers[depth]
+        if kind == 0 { return depth.to_i32() }
+        if kind != 1 || depth >= 64 { return 0 }
+        depth += 1
+    }
+    if air_base { depth.to_i32() } else { 0 }
+}
+
+// Recovery admission and scan budgets. Replacing an existing record consumes
+// no new slot. Chunk discovery yields while the pending queue is saturated.
+pub fn terrain_record_allowed(before: i32, after: i32, count: i32, replacing: bool) -> bool {
+    before <= 2048 && after <= 2048 && (replacing || count < 2048)
+}
+
+pub fn terrain_discovery_budget(chunks: i32, pending: i32) -> i32 {
+    if pending >= 65536 { return 0 }
+    std.num.min(32, chunks)
+}
+
+pub fn terrain_saved_cell(installed: bool, original: bool, tile: bool) -> bool {
+    installed && !original && !tile
+}
+
+pub fn terrain_expired_falling(clock: i64, created: i64, valid: bool, short_lived: bool) -> bool {
+    let lifetime: i64 = if short_lived { 100 } else { 2400 }
+    !valid || clock.wrapping_sub(created) >= lifetime
+}
+
+pub fn terrain_expired_armor(clock: i64, created: i64, duration: i64, lost: bool) -> bool {
+    lost || clock.wrapping_sub(created) > duration.wrapping_sub(1) / 50
+}
+
+// A missing equipped piece is accounted for only by exactly one intact
+// borrowed drop. A conflicting token anywhere else is checked by the host.
+// 0 refuses settlement, 1 restores the slot, 2 restores a drop, 3 clears.
+pub fn terrain_death_armor(dropped: i32, ours: bool, empty: bool, keep: bool, original: bool) -> i32 {
+    if dropped < 0 || (!ours && (!empty || dropped != 1)) { return 0 }
+    if keep { return 1 }
+    if original { 2 } else { 3 }
+}
+
+// The first light step is at the deadline, then one level per 50 ms.
+priv fn terrain_fade(now: i64, until: i64, brightness: i32) -> i32 {
+    if now < until { return brightness }
+    let remaining = brightness.to_i64() - 1 - now.wrapping_sub(until) / 50
+    std.num.max(0, remaining).to_i32()
+}
+
+// Reject a dimmer replacement that would also end sooner. A negative return
+// is the keep-current signal. Server wall time is Unix milliseconds.
+pub fn terrain_relight(now: i64, duration: i64, requested: i32, brightness: i32, until: i64) -> i64 {
+    let next = now.wrapping_add(std.num.min(std.num.max(0, duration), std.i64.MAX.wrapping_sub(now)))
+    if next < until && terrain_fade(now, until, brightness) > requested { return -1 }
+    next
+}
+
+// 0 restores the underlying state and forgets the viewer. -1 retains the
+// existing nonzero packet without sending a redundant client update.
+pub fn terrain_light_step(now: i64, until: i64, brightness: i32, sent: i32, visible: bool) -> i32 {
+    if !visible { return 0 }
+    let level = terrain_fade(now, until, brightness)
+    if level != 0 && level == sent { return -1 }
+    level
+}
+
+// Apply a stronger effect through Spigot's merge so the displaced effect,
+// including any infinite duration or hidden layers, survives the override.
+// A weaker incoming effect may be ignored by Spigot. Queue only the part
+// which outlives the stronger one, measured in actual server ticks.
+pub fn terrain_potion(active_amp: i32, active_ticks: i32, incoming_amp: i32, incoming_ticks: i32, mut tail: [i64]) -> i32 {
+    if incoming_amp > active_amp { return 1 }
+    if active_ticks == -1 || (incoming_ticks != -1 && active_ticks >= incoming_ticks) { return 0 }
+    if active_amp == incoming_amp || active_ticks <= 0 { return 1 }
+    if tail.len() < 2 { return 0 }
+    tail[0] = if incoming_ticks == -1 { -1 } else { incoming_ticks.to_i64() - active_ticks.to_i64() }
+    tail[1] = active_ticks.to_i64()
+    2
+}
+
+// Restore flight flags from the pre-cast snapshot, honoring current game
+// mode. Bit 0 allows flight and bit 1 enables flying.
+pub fn terrain_flight(spectator: bool, creative: bool, was_spectator: bool, was_creative: bool, allowed: bool, flying: bool) -> i32 {
+    if spectator { return 3 }
+    // Never carry the previous mode's built-in flight into survival or adventure.
+    if !creative && (was_spectator || was_creative || !allowed) { return 0 }
+    if flying { 3 } else { 1 }
+}
+
+pub fn terrain_flight_expiry(start: i64, duration: i64) -> i64 {
+    if duration > std.i64.MAX.wrapping_sub(start) { return std.i64.MAX }
+    start.wrapping_add(duration)
+}
+
+// Restrained targets keep downward movement and independent look angles.
+pub fn terrain_hold_allowed(active: i32, owners: i32, same_target: bool, same_world: bool) -> bool {
+    active < 1024 && owners < 16 && same_target && same_world
+}
+
+pub fn terrain_hold_motion(x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, velocity: bool, mut result: [f64]) -> bool {
+    if result.len() < 3 { return false }
+    if nx == x && nz == z && (if velocity { !(ny > y) } else { ny <= y }) { return false }
+    result[0] = x
+    result[1] = if ny <= y || ny != ny { ny } else { y }
+    result[2] = z
+    true
+}
+
+pub fn terrain_hunger(air: f64, chi: f64) -> f64 {
+    if air != air || chi != chi { return 1.0 }
+    let factor = std.num.min(1.0, std.num.min(air, chi))
+    if !factor.is_finite() { return 1.0 }
+    std.num.clamp(factor, 0.0, 1.0)
+}
+
+pub fn terrain_exhaustion(previous: f32, current: f32, factor: f64) -> f32 {
+    if current < previous { return 0.0 }
+    ((current - previous).to_f64() * factor + previous.to_f64()).to_f32()
+}
+
+// Command durations accept descending d, h, m, s and ms units. A final
+// unlabelled number counts as milliseconds. Java normalizes case and sign.
+priv fn terrain_digit(code: i32) -> bool {
+    code >= 48 && code <= 57
+}
+
+priv fn terrain_whitespace(code: i32) -> bool {
+    code == 32 || (code >= 9 && code <= 13)
+}
+
+// Magnitudes are nonnegative. Negative replies distinguish syntax (-1),
+// unit order (-2) and inexact or overflowing millisecond totals (-3).
+pub fn terrain_duration(chars: [i32]) -> i64 {
+    let n = chars.len()
+    let pos: u64 = 0
+    let previous = std.i64.MAX
+    let total: i64 = 0
+    while pos < n {
+        if !terrain_digit(chars[pos]) { return -1 }
+        let start = pos
+        while pos < n && terrain_digit(chars[pos]) { pos += 1 }
+        let stop = pos
+        if pos + 1 < n && chars[pos] == 46 && terrain_digit(chars[pos + 1]) {
+            pos += 1
+            while pos < n && terrain_digit(chars[pos]) { pos += 1 }
+        }
+        let fraction_end = pos
+        while pos < n && terrain_whitespace(chars[pos]) { pos += 1 }
+        let scale: i64 = 1
+        if pos < n {
+            let code = chars[pos]
+            pos += 1
+            if code == 100 {
+                scale = 86400000
+            } else if code == 104 {
+                scale = 3600000
+            } else if code == 109 {
+                if pos < n && chars[pos] == 115 { pos += 1 } else { scale = 60000 }
+            } else if code == 115 {
+                scale = 1000
+            } else { return -2 }
+            while pos < n && terrain_whitespace(chars[pos]) { pos += 1 }
+        }
+        if scale >= previous { return -2 }
+        previous = scale
+        let amount: i64 = 0
+        let i = start
+        while i < stop {
+            let digit = chars[i].to_i64() - 48
+            if amount > (std.i64.MAX - digit) / 10 { return -3 }
+            amount = amount * 10 + digit
+            i += 1
+        }
+        if amount > (std.i64.MAX - total) / scale { return -3 }
+        total += amount * scale
+        // Multiply right to left. Every discarded decimal digit must be zero,
+        // even for inputs too long for a fixed-size decimal mantissa.
+        let carry: i64 = 0
+        i = fraction_end
+        while i > stop + 1 {
+            i -= 1
+            let product = (chars[i].to_i64() - 48) * scale + carry
+            if product % 10 != 0 { return -3 }
+            carry = product / 10
+        }
+        if carry > std.i64.MAX - total { return -3 }
+        total += carry
+    }
+    total
+}

@@ -1,0 +1,361 @@
+// FireKick, FireSpin and the legacy stream. Bukkit retains the shared aim
+// vector and owns the scheduler tasks. One fan plan covers every new branch.
+pub fn combojet_fan(age: i32, kick: bool, emitted: i32, x: f64, z: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 35 { return -1 }
+    let due = torches_fan(age, kick, emitted, mut plan)
+    if due < 0 { return -1 }
+    plan[34] = if kick { 17.0 } else { 32.0 }
+    if !kick && due > emitted {
+        let d = x*x + z*z
+        if d < 0.00000001 {
+            plan[32] = 0.0
+            plan[33] = 1.0
+        } else {
+            let norm = std.f64.sqrt(d)
+            plan[32] = x / norm
+            plan[33] = z / norm
+        }
+    }
+    due
+}
+
+// Preserve Bukkit's float-rounded angle at the boundary. Resolve the
+// antiparallel case using the vertical axis unless the aim is nearly vertical.
+pub fn combojet_steer(angle: f64, budget: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut plan: [f64]) -> bool {
+    if angle <= budget || plan.len() < 3 { return false }
+    let a = y*tz - z*ty
+    let b = z*tx - x*tz
+    let c = x*ty - y*tx
+    if a*a + b*b + c*c < 0.00000001 {
+        let vertical = y > -0.9 && y < 0.9
+        let up: f64 = if vertical { 1.0 } else { 0.0 }
+        let side: f64 = if vertical { 0.0 } else { 1.0 }
+        a = y*0.0 - z*up
+        b = z*side - x*0.0
+        c = x*up - y*side
+    }
+    let length = std.f64.sqrt(a*a + b*b + c*c)
+    plan[0] = a / length
+    plan[1] = b / length
+    plan[2] = c / length
+    true
+}
+
+// A contact can erase multiple overlapping branches. Preserve the order
+// of remaining tasks and use the exact inclusive boundary of distanceSquared.
+pub fn combojet_cull(first: f64, second: f64, x: f64, y: f64, z: f64, mut xyz: [f64]) -> i32 {
+    let radius = first + second
+    let squared = radius * radius
+    let count = xyz.len() / 3
+    let erased: i32 = 0
+    for i in 0..count {
+        let dx = xyz[i*3] - x
+        let dy = xyz[i*3 + 1] - y
+        let dz = xyz[i*3 + 2] - z
+        if dx*dx + dy*dy + dz*dz > squared {
+            xyz[i] = 0.0
+        } else {
+            xyz[i] = 1.0
+            erased += 1
+        }
+    }
+    erased
+}
+
+// Resolve the full substep once. Only world-space probes and actual
+// movement remain in the stream loop, including cancelled partial steps.
+pub fn combojet_ribbon(age: i32, kick: bool, speed: f64, reach: f64, traveled: f64, x: f64, y: f64, z: f64, ca: f64, sa: f64, cd: f64, sd: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 10 { return 0 }
+    let count = torches_ribbon(age, kick, speed, reach, traveled, x, y, z, ca, sa, cd, sd, mut plan)
+    for i in 0..3 {
+        plan[7+i] = plan[4+i] * plan[2]
+    }
+    count
+}
+
+// Legacy sweep endpoints remain available through the owner's next contact
+// pass. The mutable direction is normalized again after particle callbacks.
+pub fn combojet_sweep(speed: f64, distance: f64, traveled: f64, x: f64, y: f64, z: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 4 { return false }
+    let left = distance - traveled
+    if !(speed > 0.0000001) || !(left > 0.0000001) { return false }
+    let stride = std.f64.minimum(speed, left)
+    let square = x*x + y*y + z*z
+    if square < 0.0000000001 { return false }
+    let norm = std.f64.sqrt(square)
+    plan[0] = x/norm*stride
+    plan[1] = y/norm*stride
+    plan[2] = z/norm*stride
+    plan[3] = stride
+    true
+}
+
+pub fn combojet_stream(sweep: bool, distance2: f64, limit: f64, radius: f64, collides: bool, counter: i32, delay: i32) -> i32 {
+    if !radius.is_finite() || (!sweep && distance2 > limit*limit) { return -1 }
+    if !collides { return 0 }
+    if delay == 0 { return -2 }
+    if counter.to_i64() % delay.to_i64() == 0 { 1 } else { 0 }
+}
+
+// Negative rejects a hit. Zero records contact without a push. A spin
+// snapshots its strength before damage, then rechecks immunity in the host.
+pub fn combojet_contact(spin: bool, before: f64, after: f64, push: f64) -> f64 {
+    if !spin {
+        if after < before { return 0.0 }
+        return -1.0
+    }
+    if after >= before { return -1.0 }
+    if !push.is_finite() || push <= 0.0 { return 0.0 }
+    std.f64.minimum(push, 4.0)
+}
+
+// FireWheel. The two wrapped angular differences use ties-to-even and
+// values only within two turns. Leave atan2 and final trig to the server.
+priv fn combojet_wrap(delta: f64, tau: f64) -> f64 {
+    let half = tau * 0.5
+    if delta >= tau + half { return delta - 2.0*tau }
+    if delta <= -tau - half { return delta + 2.0*tau }
+    if delta > half { return delta - tau }
+    if delta < -half { return delta + tau }
+    delta
+}
+
+pub fn combojet_turn(launch: f64, current: f64, relative: f64, limit: f64, budget: f64, tau: f64) -> f64 {
+    let target = launch + fire_bound(relative, -limit, limit)
+    let turn = combojet_wrap(target - current, tau)
+    current + fire_bound(turn, -budget, budget)
+}
+
+// Forty rim sparks, each thirteenth followed by three trailing embers.
+// The second field is the oscillation argument on the rim, scale on a tail.
+pub fn combojet_wheel(age: i32, height: f64, speed: f64, pi: f64, mut motion: [f64], mut frame: [f64]) -> bool {
+    if frame.len() < 208 || motion.len() < 4 { return false }
+    let rolling = fire_wheel(age, height, speed, mut motion)
+    let n: u64 = 0
+    for i in 0..40 {
+        let angle = i.to_f64() * pi / 20.0 - age.to_f64() * 0.22
+        frame[n] = angle
+        frame[n+1] = angle * 3.0 + age.to_f64() * 0.18
+        frame[n+2] = 0.0
+        frame[n+3] = 0.035
+        n += 4
+        if i % 13 != 0 { continue }
+        for j in 1..4 {
+            let tail = j.to_f64()
+            frame[n] = angle + tail*0.12
+            frame[n+1] = 1.0 - tail*0.08
+            frame[n+2] = tail*0.035
+            frame[n+3] = 0.04
+            n += 4
+        }
+    }
+    motion[2] = n.to_f64()
+    motion[3] = if age % 8 == 0 { 1.0 } else { 0.0 }
+    rolling
+}
+
+pub fn combojet_wheel_live(age: i32, traveled: f64, limit: f64) -> bool {
+    age < 400 && !(traveled >= limit)
+}
+
+// Produce offsets in pages. The wheel's live origin is added just before
+// each box query. Neither a large teleport nor a far entity requires a large array.
+pub fn combojet_samples(x: f64, y: f64, z: f64, first: i64, mut points: [f64]) -> i32 {
+    let raw = std.f64.ceil(std.f64.sqrt(x*x+y*y+z*z) / 0.2)
+    let steps: i64 = if !(raw > 1.0) { 1 } else { std.f64.minimum(2147483647.0, raw).to_i64() }
+    let count = std.num.min(steps - first, (points.len()/3).to_i64())
+    if count <= 0 { return 0 }
+    for i in 0..count.to_u64() {
+        let t = (first+i.to_i64()+1).to_f64() / steps.to_f64()
+        points[3*i] = x*t
+        points[3*i+1] = y*t
+        points[3*i+2] = z*t
+    }
+    count.to_i32()
+}
+
+// Shared FireJet combo lifecycle. A pending claim never pays the cooldown.
+// The host re-reads combo ownership and protection after each callback.
+priv const combojet_op_claim: i32 = 1
+priv const combojet_op_explode: i32 = 2
+priv const combojet_op_remove: i32 = 3
+priv const combojet_op_watch: i32 = 4
+priv const combojet_op_release: i32 = 5
+priv const combojet_op_end: i32 = 6
+
+pub fn combojet_owner(phase: i32, live: bool, linked: bool) -> i32 {
+    if phase == 0 {
+        if live { return combojet_op_claim }
+        return 0
+    }
+    if phase == combojet_op_claim {
+        if linked { return combojet_op_explode }
+        return combojet_op_remove
+    }
+    if phase == combojet_op_watch {
+        if !linked || !live { return combojet_op_remove }
+        return 0
+    }
+    if !live { return 0 }
+    if linked { return combojet_op_release }
+    combojet_op_end
+}
+
+// JetBlaze's hit window is keyed to emitted wakes, not server ticks.
+pub fn combojet_hits(age: i32, mut ticks: [i32]) -> i32 {
+    let now = age.wrapping_add(1)
+    for i in 0..ticks.len() {
+        ticks[i] = if now.wrapping_sub(ticks[i]) >= 10 { 1 } else { 0 }
+    }
+    now
+}
+
+pub fn combojet_blaze(age: i32, last: i32) -> bool {
+    age.wrapping_sub(last) >= 10
+}
+
+pub fn combojet_confirm(distance2: f64, before: f64, after: f64) -> bool {
+    !(distance2 > 0.000001 || after >= before)
+}
+
+// Held Jets only request a new impulse after launch tick zero. The first
+// accepted impulse pays, later impulses must still satisfy powered().
+priv const combojet_op_thrust: i32 = 1
+priv const combojet_op_plume: i32 = 2
+priv const combojet_op_sound: i32 = 4
+priv const combojet_op_pay: i32 = 5
+priv const combojet_op_maintain: i32 = 6
+
+pub fn combojet_expiry(tick: i64, duration: i32) -> i64 {
+    tick.wrapping_add(std.num.max(1, duration).to_i64())
+}
+
+pub fn combojet_jets(after: i32, valid: bool, age: i64) -> i32 {
+    if !valid { return combojet_op_remove }
+    if after == 0 && age > 0 { return combojet_op_thrust }
+    if after == combojet_op_plume {
+        if age % 8 == 0 { return combojet_op_sound }
+        return 0
+    }
+    combojet_op_plume
+}
+
+pub fn combojet_force(speed: f64, x: f64, y: f64, z: f64, mut thrust: [f64]) -> bool {
+    if thrust.len() < 3 { return false }
+    thrust[0] = x * speed
+    thrust[1] = y * speed
+    thrust[2] = z * speed
+    true
+}
+
+// TurboJet preserves vertical velocity when braking and emits seven flares
+// perpendicular to the original horizontal velocity, in left-to-right order.
+pub fn combojet_turbo(brake: bool, x: f64, y: f64, z: f64, minimum: f64, speed: f64, lift: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 17 || !fire_turbo(brake, x, y, z, minimum, speed, lift, mut frame) { return 0 }
+    if !brake { return 3 }
+    let norm = std.f64.sqrt(z*z + x*x)
+    for i in 0..7 {
+        let step = (i.to_f64()-3.0) * 0.15
+        frame[3+2*i] = -z / norm * step
+        frame[4+2*i] = x / norm * step
+    }
+    17
+}
+
+// MeteorDash. Clamp the owner settings together before the first launch.
+pub fn combojet_limits(mut clock: [i32], mut values: [f64]) -> bool {
+    if clock.len() != 3 || values.len() != 10 { return false }
+    clock[0] = std.num.clamp(clock[0], 1, 32)
+    clock[1] = std.num.clamp(clock[1], 1, 200)
+    clock[2] = std.num.clamp(clock[2], 1, 600)
+    for i in 0..10 {
+        let cap: f64 = 5.0
+        if i == 2 { cap = 16.0 }
+        if i == 3 { cap = 384.0 }
+        if i == 6 { cap = 8.0 }
+        if i == 7 || i == 8 { cap = 100.0 }
+        if i == 9 { cap = values[i] }
+        values[i] = fire_bound(values[i], 0.0, cap)
+    }
+    true
+}
+
+priv const combojet_op_arm: i32 = 1
+priv const combojet_op_disarm: i32 = 2
+priv const combojet_op_boost: i32 = 4
+priv const combojet_op_reject: i32 = 7
+priv const combojet_op_blocked: i32 = 8
+priv const combojet_op_begin: i32 = 9
+
+pub fn combojet_boost(action: i32, boosts: i32, limit: i32, armed: bool, busy: bool, input: bool) -> i32 {
+    if action == combojet_op_begin {
+        if busy || !armed || boosts >= limit { return 0 }
+        return combojet_op_boost
+    }
+    if action == combojet_op_blocked || action == combojet_op_reject {
+        if boosts == 0 || (action == combojet_op_reject && input) { return combojet_op_remove }
+        return 0
+    }
+    if action == combojet_op_pay {
+        if boosts == 0 { return combojet_op_pay }
+        return combojet_op_maintain
+    }
+    if action == combojet_op_arm && input && !busy { return combojet_op_arm }
+    0
+}
+
+pub fn combojet_input(held: bool, sneak: bool) -> i32 {
+    if !held { return combojet_op_remove }
+    if sneak { combojet_op_arm } else { combojet_op_disarm }
+}
+
+// Round toward zero twice, once for the day factor, then for BlueFire.
+priv fn combojet_int(value: f64) -> i32 {
+    if value != value { return 0 }
+    if value >= 2147483647.0 { return 2147483647 }
+    if value <= -2147483648.0 { return -2147483647 - 1 }
+    value.to_i32()
+}
+
+pub fn combojet_bonus(base: f64, adjusted: f64, blue: bool, factor: f64) -> i32 {
+    let day = combojet_int(adjusted - base)
+    if !blue { return day }
+    combojet_int(day.to_f64() + base * (factor - 1.0))
+}
+
+pub fn combojet_support(speed2: f64, threshold: f64) -> bool {
+    speed2 > threshold*threshold
+}
+
+// Compute the two hand positions before permission hooks. Each hook may
+// change the armed state or even deliver an impulse before the next hand.
+pub fn combojet_limbs(x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, speed: f64, mut hands: [f64]) -> bool {
+    if hands.len() < 8 { return false }
+    let sx = (fy*0.0 - fz)*0.6
+    let sy = (fz*0.0 - fx*0.0)*0.6
+    let sz = (fx - fy*0.0)*0.6
+    let bx = x - fx*0.3
+    let by = y + 0.1 - fy*0.3
+    let bz = z - fz*0.3
+    hands[0] = bx + sx
+    hands[1] = by + sy
+    hands[2] = bz + sz
+    hands[3] = bx - sx
+    hands[4] = by - sy
+    hands[5] = bz - sz
+    hands[6] = 0.0
+    if speed > 0.5 {
+        let rounded = std.f64.minimum(2147483647.0, speed * 4.0).to_i32()
+        hands[6] = std.num.min(12, rounded.wrapping_add(2)).to_f64()
+    }
+    hands[7] = if speed > 1.75 { 1.0 } else { 0.0 }
+    speed > 0.5
+}
+
+pub fn combojet_impact(radius: f64, damage: f64, aura: bool, mut plan: [f64]) -> i32 {
+    if radius <= 0.0 || damage <= 0.0 || plan.len() < 3 { return 0 }
+    plan[0] = fire_bound(damage, 0.0, 100.0)
+    plan[1] = if aura { 128.0 } else { 0.0 }
+    plan[2] = if aura { 19.0 } else { 0.0 }
+    128
+}

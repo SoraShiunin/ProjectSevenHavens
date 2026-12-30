@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayDeque;
@@ -42,16 +45,20 @@ final class ElementReminders {
 
 	void start(ProjectSevenHavens plugin) {
 		var config = ConfigManager.ownerSettings();
-		delay = Math.clamp(config.getInt("Properties.Elements.ReminderDelaySeconds"), 10, 300);
-		interval = Math.clamp(config.getInt("Properties.Elements.ReminderIntervalSeconds"), 60, 3600);
-		maximum = Math.clamp(config.getInt("Properties.Elements.RemindersPerSession"), 0, 10);
+		int[] settings = {config.getInt("Properties.Elements.ReminderDelaySeconds"),
+				config.getInt("Properties.Elements.ReminderIntervalSeconds"),
+				config.getInt("Properties.Elements.RemindersPerSession")};
+		boolean enabled = BloodRules.menu_reminder_config(settings);
+		delay = settings[0];
+		interval = settings[1];
+		maximum = settings[2];
 		// During /b reload the scheduler and listeners are replaced, but a login's cap still applies.
 		sessions.keySet().removeIf(id -> Bukkit.getPlayer(id) == null);
 		queue.clear();
 		queue.addAll(sessions.keySet());
 		for (Player player : Bukkit.getOnlinePlayers()) join(player);
 		for (Session session : sessions.values()) session.due = seconds + (session.sent == 0 ? delay : interval);
-		if (maximum > 0) task = Bukkit.getScheduler().runTaskTimer(plugin, this::sweep, 20L, 20L);
+		if (enabled) task = Bukkit.getScheduler().runTaskTimer(plugin, this::sweep, 20L, 20L);
 	}
 
 	void stop() {
@@ -82,7 +89,9 @@ final class ElementReminders {
 			UUID id = queue.removeFirst();
 			Session session = sessions.get(id);
 			Player player = Bukkit.getPlayer(id);
-			if (player == null || !player.isOnline()) {
+			var liveBranch193 = BloodGate.ElementReminders_sweep_branch1.observe(player == null);
+			if (liveBranch193.probe == 2) liveBranch193 = liveBranch193.observe(player.isOnline());
+			if (liveBranch193.accept()) {
 				sessions.remove(id);
 				continue;
 			}
@@ -90,16 +99,23 @@ final class ElementReminders {
 			if (seconds < session.due) continue;
 			session.due = seconds + interval;
 			BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
-			if (profile == null || profile.getPlayer() != player || profile.isPermaRemoved()) continue;
+			var liveBranch194 = BloodGate.ElementReminders_sweep_branch2.observe(profile == null);
+			if (liveBranch194.probe == 2) liveBranch194 = liveBranch194.observe(profile.getPlayer() != player);
+			if (liveBranch194.probe == 3) liveBranch194 = liveBranch194.observe(profile.isPermaRemoved());
+			if (liveBranch194.accept()) continue;
 			// The event precedes the edit. Reset only after the last permanent element actually disappeared.
-			if (session.removing) {
-				if (profile.getElements().isEmpty()) session.sent = 0;
-				session.removing = false;
-			}
-			if (session.sent >= maximum || !profile.getElements().isEmpty() || profile.hasTempElements() || !profile.canBendInWorld()
-					|| player.getOpenInventory().getTopInventory().getType() != InventoryType.CRAFTING
-					|| profile.isOnCooldown("ChooseElement") && !ChooseCommand.exempt(player)
-					|| !ElementMenu.available(player) || ElementMenu.busy(player)) continue;
+			int used = BloodRules.menu_reminder_budget(session.sent, maximum, session.removing, profile.getElements().isEmpty());
+			session.removing = false;
+			if (used < 0) continue;
+			session.sent = used;
+			var liveBranch195 = BloodGate.ElementReminders_sweep_branch3.observe(profile.hasTempElements());
+			if (liveBranch195.probe == 2) liveBranch195 = liveBranch195.observe(profile.canBendInWorld());
+			if (liveBranch195.probe == 3) liveBranch195 = liveBranch195.observe(player.getOpenInventory().getTopInventory().getType() != InventoryType.CRAFTING);
+			if (liveBranch195.probe == 4) liveBranch195 = liveBranch195.observe(profile.isOnCooldown("ChooseElement"));
+			if (liveBranch195.probe == 5) liveBranch195 = liveBranch195.observe(ChooseCommand.exempt(player));
+			if (liveBranch195.probe == 6) liveBranch195 = liveBranch195.observe(ElementMenu.available(player));
+			if (liveBranch195.probe == 7) liveBranch195 = liveBranch195.observe(ElementMenu.busy(player));
+			if (liveBranch195.accept()) continue;
 			TextComponent reminder = new TextComponent(TextComponent.fromLegacyText(
 					UiColors.LINK + ElementMenu.text("Reminder", "Choose your element with /elements.")));
 			reminder.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/elements"));

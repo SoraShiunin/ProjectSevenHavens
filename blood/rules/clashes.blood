@@ -1,0 +1,80 @@
+// Compile collision policies once. Queries of Bukkit and addon objects stay
+// live, including checks after a handler has changed a cast or a chunk.
+pub fn clashes_index(mut offsets: [i32], mut filter: [i32], mut pairs: [i32]) -> i32 {
+    if offsets.len() < 85 || filter.len() < 4 || pairs.len() < 32 { return 0 }
+    let count = finalimpactfields_grid(mut offsets)
+    if count == 0 { return 0 }
+    // A pair of maximum radii spans one cell of the stencil.
+    let width = offsets[2] * 2
+    let shift: i32 = 0
+    while width > 1 {
+        width = width / 2
+        shift += 1
+    }
+    offsets[84] = shift
+    // Index: already copying, point is loaded. Preserve the borrowed list
+    // up to the first gap, then append only live samples in original order.
+    filter[0] = 1
+    filter[1] = 0
+    filter[2] = 0
+    filter[3] = 2
+    // Each existing class may match either or both incoming classes.
+    // 0 keeps the rule, 1 replaces it, 2 requires core ownership first.
+    for i in 0..16 {
+        let facts = i.to_i32()
+        let matched = (facts & 9) == 9 || (facts & 6) == 6
+        pairs[i] = if matched { 1 } else { 0 }
+        pairs[16+i] = if matched { 2 } else { 0 }
+    }
+    count
+}
+
+// Preserve element precedence and distinguish a cast with its own fire palette.
+priv fn clashes_kind(flags: i32) -> i32 {
+    if (flags & 1) != 0 { return 1 }
+    if (flags & 2) != 0 { return 2 }
+    if (flags & 4) != 0 { return 3 }
+    if (flags & 8) != 0 { return 4 }
+    if (flags & 16) != 0 { return 5 }
+    if (flags & 32) != 0 {
+        if (flags & 64) != 0 { return 8 }
+        return 6
+    }
+    if (flags & 128) != 0 { return 7 }
+    0
+}
+
+// Two particle rows followed by the two renderer IDs. Steam always
+// emits cloud then splash, regardless of which ability arrived first.
+pub fn clashes_burst(left: i32, right: i32, same: bool, mut plan: [f64]) -> i32 {
+    if plan.len() < 10 { return -1 }
+    let first = clashes_kind(left)
+    let second = clashes_kind(right)
+    let rows = impact_burst(first, second, same, mut plan)
+    plan[8] = if rows == 0 { 1.0 } else { first.to_f64() }
+    plan[9] = if rows == 0 { 4.0 } else { second.to_f64() }
+    rows
+}
+
+priv fn clashes_chip_row(mut plan: [i32], p: u64, slot: i32, action: i32, no: i32, yes: i32) -> () {
+    plan[p] = slot
+    plan[p+1] = action
+    plan[p+2] = no
+    plan[p+3] = yes
+}
+
+// Each slot is inspected immediately before the handoff. A failed transfer
+// keeps its display owned by WallRun for cleanup. Read the next slot afresh
+// after any reentrant release hook. Rows are slot, operation, no, yes.
+pub fn clashes_release(mut plan: [i32]) -> i32 {
+    if plan.len() < 36 { return -1 }
+    for i in 0..3 {
+        let p: u64 = i * 12
+        let slot = i.to_i32()
+        let next: i32 = if slot == 2 { -1 } else { p.to_i32() + 12 }
+        clashes_chip_row(mut plan, p, slot, -1, next, p.to_i32()+4)
+        clashes_chip_row(mut plan, p+4, slot, slot*8+5, next, p.to_i32()+8)
+        clashes_chip_row(mut plan, p+8, slot, -2, next, next)
+    }
+    0
+}

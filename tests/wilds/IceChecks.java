@@ -199,10 +199,12 @@ final class IceChecks {
             q.top(q.one, stone);
             q.use(q.one, stone);
             q.put(q.b(7, 1, 5), Material.PACKED_ICE);
+            // Only face-connected ice spreads. Keep the isolated ceiling as a negative control.
+            q.put(q.b(8, 1, 5), Material.PACKED_ICE);
             q.put(q.b(7, 3, 4), Material.PACKED_ICE);
-            q.put(q.b(6, 1, 4), Material.ICE);
-            q.protect(q.b(6, 1, 4));
-            q.put(q.b(7, 1, 10), Material.BLUE_ICE);
+            q.put(q.b(6, 1, 5), Material.ICE);
+            q.protect(q.b(6, 1, 5));
+            for (int z = 6; z <= 10; z++) q.put(q.b(7, 1, z), Material.BLUE_ICE);
             q.aim(q.one, q.mid(q.b(7, 1, 5)));
         });
         for (int click = 1; click <= 3; click++) {
@@ -214,26 +216,51 @@ final class IceChecks {
                 else paid("IceWalk", before, 18);
             });
         }
-        q.until("open just the nearby allowed passage", 9, () -> {
-            q.require(restored(q.b(6, 1, 4), Material.ICE) && restored(q.b(7, 1, 10), Material.BLUE_ICE),
-                    "opened protected or distant ice");
+        // The first sweep opens only the clicked seed. The next can reach adjacent cells.
+        q.until("open just the nearby allowed passage", 12, () -> {
+            q.require(restored(q.b(6, 1, 5), Material.ICE) && restored(q.b(7, 3, 4), Material.PACKED_ICE)
+                    && restored(q.b(7, 1, 6), Material.BLUE_ICE) && restored(q.b(7, 1, 10), Material.BLUE_ICE),
+                    "opened protected, disconnected or distant ice");
             return owned(q.b(7, 1, 5), Material.WATER, IceWalk.class)
-                    && owned(q.b(7, 3, 4), Material.WATER, IceWalk.class);
+                    && owned(q.b(8, 1, 5), Material.WATER, IceWalk.class);
         });
-        q.once("move on to blue ice", () -> q.face(q.one, q.at(7.5, 1, 9.5), q.mid(q.b(7, 1, 10))));
-        q.until("opening a new pocket leaves the old one briefly wet", 8, () -> {
-            q.require(owned(q.b(7, 1, 5), Material.WATER, IceWalk.class), "early refreeze");
-            return owned(q.b(7, 1, 10), Material.WATER, IceWalk.class);
-        });
+        for (int next = 6; next <= 10; next++) {
+            int z = next;
+            q.once("move through the connected opening toward " + z, () ->
+                    q.face(q.one, q.at(7.5, 1, z - .5), q.mid(q.b(7, 1, z))));
+            q.until("advance one pocket without early refreeze at " + z, 8, () -> {
+                q.require(owned(q.b(7, 1, z - 1), Material.WATER, IceWalk.class)
+                        && owned(q.b(7, 1, Math.max(5, z - 3)), Material.WATER, IceWalk.class), "early refreeze");
+                q.require(restored(q.b(6, 1, 5), Material.ICE), "opened protected ice");
+                return owned(q.b(7, 1, z), Material.WATER, IceWalk.class);
+            });
+        }
         q.until("abandoned pocket refreezes as packed ice", 13, () -> restored(q.b(7, 1, 5), Material.PACKED_ICE)
-                && restored(q.b(7, 3, 4), Material.PACKED_ICE));
+                && restored(q.b(8, 1, 5), Material.PACKED_ICE));
         q.once("sneak punch exits after changing slots", () -> {
             q.require(owned(q.b(7, 1, 10), Material.WATER, IceWalk.class), "active pocket lost");
+            Block feet = q.b(7, 1, 9);
+            q.require(q.one.getLocation().getBlock().equals(feet) && owned(feet, Material.WATER, IceWalk.class),
+                    "player outside the last occupied pocket");
             q.slot(q.one, 2);
             q.sneak(q.one, true);
             q.punch(q.one);
-            q.require(!q.live("IceWalk") && restored(q.b(7, 1, 10), Material.BLUE_ICE), "exit lost original blue ice");
+            q.require(!q.live("IceWalk"), "IceWalk survived exit");
+            // TempBlock must defer solid restoration while the caster is still inside.
+            TempBlock pending = TempBlock.get(feet);
+            boolean deferred = feet.getType() == Material.WATER && pending != null && !pending.isExposed()
+                    && TempBlock.hasRecoveryRecord(feet);
             q.sneak(q.one, false);
+            q.face(q.one, q.at(7.5, 1, 4.5), null);
+            q.require(deferred, "occupied pocket failed to defer blue ice restoration");
+            for (int z = 6; z <= 10; z++) if (z != 9)
+                q.require(restored(q.b(7, 1, z), Material.BLUE_ICE), "exit lost original blue ice at " + z);
+        });
+        q.until("vacated pocket refreezes and clears recovery", 4, () -> {
+            if (!restored(q.b(7, 1, 9), Material.BLUE_ICE)) return false;
+            for (int z = 6; z <= 10; z++)
+                q.require(restored(q.b(7, 1, z), Material.BLUE_ICE), "blue ice changed after exit at " + z);
+            return true;
         });
     }
 
@@ -408,8 +435,13 @@ final class IceChecks {
         q.until("the entire dome and trail retire", 4, () -> {
             if (q.live("PlantWhip")) return false;
             q.require(restored(q.b(5, 1, 7), Material.BIRCH_LOG), "lost source");
-            for (int x = 5; x <= 9; x++) for (int z = 8; z <= 16; z++) for (int y = 1; y <= 3; y++)
-                q.require(restored(q.b(x, y, z), Material.AIR), "vine residue x=" + x + " y=" + y + " z=" + z);
+            for (int x = 5; x <= 9; x++) for (int z = 8; z <= 16; z++) for (int y = 1; y <= 3; y++) {
+                Block cell = q.b(x, y, z);
+                if (!restored(cell, Material.AIR))
+                    throw new IllegalStateException("vine residue x=" + x + " y=" + y + " z=" + z
+                            + " data=" + cell.getBlockData().getAsString() + " temp=" + TempBlock.isTempBlock(cell)
+                            + " recovery=" + TempBlock.hasRecoveryRecord(cell));
+            }
             return true;
         });
     }

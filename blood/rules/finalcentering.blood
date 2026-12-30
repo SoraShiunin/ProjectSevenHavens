@@ -1,0 +1,142 @@
+// Centered air currents and pressure contacts. Build immutable routes
+// once, never cache a world check through damage or motion callbacks.
+// Positive destinations request the next observation, zero skips a body.
+priv fn finalcentering_impact(sonic: bool, confirmed: bool, exposed: bool) -> i32 {
+    let effects = pressure_hit(sonic, confirmed, exposed)
+    if sonic { return -arcbreeze_impact(effects) }
+    // A penetrating gust keeps travelling after an attempted hit, whether
+    // or not damage went through. Only a confirmed exposed hit can push.
+    return -1 - effects
+}
+
+pub fn finalcentering_contact(sonic: bool, mut gates: [i32]) -> f64 {
+    let cancelled = finalcentering_impact(sonic, false, false)
+    let moved = finalcentering_impact(sonic, true, false)
+    let hit = finalcentering_impact(sonic, true, true)
+    // Gale deduplicates per tick. Commit its attempt only after the
+    // initial sphere and visibility checks, before calling damage.
+    gestures_edge(mut gates, 1, 0, 2)
+    gestures_edge(mut gates, 2, if sonic { 4 } else { 3 }, 0)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, 0, 5)
+    gestures_edge(mut gates, 5, 0, if sonic { 7 } else { 6 })
+    gestures_edge(mut gates, 6, 7, 7)
+    gestures_edge(mut gates, 7, cancelled, 8)
+    gestures_edge(mut gates, 8, 9, cancelled)
+    gestures_edge(mut gates, 9, moved, 10)
+    gestures_edge(mut gates, 10, moved, hit)
+    // Extinguish after the push, rechecking hostility at that instant.
+    gestures_edge(mut gates, 11, 0, 12)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 14, 0)
+    gestures_edge(mut gates, 14, 0, -1)
+    if sonic { 0.01 } else { 0.1 }
+}
+
+pub fn finalcentering_sonic(charge: i32, mut values: [f64]) -> i32 {
+    let ticks = pressure_sonic_open(charge, mut values)
+    values[3] = if values[0] > 0.0 { 1.0 } else { 0.0 }
+    ticks
+}
+
+// Crosswind. Recheck the selection after tracing and pay only on a
+// successful second punch. -2 cancels the cast, -3 gives protection feedback.
+pub fn finalcentering_current(mut gates: [i32], mut bounds: [f64]) -> i32 {
+    bounds[0] = 0.015
+    bounds[1] = 0.01
+    bounds[2] = 5.0 * 5.0
+    bounds[3] = 0.000001
+    gestures_edge(mut gates, 1, -2, 2)
+    gestures_edge(mut gates, 2, 0, 3)
+    gestures_edge(mut gates, 3, -3, 4)
+    gestures_edge(mut gates, 4, -3, 5)
+    gestures_edge(mut gates, 5, -2, -1)
+
+    // Caps apply to the velocity returned by the event as well. A moved
+    // object must not inherit the impulse evaluated for its old position.
+    gestures_edge(mut gates, 6, 0, 7)
+    gestures_edge(mut gates, 7, 0, 8)
+    gestures_edge(mut gates, 8, 0, 9)
+    gestures_edge(mut gates, 9, 0, 10)
+    gestures_edge(mut gates, 10, 0, 11)
+    gestures_edge(mut gates, 11, 0, 12)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 14, 0)
+    gestures_edge(mut gates, 14, 0, -1)
+    1
+}
+
+// Avatar projection keeps the shield live without holding its binding.
+// The repulsion callback must recheck the shield, both original positions
+// and the moving entity's allegiance before applying the velocity.
+pub fn finalcentering_shield(mut gates: [i32]) -> i32 {
+    gestures_edge(mut gates, 1, 0, 2)
+    gestures_edge(mut gates, 2, 0, 3)
+    gestures_edge(mut gates, 3, 4, -1)
+    gestures_edge(mut gates, 4, 0, 5)
+    gestures_edge(mut gates, 5, 6, 0)
+    gestures_edge(mut gates, 6, 0, -1)
+
+    gestures_edge(mut gates, 7, 0, 8)
+    gestures_edge(mut gates, 8, 0, 9)
+    gestures_edge(mut gates, 9, 11, 10)
+    gestures_edge(mut gates, 10, 0, 11)
+    gestures_edge(mut gates, 11, 13, 12)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 0, 14)
+    gestures_edge(mut gates, 14, 0, 15)
+    gestures_edge(mut gates, 15, 0, -1)
+    1
+}
+
+// AirBreath. A visible teammate can receive aid even if damage or control
+// would be denied. Recheck center and permissions after any damage event.
+// -1 allows acceleration, -2 aborts this tick after a closing callback.
+pub fn finalcentering_breath(mut gates: [i32], mut bounds: [f64]) -> i32 {
+    bounds[0] = 2.0
+    bounds[1] = 0.03
+    bounds[2] = 0.5
+    bounds[3] = 0.25
+    bounds[4] = 0.1
+    gestures_edge(mut gates, 1, 4, 2)
+    gestures_edge(mut gates, 2, 0, 3)
+    gestures_edge(mut gates, 3, 4, 0)
+    gestures_edge(mut gates, 4, 6, 5)
+    gestures_edge(mut gates, 5, 6, 6)
+    gestures_edge(mut gates, 6, 11, 7)
+    gestures_edge(mut gates, 7, 11, 8)
+    gestures_edge(mut gates, 8, 9, 11)
+    gestures_edge(mut gates, 9, 10, 10)
+    gestures_edge(mut gates, 10, 11, -2)
+    gestures_edge(mut gates, 11, 13, 12)
+    gestures_edge(mut gates, 12, 0, 13)
+    gestures_edge(mut gates, 13, 0, 14)
+    gestures_edge(mut gates, 14, 0, 15)
+    gestures_edge(mut gates, 15, -1, 16)
+    gestures_edge(mut gates, 16, 17, 18)
+    gestures_edge(mut gates, 17, 0, -2)
+    gestures_edge(mut gates, 18, 19, -2)
+    gestures_edge(mut gates, 19, 0, 20)
+    gestures_edge(mut gates, 20, 0, -1)
+
+    // Exit bursts apply only after leaving the cone, and never through
+    // a shield or after a target has become friendly.
+    gestures_edge(mut gates, 21, 22, 0)
+    gestures_edge(mut gates, 22, 23, 0)
+    gestures_edge(mut gates, 23, 0, 24)
+    gestures_edge(mut gates, 24, 25, 0)
+    gestures_edge(mut gates, 25, 0, 26)
+    gestures_edge(mut gates, 26, 27, 0)
+    gestures_edge(mut gates, 27, -1, 28)
+    gestures_edge(mut gates, 28, 0, -1)
+
+    // A solid surface can supply one launch. Do not retry as ordinary
+    // recoil if a route or event vetoes it.
+    gestures_edge(mut gates, 29, 30, 0)
+    gestures_edge(mut gates, 30, 31, 0)
+    gestures_edge(mut gates, 31, 32, 0)
+    gestures_edge(mut gates, 32, 0, 33)
+    gestures_edge(mut gates, 33, 0, 34)
+    gestures_edge(mut gates, 34, 0, -1)
+    1
+}

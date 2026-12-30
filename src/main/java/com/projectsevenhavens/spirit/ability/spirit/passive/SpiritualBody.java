@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.spirit.passive;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
@@ -24,27 +26,27 @@ public class SpiritualBody extends SpiritAbility implements PassiveAbility {
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritualBody.isSneakAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritualBody.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritualBody.isIgniteAbility;
     }
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritualBody.isExplosiveAbility;
     }
 
     @Override
     public long getCooldown() {
-        return 0;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritualBody.getCooldown;
     }
 
     @Override
@@ -59,17 +61,17 @@ public class SpiritualBody extends SpiritAbility implements PassiveAbility {
 
     @Override
     public boolean isInstantiable() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritualBody.isInstantiable;
     }
 
     @Override
     public boolean isProgressable() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.SpiritualBody.isProgressable;
     }
 
     public static double getFallDamageModifier() {
         var config = SpiritModule.getConfig();
-        return Math.clamp(config.getDouble("Abilities.Spirits.Neutral.SpiritualBody.FallDamageModifier",
-                config.getDouble("Abilities.Spirits.Neutral.Passive.SpiritualBody.FallDamageModifier")), 0, 1);
+        return BloodRules.ghosts_fall(config.getDouble("Abilities.Spirits.Neutral.SpiritualBody.FallDamageModifier",
+                config.getDouble("Abilities.Spirits.Neutral.Passive.SpiritualBody.FallDamageModifier")));
     }
 }

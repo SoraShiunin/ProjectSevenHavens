@@ -1,0 +1,315 @@
+// Accepted swings and sneak-downs. Each bind selects an action on one or both
+// edges. Negative action IDs request canBend before checking an existing cast.
+// A beam launch instead looks up the charge before invoking that callback.
+pub fn spirits_dispatch(binding: i32, sneak: bool) -> i32 {
+    if binding == 1 { return if sneak { 52 } else { 6 } } // agility
+    if binding == 2 { return if sneak { 51 } else { 5 } } // agility2
+    if binding == 3 && sneak { return 45 } // alleviate
+    if binding == 4 && !sneak { return 10 } // berserker
+    if binding == 5 && !sneak { return 19 } // calling
+    if binding == 6 { return if sneak { 43 } else { 20 } } // callingrift
+    if binding == 7 { return if sneak { 44 } else { 21 } } // callingrift2
+    if binding == 8 && sneak { return 48 } // corrupt
+    if binding == 9 && sneak { return 61 } // corruption
+    if binding == 10 { return if sneak { 54 } else { 8 } } // darkagility
+    if binding == 11 { return if sneak { 64 } else { 29 } } // darkbeam
+    if binding == 12 && !sneak { return 17 } // darkblast
+    if binding == 13 && sneak { return 40 } // darktether
+    if binding == 14 && sneak { return 47 } // echoes
+    if binding == 15 && sneak { return 30 } // energyscreech
+    if binding == 16 && sneak { return 37 } // energytransfer
+    if binding == 17 && sneak { return -60 } // enlightenment
+    if binding == 18 && !sneak { return 23 } // exchange
+    if binding == 19 && !sneak { return -26 } // float
+    if binding == 20 { return if sneak { 32 } else { 25 } } // float2
+    if binding == 21 && !sneak { return 2 } // huntstance
+    if binding == 22 && sneak { return 46 } // intoxicate
+    if binding == 23 { return if sneak { 53 } else { 7 } } // lightagility
+    if binding == 24 && sneak { return 35 } // lightbarrier
+    if binding == 25 { return if sneak { 64 } else { 28 } } // lightbeam
+    if binding == 26 && !sneak { return 16 } // lightblast
+    if binding == 27 && sneak { return 36 } // lightdome
+    if binding == 28 && !sneak { return 13 } // lightshot
+    if binding == 29 && sneak { return 39 } // lighttether
+    if binding == 30 && !sneak { return 1 } // lumen
+    if binding == 31 && !sneak { return 4 } // malicestance
+    if binding == 32 { return if sneak { 31 } else { 24 } } // momentumexchange
+    if binding == 33 && !sneak { return -27 } // onslaught
+    if binding == 34 && sneak { return 58 } // orb
+    if binding == 35 { return if sneak { 50 } else { 22 } } // paint
+    if binding == 36 && sneak { return 55 } // possess
+    if binding == 37 && !sneak { return 3 } // predatorstance
+    if binding == 38 && sneak { return 42 } // primaldarktether
+    if binding == 39 && sneak { return 41 } // primallighttether
+    if binding == 40 && sneak { return 49 } // purify
+    if binding == 41 && sneak { return -62 } // safeguard
+    if binding == 42 && sneak { return 33 } // sap
+    if binding == 43 && !sneak { return 11 } // shackle
+    if binding == 44 && sneak { return -63 } // shadow
+    if binding == 45 { return if sneak { 56 } else { 14 } } // shelter
+    if binding == 46 && !sneak { return 18 } // spiritblast
+    if binding == 47 && sneak { return 38 } // spirittether
+    if binding == 48 && !sneak { return 15 } // strike
+    if binding == 49 && !sneak { return 12 } // swap
+    if binding == 50 && sneak { return 57 } // vanish
+    if binding == 51 && !sneak { return 9 } // vortex
+    if binding == 52 && sneak { return -59 } // wish
+    if binding == 53 && sneak { return 34 } // wish2
+    0
+}
+
+// Direct Purify/Corrupt. Use the same one-off pace interval and nearest
+// tick rule as WaterPace. The default charge depends on the clamped duration.
+priv fn spirits_ticks(ms: i64) -> i64 {
+    1 + (std.num.max(1, ms) - 1) / 50
+}
+
+pub fn spirits_conversion(light: bool, duration: i64, charge: i64, mut bounds: [f64], mut effects: [i32]) -> i64 {
+    if bounds.len() < 2 || effects.len() < 4 { return 0 }
+    bounds[0] = spirit_bound(bounds[0], 1.0, 32.0)
+    bounds[1] = spirit_bound(bounds[1], 0.0, 1.0)
+    for i in 0..2 {
+        effects[i*2] = std.num.clamp(effects[i*2], 1, 12000)
+        effects[i*2+1] = std.num.clamp(effects[i*2+1], 0, 10)
+    }
+    let base = spirits_ticks(std.num.clamp(charge, 1, duration))
+    let rate: i32 = if light { 17 } else { 16 }
+    let interval = wave_pace(base.to_f64(), rate, true)
+    let rounded = interval.to_i64()
+    if interval - rounded.to_f64() >= 0.5 { rounded += 1 }
+    std.num.min(spirits_ticks(duration), rounded)
+}
+
+// A gesture may be reserved before registration. Cancel such gestures in
+// place. Only a genuine release after both charge and flight can spend.
+pub fn spirits_conversion_close(releasing: bool, settling: bool, closing: bool, starting: bool, started: bool) -> i32 {
+    if closing || (releasing && settling) { return 0 }
+    if starting || !started { return 1 }
+    2
+}
+
+pub fn spirits_conversion_time(elapsed: i64, duration: i64, release: bool, charge: i64, arrived: bool) -> bool {
+    if release { return elapsed >= charge && arrived }
+    elapsed <= spirits_ticks(duration)
+}
+
+// Player conversions can use the dedicated fallback only if element
+// changes are enabled. A mob always attempts replacement before fallback.
+pub fn spirits_conversion_result(player: bool, change_element: bool, mut settings: [i32]) -> i32 {
+    if settings.len() < 4 { return 0 }
+    if !player || !change_element {
+        settings[2] = 0
+        return if player { 0 } else { 8 }
+    }
+    settings[0] = settings[2]
+    settings[1] = settings[3]
+    settings[2] = 1
+    3
+}
+
+pub fn spirits_conversion_mob(light: bool, monster: bool, animal: bool, villager: bool, allay: bool, protected_body: bool, custom: bool, mounted: bool, tamed: bool, leashed: bool, traded: bool, exceptional: bool) -> bool {
+    if protected_body || custom || mounted || tamed || leashed || traded || exceptional { return false }
+    if light { return monster }
+    animal || villager || allay
+}
+
+pub fn spirits_conversion_weapon(count: i32, modified: bool, chance: f32, archer: bool, piglin: bool, bow: bool, gold_sword: bool) -> bool {
+    count == 1 && !modified && chance.to_f64() < 1.0 && ((archer && bow) || (piglin && gold_sword))
+}
+
+// Effect provenance is precise to one tick, even across entity counter wrap.
+pub fn spirits_owned(infinite: bool, level: i32, prior: i32, ambient: bool, particles: bool, icon_match: bool, current: i32, granted: i32, age: i32, applied: i32) -> bool {
+    !infinite && level == prior && !ambient && !particles && icon_match && soul_effect_clock(current, granted, age, applied)
+}
+
+// The first pair holds the result, followed by (amplifier, tether) requests.
+// Any tether tied for highest level extends that grant's refresh window.
+pub fn spirits_buffs(mut grants: [i32], present: bool, matching: bool, current: i32, duration: i32, old_tether: bool, regen: bool) -> i32 {
+    if grants.len() < 2 || (present && !matching) { return 0 }
+    let desired: i32 = -1
+    let tether = false
+    for i in 1..(grants.len()/2) {
+        let level = grants[i*2]
+        if level > desired {
+            desired = level
+            tether = grants[i*2+1] != 0
+        } else if level == desired && grants[i*2+1] != 0 {
+            tether = true
+        }
+    }
+    grants[0] = desired
+    grants[1] = if tether { 1 } else { 0 }
+    let prior = if matching { current } else { desired }
+    spirit_grant(prior, duration, desired, matching && old_tether && !regen, regen, tether)
+}
+
+// Shared mode controls take precedence over a bind. The held ability itself
+// retains its follow-up punch. Release never opens the second group.
+pub fn spirits_reserve(releasing: bool, locked: bool, momentum: bool, same_momentum: bool, beam: bool, held: bool, preparing: bool, screech: bool, same_screech: bool, barrier: bool, same_barrier: bool, enlightened: bool, same_enlightened: bool) -> bool {
+    if locked || (momentum && !same_momentum) { return true }
+    if releasing { return false }
+    beam || held || preparing || (screech && !same_screech) || (barrier && !same_barrier) || (enlightened && !same_enlightened)
+}
+
+pub fn spirits_origin(online: bool, valid: bool, dead: bool, world: bool, held: i32, bound: i32, same: bool) -> bool {
+    online && valid && !dead && world && held.wrapping_add(1) == bound && same
+}
+
+// Light and dark cancel to neutral. Neutral is a parent grant and therefore
+// does not itself count toward the Avatar's multi-element requirement.
+pub fn spirits_alignment(light: bool, dark: bool, neutral: bool, primal: bool) -> i32 {
+    if light && dark { return 3 }
+    if light { return 1 }
+    if dark { return 2 }
+    if neutral { return 3 }
+    if primal { return 4 }
+    0
+}
+
+pub fn spirits_avatar(permission: bool, total: i32, neutral: bool, light: bool, dark: bool) -> bool {
+    if permission { return true }
+    let count = if neutral { total - 1 } else { total }
+    count > 1 && !(count == 2 && light && dark)
+}
+
+pub fn spirits_opponent(teammate: bool, player: bool, online: bool, visible: bool, creative: bool, spectator: bool, pvp: bool, invincible: bool) -> bool {
+    if teammate { return false }
+    !player || (online && visible && !creative && !spectator && pvp && !invincible)
+}
+
+pub fn spirits_motion(exclusive: bool, same_cast: bool, present: bool, owners: i32) -> bool {
+    !same_cast && !(exclusive && present) && (present || owners < 256)
+}
+
+// A cast can own up to 128 viewer hides. Existing claims only need
+// reassertion if another plugin revealed the subject.
+pub fn spirits_hide(distance_sq: f64, known: bool, total: i32) -> i32 {
+    if distance_sq > 2304.0 { return 0 }
+    if known { return 2 }
+    if total < 128 { return 1 }
+    0
+}
+
+// Swap is a two-body transaction. Every positive phase asks the host to
+// perform exactly one ordered group of world calls. Undo both endpoints even
+// if restoring the first was vetoed. Zero is success, -1 denied, -2 partial.
+pub fn spirits_swap(phase: i32, accepted: bool, distance_sq: f64) -> i32 {
+    if phase == 0 { return if distance_sq > 1024.0 { -1 } else { 1 } }
+    if phase == 1 { return if accepted { 2 } else { -1 } }
+    if phase == 2 { return if accepted { 3 } else { 4 } }
+    if phase == 3 { return if accepted { 0 } else { 4 } }
+    if phase == 4 { return if accepted { 5 } else { 6 } }
+    if phase == 5 && accepted { return -1 }
+    -2
+}
+
+// Host movement of a passenger pair must validate the rider's entire route.
+// Automatic followers may rotate, but the caster may not travel independently.
+pub fn spirits_host_move(still: bool, caster: bool, target: bool, passenger: bool, active: bool) -> i32 {
+    if still || (!caster && !target) { return 1 }
+    if !passenger { return if caster { 0 } else { 1 } }
+    if !active { return 1 }
+    2
+}
+
+pub fn spirits_follow_teleport(passenger: bool, spectate: bool, moving: bool, closed: bool, plugin: bool, exact: bool) -> bool {
+    if passenger { return true }
+    if spectate { return false }
+    !moving || (!closed && plugin && exact)
+}
+
+pub fn spirits_link_path(steps: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut points: [f64]) -> bool {
+    if steps < 0 || points.len() < (steps.to_u64()+1)*3 { return false }
+    let count = std.num.max(steps, 1).to_f64()
+    for i in 0..=steps.to_u64() {
+        let t = i.to_f64() / count
+        points[i*3] = x + dx * t
+        points[i*3+1] = y + dy * t
+        points[i*3+2] = z + dz * t
+    }
+    true
+}
+
+pub fn spirits_link_user(passenger: bool, following: bool, invulnerable: bool, spectator: bool, tracking: bool, survival: bool, adventure: bool) -> bool {
+    if passenger && invulnerable { return false }
+    if following { return spectator && !tracking }
+    survival || adventure
+}
+
+pub fn spirits_link_finished(entering: bool, mounting: bool, owned: bool, attached: bool, online: bool, valid: bool) -> bool {
+    !entering && !mounting && !(owned && attached && online && valid)
+}
+
+// Tether segments consume one frame for travel, palette selection and
+// taper. The latter is deliberately evaluated at Minecraft float precision.
+// Frame: strand header, 24 fractions, 24 widths, 24 material selectors.
+pub fn spirits_tether(age: i64, cadence: i32, arrived: bool, health: bool, light: bool, reach: f64, area: bool, awakened: bool, mut frame: [f64]) -> i32 {
+    if frame.len() < 79 { return 0 }
+    let count = spirit_strand(age, cadence, arrived, health, light, reach, mut frame)
+    let base: f32 = if area { 0.19 } else { 0.15 }
+    for i in 0..count.to_u64() {
+        let width: f32 = base * (1.0 - 0.35 * i.to_f32() / count.to_f32())
+        frame[31+i] = width.to_f64()
+        frame[55+i] = if !light { 0.0 } else if i % 2 == 1 { 1.0 } else if awakened { 2.0 } else { 3.0 }
+    }
+    count
+}
+
+// A missing link is handled before this step. The newest of the three
+// accepted cords controls the age available for the Primal connection.
+pub fn spirits_triple(now: i64, dates: [i64]) -> i64 {
+    if dates.len() != 3 { return -1 }
+    let latest: i64 = 0
+    for i in 0..3 { latest = std.num.max(latest, dates[i]) }
+    now.wrapping_sub(latest)
+}
+
+pub fn spirits_share(borrowed: bool, infinite: bool, remaining: i32, level: i32, previous: i32) -> i32 {
+    if borrowed || (!infinite && remaining <= 0) { return -1 }
+    std.num.max(previous, std.num.clamp(level, 0, 255))
+}
+
+// Record only an actual reduction in combined health and absorption.
+// A dark beam strips effects after recording its per-body lockout.
+pub fn spirits_beam_hit(before: f64, health: f64, absorption: f64, age: i32, dark: bool, mut timing: [i32]) -> i32 {
+    if timing.len() < 1 || health + absorption >= before { return 0 }
+    timing[0] = age.wrapping_add(10)
+    if dark { return 2 }
+    1
+}
+
+// Reserve detached groups before Bukkit start callbacks. A group of zero
+// denotes the ordinary start path, with no second stamina charge.
+pub fn spirits_portal(amount: i32, started: bool, removed: bool, after_start: bool, same_epoch: bool) -> i32 {
+    if removed || started != after_start || !same_epoch || amount < 0 || amount > 16 { return 0 }
+    if amount > 0 { return 2 }
+    1
+}
+
+pub fn spirits_spawn(mob_valid: bool, dead: bool, online: bool, owner_valid: bool, owner_dead: bool, distance_sq: f64) -> bool {
+    mob_valid && !dead && online && owner_valid && !owner_dead && !(distance_sq > 0.01)
+}
+
+// Pursuing Vexes and Wardens need a direct path to the exact assigned
+// body. Charged rift attackers are focus-locked even for indirect attacks.
+pub fn spirits_strike(vex: bool, warden: bool, charged: bool, focused: bool) -> i32 {
+    if (vex || warden || charged) && !focused { return 0 }
+    if vex || warden { return 2 }
+    1
+}
+
+pub fn spirits_health_target(valid: bool, dead: bool, player: bool, online: bool, npc: bool, creative: bool, spectator: bool, invincible: bool) -> bool {
+    if !valid || dead { return false }
+    !player || ((online || npc) && !creative && !spectator && !invincible)
+}
+
+// Ignore vetoed overrides. Only the first matching application inside an
+// owned add is an acknowledgement. Every other change relinquishes ownership.
+// Ordinary grants keep requests while Wish keeps a pending add until unwind.
+pub fn spirits_potion(changed: bool, overriding: bool, adding: bool, observed: bool, expected: bool, outstanding: bool) -> i32 {
+    if changed && !overriding { return 0 }
+    if adding && !observed && expected { return 1 }
+    if adding || outstanding { return 2 }
+    3
+}
+

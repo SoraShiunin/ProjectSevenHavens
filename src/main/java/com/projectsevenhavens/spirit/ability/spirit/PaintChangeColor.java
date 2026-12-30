@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.ability.spirit;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
@@ -16,7 +20,7 @@ import com.projectsevenhavens.spirit.ability.api.SpiritAbility;
 public class PaintChangeColor extends SpiritAbility {
 
     // Keep the legacy palette API, but only the live Paint class may own the bind-facing name.
-    @Override public boolean isEnabled() { return false; }
+    @Override public boolean isEnabled() { return com.projectsevenhavens.util.BloodCatalog.PaintChangeColor.isEnabled; }
 
 
 	@Attribute(Attribute.COOLDOWN)
@@ -160,35 +164,11 @@ public class PaintChangeColor extends SpiritAbility {
 	 */
 	public static int getColor(Material clickedMaterial) {
 		if (COLORS.isEmpty()) defineColors();
-		if (clickedMaterial != null) {
-		    String mat = clickedMaterial.name().toLowerCase();
-			
-			if (mat.startsWith("waxed_")) { //For copper
-				mat = mat.substring(6);
-			} else if (mat.startsWith("smooth_") && !mat.equals("smooth_stone") && !mat.equals("smooth_basalt")) { //For smoothed block variants
-				mat = mat.substring(7);
-			}
-			if (mat.endsWith("_slab") || mat.endsWith("_wall")) {
-				mat = mat.substring(0, mat.length() - 5);
-			} else if (mat.endsWith("_stairs")) {
-				mat = mat.substring(0, mat.length() - 7);
-			} else if (mat.endsWith("_trap_door")) {
-				mat = mat.substring(0, mat.length() - 10) + "_block";
-			} else if (mat.endsWith("_door")) {
-				mat = mat.substring(0, mat.length() - 5) + "_block";
-			} else if (mat.equals("chipped_anvil") || mat.equals("damaged_anvil")) {
-				mat = "anvil";
-			} else if (mat.equals("grass_path")) {
-				mat = "dirt_path";
-			}
-
-			if (COLORS.containsKey(mat)) {
-				return COLORS.get(mat);
-			}
-		} else {
-			return 0x7d7d7d; //Stone
-		}
-		return 0x7d7d7d;
+		if (clickedMaterial == null) return 0x7d7d7d;
+		String mat = clickedMaterial.name().toLowerCase();
+		int[] key = java.util.Arrays.copyOf(mat.chars().toArray(), mat.length() + 1);
+		int length = BloodRules.tether_paint_key(key, mat.length());
+		return COLORS.getOrDefault(new String(key, 0, length), 0x7d7d7d);
 	}
 
     @Override
@@ -200,7 +180,9 @@ public class PaintChangeColor extends SpiritAbility {
 			return;
 		}
 		
-		if (!player.isOnline() || player.isDead()) {
+		var gate2002 = BloodGate.PaintChangeColor_progress_gate1.observe(player.isOnline());
+		if (gate2002.probe == 2) gate2002 = gate2002.observe(player.isDead());
+		if (gate2002.accept()) {
 			remove();
 			return;
 		}
@@ -249,22 +231,22 @@ public class PaintChangeColor extends SpiritAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PaintChangeColor.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PaintChangeColor.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.PaintChangeColor.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.PaintChangeColor.isSneakAbility;
     }
 
 

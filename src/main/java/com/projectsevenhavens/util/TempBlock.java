@@ -1,5 +1,7 @@
 package com.projectsevenhavens.util;
 
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.interaction.ElementalPart;
 
 import java.util.ArrayDeque;
@@ -19,7 +21,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.WaterAbility;
-import com.projectsevenhavens.ability.EarthAbility;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
@@ -43,7 +44,7 @@ public class TempBlock {
 
 	/** Milliseconds to keep a terrain change after its effect ends. Moving cells use their own lifetime. */
 	public static long terrainRecoveryTime() {
-		return Math.clamp(CoreAbility.getConfig().getLong("Properties.Terrain.RecoveryTime", 120000L), 50L, 600000L);
+		return BloodRules.terrain_recovery_time(CoreAbility.getConfig().getLong("Properties.Terrain.RecoveryTime", BloodTuning.Read_Properties_Terrain_RecoveryTime));
 	}
 
 	private static final Map<Block, LinkedList<TempBlock>> instances_ = new HashMap<>();
@@ -80,6 +81,7 @@ public class TempBlock {
 	private Optional<CoreAbility> ability = Optional.empty(); // If we want this TempBlock to have an assigned ability created from it
 	private boolean isBendableSource = false;
 	private final boolean flowingMelt;
+	private final boolean thawedWater;
 	private ElementalPart surface = ElementalPart.NONE;
 	private java.util.function.Consumer<TempBlock> releaseSurface;
 	private boolean suffocate = true;
@@ -114,38 +116,61 @@ public class TempBlock {
 
 	/** Natural ice thawed with AllowFlow can still feed a stream until the source refreezes. */
 	public static TempBlock flowingMelt(Block ice) {
-		return new TempBlock(ice, Material.WATER.createBlockData(), terrainRecoveryTime(), Optional.empty(), true)
+		return new TempBlock(ice, Material.WATER.createBlockData(), terrainRecoveryTime(), Optional.empty(), true, true)
 				.setBendableSource(true);
 	}
 
+	/** Thaw provenance is independent of permission to draw water or let it flow. */
+	public static TempBlock thawedWater(Block block, long duration, CoreAbility owner) {
+		return new TempBlock(block, Material.WATER.createBlockData(), duration, Optional.ofNullable(owner), false, true);
+	}
+
+	public boolean isExposedThaw() {
+		return thawedWater && newData.getMaterial() == Material.WATER && isExposed();
+	}
+
 	public boolean allowsOutflow() {
-		return flowingMelt && newData.getMaterial() == Material.WATER && isExposed();
+		var policy = BloodGate.TempBlock_allowsOutflow;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> flowingMelt;
+		        case 2 -> newData.getMaterial() == Material.WATER;
+		        case 3 -> isExposed();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private TempBlock(final Block block, BlockData newData, final long revertTime, final Optional<CoreAbility> ability) {
-		this(block, newData, revertTime, ability, false);
+		this(block, newData, revertTime, ability, false, false);
 	}
 
 	private TempBlock(final Block block, BlockData newData, final long revertTime, final Optional<CoreAbility> ability,
-			final boolean flowingMelt) {
+			final boolean flowingMelt, final boolean thawedWater) {
 		this.flowingMelt = flowingMelt;
+		this.thawedWater = thawedWater;
 		this.block = block;
 		this.ability = ability;
 		this.attachedTempBlocks = new HashSet<>(0);
-		this.suffocate = ability.isPresent() ? !(ability.get() instanceof WaterAbility) : false;
-		if (!canReadCurrentBlock()) {
+		boolean readable = canReadCurrentBlock();
+		int setup = BloodRules.recover_initial(ability.isPresent(), ability.orElse(null) instanceof WaterAbility,
+				readable, readable && FireAbility.canFireGrief(), newData.getMaterial() == Material.FIRE,
+				newData.getMaterial() == Material.SOUL_FIRE);
+		this.suffocate = (setup & 1) != 0;
+		if ((setup & 2) != 0) {
 			this.newData = newData.clone();
 			this.reverted = true;
 			return;
 		}
 
-		//Fire griefing will make the state update on its own, so we don't need to update it ourselves
-		if (!FireAbility.canFireGrief() && (newData.getMaterial() == Material.FIRE || newData.getMaterial() == Material.SOUL_FIRE)) {
-			newData = FireAbility.createFireState(block, newData.getMaterial() == Material.SOUL_FIRE); //Fix the blockstate looking incorrect
-		}
+		if ((setup & 12) != 0) newData = FireAbility.createFireState(block, (setup & 8) != 0);
 		this.newData = newData.clone();
 		final TempBlock previous = get(block);
-		if (previous != null && (previous.pendingRestore || previous.externallyReplaced())) {
+		var gate2356 = BloodGate.TempBlock_TempBlock_gate1.observe(previous != null);
+		if (gate2356.probe == 2) gate2356 = gate2356.observe(previous.pendingRestore);
+		if (gate2356.probe == 3) gate2356 = gate2356.observe(previous.externallyReplaced());
+		if (gate2356.accept()) {
 			// A new cast cannot adopt a pending restoration or bury an outside edit.
 			this.state = previous.state;
 			this.reverted = true;
@@ -153,50 +178,62 @@ public class TempBlock {
 			return;
 		}
 		this.state = previous == null ? block.getState() : previous.state;
-		if (this.state instanceof Container || this.state.getType() == Material.JUKEBOX
-				|| this.state instanceof TileState && this.state.getType() != newData.getMaterial()
-				|| !newData.equals(block.getBlockData()) && occupied(block, newData)) {
-			this.reverted = true;
+		int lease = BloodRules.terrain_borrow(state instanceof Container, state.getType() == Material.JUKEBOX,
+				state instanceof TileState, state.getType() == newData.getMaterial(),
+				previous != null && previous.newData.equals(this.newData));
+		var gate2357 = BloodGate.TempBlock_TempBlock_gate2.observe(lease == 0);
+		if (gate2357.probe == 2) gate2357 = gate2357.observe(newData.equals(block.getBlockData()));
+		if (gate2357.probe == 3) gate2357 = gate2357.observe(occupied(block, newData));
+		if (gate2357.accept()) {
+			reverted = true;
 			return;
 		}
-		// Existing same-material tile toggles (e.g. extinguishing a campfire) never
-		// serialize or replace the tile. Only ordinary block data can be recovered.
-		if (!(state instanceof TileState)) {
+		// Same-material tile toggles never serialize or replace the tile.
+		if (lease != 3) {
 			if (newData.createBlockState() instanceof TileState) {
 				reverted = true;
 				return;
 			}
-			// A second lease for the same visible state does not change the durable obligation.
-			proof = previous != null && previous.newData.equals(this.newData) ? previous.proof
-					: TerrainRecovery.proof(block, state.getBlockData(), this.newData);
+			proof = lease == 2 ? previous.proof : TerrainRecovery.proof(block, state.getBlockData(), this.newData);
 		}
 		if (!TerrainRecovery.replace(block, previous == null ? null : previous.proof, proof)) {
 			reverted = true;
 			return;
 		}
-		// Earth casts track the supporting cell independently. An implicit neighbour write
-		// would invalidate its snapshot or change a replacement during restoration.
-		boolean clearsSnow = block.getType() == Material.SNOW && newData.getMaterial() == Material.AIR
-				&& !(ability.orElse(null) instanceof EarthAbility);
+		// The receipt covers this cell only. Leave the snowy flag on the support
+		// untouched, including when Earth casts track it in a separate layer.
 		put(block, this);
 		try {
 			if (!this.newData.equals(block.getBlockData()))
 				block.setBlockData(this.newData, flowingMelt || applyPhysics(newData.getMaterial()));
 		} catch (RuntimeException failed) {
 			// A rejected install may have left either the previous state or the new one.
-			if (get(block) == this && previous != null && canReadCurrentBlock() && previous.matches(block.getBlockData())
-					&& TerrainRecovery.replace(block, proof, previous.proof)) detach();
-			else revertBlock();
+			boolean restored = get(block) == this && previous != null && canReadCurrentBlock()
+					&& previous.matches(block.getBlockData()) && TerrainRecovery.replace(block, proof, previous.proof);
+			resolveInstall(BloodRules.bedrock_install(true, false, restored));
 			throw failed;
 		}
-		if (get(block) == this && canReadCurrentBlock() && externallyReplaced()) {
-			if (previous != null && previous.matches(block.getBlockData())
-					&& TerrainRecovery.replace(block, proof, previous.proof)) detach();
-			else removeBlock(block);
+		var gate2358 = BloodGate.TempBlock_TempBlock_gate3.observe(get(block) == this);
+		if (gate2358.probe == 2) gate2358 = gate2358.observe(canReadCurrentBlock());
+		if (gate2358.probe == 3) gate2358 = gate2358.observe(externallyReplaced());
+		if (gate2358.accept()) {
+			var decision1131 = BloodGate.TempBlock_TempBlock_decision1.observe(previous != null);
+			if (decision1131.probe == 2) decision1131 = decision1131.observe(previous.matches(block.getBlockData()));
+			if (decision1131.probe == 3) decision1131 = decision1131.observe(TerrainRecovery.replace(block, proof, previous.proof));
+			boolean restored = decision1131.accept();
+			resolveInstall(BloodRules.bedrock_install(false, true, restored));
 			return;
 		}
-		if (clearsSnow && isExposed()) updateSnowableBlock(block.getRelative(BlockFace.DOWN), false);
 		this.setRevertTime(revertTime);
+	}
+
+	private void resolveInstall(int action) {
+		switch (action) {
+			case BloodRules.BEDROCK_OP_DETACH -> detach();
+			case BloodRules.BEDROCK_OP_RETRY -> revertBlock();
+			case BloodRules.BEDROCK_OP_DISPLACE -> removeBlock(block);
+			default -> throw new IllegalStateException("Unknown terrain installation recovery");
+		}
 	}
 
 	/**
@@ -213,7 +250,18 @@ public class TempBlock {
 
 	/** Returns whether this topmost layer is still visibly installed without loading a chunk. */
 	public boolean isExposed() {
-		return !this.reverted && !this.pendingRestore && TempBlock.get(this.block) == this && this.canReadCurrentBlock() && !externallyReplaced();
+		var policy = BloodGate.TempBlock_isExposed;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> this.reverted;
+		        case 2 -> this.pendingRestore;
+		        case 3 -> TempBlock.get(this.block) == this;
+		        case 4 -> this.canReadCurrentBlock();
+		        case 5 -> externallyReplaced();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/** Only the creating cast publishes a surface. Covered and superseded layers cannot react. */
@@ -229,9 +277,12 @@ public class TempBlock {
 
 	/** Release the published material. Its creating cast may keep the handle in a new phase. */
 	public boolean releaseSurface(ElementalPart expected) {
-		if (expected == ElementalPart.NONE || surface() != expected) return false;
-		if (releaseSurface != null) releaseSurface.accept(this);
-		else revertBlock();
+		boolean requested = expected != ElementalPart.NONE;
+		switch (BloodRules.bedrock_release(requested, requested && surface() == expected, releaseSurface != null)) {
+			case BloodRules.BEDROCK_OP_CALLBACK -> releaseSurface.accept(this);
+			case BloodRules.BEDROCK_OP_REVERT -> revertBlock();
+			default -> { return false; }
+		}
 		return surface() != expected;
 	}
 
@@ -248,15 +299,28 @@ public class TempBlock {
 
 	/** Drop events carry the pre-break data, even when the current block is already air. */
 	public static boolean ownsForEdit(final Block block, final BlockData before) {
-		return before != null && owns(block, before, true);
+		var policy = BloodGate.TempBlock_ownsForEdit;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> before != null;
+		        case 2 -> owns(block, before, true);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private static boolean owns(Block block, BlockData before, boolean edit) {
 		if (block == null) return false;
 		TempBlock top = get(block);
-		if (before != null && before.equals(DISPLACED.get(block))) return true;
-		if (top == null) return TerrainRecovery.owns(block, before, edit);
-		return before != null ? top.matches(before) : top.canReadCurrentBlock() && !top.externallyReplaced();
+		return switch (BloodRules.bedrock_ownership(top != null, before != null,
+				before != null && before.equals(DISPLACED.get(block)))) {
+			case BloodRules.BEDROCK_OP_DISPLACED -> true;
+			case BloodRules.BEDROCK_OP_RECORD -> TerrainRecovery.owns(block, before, edit);
+			case BloodRules.BEDROCK_OP_SNAPSHOT -> top.matches(before);
+			case BloodRules.BEDROCK_OP_LIVE -> top.canReadCurrentBlock() && !top.externallyReplaced();
+			default -> false;
+		};
 	}
 
 	/** Check before an ability borrows an untracked cell. Includes unscanned and malformed records. */
@@ -266,7 +330,15 @@ public class TempBlock {
 
 	/** Bukkit delivers the pre-break data after the live cell may already have changed. */
 	public static boolean owns(final Block block, final BlockData before) {
-		return before != null && owns(block, before, false);
+		var policy = BloodGate.TempBlock_owns;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> before != null;
+		        case 2 -> owns(block, before, false);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/**
@@ -275,9 +347,10 @@ public class TempBlock {
 	 */
 	public boolean forgetIfExternallyChanged() {
 		final var layers = instances_.get(this.block);
-		if (this.reverted || this.inRevertQueue || this.revertTask != null || !this.attachedTempBlocks.isEmpty()
-				|| layers == null || layers.size() != 1 || layers.getFirst() != this
-				|| !this.canReadCurrentBlock() || !this.externallyReplaced()) return false;
+		var gate2359 = BloodGate.TempBlock_forgetIfExternallyChanged_gate1.observe(manualLease(layers));
+		if (gate2359.probe == 2) gate2359 = gate2359.observe(this.canReadCurrentBlock());
+		if (gate2359.probe == 3) gate2359 = gate2359.observe(this.externallyReplaced());
+		if (gate2359.accept()) return false;
 		removeBlock(block);
 		return true;
 	}
@@ -288,23 +361,40 @@ public class TempBlock {
 	 */
 	public boolean commitUnscheduledReplacement(final BlockData expectedSource, final BlockData replacement) {
 		final var layers = instances_.get(this.block);
-		if (expectedSource == null || replacement == null || this.state == null
-				|| this.inRevertQueue || this.revertTask != null || !this.attachedTempBlocks.isEmpty()
-				|| layers == null || layers.size() != 1 || layers.getFirst() != this
-				|| !this.state.getBlockData().equals(expectedSource) || !isExposed()) return false;
-		if (state instanceof TileState || replacement.createBlockState() instanceof TileState || occupied(block, replacement)) return false;
+		var gate2360 = BloodGate.TempBlock_commitUnscheduledReplacement_gate1.observe(expectedSource == null);
+		if (gate2360.probe == 2) gate2360 = gate2360.observe(replacement == null);
+		if (gate2360.probe == 3) gate2360 = gate2360.observe(this.state == null);
+		if (gate2360.probe == 4) gate2360 = gate2360.observe(manualLease(layers));
+		if (gate2360.probe == 5) gate2360 = gate2360.observe(this.state.getBlockData().equals(expectedSource));
+		if (gate2360.probe == 6) gate2360 = gate2360.observe(isExposed());
+		if (gate2360.accept()) return false;
+		var gate2361 = BloodGate.TempBlock_commitUnscheduledReplacement_gate2.observe(state instanceof TileState);
+		if (gate2361.probe == 2) gate2361 = gate2361.observe(replacement.createBlockState() instanceof TileState);
+		if (gate2361.probe == 3) gate2361 = gate2361.observe(occupied(block, replacement));
+		if (gate2361.accept()) return false;
 		detach();
 		try {
 			block.setBlockData(replacement, true);
-			return canReadCurrentBlock() && block.getBlockData().equals(replacement);
+			var decision1132 = BloodGate.TempBlock_commitUnscheduledReplacement_decision1.observe(canReadCurrentBlock());
+			if (decision1132.probe == 2) decision1132 = decision1132.observe(block.getBlockData().equals(replacement));
+			return decision1132.accept();
 		} finally {
-			if (get(block) == null && canReadCurrentBlock() && matches(block.getBlockData())
-					&& !replacement.equals(newData) && TerrainRecovery.current(block, proof)) {
+			var gate2362 = BloodGate.TempBlock_commitUnscheduledReplacement_gate3.observe(get(block) == null);
+			if (gate2362.probe == 2) gate2362 = gate2362.observe(canReadCurrentBlock());
+			if (gate2362.probe == 3) gate2362 = gate2362.observe(matches(block.getBlockData()));
+			if (gate2362.probe == 4) gate2362 = gate2362.observe(replacement.equals(newData));
+			if (gate2362.probe == 5) gate2362 = gate2362.observe(TerrainRecovery.current(block, proof));
+			if (gate2362.accept()) {
 				reverted = false;
 				put(block, this);
 				revertBlock();
 			} else TerrainRecovery.replace(block, proof, null);
 		}
+	}
+
+	private boolean manualLease(LinkedList<TempBlock> layers) {
+		return BloodRules.terrain_manual_lease(reverted, inRevertQueue, revertTask != null, !attachedTempBlocks.isEmpty(),
+				layers == null ? 0 : layers.size(), layers != null && !layers.isEmpty() && layers.getFirst() == this);
 	}
 
 	private boolean canReadCurrentBlock() {
@@ -323,9 +413,9 @@ public class TempBlock {
 	public static boolean occupied(Block block, BlockData replacement) {
 		if (!replacement.getMaterial().isSolid()) return false;
 		if (!loaded(block)) return true;
-		final int x = block.getX(), y = block.getY(), z = block.getZ();
-		final double edge = 1e-7;
-		var bounds = new BoundingBox(x + edge, y + edge, z + edge, x + 1 - edge, y + 1 - edge, z + 1 - edge);
+		double[] box = new double[6];
+		if (!BloodRules.recover_bounds(block.getX(), block.getY(), block.getZ(), box)) return true;
+		var bounds = new BoundingBox(box[0], box[1], box[2], box[3], box[4], box[5]);
 		return !block.getWorld().getNearbyEntities(bounds,
 				e -> e instanceof LivingEntity && e.isValid() && !e.isDead()).isEmpty();
 	}
@@ -353,27 +443,44 @@ public class TempBlock {
 	}
 
 	public static boolean isTempBlock(final Block block) {
-		return block != null && instances_.containsKey(block);
+		var policy = BloodGate.TempBlock_isTempBlock;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> block != null;
+		        case 2 -> instances_.containsKey(block);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/** Retire only contiguous exposed flame layers that cover air. Callers authorize the cell first. */
 	public static boolean extinguishFire(Block block) {
 		TempBlock top = get(block);
-		if (top == null || top.pendingRestore || !top.canReadCurrentBlock() || top.externallyReplaced()) return false;
-		List<TempBlock> flames = new ArrayList<>();
-		Material below = top.state.getType();
-		var layers = instances_.get(block).descendingIterator();
-		while (layers.hasNext()) {
+		var gate2363 = BloodGate.TempBlock_extinguishFire_gate1.observe(top == null);
+		if (gate2363.probe == 2) gate2363 = gate2363.observe(top.pendingRestore);
+		if (gate2363.probe == 3) gate2363 = gate2363.observe(top.canReadCurrentBlock());
+		if (gate2363.probe == 4) gate2363 = gate2363.observe(top.externallyReplaced());
+		if (gate2363.accept()) return false;
+		var stack = instances_.get(block);
+		int[] kinds = new int[Math.min(65, stack.size())];
+		var layers = stack.descendingIterator();
+		for (int i = 0; i < kinds.length; i++) {
 			TempBlock layer = layers.next();
 			Material type = layer.newData.getMaterial();
-			if (type != Material.FIRE && type != Material.SOUL_FIRE) {
-				below = type;
+			var gate2364 = BloodGate.TempBlock_extinguishFire_gate2.observe(type != Material.FIRE);
+			if (gate2364.probe == 2) gate2364 = gate2364.observe(type != Material.SOUL_FIRE);
+			if (gate2364.accept()) {
+				kinds[i] = type.isAir() ? 0 : 2;
 				break;
 			}
-			if (flames.size() >= 64 || layer.pendingRestore) return false;
-			flames.add(layer);
+			kinds[i] = layer.pendingRestore ? -1 : 1;
 		}
-		if (flames.isEmpty() || !below.isAir()) return false;
+		int count = BloodRules.terrain_flame_depth(kinds, top.state.getType().isAir());
+		if (count == 0) return false;
+		List<TempBlock> flames = new ArrayList<>(count);
+		layers = stack.descendingIterator();
+		while (flames.size() < count) flames.add(layers.next());
 		// Avoid intermediate flame writes. All the handles are retired before any callback can reenter.
 		for (int i = 1; i < flames.size(); i++) flames.get(i).detach();
 		top.revertBlock();
@@ -431,8 +538,11 @@ public class TempBlock {
 			}
 			// Same-material tile toggles have no durable proof. Only touch the already
 			// resident block, with no physics or tile inventory replacement.
-			if (top.state instanceof TileState && top.canReadCurrentBlock() && top.matches(block.getBlockData())
-					&& !top.state.getBlockData().equals(top.newData)) block.setBlockData(top.state.getBlockData(), false);
+			var liveBranch677 = BloodGate.TempBlock_removeAllInChunk_branch1.observe(top.state instanceof TileState);
+			if (liveBranch677.probe == 2) liveBranch677 = liveBranch677.observe(top.canReadCurrentBlock());
+			if (liveBranch677.probe == 3) liveBranch677 = liveBranch677.observe(top.matches(block.getBlockData()));
+			if (liveBranch677.probe == 4) liveBranch677 = liveBranch677.observe(top.state.getBlockData().equals(top.newData));
+			if (liveBranch677.accept()) block.setBlockData(top.state.getBlockData(), false);
 		}
 	}
 
@@ -466,16 +576,23 @@ public class TempBlock {
 		for (Block block : List.copyOf(blocks)) {
 			var layers = instances_.get(block);
 			if (layers == null) continue;
-			if (block.getWorld() != chunk.getWorld()) {
-				// Reloading the same world can produce new Bukkit wrappers. Never write via
-				// the stale BlockState or claim a different world's coordinates.
-				if (!layers.getLast().pendingRestore) continue;
-				if (block.getY() < chunk.getWorld().getMinHeight() || block.getY() >= chunk.getWorld().getMaxHeight()) {
-					removeBlock(block);
-					continue;
-				}
+			boolean sameWorld = block.getWorld() == chunk.getWorld();
+			var decision1133 = BloodGate.TempBlock_retryLiveLayers_decision1.observe(sameWorld);
+			if (decision1133.probe == 2) decision1133 = decision1133.observe(layers.getLast().pendingRestore);
+			boolean pending = decision1133.accept();
+			int route = BloodRules.bedrock_reload(sameWorld, pending, pending ? block.getY() : 0,
+					pending ? chunk.getWorld().getMinHeight() : 0, pending ? chunk.getWorld().getMaxHeight() : 0);
+			if (route == 0) continue;
+			if (route == BloodRules.BEDROCK_OP_DISPLACE) {
+				removeBlock(block);
+				continue;
+			}
+			if (route == BloodRules.BEDROCK_OP_REBIND) {
+				// Reloading the same world can produce new Bukkit wrappers.
 				Block current = chunk.getBlock(block.getX() & 15, block.getY(), block.getZ() & 15);
-				if (get(current) != null && get(current) != layers.getLast()) {
+				var gate2365 = BloodGate.TempBlock_retryLiveLayers_gate1.observe(get(current) != null);
+				if (gate2365.probe == 2) gate2365 = gate2365.observe(get(current) != layers.getLast());
+				if (gate2365.accept()) {
 					removeBlock(block);
 					continue;
 				}
@@ -494,8 +611,13 @@ public class TempBlock {
 
 	private void closeForUnload(boolean unloading) {
 		revertBlock();
-		if (unloading && !reverted && pendingRestore && proof != null && get(block) == this
-				&& instances_.get(block).size() == 1 && (!canReadCurrentBlock() || TerrainRecovery.current(block, proof))) {
+		if (!unloading) return;
+		var remaining = instances_.get(block);
+		var liveBranch678 = BloodGate.TempBlock_closeForUnload_branch1.observe(BloodRules.recover_handoff(unloading, reverted, pendingRestore, proof != null, get(block) == this,
+				remaining == null ? 0 : remaining.size()));
+		if (liveBranch678.probe == 2) liveBranch678 = liveBranch678.observe(canReadCurrentBlock());
+		if (liveBranch678.probe == 3) liveBranch678 = liveBranch678.observe(TerrainRecovery.current(block, proof));
+		if (liveBranch678.accept()) {
 			// Its saved chunk now carries the obligation without holding a world or ability in memory.
 			detach();
 			finishRevert();
@@ -536,7 +658,10 @@ public class TempBlock {
 	private static void unindex(Block block) {
 		ChunkKey key = ChunkKey.of(block);
 		Set<Block> blocks = BY_CHUNK.get(key);
-		if (blocks != null && blocks.remove(block) && blocks.isEmpty()) BY_CHUNK.remove(key);
+		var effectGate456 = BloodGate.TempBlock_unindex_effect1.observe(blocks != null);
+		if (effectGate456.probe == 2) effectGate456 = effectGate456.observe(blocks.remove(block));
+		if (effectGate456.probe == 3) effectGate456 = effectGate456.observe(blocks.isEmpty());
+		if (effectGate456.accept()) BY_CHUNK.remove(key);
 	}
 
 	/**
@@ -602,9 +727,7 @@ public class TempBlock {
 
 	public long getRevertTime() {
 		if (!inRevertQueue) return 0L;
-		long now = System.currentTimeMillis();
-		long remaining = Math.max(0, revertTick - CoreAbility.getCurrentTick());
-		return remaining > (Long.MAX_VALUE - now) / 50L ? Long.MAX_VALUE : now + remaining * 50L;
+		return BloodRules.terrain_revert_time(CoreAbility.getCurrentTick(), revertTick, System.currentTimeMillis());
 	}
 
 	/**
@@ -612,9 +735,12 @@ public class TempBlock {
 	 * @param revertTime The time it takes to revert. In milliseconds.
 	 */
 	public void setRevertTime(final long revertTime) {
-		if (revertTime <= 0 || reverted || pendingRestore) return;
+		var gate2366 = BloodGate.TempBlock_setRevertTime_gate1.observe(revertTime <= 0);
+		if (gate2366.probe == 2) gate2366 = gate2366.observe(reverted);
+		if (gate2366.probe == 3) gate2366 = gate2366.observe(pendingRestore);
+		if (gate2366.accept()) return;
 		if (inRevertQueue) REVERT_QUEUE.remove(this);
-		revertTick = CoreAbility.getCurrentTick() + 1L + (revertTime - 1L) / 50L;
+		revertTick = BloodRules.terrain_revert_tick(CoreAbility.getCurrentTick(), revertTime);
 		inRevertQueue = true;
 		REVERT_QUEUE.add(this);
 	}
@@ -633,55 +759,87 @@ public class TempBlock {
 
 	public void revertBlock() {
 		var layers = instances_.get(block);
-		if (reverted || layers == null || !layers.contains(this)) return;
-		if (layers.getLast() == this && !canReadCurrentBlock()) {
-			defer();
-			return;
+		var gate2367 = BloodGate.TempBlock_revertBlock_gate1.observe(reverted);
+		if (gate2367.probe == 2) gate2367 = gate2367.observe(layers == null);
+		if (gate2367.probe == 3) gate2367 = gate2367.observe(layers.contains(this));
+		if (gate2367.accept()) return;
+		TempBlock top = layers.getLast();
+		boolean readable = top.canReadCurrentBlock();
+		int plan = BloodRules.bedrock_unwind(top == this, readable, readable && top.externallyReplaced(), layers.size());
+		TempBlock below = null;
+		BlockData target = null;
+		for (; plan != 0; plan >>>= 4) {
+			switch (plan & 15) {
+				case BloodRules.BEDROCK_OP_DEFER -> defer();
+				case BloodRules.BEDROCK_OP_DISPLACE -> removeBlock(block);
+				case BloodRules.BEDROCK_OP_LOWER -> below = layers.get(layers.size() - 2);
+				case BloodRules.BEDROCK_OP_CLEAR -> {
+					target = below == null ? state.getBlockData() : below.newData;
+					var gate2368 = BloodGate.TempBlock_revertBlock_gate2.observe(target.equals(newData));
+					if (gate2368.probe == 2) gate2368 = gate2368.observe(occupied(block, target));
+					if (gate2368.accept()) {
+						defer();
+						return;
+					}
+				}
+				case BloodRules.BEDROCK_OP_RECEIPT -> {
+					if (!TerrainRecovery.replace(block, proof, below.proof)) {
+						defer();
+						return;
+					}
+				}
+				case BloodRules.BEDROCK_OP_DETACH -> detach();
+				case BloodRules.BEDROCK_OP_RESTORE -> restoreExposed(below, target);
+				case BloodRules.BEDROCK_OP_FINISH -> finishRevert();
+				default -> throw new IllegalStateException("Unknown terrain restoration step");
+			}
 		}
-		if (layers.getLast().canReadCurrentBlock() && layers.getLast().externallyReplaced()) {
-			// A foreign edit supersedes the whole displaced stack. Revealing any lower
-			// layer would overwrite it, and reverting the original could duplicate drops.
-			removeBlock(block);
-			return;
-		}
+	}
 
-		boolean exposed = layers.getLast() == this;
-		TempBlock below = exposed && layers.size() > 1 ? layers.get(layers.size() - 2) : null;
-		BlockData target = below == null ? state.getBlockData() : below.newData;
-		if (exposed && !target.equals(newData) && occupied(block, target)) {
-			defer();
-			return;
+	private void restoreExposed(TempBlock below, BlockData target) {
+		boolean restored;
+		try {
+			if (below == null) revertState();
+			else if (!target.equals(block.getBlockData())) block.setBlockData(target, below.flowingMelt || applyPhysics(target.getMaterial()));
+			var decision1134 = BloodGate.TempBlock_restoreExposed_decision1.observe(canReadCurrentBlock());
+			if (decision1134.probe == 2) decision1134 = decision1134.observe(target.equals(block.getBlockData()));
+			restored = decision1134.accept();
+		} catch (RuntimeException unavailable) {
+			restored = false;
+			if (!pendingRestore) ProjectSevenHavens.plugin.getLogger().log(java.util.logging.Level.WARNING,
+					"Temporary block restoration interrupted", unavailable);
 		}
-		if (below != null && !TerrainRecovery.replace(block, proof, below.proof)) {
-			defer();
-			return;
+		var decision1135 = BloodGate.TempBlock_restoreExposed_decision2.observe(restored);
+		if (decision1135.probe == 2) decision1135 = decision1135.observe(get(block) == below);
+		boolean sameHead = decision1135.accept();
+		var decision1136 = BloodGate.TempBlock_restoreExposed_decision3.observe(sameHead);
+		if (decision1136.probe == 2) decision1136 = decision1136.observe(canReadCurrentBlock());
+		boolean loaded = decision1136.accept();
+		int recovery = BloodRules.bedrock_restored(restored, below != null, sameHead, loaded,
+				loaded && matches(block.getBlockData()));
+		for (; recovery != 0; recovery >>>= 4) {
+			switch (recovery & 15) {
+				case BloodRules.RECOVER_OP_REOPEN -> {
+					var gate2369 = BloodGate.TempBlock_restoreExposed_gate1.observe(below == null);
+					if (gate2369.probe == 2) gate2369 = gate2369.observe(TerrainRecovery.replace(block, below.proof, proof));
+					if (gate2369.accept()) {
+						reverted = false;
+						put(block, this);
+						defer();
+						return;
+					}
+				}
+				case BloodRules.RECOVER_OP_CHECK_LOWER -> {
+					var effectGate457 = BloodGate.TempBlock_restoreExposed_effect1.observe(get(block) == below);
+					if (effectGate457.probe == 2) effectGate457 = effectGate457.observe(canReadCurrentBlock());
+					if (effectGate457.probe == 3) effectGate457 = effectGate457.observe(below.externallyReplaced());
+					if (effectGate457.accept()) removeBlock(block);
+				}
+				case BloodRules.RECOVER_OP_FORGET -> TerrainRecovery.replace(block, proof, null);
+				case BloodRules.BEDROCK_OP_FINISH -> finishRevert();
+				default -> throw new IllegalStateException("Unknown terrain recovery step");
+			}
 		}
-		detach();
-		if (exposed) {
-			boolean restored;
-			try {
-				if (below == null) revertState();
-				else if (!target.equals(block.getBlockData())) block.setBlockData(target, applyPhysics(target.getMaterial()));
-				restored = canReadCurrentBlock() && target.equals(block.getBlockData());
-			} catch (RuntimeException unavailable) {
-				restored = false;
-				if (!pendingRestore) ProjectSevenHavens.plugin.getLogger().log(java.util.logging.Level.WARNING,
-						"Temporary block restoration interrupted", unavailable);
-			}
-			if (!restored && get(block) == below && (!canReadCurrentBlock() || matches(block.getBlockData()))
-					&& (below == null || TerrainRecovery.replace(block, below.proof, proof))) {
-				// Retry a rejected write only if no callback replaced the exposed layer.
-				reverted = false;
-				put(block, this);
-				defer();
-				return;
-			}
-			if (!restored && below != null && get(block) == below && canReadCurrentBlock() && below.externallyReplaced()) {
-				removeBlock(block);
-			}
-			if (below == null) TerrainRecovery.replace(block, proof, null);
-		}
-		finishRevert();
 	}
 
 	private void detach() {
@@ -691,18 +849,30 @@ public class TempBlock {
 	}
 
 	private boolean externallyReplaced() {
-		return !matches(block.getBlockData()) || !TerrainRecovery.current(block, proof);
+		var policy = BloodGate.TempBlock_externallyReplaced;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> matches(block.getBlockData());
+		        case 2 -> TerrainRecovery.current(block, proof);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean matches(BlockData data) {
-		Material type = newData.getMaterial();
+		return matchesInstalled(newData, data);
+	}
+
+	static boolean matchesInstalled(BlockData expected, BlockData data) {
+		Material type = expected.getMaterial();
 		// Ignore natural flame aging only. A changed attachment face is a different state.
 		if (type == Material.FIRE && data.getMaterial() == type && data.clone() instanceof org.bukkit.block.data.Ageable current
-				&& newData instanceof org.bukkit.block.data.Ageable installed) {
+				&& expected instanceof org.bukkit.block.data.Ageable installed) {
 			current.setAge(installed.getAge());
 			return current.equals(installed);
 		}
-		return data.equals(newData);
+		return data.equals(expected);
 	}
 
 	private void finishRevert() {
@@ -720,12 +890,10 @@ public class TempBlock {
 	private void revertState() {
 		// Only block data was borrowed. In particular, do not rewind an existing campfire's contents.
 		BlockData original = state.getBlockData();
-		if (!block.getBlockData().equals(original))
-			block.setBlockData(original, flowingMelt || applyPhysics(state.getType()) && !(original instanceof Bisected));
-		if (this.state.getType() == Material.SNOW && !(ability.orElse(null) instanceof EarthAbility)
-				&& canReadCurrentBlock() && block.getType() == Material.SNOW) {
-			updateSnowableBlock(block.getRelative(BlockFace.DOWN), true);
-		}
+		boolean changed = !block.getBlockData().equals(original);
+		int flags = BloodRules.recover_restore_flags(changed, flowingMelt,
+				changed && !flowingMelt && applyPhysics(state.getType()), original instanceof Bisected);
+		if ((flags & 1) != 0) block.setBlockData(original, (flags & 2) != 0);
 	}
 
 	/**
@@ -781,8 +949,16 @@ public class TempBlock {
 	}
 
 	public void setState(final BlockState newstate) {
-		if (reverted || pendingRestore || newstate == null || !newstate.isPlaced() || !block.equals(newstate.getBlock())
-				|| newstate instanceof TileState || state instanceof TileState || !isExposed() || instances_.get(block).size() != 1) return;
+		var decision1137 = BloodGate.TempBlock_setState_decision1.observe(reverted);
+		if (decision1137.probe == 2) decision1137 = decision1137.observe(pendingRestore);
+		if (decision1137.probe == 3) decision1137 = decision1137.observe(newstate != null);
+		if (decision1137.probe == 4) decision1137 = decision1137.observe(newstate.isPlaced());
+		boolean placed = decision1137.accept();
+		var decision1138 = BloodGate.TempBlock_setState_decision2.observe(placed);
+		if (decision1138.probe == 2) decision1138 = decision1138.observe(block.equals(newstate.getBlock()));
+		boolean same = decision1138.accept();
+		if (!BloodRules.bedrock_state(!reverted, pendingRestore, placed, same, newstate instanceof TileState,
+				state instanceof TileState) || !isExposed() || instances_.get(block).size() != 1) return;
 		var next = TerrainRecovery.proof(block, newstate.getBlockData(), newData);
 		if (!TerrainRecovery.replace(block, proof, next)) return;
 		proof = next;
@@ -799,22 +975,38 @@ public class TempBlock {
 	}
 
 	public void setType(final BlockData data) {
-		if (isReverted() || pendingRestore || state instanceof TileState && state.getType() != data.getMaterial()) return;
+		var gate2371 = BloodGate.TempBlock_setType_gate1.observe(isReverted());
+		if (gate2371.probe == 2) gate2371 = gate2371.observe(pendingRestore);
+		if (gate2371.accept()) return;
 		var layers = instances_.get(block);
-		if (layers == null || !layers.contains(this)) return;
-		if (layers.getLast() == this) {
-			if (!canReadCurrentBlock()) return;
-			if (externallyReplaced()) {
-				revertBlock();
-				return;
-			}
+		var liveBranch679 = BloodGate.TempBlock_setType_branch1.observe(layers == null);
+		if (liveBranch679.probe == 2) liveBranch679 = liveBranch679.observe(layers.contains(this));
+		if (liveBranch679.accept()) return;
+		var decision1139 = BloodGate.TempBlock_setType_decision1.observe(state instanceof TileState);
+		if (decision1139.probe == 2) decision1139 = decision1139.observe(state.getType() == data.getMaterial());
+		boolean sameKind = decision1139.accept();
+		boolean top = layers.getLast() == this;
+		var decision1140 = BloodGate.TempBlock_setType_decision2.observe(top);
+		if (decision1140.probe == 2) decision1140 = decision1140.observe(sameKind);
+		if (decision1140.probe == 3) decision1140 = decision1140.observe(canReadCurrentBlock());
+		boolean readable = decision1140.accept();
+		int action = BloodRules.recover_retype(top, readable, readable && externallyReplaced(), newData.equals(data),
+				state instanceof TileState, sameKind);
+		if (action == 0) return;
+		if (action == BloodRules.RECOVER_OP_RETIRE) {
+			revertBlock();
+			return;
 		}
-		if (newData.equals(data)) return;
-		boolean exposed = layers.getLast() == this;
-		if (!(state instanceof TileState) && data.createBlockState() instanceof TileState
-				|| exposed && occupied(block, data)) return;
+		boolean exposed = action == BloodRules.RECOVER_OP_VISIBLE;
+		var gate2372 = BloodGate.TempBlock_setType_gate2.observe(state instanceof TileState);
+		if (gate2372.probe == 2) gate2372 = gate2372.observe(data.createBlockState() instanceof TileState);
+		if (gate2372.probe == 3) gate2372 = gate2372.observe(exposed);
+		if (gate2372.probe == 4) gate2372 = gate2372.observe(occupied(block, data));
+		if (gate2372.accept()) return;
 		var next = state instanceof TileState ? null : TerrainRecovery.proof(block, state.getBlockData(), data);
-		if (exposed && !TerrainRecovery.replace(block, proof, next)) return;
+		var gate2373 = BloodGate.TempBlock_setType_gate3.observe(exposed);
+		if (gate2373.probe == 2) gate2373 = gate2373.observe(TerrainRecovery.replace(block, proof, next));
+		if (gate2373.accept()) return;
 		var prior = proof;
 		BlockData old = newData;
 		proof = next;
@@ -823,8 +1015,14 @@ public class TempBlock {
 			try {
 				block.setBlockData(newData, applyPhysics(newData.getMaterial()));
 			} finally {
-				if (get(block) == this && proof == next && canReadCurrentBlock() && externallyReplaced()) {
-					if (block.getBlockData().equals(old) && TerrainRecovery.replace(block, next, prior)) {
+				var gate2374 = BloodGate.TempBlock_setType_gate4.observe(get(block) == this);
+				if (gate2374.probe == 2) gate2374 = gate2374.observe(proof == next);
+				if (gate2374.probe == 3) gate2374 = gate2374.observe(canReadCurrentBlock());
+				if (gate2374.probe == 4) gate2374 = gate2374.observe(externallyReplaced());
+				if (gate2374.accept()) {
+					var gate2375 = BloodGate.TempBlock_setType_gate5.observe(block.getBlockData().equals(old));
+					if (gate2375.probe == 2) gate2375 = gate2375.observe(TerrainRecovery.replace(block, next, prior));
+					if (gate2375.accept()) {
 						proof = prior;
 						newData = old;
 					} else removeBlock(block);
@@ -858,20 +1056,27 @@ public class TempBlock {
 	 * @return True if physics should be applied
 	 */
 	public static boolean applyPhysics(Material material) {
-		return GeneralMethods.isLightEmitting(material) || (material == Material.FIRE && FireAbility.canFireGrief());
+		var policy = BloodGate.TempBlock_applyPhysics;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> GeneralMethods.isLightEmitting(material);
+		        case 2 -> material == Material.FIRE;
+		        case 3 -> FireAbility.canFireGrief();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/**
-	 * Update grass blocks
-	 * @param b The block
-	 * @param snowy If its snowy
+	 * Update a snowable support through its own exposed layer and recovery receipt.
+	 * @param b The block held by this layer
+	 * @param snowy Whether to display snow
 	 */
-	public void updateSnowableBlock(Block b, boolean snowy){
-		if (b.getBlockData() instanceof Snowable){
-			final Snowable snowable = (Snowable) b.getBlockData();
-			snowable.setSnowy(snowy);
-			b.setBlockData(snowable);
-		}
+	public void updateSnowableBlock(Block b, boolean snowy) {
+		if (b == null || !b.equals(block) || !isExposed() || !(getBlockData() instanceof Snowable snowable)) return;
+		snowable.setSnowy(snowy);
+		setType(snowable);
 	}
 
 	@Override
@@ -896,12 +1101,14 @@ public class TempBlock {
 			finishUnloads();
 			TerrainRecovery.tick();
 			final long tick = CoreAbility.getCurrentTick();
-			int retries = Math.min(16, RETRY.size());
+			int retries = RETRY.isEmpty() ? 0 : BloodRules.recover_budget(BloodRules.RECOVER_OP_RETRY, RETRY.size(), true, tick, 0);
 			while (retries-- > 0 && !RETRY.isEmpty()) {
 				TempBlock retry = RETRY.removeFirst();
 				retry.closeForUnload(!retry.canReadCurrentBlock());
 			}
-			int budget = 1024;
+			if (REVERT_QUEUE.isEmpty()) return;
+			int budget = BloodRules.recover_budget(BloodRules.RECOVER_OP_DEADLINES, REVERT_QUEUE.size(), true,
+					tick, REVERT_QUEUE.first().revertTick);
 			while (budget-- > 0 && !REVERT_QUEUE.isEmpty()) {
 				final TempBlock tempBlock = REVERT_QUEUE.first();
 				if (tick >= tempBlock.revertTick) {

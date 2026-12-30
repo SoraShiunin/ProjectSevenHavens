@@ -1,0 +1,259 @@
+// Stage element edits against snapshots. The event host commits only if the
+// caller, permission, temporary bar and profile still agree after all vetoes.
+// links = 0 unrelated, 1 loses its last parent, 2 has another parent.
+// The return value requests automatic child grants for the selected parents.
+pub fn chat_elements(removing: bool, replacing: bool, child_edit: bool, existing: [i32], links: [i32], mut keep: [i32], mut append: [i32]) -> bool {
+    if keep.len() < links.len() || existing.len() != append.len() { return false }
+    let parents = keep.len() - links.len()
+    let reset_all = !child_edit && (if removing { existing.len() == 0 } else { replacing })
+    let index: i32 = if existing.len() == 0 { -1 } else { existing[0] }
+    for i in 0..parents {
+        let discard = reset_all || (removing && !child_edit && i.to_i32() == index)
+        keep[i] = if discard { 0 } else { 1 }
+    }
+    for i in 0..links.len() {
+        let affected = if child_edit { i.to_i32() == index } else { links[i] == 1 }
+        keep[parents + i] = if reset_all || (removing && affected) { 0 } else { 1 }
+    }
+    for i in 0..existing.len() {
+        append[i] = if removing || (!reset_all && existing[i] >= 0) { 0 } else if child_edit { 2 } else { 1 }
+    }
+    !child_edit && !removing
+}
+
+// Yield to a newly occupied vanilla sidebar, never take another plugin's board.
+pub fn chat_visibility(attached: bool, main_owned: bool, occupied: bool) -> i32 {
+    if attached {
+        if main_owned && occupied { return 1 }
+        return 2
+    }
+    if main_owned && !occupied { return 3 }
+    0
+}
+
+// In decimal, reserve a digit for the unit and two for a partial unit.
+// Round milliseconds upwards before choosing seconds, minutes, hours or days.
+pub fn chat_clock(millis: i64) -> i64 {
+    if millis <= 0 { return 0 }
+    let seconds: i64 = 1 + (millis - 1) / 1000
+    if seconds >= 86400 {
+        if seconds % 86400 == 0 { return seconds / 86400 * 1000 + 3 }
+        return seconds / 86400 * 1000 + 4
+    }
+    if seconds >= 3600 { return seconds / 3600 * 1000 + seconds % 3600 / 60 * 10 + 2 }
+    if seconds >= 60 { return seconds / 60 * 1000 + seconds % 60 * 10 + 1 }
+    seconds * 1000
+}
+
+// Built-in aliases return the two ASCII spans in one buffer, with the
+// owner length at offset 0. Custom lanes preserve the original UTF-16 key.
+priv fn chat_alias(owner: str, lane: str, mut label: [i32]) -> i32 {
+    if label.len() <= owner.len() + lane.len() { return -1 }
+    label[0] = owner.len().to_i32()
+    for i in 0..owner.len() { label[1 + i] = owner.byte(i).to_i32() }
+    for i in 0..lane.len() { label[1 + owner.len() + i] = lane.byte(i).to_i32() }
+    (owner.len() + lane.len()).to_i32()
+}
+
+pub fn chat_timer(key: [i32], mut label: [i32]) -> i32 {
+    if general_exact(key, "BlazeArc") { return chat_alias("Blaze", "Arc", mut label) }
+    if general_exact(key, "BlazeRing") { return chat_alias("Blaze", "Ring", mut label) }
+    if general_exact(key, "PhaseChangeFreeze") { return chat_alias("PhaseChange", "Freeze", mut label) }
+    if general_exact(key, "PhaseChangeMelt") { return chat_alias("PhaseChange", "Melt", mut label) }
+    if general_exact(key, "IceSpikeBlast") { return chat_alias("IceSpike", "Blast", mut label) }
+    if general_exact(key, "IceSpikePillar") { return chat_alias("IceSpike", "Pillar", mut label) }
+    if general_exact(key, "IceSpikePillarField") { return chat_alias("IceSpike", "PillarField", mut label) }
+    if general_exact(key, "IceSpikeField") { return chat_alias("IceSpike", "Field", mut label) }
+    if general_exact(key, "RaiseEarthPillar") { return chat_alias("RaiseEarth", "Pillar", mut label) }
+    if general_exact(key, "RaiseEarthWall") { return chat_alias("RaiseEarth", "Wall", mut label) }
+    if general_exact(key, "CollapsePillar") { return chat_alias("Collapse", "Pillar", mut label) }
+    if general_exact(key, "CollapseWall") { return chat_alias("Collapse", "Wall", mut label) }
+    if general_exact(key, "HeatControlExtinguish") { return chat_alias("HeatControl", "Extinguish", mut label) }
+    if general_exact(key, "SurgeWall") { return chat_alias("Surge", "Wall", mut label) }
+    if general_exact(key, "SurgeWave") { return chat_alias("Surge", "Wave", mut label) }
+    if general_exact(key, "TorrentWave") { return chat_alias("Torrent", "Wave", mut label) }
+    if general_exact(key, "SpoutHop") { return chat_alias("WaterSpout", "Hop", mut label) }
+    if general_exact(key, "WaterSpoutWave") { return chat_alias("WaterSpout", "Wave", mut label) }
+    if general_exact(key, "OctopusAttack") { return chat_alias("OctopusForm", "Attack", mut label) }
+    if general_exact(key, "Dash") { return chat_alias("Agility", "Dash", mut label) }
+    if general_exact(key, "Soar") { return chat_alias("Agility", "Soar", mut label) }
+    if general_exact(key, "Agility2Dash") { return chat_alias("Agility2", "Dash", mut label) }
+    if general_exact(key, "Agility2Soar") { return chat_alias("Agility2", "Soar", mut label) }
+    if general_exact(key, "DarkDash") { return chat_alias("DarkAgility", "Dash", mut label) }
+    if general_exact(key, "DarkSoar") { return chat_alias("DarkAgility", "Soar", mut label) }
+    if general_exact(key, "LightDash") { return chat_alias("LightAgility", "Dash", mut label) }
+    if general_exact(key, "LightSoar") { return chat_alias("LightAgility", "Soar", mut label) }
+    if general_exact(key, "SelfScaleJump") { return chat_alias("SelfScale", "Jump", mut label) }
+    if general_exact(key, "SelfScaleBreak") { return chat_alias("SelfScale", "Break", mut label) }
+    if general_exact(key, "SelfScaleRelease") { return chat_alias("SelfScale", "EnergyRelease", mut label) }
+    if general_exact(key, "LightFormFragment0") { return chat_alias("LightForm", "Fragment 1", mut label) }
+    if general_exact(key, "LightFormFragment1") { return chat_alias("LightForm", "Fragment 2", mut label) }
+    if general_exact(key, "LightFormFragment2") { return chat_alias("LightForm", "Fragment 3", mut label) }
+    if general_exact(key, "LightFormFragment3") { return chat_alias("LightForm", "Fragment 4", mut label) }
+    if general_exact(key, "FireSki") { return chat_alias("FireJet", "Ski", mut label) }
+    for i in 0..key.len() {
+        let ch = key[i]
+        if ch == 58 || ch == 32 || ch == 95 || ch == 46 { return -1 - i.to_i32() }
+    }
+    -1 - key.len().to_i32()
+}
+
+// Drop bound moves (zero) and repeated names within each recipe. Prefer
+// the shorter missing list, breaking ties in favor of the main sequence.
+pub fn chat_missing(steps: [i32], split: i32, mut seen: [i32], mut selected: [i32]) -> i32 {
+    if steps.len() == 0 || split < 0 || split.to_u64() > steps.len() || selected.len() < steps.len() { return -1 }
+    let first: u64 = 0
+    let size: u64 = 0
+    for i in 0..steps.len() {
+        let id = steps[i]
+        if id == 0 { continue }
+        if id < 0 || id.to_u64() >= seen.len() { return -1 }
+        let sequence: i32 = if i < split.to_u64() { 1 } else { 2 }
+        if seen[id.to_u64()] == sequence { continue }
+        seen[id.to_u64()] = sequence
+        selected[size] = i.to_i32()
+        size += 1
+        if sequence == 1 { first += 1 }
+    }
+    let other = size - first
+    if split == 0 || (split.to_u64() < steps.len() && other < first) {
+        for i in 0..other { selected[i] = selected[first + i] }
+        return other.to_i32()
+    }
+    first.to_i32()
+}
+
+// Personal names win for self, qualified external assignments win for others.
+// 0 absent, 1 personal, 2 authorized or starter, 3 needs external permission.
+pub fn chat_preset_load(other: bool, personal: bool, external: bool, starter: bool) -> i32 {
+    if external && (other || !personal) {
+        if other || starter { return 2 }
+        return 3
+    }
+    if personal { return 1 }
+    0
+}
+
+priv fn chat_name_char(ch: i32) -> bool {
+    ch == 95 || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57)
+}
+
+// Legacy names exclude a punctuation set. Short lowercase identifiers
+// additionally admit internal or final hyphens. Preserve Java's non-DOTALL
+// match for Unicode line separators and reject all ISO controls first.
+pub fn chat_preset_name(chars: [i32], blank: bool, reserved_name: bool) -> bool {
+    if blank || reserved_name || chars.len() == 0 || chars.len() > 255 { return false }
+    let short_name = chars.len() <= 32
+    let forbidden = false
+    let multiline = false
+    for i in 0..chars.len() {
+        let ch = chars[i]
+        if ch < 32 || (ch >= 127 && ch <= 159) { return false }
+        if ch == 8232 || ch == 8233 { multiline = true }
+        if !chat_name_char(ch) && !(i > 0 && ch == 45) { short_name = false }
+        if (ch >= 33 && ch <= 47) || (ch >= 58 && ch <= 64) || (ch >= 91 && ch <= 94) || ch == 96 || ch == 123 || ch == 125 {
+            forbidden = true
+        }
+    }
+    !forbidden || short_name || multiline
+}
+
+priv fn chat_hex(ch: i32, lowercase: bool) -> i32 {
+    if ch >= 48 && ch <= 57 { return ch - 48 }
+    if ch >= 97 && ch <= 102 { return ch - 87 }
+    if !lowercase && ch >= 65 && ch <= 70 { return ch - 55 }
+    -1
+}
+
+pub fn chat_rgb(chars: [i32], hash_required: bool, lowercase: bool) -> i32 {
+    let start: u64 = 0
+    if chars.len() == 7 && chars[0] == 35 { start = 1 }
+    if chars.len() != start + 6 || (hash_required && start == 0) { return -1 }
+    let rgb: i32 = 0
+    for i in start..chars.len() {
+        let digit = chat_hex(chars[i], lowercase)
+        if digit < 0 { return -1 }
+        rgb = rgb * 16 + digit
+    }
+    rgb
+}
+
+// Reject malformed identifiers before the host schedules any offline lookup.
+pub fn chat_identity(chars: [i32]) -> i32 {
+    if chars.len() == 36 {
+        for i in 0..chars.len() {
+            if i == 8 || i == 13 || i == 18 || i == 23 {
+                if chars[i] != 45 { return 0 }
+            } else if chat_hex(chars[i], false) < 0 { return 0 }
+        }
+        return 2
+    }
+    if chars.len() == 0 || chars.len() > 16 { return 0 }
+    for i in 0..chars.len() {
+        let ch = chars[i]
+        if !chat_name_char(ch) && !(ch >= 65 && ch <= 90) { return 0 }
+    }
+    1
+}
+
+// Preserve ambiguity resolution: ability names can shadow commands,
+// and a combo or passive group takes priority over an element shortcut.
+// Alias arrays remain live in the host for addons that extend them.
+pub fn chat_topic(chars: [i32], command_name: bool, ability: bool, combo: bool, aliases: [i32]) -> i32 {
+    let numeric = chars.len() != 0
+    for i in 0..chars.len() {
+        if chars[i] < 48 || chars[i] > 57 {
+            numeric = false
+            break
+        }
+    }
+    if numeric { return 1 }
+    if command_name && !ability { return 2 }
+    if aliases.len() < 8 { return 0 }
+    if aliases[0] != 0 { return 3 }
+    if aliases[1] != 0 { return 4 }
+    if ability && !combo { return 5 }
+    for i in 2..8 {
+        if aliases[i] != 0 { return 4 + i.to_i32() }
+    }
+    if general_exact(chars, "global") { return 12 }
+    0
+}
+
+// Report command errors in lookup, scope, statistic order. Ability names
+// outrank element names, and a negative scope asks for the leaderboard.
+pub fn chat_statistics(personal: bool, ranking: bool, ability: bool, element: bool, total: bool, valid_stat: bool) -> i32 {
+    if !personal && !ranking { return 4 }
+    if !ability && !element && !total { return 5 }
+    if !valid_stat { return 6 }
+    let scope: i32 = if ability { 1 } else if element { 2 } else { 3 }
+    if personal { return scope }
+    -scope
+}
+
+// The host supplies Character.digit values so Unicode digits retain their
+// Java interpretation. A leading plus is 10. Only 1..9 may clear a slot.
+pub fn chat_clear(count: i32, digits: [i32]) -> i32 {
+    if count == 0 { return 0 }
+    if count != 1 { return -1 }
+    let slot: i32 = 0
+    for i in 0..digits.len() {
+        let digit = digits[i]
+        if i == 0 && digit == 10 { continue }
+        if digit < 0 || digit > 9 || slot > 0 { return -1 }
+        slot = digit
+    }
+    if slot == 0 { return -1 }
+    slot
+}
+
+// Display a temporary Avatar grant ahead of its individual members.
+// Linked children follow their parent and have no independent expiry.
+pub fn chat_expiry(permanent: bool, timed: bool, avatar: bool, child: bool, own_end: i64, avatar_end: i64, now: i64, mut clock: [i64]) -> bool {
+    if permanent || !timed || clock.len() == 0 { return false }
+    if !avatar && child && own_end == -1 { return false }
+    let expires = if avatar { avatar_end } else { own_end }
+    if expires <= now { return false }
+    clock[0] = expires - now
+    true
+}

@@ -1,0 +1,144 @@
+// Dark Spirit inputs. The host captures the four release owners first,
+// then resolves each interrupt at the moment it runs. An interrupt can
+// change any later channel, but cannot steal an already captured release.
+priv const darkdrive_op_intoxicate: i32 = 1
+priv const darkdrive_op_onslaught: i32 = 2
+priv const darkdrive_op_sap: i32 = 3
+priv const darkdrive_op_field: i32 = 4
+priv const darkdrive_op_nightmare: i32 = 5
+priv const darkdrive_op_echoes: i32 = 6
+priv const darkdrive_op_shadow: i32 = 7
+priv const darkdrive_op_strike: i32 = 8
+priv const darkdrive_op_shackle: i32 = 9
+priv const darkdrive_op_stance: i32 = 10
+priv const darkdrive_op_berserker: i32 = 11
+priv const darkdrive_op_overtake: i32 = 12
+
+pub fn darkdrive_release(field: bool, nightmare: bool, echoes: bool, shadow: bool) -> i64 {
+    let order: i64 = 0
+    if shadow { order = players_first(darkdrive_op_shadow, order) }
+    if echoes { order = players_first(darkdrive_op_echoes, order) }
+    if nightmare { order = players_first(darkdrive_op_nightmare, order) }
+    if field { order = players_first(darkdrive_op_field, order) }
+    order = players_first(darkdrive_op_sap, order)
+    order = players_first(darkdrive_op_onslaught, order)
+    players_first(darkdrive_op_intoxicate, order)
+}
+
+// Changing the name of a binding also retires the old stance and any
+// slot-independent combo it granted. These checks must follow the held
+// casts, even for an edit that leaves the current selection unchanged.
+pub fn darkdrive_binding(slot: i32, changed: bool, berserker: bool, overtake: bool) -> i64 {
+    if !grants_slot(slot) { return -1 }
+    if !changed { return 0 }
+    let order: i64 = 0
+    if overtake { order = players_first(darkdrive_op_overtake, order) }
+    if berserker { order = players_first(darkdrive_op_berserker, order) }
+    players_first(darkdrive_op_stance, order)
+}
+
+// Echoes can replace a held field during removal. Sample the field only
+// afterwards and recheck possession when its turn to close is reached.
+// Missing casts have slot zero, outside the validated one-based hotbar.
+pub fn darkdrive_slots(slot: i32, strike: i32, sap: i32, shadow: i32, shackle: i32, rush: i32, pulse: i32, field: bool, trailing: i64) -> i64 {
+    let order = trailing
+    if field { order = players_first(darkdrive_op_field, order) }
+    if pulse == slot { order = players_first(darkdrive_op_intoxicate, order) }
+    if rush == slot { order = players_first(darkdrive_op_onslaught, order) }
+    if shackle == slot { order = players_first(darkdrive_op_shackle, order) }
+    if shadow == slot { order = players_first(darkdrive_op_shadow, order) }
+    if sap == slot { order = players_first(darkdrive_op_sap, order) }
+    if strike == slot { order = players_first(darkdrive_op_strike, order) }
+    order
+}
+
+// Toggling a live matching stance bypasses all selection checks.
+// Switching stances commits the new owner before releasing its predecessor.
+priv const darkdrive_op_toggle_off: i32 = 1
+priv const darkdrive_op_bend: i32 = 2
+priv const darkdrive_op_protect: i32 = 3
+priv const darkdrive_op_select: i32 = 4
+priv const darkdrive_op_enter: i32 = 5
+priv const darkdrive_op_commit: i32 = 6
+priv const darkdrive_op_retire: i32 = 7
+priv const darkdrive_op_confirm: i32 = 8
+
+pub fn darkdrive_toggle(matching: bool, previous: bool) -> i64 {
+    if matching { return darkdrive_op_toggle_off.to_i64() }
+    let order = darkdrive_op_confirm.to_i64()
+    if previous { order = players_first(darkdrive_op_retire, order) }
+    order = players_first(darkdrive_op_commit, order)
+    order = players_first(darkdrive_op_enter, order)
+    order = players_first(darkdrive_op_select, order)
+    order = players_first(darkdrive_op_protect, order)
+    players_first(darkdrive_op_bend, order)
+}
+
+// Each incoming lease competes with the ones just committed. No capacity
+// reservation survives a failed flight, and an in-flight head cannot claim
+// a target until its own arrival was consumed exactly once.
+priv const darkdrive_op_discard: i32 = 1
+priv const darkdrive_op_unclaimed: i32 = 2
+priv const darkdrive_op_advance: i32 = 3
+priv const darkdrive_op_trail: i32 = 4
+priv const darkdrive_op_arrival: i32 = 5
+priv const darkdrive_op_claim: i32 = 6
+priv const darkdrive_op_release_owner: i32 = 7
+
+pub fn darkdrive_extend(valid: bool, active: i32, limit: i32) -> i64 {
+    if !valid || !malice_capacity(active, 0, limit) { return darkdrive_op_discard.to_i64() }
+    let order = players_first(darkdrive_op_claim, darkdrive_op_release_owner.to_i64())
+    order = players_first(darkdrive_op_arrival, order)
+    order = players_first(darkdrive_op_trail, order)
+    order = players_first(darkdrive_op_advance, order)
+    players_first(darkdrive_op_unclaimed, order)
+}
+
+// Precompute source resolution and damage vetoes once for the listener.
+// The projectile's live shooter is requested only for a living victim.
+priv const darkdrive_op_direct: i32 = 1
+priv const darkdrive_op_shooter: i32 = 2
+priv const darkdrive_op_veto: i32 = 3
+
+pub fn darkdrive_sources(mut policy: [i32]) -> i32 {
+    let count = affinity_sources(mut policy)
+    if count == 0 { return 0 }
+    for i in 0..8 {
+        if i % 4 >= 2 && policy[i] != 0 {
+            let source = if policy[i] == 1 { darkdrive_op_direct } else { darkdrive_op_shooter }
+            policy[i] = players_first(source, darkdrive_op_veto.to_i64()).to_i32()
+        }
+    }
+    count
+}
+
+// A clear route commits the cooldown even when a motion listener then
+// vetoes the impulse. Neither sound is emitted on a rejected impulse.
+priv const darkdrive_op_route: i32 = 1
+priv const darkdrive_op_cooldown: i32 = 2
+priv const darkdrive_op_motion: i32 = 3
+priv const darkdrive_op_hurt: i32 = 4
+priv const darkdrive_op_sweep: i32 = 5
+
+pub fn darkdrive_dash(x: f64, y: f64, z: f64, speed: f64, mut frame: [f64]) -> i64 {
+    if demon_flight(x, y, z, speed, 0, 0, false, false, mut frame) == 0 { return 0 }
+    let order = players_first(darkdrive_op_hurt, darkdrive_op_sweep.to_i64())
+    order = players_first(darkdrive_op_motion, order)
+    order = players_first(darkdrive_op_cooldown, order)
+    players_first(darkdrive_op_route, order)
+}
+
+// A cast which never started owes no cooldown. Free the concealment and
+// buff leases before dispatching the removal event, then check visibility.
+priv const darkdrive_op_reveal: i32 = 1
+priv const darkdrive_op_buffs: i32 = 3
+priv const darkdrive_op_remove: i32 = 4
+priv const darkdrive_op_smoke: i32 = 5
+
+pub fn darkdrive_shadow(started: bool) -> i64 {
+    let order = players_first(darkdrive_op_remove, darkdrive_op_smoke.to_i64())
+    order = players_first(darkdrive_op_buffs, order)
+    order = players_first(darkdrive_op_reveal, order)
+    if started { order = players_first(darkdrive_op_cooldown, order) }
+    order
+}

@@ -1,0 +1,198 @@
+// AirBurst, from the reserved charge through expanding fronts and legacy fans.
+priv const trace_op_stop: i32 = 1
+priv const trace_op_check_bind: i32 = 2
+priv const trace_op_fall: i32 = 3
+priv const trace_op_extinguish: i32 = 4
+priv const trace_op_harden: i32 = 5
+priv const trace_op_damage: i32 = 7
+priv const trace_op_push: i32 = 8
+priv const trace_op_stagger: i32 = 9
+priv const trace_op_emit: i32 = 10
+priv const trace_op_skip: i32 = 11
+
+// Automatic attempts consume the fall reservation before the global limit
+// is consulted. Existing manual charges exclude both kinds of new burst.
+pub fn trace_open(falling: bool, reserved: bool, pending: bool, active: i32) -> bool {
+    if falling && !reserved { return false }
+    !pending && active < 256
+}
+
+pub fn trace_prepare(falling: bool, age: i64, eligible: bool) -> i32 {
+    if !eligible { return trace_op_stop }
+    if falling { return trace_op_fall }
+    if age > 1200 { return trace_op_stop }
+    trace_op_check_bind
+}
+
+// Preserve the inclusive final pole of a full fan, and the half-open
+// horizontal band of a falling burst. The next step is a live attribute.
+pub fn trace_latitude(first: bool, falling: bool, step: f64, mut cursor: [f64]) -> bool {
+    if first {
+        cursor[0] = if falling { 75.0 } else { 0.0 }
+    } else {
+        cursor[0] += step
+    }
+    if falling { cursor[0] < 105.0 } else { cursor[0] <= 180.0 }
+}
+
+// Each row holds the azimuth cursor and groups of x,y,z,angle. The host
+// supplies Bukkit's exact float-rounded acos. Replace angles with actions.
+pub fn trace_fan(falling: bool, cone: bool, end: i32, cutoff: f64, mut row: [f64]) -> bool {
+    let i: u64 = 4
+    while i < end.to_u64() {
+        let action = trace_op_emit
+        if cone {
+            if !(row[i] <= cutoff) { action = trace_op_skip }
+        } else if !falling {
+            action = trace_op_stagger
+        }
+        row[i] = action.to_f64()
+        i += 4
+    }
+    row[0] < 360.0
+}
+
+// Exact integer part of the Java floating remainder for positive indices.
+// Scaling by powers of two avoids rounding the quotient near a boundary.
+// A sub-unit, NaN or zero period always converts that remainder to zero.
+priv fn trace_residue(index: i32, period: f64) -> i32 {
+    if !(period >= 1.0) { return 0 }
+    let left = index.to_f64()
+    let divisor = period
+    if left < divisor { return index }
+    while divisor <= left * 0.5 { divisor *= 2.0 }
+    while divisor >= period {
+        if left >= divisor { left -= divisor }
+        divisor *= 0.5
+    }
+    left.to_i32()
+}
+
+pub fn trace_delays(start: i32, percentage: f64, mut delays: [i32]) -> i32 {
+    let period = std.f64.abs(100.0 / percentage)
+    for i in 0..delays.len() {
+        let index = start.wrapping_add(i.to_i32())
+        delays[i] = if index % 4 == 0 { 0 } else { trace_residue(index, period).wrapping_add(3) }
+    }
+    delays.len().to_i32()
+}
+
+// The sampled wave has its own block budget and a two-block search fringe.
+// Pass the clipped radius back separately from the contact search radius.
+pub fn trace_wave(previous: f64, extent: f64, expansion: f64, cone: bool, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64, angles: [f64], mut front: [f64], mut commands: [i32]) -> bool {
+    let done = squall_wave(previous, extent, expansion, cone, x, y, z, ax, ay, az, angles, mut front, mut commands)
+    front[289] = 2.0
+    commands[96] = 256
+    done
+}
+
+pub fn trace_wave_cell(fire: bool, lava: bool) -> i32 {
+    if fire { return trace_op_extinguish }
+    if lava { return trace_op_harden }
+    trace_op_skip
+}
+
+// Region and shield checks happen between front contact and cone tests.
+// Evaluate the cone using fresh coordinates after those callbacks.
+pub fn trace_route(cone: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, ax: f64, ay: f64, az: f64, mut offset: [f64]) -> bool {
+    offset[0] = tx - x
+    offset[1] = ty - y
+    offset[2] = tz - z
+    !cone || sky_cone(false, offset[0], offset[1], offset[2], ax, ay, az)
+}
+
+pub fn trace_wave_push(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, power: f64, mut impulse: [f64]) -> f64 {
+    impulse[0] = tx - x
+    impulse[1] = ty - y
+    impulse[2] = tz - z
+    sky_burst_push(power, mut impulse)
+}
+
+pub fn trace_wave_contact(damage: f64, struck: bool, drift: f64, before: f64, health: f64, absorption: f64) -> i32 {
+    if struck {
+        if !squall_damage_confirmed(drift, before, health, absorption) { return trace_op_skip }
+    } else if damage > 0.0 {
+        return trace_op_damage
+    }
+    trace_op_push
+}
+
+// AirBlast origin, collision and mechanical interactions.
+priv const trace_op_activate: i32 = 13
+
+pub fn trace_selection(now: i64, expiry: i64, saved: i32, held: i32) -> bool {
+    now <= expiry && saved == held.wrapping_add(1)
+}
+
+pub fn trace_select_range(configured: f64) -> f64 {
+    gust_limit(configured, 0.5, 64.0)
+}
+
+// Prepare an origin-relative vector before protection. The host normalizes
+// the current direction only after the region callback has accepted it.
+pub fn trace_direction(relative: bool, ox: f64, oy: f64, oz: f64, mut vector: [f64]) -> bool {
+    if relative {
+        vector[0] -= ox
+        vector[1] -= oy
+        vector[2] -= oz
+    }
+    !(wind_size(vector[0],vector[1],vector[2]) < 0.000001)
+}
+
+// Child rays suppress mechanisms even when invoked with a null parent.
+// Avatar overrides the two configured powers before the self multiplier.
+pub fn trace_child(avatar: bool, linked: bool, self_force: f64, others: f64, scale: f64, mut powers: [f64]) -> bool {
+    if avatar {
+        powers[0] = self_force
+        powers[1] = others
+    }
+    powers[0] *= scale
+    powers[2] = 0.0
+    !linked
+}
+
+// Inclusive range for flight. The deprecated radius cleanup intentionally
+// reports a same-world match even when no ray was within removal distance.
+pub fn trace_distance(distance2: f64, range: f64, cleanup: bool) -> bool {
+    if cleanup { return distance2 <= range * range }
+    !(distance2 > range * range)
+}
+
+// A team contact must still be sampled before water consumes the head.
+// Other contacts can redirect it. Restart the pending path at the new head
+// while preserving the original substep count.
+pub fn trace_resume(x: f64, y: f64, z: f64, pace: f64, dx: f64, dy: f64, dz: f64, px: f64, py: f64, pz: f64, speed: f64, vx: f64, vy: f64, vz: f64) -> bool {
+    x == px && y == py && z == pz && pace == speed && dx == vx && dy == vy && dz == vz
+}
+
+// The cell may be different after a block event. An unsuccessful processing
+// pass accepts fire and air, a successful one accepts a passable block or
+// a mechanism activated by this shot.
+pub fn trace_passable(processed: bool, fire: bool, air: bool, passable: bool, activated: bool) -> bool {
+    if processed { return passable || activated }
+    fire || air
+}
+
+pub fn trace_mechanism(fire: bool, activated: bool) -> i32 {
+    if fire { return trace_op_extinguish }
+    if activated { return trace_op_skip }
+    trace_op_activate
+}
+
+pub fn trace_light(candle: bool, campfire: bool, torch: bool) -> bool {
+    candle || campfire || torch
+}
+
+// Structural contact filters must run before protection, while the actual
+// line of sight starts at the location observed after the protection hook.
+pub fn trace_target(living: bool, item: bool, falling: bool, immune: bool, caster: bool, selected: bool, distance2: f64, radius: f64) -> bool {
+    if !(living || item || falling) || immune { return false }
+    !caster || (selected && trace_distance(distance2, radius, false))
+}
+
+pub fn trace_push_contact(distance2: f64, wave: bool) -> bool {
+    if wave { return distance2 < 0.000001 }
+    !(distance2 > 0.000001)
+}
+
+

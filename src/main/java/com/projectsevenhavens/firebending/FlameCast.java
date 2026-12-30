@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -39,6 +43,7 @@ abstract class FlameCast extends FireAbility {
     Location at;
     boolean paid;
     private boolean paying;
+    private final double[] obstacle = new double[4];
 
     FlameCast(Player player) {
         super(player);
@@ -52,14 +57,28 @@ abstract class FlameCast extends FireAbility {
 
     /** Recheck the real site after the start event. Preparations defer their debit until commitment. */
     final boolean begin(boolean deferred, BooleanSupplier valid) {
-        if (bPlayer == null || hasAbility(player, getClass()) || getAbilities(getClass()).size() >= 128) return false;
+        var decision698 = BloodGate.FlameCast_begin_decision1.observe(bPlayer == null);
+        if (decision698.probe == 2) decision698 = decision698.observe(hasAbility(player, getClass()));
+        if (decision698.probe == 3) decision698 = decision698.observe(BloodRules.blazejet_begin(getAbilities(getClass()).size(), false, false, deferred) < 0);
+        if (decision698.accept()) return false;
         Opening key = new Opening(player.getUniqueId(), getClass());
         if (!OPENING.add(key)) return false;
         try {
-            if (!eligible() || !valid.getAsBoolean() || isRemoved()) return false;
+            var gate1277 = BloodGate.FlameCast_begin_gate1.observe(eligible());
+            if (gate1277.probe == 2) gate1277 = gate1277.observe(valid.getAsBoolean());
+            if (gate1277.probe == 3) gate1277 = gate1277.observe(isRemoved());
+            if (gate1277.accept()) return false;
             start(false);
-            if (!CastChecks.active(this) || !eligible() || !valid.getAsBoolean() || !CastChecks.active(this)
-                    || !deferred && !pay()) {
+            var decision699 = BloodGate.FlameCast_begin_decision2.observe(CastChecks.active(this));
+            if (decision699.probe == 2) decision699 = decision699.observe(eligible());
+            if (decision699.probe == 3) decision699 = decision699.observe(valid.getAsBoolean());
+            if (decision699.probe == 4) decision699 = decision699.observe(CastChecks.active(this));
+            boolean confirmed = decision699.accept();
+            int action = BloodRules.blazejet_begin(0, true, confirmed, deferred);
+            var gate1278 = BloodGate.FlameCast_begin_gate2.observe(action < 0);
+            if (gate1278.probe == 2) gate1278 = gate1278.observe(action == 2);
+            if (gate1278.probe == 3) gate1278 = gate1278.observe(pay());
+            if (gate1278.accept()) {
                 remove();
                 return false;
             }
@@ -73,11 +92,15 @@ abstract class FlameCast extends FireAbility {
     }
 
     final boolean pay() {
-        if (paid) return CastChecks.active(this);
-        if (paying || !CastChecks.active(this)) return false;
+        int payment = BloodRules.blazejet_pay(paid, paying, (paid || !paying) && CastChecks.active(this));
+        if (payment <= 0) return payment == 0;
         paying = true;
         try {
-            if (!eligible() || !CastChecks.active(this) || !Stamina.spend(this, false) || !CastChecks.active(this)) return false;
+            var gate1279 = BloodGate.FlameCast_pay_gate1.observe(eligible());
+            if (gate1279.probe == 2) gate1279 = gate1279.observe(CastChecks.active(this));
+            if (gate1279.probe == 3) gate1279 = gate1279.observe(Stamina.spend(this, false));
+            if (gate1279.probe == 4) gate1279 = gate1279.observe(CastChecks.active(this));
+            if (gate1279.accept()) return false;
             paid = true;
             ChatUtil.castStarted(this);
             return !isRemoved();
@@ -91,8 +114,17 @@ abstract class FlameCast extends FireAbility {
     }
 
     final boolean permitted(Location point) {
-        return CastChecks.permitted(this, point) && !AirShield.blocksAttack(this, point)
-                && !FireShield.isWithinShield(point, player) && !isRemoved();
+        var policy = BloodGate.FlameCast_permitted;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> CastChecks.permitted(this, point);
+                case 2 -> AirShield.blocksAttack(this, point);
+                case 3 -> FireShield.isWithinShield(point, player);
+                case 4 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     static boolean wet(Block cell) {
@@ -100,53 +132,97 @@ abstract class FlameCast extends FireAbility {
     }
 
     final boolean open(Location point) {
-        return permitted(point) && point.getBlock().isPassable() && !wet(point.getBlock());
+        var policy = BloodGate.FlameCast_open;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> permitted(point);
+                case 2 -> point.getBlock().isPassable();
+                case 3 -> wet(point.getBlock());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean loadedBetween(Location from, Location to) {
         if (from.getWorld() != to.getWorld() || !BlockSource.loaded(from) || !BlockSource.loaded(to)) return false;
-        int x0 = from.getBlockX() >> 4, z0 = from.getBlockZ() >> 4;
-        int x1 = to.getBlockX() >> 4, z1 = to.getBlockZ() >> 4;
-        for (int x = Math.min(x0, x1); x <= Math.max(x0, x1); x++)
-            for (int z = Math.min(z0, z1); z <= Math.max(z0, z1); z++)
+        int x0 = from.getBlockX(), z0 = from.getBlockZ();
+        int x1 = to.getBlockX(), z1 = to.getBlockZ();
+        // Keep the common same-chunk query local to the Bukkit adapter.
+        var liveBranch454 = BloodGate.FlameCast_loadedBetween_branch1.observe((x0 >> 4) == (x1 >> 4));
+        if (liveBranch454.probe == 2) liveBranch454 = liveBranch454.observe((z0 >> 4) == (z1 >> 4));
+        if (liveBranch454.accept())
+            return from.getWorld().isChunkLoaded(x0 >> 4, z0 >> 4);
+        int[] bounds = new int[4];
+        if (!BloodRules.combustionflight_chunks(x0, z0, x1, z1, bounds)) return false;
+        for (int x = bounds[0]; x <= bounds[1]; x++)
+            for (int z = bounds[2]; z <= bounds[3]; z++)
                 if (!from.getWorld().isChunkLoaded(x, z)) return false;
         return true;
     }
 
     /** A sight line cannot skip thin obstacles, protected cells or the edge of a shield. */
     final boolean clear(Location from, Location to) {
-        if (!permitted(to) || !loadedBetween(from, to)) return false;
-        Vector delta = to.toVector().subtract(from.toVector());
-        double length = delta.length();
-        if (length < .00001) return true;
-        Vector direction = delta.multiply(1 / length);
+        var gate1280 = BloodGate.FlameCast_clear_gate1.observe(permitted(to));
+        if (gate1280.probe == 2) gate1280 = gate1280.observe(loadedBetween(from, to));
+        if (gate1280.accept()) return false;
+        double[] ray = obstacle;
+        double length = BloodRules.blazejet_ray(to.getX()-from.getX(), to.getY()-from.getY(),
+                to.getZ()-from.getZ(), true, ray);
+        if (length == 0) return true;
+        Vector direction = new Vector(ray[0], ray[1], ray[2]);
+        double first = ray[3];
         if (BlockSource.fireObstacle(from, direction, length) != null) return false;
-        for (double d = .4; d < length; d += .4)
-            if (!permitted(from.clone().add(direction.clone().multiply(d)))) return false;
+        double[] samples = new double[1 + 3 * 32];
+        samples[0] = first;
+        while (samples[0] < length) {
+            int end = BloodRules.heat_ray(length, direction.getX(), direction.getY(), direction.getZ(), samples);
+            for (int i = 1; i < end; i += 3)
+                if (!permitted(from.clone().add(samples[i], samples[i+1], samples[i+2]))) return false;
+        }
         return true;
     }
 
     final boolean reachable(Location from, LivingEntity target) {
-        return target != player && !(target instanceof ArmorStand) && !isRemoved() && Wilds.hostile(this, target)
-                && clear(from, target.getBoundingBox().getCenter().toLocation(target.getWorld()));
+        var policy = BloodGate.FlameCast_reachable;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> target != player;
+                case 2 -> target instanceof ArmorStand;
+                case 3 -> isRemoved();
+                case 4 -> Wilds.hostile(this, target);
+                case 5 -> clear(from, target.getBoundingBox().getCenter().toLocation(target.getWorld()));
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     /** Resolve each short, loaded step before applying damage. A guard spends only the intercepted part. */
     final Step step(Location from, Location to, ElementalPart part) {
-        if (!permitted(to) || !loadedBetween(from, to)) return Step.DENIED;
+        var gate1281 = BloodGate.FlameCast_step_gate1.observe(permitted(to));
+        if (gate1281.probe == 2) gate1281 = gate1281.observe(loadedBetween(from, to));
+        if (gate1281.accept()) return Step.DENIED;
         Vector delta = to.toVector().subtract(from.toVector());
-        double length = delta.length();
-        Block cell = length < .00001 ? null : BlockSource.fireObstacle(from, delta.clone().normalize(), length);
+        double length = BloodRules.blazejet_ray(delta.getX(), delta.getY(), delta.getZ(), false, obstacle);
+        Block cell = length == 0 ? null : BlockSource.fireObstacle(from,
+                new Vector(obstacle[0], obstacle[1], obstacle[2]), length);
         if (cell == null) cell = to.getBlock();
-        if (!cell.equals(to.getBlock()) && !permitted(cell.getLocation().add(.5, .5, .5))) return Step.DENIED;
+        var gate1282 = BloodGate.FlameCast_step_gate2.observe(cell.equals(to.getBlock()));
+        if (gate1282.probe == 2) gate1282 = gate1282.observe(permitted(cell.getLocation().add(.5, .5, .5)));
+        if (gate1282.accept()) return Step.DENIED;
         if (wet(cell)) {
-            if (isWater(cell.getBlockData()) && Reaction.WATER_EXTINGUISHES_FIRE.enabled())
+            var effectGate224 = BloodGate.FlameCast_step_effect1.observe(isWater(cell.getBlockData()));
+            if (effectGate224.probe == 2) effectGate224 = effectGate224.observe(Reaction.WATER_EXTINGUISHES_FIRE.enabled());
+            if (effectGate224.accept())
                 to.getWorld().spawnParticle(Particle.CLOUD, to, 5, .15, .16, .15, .02);
             return Step.WET;
         }
         if (TerrainReactions.snow(cell.getType())) TerrainReactions.thaw(this, cell);
         if (!cell.isPassable()) {
-            if (isIce(cell) && TerrainReactions.thaw(this, cell)) return Step.WET;
+            var gate1283 = BloodGate.FlameCast_step_gate3.observe(isIce(cell));
+            if (gate1283.probe == 2) gate1283 = gate1283.observe(TerrainReactions.thaw(this, cell));
+            if (gate1283.accept()) return Step.WET;
             return Step.SOLID;
         }
         if (reactAt(to, part, delta)) return Step.DENIED;
@@ -154,17 +230,34 @@ abstract class FlameCast extends FireAbility {
     }
 
     static boolean dryFloor(Block floor) {
-        return floor.getType().isSolid() && !floor.isPassable() && !wet(floor)
-                && !isIce(floor) && !isPlant(floor) && !(floor.getState() instanceof TileState);
+        var policy = BloodGate.FlameCast_dryFloor;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> floor.getType().isSolid();
+                case 2 -> floor.isPassable();
+                case 3 -> wet(floor);
+                case 4 -> isIce(floor);
+                case 5 -> isPlant(floor);
+                case 6 -> floor.getState() instanceof TileState;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean canLight(Block cell) {
-        if (!CastChecks.active(this) || !permitted(cell.getLocation().add(.5, .5, .5))
-                || cell.getY() <= cell.getWorld().getMinHeight() || !cell.getType().isAir()
-                || TempBlock.isTempBlock(cell) || TempBlock.hasRecoveryRecord(cell)) return false;
+        var gate1284 = BloodGate.FlameCast_canLight_gate1.observe(CastChecks.active(this));
+        if (gate1284.probe == 2) gate1284 = gate1284.observe(permitted(cell.getLocation().add(.5, .5, .5)));
+        if (gate1284.probe == 3) gate1284 = gate1284.observe(cell.getY() <= cell.getWorld().getMinHeight());
+        if (gate1284.probe == 4) gate1284 = gate1284.observe(cell.getType().isAir());
+        if (gate1284.probe == 5) gate1284 = gate1284.observe(TempBlock.isTempBlock(cell));
+        if (gate1284.probe == 6) gate1284 = gate1284.observe(TempBlock.hasRecoveryRecord(cell));
+        if (gate1284.accept()) return false;
         Block floor = cell.getRelative(BlockFace.DOWN);
-        return CastChecks.permitted(this, floor.getLocation()) && dryFloor(floor)
-                && floor.getBoundingBox().getMaxY() > floor.getY() + .8;
+        var decision700 = BloodGate.FlameCast_canLight_decision1.observe(CastChecks.permitted(this, floor.getLocation()));
+        if (decision700.probe == 2) decision700 = decision700.observe(dryFloor(floor));
+        if (decision700.probe == 3) decision700 = decision700.observe(floor.getBoundingBox().getMaxY() > floor.getY() + .8);
+        return decision700.accept();
     }
 
     /** Give protection hooks a veto, then ask the shared fire helper to own and attribute the exact lease. */
@@ -174,13 +267,16 @@ abstract class FlameCast extends FireAbility {
         var support = cell.getRelative(BlockFace.DOWN).getBlockData();
         var event = new BlockIgniteEvent(cell, BlockIgniteEvent.IgniteCause.FIREBALL, player);
         Bukkit.getPluginManager().callEvent(event);
-        if (event.isCancelled() || !canLight(cell) || !before.equals(cell.getBlockData())
-                || !support.equals(cell.getRelative(BlockFace.DOWN).getBlockData())) return null;
+        var gate1285 = BloodGate.FlameCast_light_gate1.observe(event.isCancelled());
+        if (gate1285.probe == 2) gate1285 = gate1285.observe(canLight(cell));
+        if (gate1285.probe == 3) gate1285 = gate1285.observe(before.equals(cell.getBlockData()));
+        if (gate1285.probe == 4) gate1285 = gate1285.observe(support.equals(cell.getRelative(BlockFace.DOWN).getBlockData()));
+        if (gate1285.accept()) return null;
         createTempFire(cell.getLocation(), ticks * 50L);
         return getFlameSource(cell) == this ? TempBlock.get(cell) : null;
     }
 
     @Override public Location getLocation() { return at == null ? null : at.clone(); }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean consumesSustainedStamina() { return paid; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.FlameCast.isHarmlessAbility; }
+    @Override public boolean consumesSustainedStamina() { return BloodGate.FlameCast_consumesSustainedStamina.observe(paid).accept(); }
 }

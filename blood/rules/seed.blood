@@ -1,0 +1,388 @@
+// HealingWaters channels use rounded game ticks for duration and, only
+// after this conversion, the utility clock for charging and pulse intervals.
+priv fn seed_round(value: f64) -> i64 {
+    if value <= 0.0 { return 0 }
+    let whole = value.to_i64()
+    if value - whole.to_f64() >= 0.5 { return whole + 1 }
+    whole
+}
+
+pub fn seed_heal_clock(millis: i64) -> i64 {
+    let ticks = seed_round(millis.to_f64() / 50.0)
+    seed_round(wave_pace(ticks.to_f64(), 17, true))
+}
+
+// -1 stop, 0 wait for payment or maintain an active channel, 1 gather.
+pub fn seed_channel(tick: i64, began: i64, duration: i64, charged: bool, paid: bool, sneaking: bool) -> i32 {
+    if !sneaking { return -1 }
+    if charged && duration > 0 && tick - began >= duration {
+        return -1
+    }
+    if charged || paid { 0 } else { 1 }
+}
+
+// All candidates have passed the live permission and visibility checks.
+// Equal distances favor the later entity in Bukkit's iteration order.
+pub fn seed_pick(range_sq: f64, dx: f64, dy: f64, dz: f64, candidates: [f64], count: i32) -> i32 {
+    if count < 0 || count.to_u64() > candidates.len()/3 { return -1 }
+    let best = range_sq
+    let selected: i32 = -1
+    for i in 0..count.to_u64() {
+        let x = candidates[i*3]
+        let y = candidates[i*3+1]
+        let z = candidates[i*3+2]
+        let distance = x*x + y*y + z*z
+        if !(distance <= best && distance > 0.0001) { continue }
+        let length = std.f64.sqrt(distance)
+        let dot = (x/length)*dx + (y/length)*dy + (z/length)*dz
+        if dot >= 0.9 {
+            best = distance
+            selected = i.to_i32()
+        }
+    }
+    selected
+}
+
+// The grace check precedes the line-of-sight query, even when the recipient
+// steps back into range on the very tick the stream would expire.
+pub fn seed_recipient(tick: i64, paused: i64, grace: i32, valid: bool, charged: bool) -> i32 {
+    if !valid || (paused >= 0 && tick - paused >= grace.to_i64()) { return -1 }
+    if paused < 0 { return 0 }
+    if charged { 2 } else { 1 }
+}
+
+pub fn seed_retract(age: i64, grace: i32, distance: f64, mut delta: [f64]) -> bool {
+    if delta.len() < 3 || !(distance > 0.001) { return false }
+    let reach = 0.45 + 0.85*(1.0 - age.to_f64()/grace.to_f64())
+    let factor = std.num.min(distance, reach)/distance
+    for i in 0..3 {
+        delta[i] *= factor
+    }
+    true
+}
+
+// Both motion and healing trace from the starting point through the endpoint.
+// The host still checks permissions one point at a time.
+pub fn seed_trace(measure: f64, movement: bool, mut fractions: [f64]) -> i32 {
+    let scale: f64 = if movement { 4.0 } else { 5.0 }
+    let limit: f64 = if movement { 49.0 } else { 20.0 }
+    if !(measure >= 0.0 && measure <= limit) { return -1 }
+    let distance = if movement { std.f64.sqrt(measure) } else { measure }
+    let samples = std.num.max(1, std.f64.ceil(distance*scale).to_i32())
+    if samples.to_u64() >= fractions.len() { return -1 }
+    let count = (samples+1).to_u64()
+    for i in 0..count {
+        fractions[i] = i.to_f64()/samples.to_f64()
+    }
+    samples
+}
+
+// -3 relinquishes an external effect, -2 preserves a matching channel,
+// -1 clears a spent effect. Otherwise use the strongest source.
+pub fn seed_regeneration(active: bool, owned: bool, current: i32, strengths: [i32]) -> i32 {
+    if active && !owned { return -3 }
+    let best: i32 = -1
+    for i in 0..strengths.len() {
+        best = std.num.max(best, std.num.clamp(strengths[i], 0, 15))
+    }
+    if best >= 0 && active && current == best { return -2 }
+    best
+}
+
+pub fn seed_mend(cooldown: i64, mut effects: [i32]) -> i64 {
+    if effects.len() < 3 { return -1 }
+    effects[0] = std.num.clamp(effects[0], 1, 12000)
+    effects[1] = std.num.clamp(effects[1], 0, 4)
+    effects[2] = std.num.clamp(effects[2], 0, 4)
+    std.num.max(cooldown, 0)
+}
+
+// Fit either blood formation into the remaining reach. Preserve the two
+// centering conventions and the downward-facing caster's horizontal fallback.
+pub fn seed_formation(widths: [f64], x: f64, z: f64, guiding: bool, mut offsets: [f64]) -> bool {
+    let spacing: f64 = 1.25
+    for i in 0..widths.len() {
+        spacing = std.num.max(spacing, widths[i] + 0.25)
+    }
+    let forward = z
+    if x*x + z*z < 0.00000001 { forward = 1.0 }
+    let norm = std.f64.sqrt(x*x + forward*forward)
+    vine_formation(widths.len().to_i32(), spacing, x/norm, forward/norm, guiding, mut offsets)
+}
+
+pub fn seed_standoff(offsets: [f64], reach: f64, preferred: f64, guiding: bool, mut steps: [f64]) -> i32 {
+    let spread: f64 = 0.0
+    for i in 0..(offsets.len()/2) {
+        let dx = offsets[2*i]
+        let dz = offsets[2*i+1]
+        spread = std.num.max(spread, std.f64.sqrt(dx*dx + dz*dz))
+    }
+    let limit = if guiding { std.num.clamp(preferred, 1.0, reach) } else { 6.0 }
+    let distance = std.num.min(limit, std.num.max(1.0, reach - spread - 1.7))
+    let stride: f64 = if guiding { 0.25 } else { 0.2 }
+    let step = stride
+    let n: u64 = 0
+    while step <= distance {
+        if n >= steps.len() { return -1 }
+        steps[n] = step
+        n += 1
+        step += stride
+    }
+    n.to_i32()
+}
+
+// A strike and a pursuit can both occur in the same tick. The live attack
+// can change the fighter's vertical velocity before applying horizontal motion.
+pub fn seed_pursue(strike: bool, distance_sq: f64, mut flat: [f64]) -> i32 {
+    if flat.len() < 2 { return 0 }
+    let action: i32 = if strike && distance_sq <= 6.25 { 1 } else { 0 }
+    let norm_sq = flat[0]*flat[0] + flat[1]*flat[1]
+    if distance_sq > 2.25 && norm_sq > 0.1 {
+        let norm = std.f64.sqrt(norm_sq)
+        let speed = wave_pace(0.22, 16, false)
+        flat[0] = flat[0]/norm * speed
+        flat[1] = flat[1]/norm * speed
+        action += 2
+    }
+    action
+}
+
+pub fn seed_launch(force: f64, mut delta: [f64]) -> bool {
+    if delta.len() < 3 { return false }
+    let norm_sq = delta[0]*delta[0] + delta[1]*delta[1] + delta[2]*delta[2]
+    if norm_sq < 0.0001 { return false }
+    let norm = std.f64.sqrt(norm_sq)
+    let speed = wave_pace(force, 16, false)
+    for i in 0..3 {
+        delta[i] = delta[i]/norm * speed
+    }
+    true
+}
+
+pub fn seed_control_limit(distance_sq: f64, reach: f64, claimed: bool, held: i64, maximum: i32, total: i32) -> bool {
+    if distance_sq > reach*reach || claimed { return false }
+    held < std.num.clamp(maximum, 1, 8).to_i64() && total < 1024
+}
+
+// Mode indices follow the BloodControl overlay. Add bypasses the common
+// cooldown. Any other available slot requires a fresh valid hold group.
+pub fn seed_dispatch(mode: i32, contest: bool, enabled: bool, now: i64, next_action: i64) -> i32 {
+    if mode == 8 { return -2 }
+    if contest || !enabled { return -1 }
+    if mode == 0 { return 0 }
+    if now < next_action { return 9 }
+    if mode == 4 || mode == 5 { return 10 }
+    mode
+}
+
+// Switch to guidance before checking fighter eligibility. HUD and contest
+// updates remain after all movement callbacks on the host.
+pub fn seed_formation_mode(control: bool, enabled: bool, sneak: bool, contest: bool, fighting: bool) -> i32 {
+    if control && enabled && sneak { return 1 }
+    if !contest && fighting { return 2 }
+    0
+}
+
+pub fn seed_struggle(now: i64, mut options: [i32]) -> i64 {
+    if options.len() < 4 { return now }
+    options[0] = std.num.clamp(options[0], 1, 100)
+    options[1] = std.num.clamp(options[1], 1, 20)
+    options[2] = std.num.clamp(options[2], 1, 100)
+    now + std.num.clamp(options[3], 10, 1200).to_i64()
+}
+
+// A held BloodRip is releasable only in the charge window. The same
+// boundaries drive the visual buildup and the release gesture.
+pub fn seed_rip(tick: i64, charge: i64, release: bool, mut cue: [f64]) -> bool {
+    if cue.len() < 3 || tick >= charge + 120 { return false }
+    let ready = tick >= std.num.min(charge, 20)
+    if release && !ready { return false }
+    let amount = std.num.min(1.0, tick.to_f64()/charge.to_f64())
+    cue[0] = amount
+    cue[1] = 0.065 + 0.095*amount
+    cue[2] = if ready { 1.0 } else { 0.0 }
+    true
+}
+
+// Irrigation preserves x/y/z scan order. Only cells closer than the last
+// approved source trigger world access and permission events on the host.
+pub fn seed_search(search: i32, reach: f64, mut cells: [i32]) -> i32 {
+    if search < 1 || search > 6 { return -1 }
+    let extent = (search*2 + 1).to_u64()
+    let limit = reach*reach + 0.001
+    let used: u64 = 0
+    for a in 0..extent {
+        let x = a.to_i32() - search
+        for b in 0..extent {
+            let y = b.to_i32() - search
+            for c in 0..extent {
+                let z = c.to_i32() - search
+                let d = x*x + y*y + z*z
+                if d.to_f64() >= limit { continue }
+                if used + 4 > cells.len() { return -1 }
+                cells[used] = x
+                cells[used+1] = y
+                cells[used+2] = z
+                cells[used+3] = d
+                used += 4
+            }
+        }
+    }
+    used.to_i32()
+}
+
+// A Bloom draws a taller arc, with at least twelve unscaled travel steps.
+// The host applies the sine profile with the original JVM trigonometry.
+pub fn seed_arc(length: f64, bloom: bool, mut arc: [f64]) -> bool {
+    if arc.len() < 2 { return false }
+    let span = std.num.max(0.001, length)
+    arc[0] = span
+    arc[1] = if bloom { std.num.min(1.5, 0.75 + span*0.04) } else { std.num.min(1.0, 0.35 + span*0.035) }
+    true
+}
+
+pub fn seed_irrigate(bloom: bool, speed: f64, span: f64, progress: f64, mut trail: [f64]) -> i32 {
+    if trail.len() < 2 { return -1 }
+    let rate = if bloom { std.num.min(speed, span / 12.0) } else { speed }
+    let distance = std.num.min(span, progress + wave_pace(rate, 17, false))
+    trail[0] = distance
+    let n: u64 = 0
+    while n + 1 < trail.len() && distance >= n.to_f64()*0.16 {
+        trail[n+1] = distance - n.to_f64()*0.16
+        n += 1
+    }
+    n.to_i32()
+}
+
+// Contact samples include both endpoints. Selection uses the whole line,
+// restraint uses the grown portion of the normalized direction.
+pub fn seed_contacts(x: f64, y: f64, z: f64, grown: f64, swing: bool, mut samples: [f64]) -> i32 {
+    let length = std.f64.sqrt(x*x + y*y + z*z)
+    let reach = if swing { length } else { grown }
+    let cap: i32 = if swing { 48 } else { 80 }
+    let count = std.num.clamp(std.f64.ceil(reach / 0.38).to_i32(), 1, cap)
+    let n = (count + 1).to_u64()
+    if samples.len()/3 < n { return -1 }
+    let dx = if swing { x } else { x/length*reach }
+    let dy = if swing { y } else { y/length*reach }
+    let dz = if swing { z } else { z/length*reach }
+    for i in 0..n {
+        let factor = i.to_f64()/count.to_f64()
+        samples[3*i] = dx*factor
+        samples[3*i+1] = dy*factor
+        samples[3*i+2] = dz*factor
+    }
+    n.to_i32()
+}
+
+// The initial catch uses the real height of the landing hand. A nearly
+// vertical line takes its opening push from the player's horizontal look.
+pub fn seed_catch(x: f64, z: f64, vertical: f64, speed: f64, fallback_x: f64, fallback_z: f64, mut impulse: [f64]) -> f64 {
+    if impulse.len() < 3 { return -1.0 }
+    let vertical_line = x*x + z*z < 0.25
+    let dx = if vertical_line { fallback_x } else { x }
+    let dz = if vertical_line { fallback_z } else { z }
+    let length = std.f64.sqrt(dx*dx + dz*dz)
+    impulse[0] = dx/length * (speed*0.81)
+    impulse[1] = std.num.min(0.46, speed*0.55)
+    impulse[2] = dz/length * (speed*0.81)
+    std.num.max(1.05, vertical - 0.9)
+}
+
+// -1 detach, 0 grow, 1 keep swinging, 2 mark first lift and swing.
+// Permit stale on-ground packets immediately following the catch.
+pub fn seed_vine(tick: i64, attached: i64, duration: i32, grounded: bool, lifted: bool, reach: f64, distance_sq: f64) -> i32 {
+    if attached < 0 {
+        if tick > 24 || distance_sq > (reach+3.0)*(reach+3.0) { return -1 }
+        return 0
+    }
+    let age = tick - attached
+    if age >= duration.to_i64() { return -1 }
+    if !grounded { return 2 }
+    if age > 4 && (lifted || age >= 8) { return -1 }
+    1
+}
+
+// -1 remove, 0 waiting, 1 focus cue, 2 advance, 3 revalidate on payment tick.
+pub fn seed_tendril(tick: i64, paid: i64, duration: i32, selecting: bool, slot: i32, current: i32, grapple: bool, sneak: bool) -> i32 {
+    if selecting {
+        if tick > 120 || current != slot { return -1 }
+        return if tick % 4 == 0 { 1 } else { 0 }
+    }
+    if tick - paid >= duration.to_i64() || (grapple && !sneak) { return -1 }
+    if tick == paid { 3 } else { 2 }
+}
+
+// Compute the vertical leg before sweeping the horizontal footprint. A
+// rise clears the lip first, a drop clears the far edge before descending.
+// 0 rejects the step. 1/2 cross and ascend, 3/4 also plant a new node.
+pub fn seed_sprout(heights: [i32], head_y: f64, half: f64, step: f64, since: f64, node: i32, mut path: [f64]) -> i32 {
+    if heights.len() == 0 || path.len() < 4 { return 0 }
+    let top = heights[0]
+    for i in 1..heights.len() {
+        top = std.num.max(top, heights[i])
+    }
+    path[0] = top.to_f64() + 1.02 + half
+    let dy = path[0] - head_y
+    if dy > 1.01 || dy < -2.01 { return 0 }
+    let action: i32 = if dy > 0.0 { 2 } else { 1 }
+    path[1] = dy
+    path[2] = since + step
+    if node == 0 || path[2] >= 0.36 {
+        path[2] = 0.0
+        path[3] = if node % 2 == 0 { 1.0 } else { -1.0 }
+        action += 2
+    }
+    action
+}
+
+// Sprout tips double as fire contacts, so the exact bloom and fade profiles
+// feed both geometry and collision. The host handles rendering and visibility.
+pub fn seed_growth(now: i64, born: [i64], mut shape: [f64]) -> bool {
+    if shape.len()/5 < born.len() { return false }
+    for i in 0..born.len() {
+        let age = (now - born[i]).to_f64()
+        let t = std.num.min(1.0, (age+1.0)/4.0)
+        let bloom = t*t*(3.0 - 2.0*t)
+        let fade = std.num.min(1.0, (12.0-age)/4.0)
+        shape[5*i] = 0.90*bloom*fade
+        shape[5*i+1] = 0.11*bloom
+        shape[5*i+2] = 0.18*fade
+        shape[5*i+3] = 0.62*std.num.max(0.0, (bloom-0.35)/0.65)*fade
+        shape[5*i+4] = 0.08*fade
+    }
+    true
+}
+
+// Siphon visual samples stop short of the returning head.
+pub fn seed_siphon(length: f64, mut marks: [f64]) -> i32 {
+    let stride = std.num.max(0.3, length/32.0)
+    let d: f64 = 0.3
+    let used: u64 = 0
+    while d < length {
+        if used >= marks.len() { return -1 }
+        marks[used] = d
+        d += stride
+        used += 1
+    }
+    used.to_i32()
+}
+
+// Bound setup using the resolved reach. The minimum cannot exceed
+// the range even when both were modified by another ability.
+pub fn seed_swing_limits(duration: i32, mut options: [f64]) -> i32 {
+    if options.len() < 3 { return -1 }
+    options[0] = std.num.clamp(options[0], 4.0, 16.0)
+    options[1] = std.num.clamp(options[1], 2.0, options[0])
+    options[2] = std.num.clamp(options[2], 0.1, 0.9)
+    std.num.clamp(duration, 1, 120)
+}
+
+pub fn seed_irrigation_limits(mut bounds: [i32], mut options: [f64], mut levels: [i32]) -> i32 {
+    if bounds.len() < 4 || options.len() < 2 { return -1 }
+    bounds[0] = std.num.clamp(bounds[0], 1, 6)
+    bounds[1] = std.num.clamp(bounds[1], 3, 10)
+    options[0] = std.num.clamp(options[0], 1.0, 24.0)
+    options[1] = std.num.clamp(options[1], 0.1, 3.0)
+    vine_irrigation(bounds[2], bounds[3], mut levels)
+}

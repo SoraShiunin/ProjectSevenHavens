@@ -1,0 +1,184 @@
+// Expand the gesture routes into failure and success continuations. Stop
+// at zero. A negative punch result means keep processing the native event.
+// The host samples only the requested callback, even on a reentrant cast.
+pub fn dispatch_punch(contact: bool, living: bool, block: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 48 { return 0 }
+    let path = events_punch(contact, living, block)
+    let first = (path % 16).to_i32()
+    while path > 0 {
+        let op = path % 16
+        path /= 16
+        let next: i32 = if path == 0 { -1 } else { (path % 16).to_i32() }
+        match op {
+            1 => gestures_edge(mut plan, op.to_u64(), next, 0),
+            2 => gestures_edge(mut plan, op.to_u64(), next, 0),
+            4 => gestures_edge(mut plan, op.to_u64(), next, 0),
+            3 => {
+                gestures_edge(mut plan, 3, 14, next)
+                gestures_edge(mut plan, 14, next, next)
+            },
+            5 => gestures_edge(mut plan, 5, next, 15),
+            6 => gestures_edge(mut plan, 6, next, 16),
+            7 => gestures_edge(mut plan, 7, next, 17),
+            8 => gestures_edge(mut plan, op.to_u64(), next, 23),
+            9 => gestures_edge(mut plan, op.to_u64(), next, 23),
+            10 => {
+                gestures_edge(mut plan, 10, next, 18)
+                gestures_edge(mut plan, 18, 19, next)
+                gestures_edge(mut plan, 19, next, 17)
+            },
+            11 => {
+                gestures_edge(mut plan, 11, next, 20)
+                gestures_edge(mut plan, 20, next, next)
+            },
+            12 => gestures_edge(mut plan, 12, next, next),
+            13 => {
+                gestures_edge(mut plan, 13, next, 21)
+                gestures_edge(mut plan, 21, next, 22)
+                gestures_edge(mut plan, 22, next, 23)
+            },
+            _ => { return 0 },
+        }
+    }
+    // A cooperative contact records the tick before discarding input
+    // and cancelling. Reserved finishes and combos discard without a veto.
+    gestures_edge(mut plan, 15, 0, 0)
+    gestures_edge(mut plan, 16, 17, 17)
+    gestures_edge(mut plan, 17, 15, 15)
+    gestures_edge(mut plan, 23, 0, 0)
+    first
+}
+
+// A successful entity use vetoes the event. Block uses deny both native
+// actions, air uses deny only the held item. A shield blocks the Wilds
+// fallback but does not suppress the subsequent standalone move check.
+pub fn dispatch_use(entity: bool, block: bool, player_target: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 58 { return 0 }
+    let path = intent_use(entity, block, player_target)
+    let first = (path % 16).to_i32()
+    let consume: i32 = if entity { 20 } else { 21 }
+    while path > 0 {
+        let op = path % 16
+        path /= 16
+        let next = (path % 16).to_i32()
+        match op {
+            1 => gestures_edge(mut plan, op.to_u64(), next, 0),
+            4 => gestures_edge(mut plan, op.to_u64(), next, 0),
+            2 => gestures_edge(mut plan, 2, next, 13),
+            3 => gestures_edge(mut plan, 3, 0, next),
+            5 => gestures_edge(mut plan, 5, next, 14),
+            6 => gestures_edge(mut plan, 6, next, next),
+            7 => gestures_edge(mut plan, 7, next, 16),
+            8 => {
+                gestures_edge(mut plan, 8, next, 17)
+                gestures_edge(mut plan, 17, 18, consume)
+                gestures_edge(mut plan, 18, 19, next)
+                gestures_edge(mut plan, 19, next, consume)
+            },
+            9 => {
+                gestures_edge(mut plan, 9, 0, 17)
+                gestures_edge(mut plan, 17, 18, consume)
+                gestures_edge(mut plan, 18, 19, next)
+                gestures_edge(mut plan, 19, next, consume)
+            },
+            10 => gestures_edge(mut plan, 10, next, 23),
+            11 => gestures_edge(mut plan, 11, next, 26),
+            12 => gestures_edge(mut plan, 12, next, 24),
+            _ => { return 0 },
+        }
+    }
+    gestures_edge(mut plan, 13, 0, 0)
+    gestures_edge(mut plan, 14, 0, 15)
+    gestures_edge(mut plan, 15, 0, 0)
+    gestures_edge(mut plan, 16, 0, 0)
+    gestures_edge(mut plan, 20, 0, 0)
+    let deny: i32 = if block { 22 } else { 0 }
+    gestures_edge(mut plan, 21, deny, deny)
+    gestures_edge(mut plan, 22, 0, 0)
+    gestures_edge(mut plan, 25, 0, 0)
+    gestures_edge(mut plan, 23, 25, 0)
+    gestures_edge(mut plan, 24, 25, 0)
+    gestures_edge(mut plan, 26, 27, 0)
+    gestures_edge(mut plan, 27, 0, 28)
+    gestures_edge(mut plan, 28, 20, 20)
+    first
+}
+
+// The channel has first refusal on release. A new press can opt the
+// player out of a team move before any ordinary ability sees that edge.
+pub fn dispatch_sneak_gate(mut plan: [i32]) -> i32 {
+    if plan.len() < 26 { return 0 }
+    gestures_edge(mut plan, 1, 4, 2)
+    gestures_edge(mut plan, 2, 3, 0)
+    gestures_edge(mut plan, 3, 0, 0)
+    gestures_edge(mut plan, 4, 6, 5)
+    gestures_edge(mut plan, 5, 6, 0)
+    gestures_edge(mut plan, 6, 7, 8)
+    gestures_edge(mut plan, 7, 8, 8)
+    gestures_edge(mut plan, 8, 0, 9)
+    gestures_edge(mut plan, 9, 0, 10)
+    gestures_edge(mut plan, 10, 11, 0)
+    gestures_edge(mut plan, 11, 12, 0)
+    gestures_edge(mut plan, 12, -1, 0)
+    1
+}
+
+// Preserve the weapon callback even for a reserved input. Passive checks
+// run on a press after reading the binding, regardless of reservation.
+pub fn dispatch_sneak(pressed: bool, overlay: bool, reserved: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 54 { return 0 }
+    let path = intent_sneak(pressed, overlay, reserved)
+    let first = (path % 16).to_i32()
+    while path > 0 {
+        let op = path % 16
+        path /= 16
+        let next = (path % 16).to_i32()
+        match op {
+            1 => {
+                gestures_edge(mut plan, 1, 11, next)
+                gestures_edge(mut plan, 11, next, next)
+            },
+            2 => gestures_edge(mut plan, op.to_u64(), next, next),
+            5 => gestures_edge(mut plan, op.to_u64(), next, next),
+            3 => {
+                gestures_edge(mut plan, 3, 12, next)
+                gestures_edge(mut plan, 12, next, 13)
+                gestures_edge(mut plan, 13, next, 14)
+                gestures_edge(mut plan, 14, 0, 0)
+            },
+            10 => {
+                gestures_edge(mut plan, 10, 12, next)
+                gestures_edge(mut plan, 12, next, next)
+            },
+            4 => {
+                gestures_edge(mut plan, 4, 15, next)
+                gestures_edge(mut plan, 15, next, 0)
+            },
+            6 => {
+                gestures_edge(mut plan, 6, next, 16)
+                gestures_edge(mut plan, 16, next, next)
+            },
+            7 => {
+                gestures_edge(mut plan, 7, 17, next)
+                gestures_edge(mut plan, 17, next, 18)
+                gestures_edge(mut plan, 18, next, next)
+            },
+            8 => {
+                gestures_edge(mut plan, 8, next, 19)
+                gestures_edge(mut plan, 19, 20, next)
+                gestures_edge(mut plan, 20, next, 21)
+                gestures_edge(mut plan, 21, next, 22)
+                gestures_edge(mut plan, 22, 23, next)
+                gestures_edge(mut plan, 23, next, next)
+            },
+            9 => {
+                gestures_edge(mut plan, 9, next, 24)
+                gestures_edge(mut plan, 24, 25, next)
+                gestures_edge(mut plan, 25, next, 26)
+                gestures_edge(mut plan, 26, next, next)
+            },
+            _ => { return 0 },
+        }
+    }
+    first
+}

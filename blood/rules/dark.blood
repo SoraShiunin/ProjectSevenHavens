@@ -1,0 +1,350 @@
+// Dark Spirit motion, combat, and field clocks. Java retains ownership of
+// live entities, cancellable events, world sweeps and display lifetimes.
+priv fn dark_min(a: f64, b: f64) -> f64 {
+    if b < a || b != b { b } else { a }
+}
+
+priv fn dark_max(a: f64, b: f64) -> f64 {
+    if b > a || b != b { b } else { a }
+}
+
+priv fn dark_bound(value: f64, low: f64, high: f64) -> f64 {
+    if value < low { low } else if value > high { high } else { value }
+}
+
+priv fn dark_reach(tick: i64, speed: f64, limit: f64) -> f64 {
+    if tick <= 0 || !std.f64.is_finite(limit) { return 0.0 }
+    dark_max(0.0, dark_min(limit, tick.to_f64() * speed))
+}
+
+// The first shot advances one normalized step. Homing carries its previous
+// heading into the next aim and scales the displacement a second time.
+pub fn dark_blast(homing: bool, speed: f64, dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut out: [f64]) -> bool {
+    if out.len() < 6 { return false }
+    let vx = (if homing { dx + tx - x } else { dx }) * speed
+    let vy = (if homing { dy + ty - y } else { dy }) * speed
+    let vz = (if homing { dz + tz - z } else { dz }) * speed
+    let length = std.f64.sqrt(vx * vx + vy * vy + vz * vz)
+    if length <= 0.0 || !std.f64.is_finite(length) { return false }
+    let step = if homing { speed } else { 1.0 }
+    out[0] = vx / length
+    out[1] = vy / length
+    out[2] = vz / length
+    out[3] = x + out[0] * step
+    out[4] = y + out[1] * step
+    out[5] = z + out[2] * step
+    std.f64.is_finite(out[3]) && std.f64.is_finite(out[4]) && std.f64.is_finite(out[5])
+}
+
+pub fn dark_agility(x: f64, y: f64, z: f64, speed: f64, tick: i64, duration: i64, soaring: bool, mut out: [f64]) -> i32 {
+    if out.len() < 3 || (soaring && tick * 50 > duration) { return 0 }
+    let scale = dark_bound(speed, 0.0, 3.0)
+    out[0] = x * scale
+    out[1] = y * scale
+    out[2] = z * scale
+    if soaring && tick % 5 == 0 { 2 } else { 1 }
+}
+
+pub fn dark_onslaught(x: f64, y: f64, z: f64, speed: f64, tick: i64, duration: f64, mut out: [f64]) -> bool {
+    if out.len() < 3 || !std.f64.is_finite(speed) || speed <= 0.0 || !std.f64.is_finite(duration) || tick.to_f64() >= duration * 20.0 { return false }
+    // Stock Java normalized the 0.43-scaled heading to unit velocity. Keep
+    // that exact heading, then apply relative speed with the agility cap.
+    let stock = tuning_Base_Spirits_DarkSpirit_Onslaught_Speed
+    let scale = dark_min(speed / stock, 3.0)
+    let a = x * stock
+    let b = y * stock
+    let c = z * stock
+    let squared = a * a + b * b + c * c
+    let length = if squared > 0.0 { std.f64.sqrt(squared) } else { 1.0 }
+    out[0] = a / length * scale
+    out[1] = b / length * scale
+    out[2] = c / length * scale
+    true
+}
+
+// Commit health in the host, then calculate rewards from the actual debit.
+pub fn dark_sacrifice(before: f64) -> f64 {
+    let payment = dark_min(before - 2.0, before * 0.75)
+    if !std.f64.is_finite(payment) || payment <= 0.0 { return 0.0 }
+    dark_max(2.0, before - payment)
+}
+
+pub fn dark_berserker(before: f64, after: f64, maximum: f64, mut buff: [i32]) -> f64 {
+    let paid = dark_max(0.0, before - after)
+    if !(paid > 0.0) || buff.len() < 5 { return 0.0 }
+    // All potion levels have saturated by 240 points.
+    let points = std.f64.floor(dark_min(paid, 240.0)).to_i32()
+    buff[0] = std.num.clamp(points * 10, 1, 1200)
+    buff[1] = points / 10
+    buff[2] = points / 3
+    buff[3] = points / 15
+    buff[4] = (-std.f64.floor(-dark_min(60.0, paid * 1.5))).to_i32()
+    1.0 + dark_min(1.5, paid / dark_max(1.0, maximum) * 2.0)
+}
+
+pub fn dark_feed(tick: i64, previous: i64, first: bool, interval: i64, food: i32, gain: i32) -> i32 {
+    if gain == 0 || food >= 20 || (!first && tick - previous < interval) { return -1 }
+    std.num.min(20, food + gain)
+}
+
+// Plan the whole pulse at once. Each sample still has to pass the host's
+// shield, ray, protection and body checks before the next may be consumed.
+pub fn dark_pulse(limit: f64, traveled: f64, speed: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut path: [f64]) -> i32 {
+    if path.len() < 125 { return 0 }
+    let step = dark_min(dark_bound(limit, 0.0, 32.0) - traveled, dark_bound(speed, 0.1, 3.0))
+    if !(step > 0.0) || !std.f64.is_finite(step) { return 0 }
+    path[0] = step
+    let px = x
+    let py = y
+    let pz = z
+    let d: f64 = 0.0
+    let cursor: u64 = 1
+    while d < step && cursor + 3 < path.len() {
+        let span = dark_min(0.1, step - d)
+        px += dx * span
+        py += dy * span
+        pz += dz * span
+        path[cursor] = span
+        path[cursor + 1] = px
+        path[cursor + 2] = py
+        path[cursor + 3] = pz
+        cursor += 4
+        d += span
+    }
+    cursor.to_i32()
+}
+
+pub fn dark_pulse_contact(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, height: f64, width: f64) -> bool {
+    let dx = x - px
+    let dy = y + dark_bound(py - y, 0.0, height) - py
+    let dz = z - pz
+    let radius = width * 0.5 + 0.25
+    dx * dx + dy * dy + dz * dz < radius * radius
+}
+
+pub fn dark_sap(tick: i64, age: i32, growth: i32, food_interval: i32, limit: f64, damage: f64, mut radius: [f64]) -> i32 {
+    if radius.len() < 1 || growth < 1 || food_interval < 1 { return 0 }
+    radius[0] = dark_min(dark_reach(tick, 1.0, limit), limit * dark_min(1.0, (age.to_f64() + 1.0) / growth.to_f64()))
+    let actions: i32 = 0
+    if age > 0 && age % food_interval == 0 { actions += 1 }
+    if age % 4 == 0 { actions += 2 }
+    if age % 20 == 0 && damage > 0.0 { actions += 4 }
+    actions
+}
+
+pub fn dark_restore(taken: f64, allowed: f64, health: f64, maximum: f64) -> f64 {
+    dark_min(maximum, health + dark_min(taken, allowed))
+}
+
+priv fn dark_ring(limit: f64, age: i32, travel: i32) -> f64 {
+    0.34 + (limit - 0.34) * std.num.clamp(age, 0, travel).to_f64() / travel.to_f64()
+}
+
+priv fn dark_wave(age: i32, travel: i32, y: f64, low: f64, high: f64, near_sq: f64, far_sq: f64, edge: f64, limit: f64) -> bool {
+    if age < 0 || age > travel || low > y + edge || high < y - edge { return false }
+    let outer = dark_ring(limit, age, travel) + edge
+    if !(near_sq <= outer * outer) { return false }
+    if age == 0 { return true }
+    let inner = dark_ring(limit, age - 1, travel) - edge
+    far_sq >= inner * inner
+}
+
+// Check the delayed upper and lower fronts against the same target box.
+pub fn dark_echo(age: i32, travel: i32, delay: i32, limit: f64, height: f64, edge: f64, x: f64, y: f64, z: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> bool {
+    let nx = x - dark_bound(x, x0, x1)
+    let nz = z - dark_bound(z, z0, z1)
+    let fx = dark_max(x - x0, x1 - x)
+    let fz = dark_max(z - z0, z1 - z)
+    let near_sq = nx * nx + nz * nz
+    let far_sq = fx * fx + fz * fz
+    dark_wave(age, travel, y - height, y0, y1, near_sq, far_sq, edge, limit) ||
+        dark_wave(age - delay, travel, y + height, y0, y1, near_sq, far_sq, edge, limit)
+}
+
+// Fixed spacing keeps existing links stationary while a new tip extends.
+// Emit direction fraction, section length and torso correction for each.
+priv fn dark_links(length: f64, spacing: f64, capacity: i32) -> i32 {
+    let count = -std.f64.floor(-(length / spacing - 0.00000001))
+    dark_bound(count, 1.0, capacity.to_f64()).to_i32()
+}
+
+pub fn dark_extend(age: i64, reach: f64, rate: f64, stride: i32, capacity: i32, rise: f64, mut links: [f64]) -> i32 {
+    if age > 60 || capacity <= 0 || links.len() < capacity.to_u64() * 3 + 1 { return 0 }
+    let distance = dark_min(reach, 0.6 + age.to_f64() * rate)
+    let spacing = dark_max(0.6, reach / capacity.to_f64())
+    let count = dark_links(distance, spacing, capacity)
+    links[0] = dark_links(dark_min(reach, distance + stride.to_f64() * rate), spacing, capacity).to_f64()
+    for i in 0..count.to_u64() {
+        let start = i.to_f64() * spacing
+        let end = dark_min(distance, start + spacing)
+        links[3*i+1] = (start + end) / (2.0 * distance)
+        links[3*i+2] = end - start
+        links[3*i+3] = rise * dark_max(0.0, 1.0 - end / 3.0) * dark_min(1.0, distance - end)
+    }
+    count
+}
+
+// 0 cancels, 1 resolves the bite, 2 moves to the target.
+pub fn dark_strike(dx: f64, dy: f64, dz: f64, width: f64, speed: f64, mut motion: [f64]) -> i32 {
+    let length = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+    if length <= dark_max(1.1, width / 2.0 + 0.6) { return 1 }
+    if motion.len() < 3 || !std.f64.is_finite(speed) || speed <= 0.0 { return 0 }
+    let scale = dark_min(1.5, speed)
+    motion[0] = dx / length * scale
+    motion[1] = dark_bound(dy / length * scale, -0.5, 0.5)
+    motion[2] = dz / length * scale
+    2
+}
+
+// World-space rope lag and swing are preserved between frames. A sudden
+// displacement resets the spring before the next path is drawn.
+pub fn dark_shackle(x: f64, y: f64, z: f64, mut spring: [f64]) -> bool {
+    if spring.len() < 6 { return false }
+    if x*x + y*y + z*z > 25.0 {
+        for i in 0..6 { spring[i] = 0.0 }
+        return true
+    }
+    let squared: f64 = 0.0
+    for i in 0..3 {
+        let delta = if i == 0 { x } else if i == 1 { y } else { z }
+        let velocity = spring[i+3] * 0.72 - spring[i] * 0.16 - delta * 0.55
+        spring[i+3] = velocity
+        let offset = spring[i] + velocity
+        spring[i] = offset
+        squared += offset * offset
+    }
+    if squared > 1.21 {
+        let length = std.f64.sqrt(squared)
+        for i in 0..3 {
+            let value = spring[i] / length * 1.1
+            spring[i] = value
+        }
+    }
+    true
+}
+
+// Corruption: release, grow, summon, pulse, retire spirits, retire field.
+pub fn dark_field(age: i32, held: bool, duration: f64, released: i32, linger: i32, fade_ticks: i32, mut fade: [f64]) -> i32 {
+    if fade.len() < 1 || fade_ticks < 1 { return 32 }
+    let flags: i32 = 0
+    let release_tick = released
+    if released < 0 && (!held || age.to_f64() >= duration * 20.0) {
+        release_tick = age
+        flags += 1
+    }
+    fade[0] = 1.0
+    if release_tick >= 0 {
+        let elapsed = age - release_tick - linger
+        if elapsed >= 0 {
+            fade[0] = 1.0 - elapsed.to_f64() / fade_ticks.to_f64()
+            return flags + (if elapsed >= fade_ticks { 48 } else { 16 })
+        }
+    } else {
+        if age % 2 == 0 { flags += 2 }
+        if age % 10 == 0 { flags += 4 }
+    }
+    if age % 10 == 0 { flags += 8 }
+    flags
+}
+
+pub fn dark_infest(tick: i64, duration: i64, radius: f64) -> f64 {
+    if tick > std.num.clamp(duration / 50, 1, 1200) { return -1.0 }
+    dark_reach(tick, 0.8, radius)
+}
+
+pub fn dark_curse(tick: i64, released: i64, duration: i64) -> i32 {
+    let elapsed = tick - released
+    if elapsed >= std.num.clamp(duration / 50, 1, 1200) { return 0 }
+    if elapsed % 2 == 0 { 2 } else { 1 }
+}
+
+// Pandemonium's pull runs before the contraction reset, including on
+// reset frames. The visual radius contracts independently of the hit radius.
+pub fn dark_storm(tick: i64, rotation: i32, full: f64, pull: f64, mut state: [f64]) -> i32 {
+    if state.len() < 3 { return 0 }
+    let radius = dark_reach(tick, 0.85, full)
+    state[0] = radius
+    if radius <= 0.0 { return 0 }
+    let cycle = (-std.f64.floor(-(full / 0.3))).to_i32() + 1
+    let phase = rotation % cycle
+    state[1] = if phase == 0 { radius } else { dark_min(radius, dark_max(0.0, full - 0.3 * phase.to_f64())) }
+    state[2] = dark_bound(pull, 0.0, 1.0)
+    let flags: i32 = 0
+    if rotation % 3 == 0 { flags += 1 }
+    if phase == 0 { flags += 2 }
+    if rotation % 2 == 0 { flags += 4 }
+    flags
+}
+
+pub fn dark_overtake(tick: i64, active: i32, pending: i32) -> i32 {
+    if active == 0 { return if pending > 0 { 0 } else { -1 } }
+    if tick <= 1 || tick % 10 == 0 { 2 } else { 1 }
+}
+
+// Stable counting sort preserves X/Z scan order for equal radii. Select
+// evenly spaced ranks including both endpoints, as with Math.round.
+pub fn dark_sites(radius: f64, multiplier: f64, budget: i32, mut sites: [i32]) -> i32 {
+    let visual = dark_bound(radius, 1.0, 12.0) * dark_bound(multiplier, 1.0, 2.0)
+    if sites.len() < 256 || !std.f64.is_finite(visual) { return 0 }
+    let extent = (-std.f64.floor(-visual)).to_i32()
+    let width = (2 * extent + 1).to_u64()
+    let bins: Vec<i32> = Vec.filled(577, 0)
+    let square = visual * visual
+    for ix in 0..width {
+        let x = ix.to_i32() - extent
+        for iz in 0..width {
+            let z = iz.to_i32() - extent
+            let d = x * x + z * z
+            if d.to_f64() <= square { bins[d.to_u64()] += 1 }
+        }
+    }
+    let total: i32 = 0
+    for i in 0..bins.len() {
+        let size = bins[i]
+        bins[i] = total
+        total += size
+    }
+    let ranked: Vec<i32> = Vec.filled(total.to_u64(), 0)
+    for ix in 0..width {
+        let x = ix.to_i32() - extent
+        for iz in 0..width {
+            let z = iz.to_i32() - extent
+            let d = x * x + z * z
+            if d.to_f64() > square { continue }
+            let rank = bins[d.to_u64()]
+            ranked[rank.to_u64()] = (ix * width + iz).to_i32()
+            bins[d.to_u64()] += 1
+        }
+    }
+    let count = std.num.min(total, std.num.clamp(budget, 1, 128))
+    for i in 0..count.to_u64() {
+        let rank: i32 = 0
+        if count > 1 {
+            rank = (2 * i.to_i32() * (total - 1) + count - 1) / (2 * (count - 1))
+        }
+        let cell = ranked[rank.to_u64()].to_u64()
+        sites[i*2] = (cell / width).to_i32() - extent
+        sites[i*2+1] = (cell % width).to_i32() - extent
+    }
+    count
+}
+
+pub fn dark_hunt(physical: f64, cost: f64, regen: f64, mut stats: [f64]) -> f64 {
+    if stats.len() < 2 { return 1.0 }
+    stats[0] = if std.f64.is_finite(cost) { dark_bound(cost, 1.0, 10.0) } else { 3.0 }
+    stats[1] = if std.f64.is_finite(regen) { dark_bound(regen, 0.0, 4.0) } else { 0.0 }
+    if std.f64.is_finite(physical) { dark_bound(physical, 1.0, 3.0) } else { 1.4 }
+}
+
+// A frame below zero hides the shard during its four-tick reset.
+pub fn dark_malice(age: i32, cadence: i32, mut pieces: [f64]) -> bool {
+    for i in 0..(pieces.len() / 4) {
+        let frame = ((age.to_i64() + i.to_i64() * 6) % 28 + 28) % 28
+        let tick = frame.to_f64()
+        pieces[i*4] = if frame >= 24 { -1.0 } else { tick * 0.035 }
+        pieces[i*4+1] = 0.12 * (1.0 - tick / 24.0)
+        pieces[i*4+2] = tick * 0.04 + i.to_f64()
+        pieces[i*4+3] = tick * 0.05 + i.to_f64()
+    }
+    age % cadence == 0
+}

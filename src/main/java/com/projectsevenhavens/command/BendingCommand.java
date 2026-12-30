@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.text.NumberFormat;
@@ -95,6 +98,7 @@ public abstract class BendingCommand implements SubCommand {
 			case "debug", "permaremove" -> sender.hasPermission("bending.admin." + name);
 			case "add" -> sender.hasPermission("bending.command.add") || sender.hasPermission("bending.command.add.others");
 			case "choose" -> sender.hasPermission("bending.command.choose") || sender.hasPermission("bending.admin.choose");
+			case "copy" -> sender.hasPermission("bending.command.copy") || sender.hasPermission("bending.command.copy.assign");
 			case "cooldown" -> sender.hasPermission("bending.command.cooldown")
 					&& java.util.stream.Stream.of("view", "set", "reset")
 					.anyMatch(action -> sender.hasPermission("bending.command.cooldown." + action));
@@ -194,13 +198,18 @@ public abstract class BendingCommand implements SubCommand {
 	 *         otherwise
 	 */
 	public String getElement(final String element) {
-		if (Arrays.asList(Commands.firealiases).contains(element) || Arrays.asList(Commands.firecomboaliases).contains(element)) {
+		var liveBranch136 = BloodGate.BendingCommand_getElement_branch1.observe(Arrays.asList(Commands.firealiases).contains(element));
+		if (liveBranch136.probe == 2) liveBranch136 = liveBranch136.observe(Arrays.asList(Commands.firecomboaliases).contains(element));
+		if (liveBranch136.accept()) {
 			return "fire";
 		} else if (Arrays.asList(Commands.combustionaliases).contains(element)) {
 			return "combustion";
 		} else if (Arrays.asList(Commands.lightningaliases).contains(element)) {
 			return "lightning";
-		} else if (Arrays.asList(Commands.earthaliases).contains(element) || Arrays.asList(Commands.earthcomboaliases).contains(element)) {
+		} else {
+			var liveBranch137 = BloodGate.BendingCommand_getElement_branch2.observe(Arrays.asList(Commands.earthaliases).contains(element));
+			if (liveBranch137.probe == 2) liveBranch137 = liveBranch137.observe(Arrays.asList(Commands.earthcomboaliases).contains(element));
+			if (liveBranch137.accept()) {
 			return "earth";
 		} else if (Arrays.asList(Commands.metalbendingaliases).contains(element)) {
 			return "metal";
@@ -208,13 +217,19 @@ public abstract class BendingCommand implements SubCommand {
 			return "sand";
 		} else if (Arrays.asList(Commands.lavabendingaliases).contains(element)) {
 			return "lava";
-		} else if (Arrays.asList(Commands.airaliases).contains(element) || Arrays.asList(Commands.aircomboaliases).contains(element)) {
+		} else {
+			var liveBranch138 = BloodGate.BendingCommand_getElement_branch3.observe(Arrays.asList(Commands.airaliases).contains(element));
+			if (liveBranch138.probe == 2) liveBranch138 = liveBranch138.observe(Arrays.asList(Commands.aircomboaliases).contains(element));
+			if (liveBranch138.accept()) {
 			return "air";
 		} else if (Arrays.asList(Commands.spiritualprojectionaliases).contains(element)) {
 			return "spiritual";
 		} else if (Arrays.asList(Commands.flightaliases).contains(element)) {
 			return "flight";
-		} else if (Arrays.asList(Commands.wateraliases).contains(element) || Arrays.asList(Commands.watercomboaliases).contains(element)) {
+		} else {
+			var liveBranch139 = BloodGate.BendingCommand_getElement_branch4.observe(Arrays.asList(Commands.wateraliases).contains(element));
+			if (liveBranch139.probe == 2) liveBranch139 = liveBranch139.observe(Arrays.asList(Commands.watercomboaliases).contains(element));
+			if (liveBranch139.accept()) {
 			return "water";
 		} else if (Arrays.asList(Commands.healingaliases).contains(element)) {
 			return "healing";
@@ -224,8 +239,15 @@ public abstract class BendingCommand implements SubCommand {
 			return "ice";
 		} else if (Arrays.asList(Commands.plantaliases).contains(element)) {
 			return "plant";
-		} else if (Arrays.asList(Commands.chialiases).contains(element) || Arrays.asList(Commands.chicomboaliases).contains(element)) {
+		} else {
+			var liveBranch140 = BloodGate.BendingCommand_getElement_branch5.observe(Arrays.asList(Commands.chialiases).contains(element));
+			if (liveBranch140.probe == 2) liveBranch140 = liveBranch140.observe(Arrays.asList(Commands.chicomboaliases).contains(element));
+			if (liveBranch140.accept()) {
 			return "chi";
+		}
+		}
+		}
+		}
 		}
 		return null;
 	}
@@ -242,6 +264,14 @@ public abstract class BendingCommand implements SubCommand {
 		return id.length() == pos.getIndex();
 	}
 
+	protected record MenuPage(int page, int pages, int first, int end, boolean valid) {}
+
+	protected static MenuPage menuPage(int size, int width, int requested) {
+		int[] bounds = new int[4];
+		boolean valid = BloodRules.menu_page(size, width, requested, bounds);
+		return new MenuPage(bounds[0], bounds[1], bounds[2], bounds[3], valid);
+	}
+
 	/**
 	 * Returns a list for of commands for a page.
 	 * @param entries The list of entries to paginate
@@ -255,12 +285,12 @@ public abstract class BendingCommand implements SubCommand {
 			Collections.sort(entries);
 		}
 
-		int pages = entries.isEmpty() ? 1 : (entries.size() - 1) / 8 + 1;
-		page = Math.clamp(page, 1, pages);
+		MenuPage window = menuPage(entries.size(), 8, page);
+		int pages = window.pages();
+		page = window.page();
 		strings.add(UiColors.DIVIDER + "- [" + UiColors.TITLE + page + "/" + pages + UiColors.DIVIDER + "]");
 		strings.add(title);
-		int first = (page - 1) * 8;
-		for (int i = first; i < entries.size() && i - first < 8; i++) {
+		for (int i = window.first(); i < window.end(); i++) {
 			if (entries.get(i) != null) strings.add(entries.get(i));
 		}
 		return strings;
@@ -313,20 +343,31 @@ public abstract class BendingCommand implements SubCommand {
 	protected final void editProfile(CommandSender sender, String target, String notFound,
 			java.util.function.Consumer<OfflineBendingPlayer> apply) {
 		var database = com.projectsevenhavens.storage.DBConnection.sql;
+		int[] steps = new int[3];
 		getPlayer(target).thenCompose(player -> {
-			if (instances.get(name) != this || database != com.projectsevenhavens.storage.DBConnection.sql
-					|| player == null || !player.isOnline() && !player.hasPlayedBefore()) {
-				return CompletableFuture.<OfflineBendingPlayer>completedFuture(null);
-			}
-			return BendingPlayer.getOrLoadOfflineAsync(player);
+			int count = BloodRules.registergate_profile(false, instances.get(name) == this,
+					database == com.projectsevenhavens.storage.DBConnection.sql, false, steps);
+			var liveBranch141 = BloodGate.BendingCommand_editProfile_branch1.observe(count > 0);
+			if (liveBranch141.probe == 2) liveBranch141 = liveBranch141.observe(steps[0] == BloodRules.REGISTERGATE_OP_HISTORY);
+			if (liveBranch141.probe == 3) liveBranch141 = liveBranch141.observe(player != null);
+			if (liveBranch141.probe == 4) liveBranch141 = liveBranch141.observe(player.isOnline());
+			if (liveBranch141.probe == 5) liveBranch141 = liveBranch141.observe(player.hasPlayedBefore());
+			if (liveBranch141.accept()) return BendingPlayer.getOrLoadOfflineAsync(player);
+			return CompletableFuture.<OfflineBendingPlayer>completedFuture(null);
 		}).whenComplete((profile, failure) -> {
-			if (instances.get(name) != this || database != com.projectsevenhavens.storage.DBConnection.sql
-					|| sender instanceof Player p && !p.isOnline()) return;
-			if (failure != null || !currentProfile(sender, profile)) {
-				ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + notFound);
-				return;
+			int count = BloodRules.registergate_profile(true, instances.get(name) == this,
+					database == com.projectsevenhavens.storage.DBConnection.sql, failure != null, steps);
+			for (int i = 0; i < count; i++) {
+				switch (steps[i]) {
+					case BloodRules.REGISTERGATE_OP_SENDER -> { if (sender instanceof Player p && !p.isOnline()) return; }
+					case BloodRules.REGISTERGATE_OP_REJECT, BloodRules.REGISTERGATE_OP_CURRENT -> {
+						if (steps[i] == BloodRules.REGISTERGATE_OP_CURRENT && currentProfile(sender, profile)) continue;
+						ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + notFound);
+						return;
+					}
+					case BloodRules.REGISTERGATE_OP_APPLY -> apply.accept(profile);
+				}
 			}
-			apply.accept(profile);
 		}).exceptionally(error -> {
 			if (!(error.getCause() instanceof java.util.concurrent.CancellationException)) {
 				ProjectSevenHavens.log.log(java.util.logging.Level.WARNING, "Could not finish /b " + name, error);

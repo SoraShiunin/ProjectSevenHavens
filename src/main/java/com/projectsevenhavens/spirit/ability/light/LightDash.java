@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.light;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
@@ -27,13 +30,18 @@ public class LightDash extends LightAbility {
     public LightDash(Player player) {
         super(player);
 
-        if (bPlayer == null || bPlayer.isOnCooldown("LightDash") || !bPlayer.canBend(this)
-                || CoreAbility.hasAbility(player, Levitation.class)) {
+        var gate1831 = BloodGate.LightDash_LightDash_gate1.observe(bPlayer == null);
+        if (gate1831.probe == 2) gate1831 = gate1831.observe(bPlayer.isOnCooldown("LightDash"));
+        if (gate1831.probe == 3) gate1831 = gate1831.observe(bPlayer.canBend(this));
+        if (gate1831.probe == 4) gate1831 = gate1831.observe(CoreAbility.hasAbility(player, Levitation.class));
+        if (gate1831.accept()) {
             return;
         }
 
         setFields();
-        if (Dash.clearRoute(this, player, velocity()) && Methods.startAgility(this)) progress();
+        var effectGate326 = BloodGate.LightDash_LightDash_effect1.observe(dayPreview());
+        if (effectGate326.probe == 2) effectGate326 = effectGate326.observe(Methods.startAgility(this));
+        if (effectGate326.accept()) progress();
     }
 
     @Override
@@ -47,17 +55,32 @@ public class LightDash extends LightAbility {
         this.location = player.getLocation();
     }
 
+    private boolean dayPreview() {
+        var preview = velocity();
+        return preview != null && Dash.clearRoute(this, player, preview);
+    }
+
     private Vector velocity() {
-        return GeneralMethods.getBendingEye(player).getDirection().multiply(Math.clamp(distance, 0, 3));
+        Vector aim = GeneralMethods.getBendingEye(player).getDirection();
+        double[] motion = {aim.getX(), aim.getY(), aim.getZ()};
+        int action = BloodRules.day_motion(isStarted() ? 1 : 0, 0, 0, distance, motion);
+        if (action < 0) return null;
+        return new Vector(motion[0], motion[1], motion[2]);
     }
 
     @Override
     public void progress() {
         if (isRemoved()) return;
         try {
-            if (!player.isOnline() || player.isDead() || location.getWorld() != player.getWorld() || !bPlayer.canBend(this)) return;
+            var gate1832 = BloodGate.LightDash_progress_gate1.observe(player.isOnline());
+            if (gate1832.probe == 2) gate1832 = gate1832.observe(player.isDead());
+            if (gate1832.probe == 3) gate1832 = gate1832.observe(location.getWorld() != player.getWorld());
+            if (gate1832.probe == 4) gate1832 = gate1832.observe(bPlayer.canBend(this));
+            if (gate1832.accept()) return;
             Vector motion = velocity();
-            if (!Dash.clearRoute(this, player, motion)) return;
+            var liveBranch565 = BloodGate.LightDash_progress_branch1.observe(motion == null);
+            if (liveBranch565.probe == 2) liveBranch565 = liveBranch565.observe(Dash.clearRoute(this, player, motion));
+            if (liveBranch565.accept()) return;
             bPlayer.addCooldown("LightDash", cooldown);
             GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) ->
                     affected == player && !isRemoved() && player.isOnline() && !player.isDead()
@@ -86,21 +109,21 @@ public class LightDash extends LightAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightDash.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.LightDash.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightDash.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.LightDash.isSneakAbility;
     }
 }

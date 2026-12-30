@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,16 +47,18 @@ public final class FireWave extends FlameCast implements ComboAbility, ContactFi
     private final double range, height, damage;
     private final int width;
     private double distance;
+    private final double[] wavePlan = new double[255], span = new double[3];
+    private final double[] bounds = new double[2];
 
     public FireWave(Player player) {
         super(player);
         forward = CastChecks.horizontal(player);
         side = new Vector(-forward.getZ(), 0, forward.getX());
-        range = number("range", 16, .2, 48);
-        height = number("height", 6, 1, 12);
-        width = (int) number("width", 2, 0, 8);
+        range = number("range", BloodTuning.Rule_FireWave_number_range_Default, BloodTuning.Rule_FireWave_number_range_Min, BloodTuning.Rule_FireWave_number_range_Max);
+        height = number("height", BloodTuning.Rule_FireWave_number_height_Default, BloodTuning.Rule_FireWave_number_height_Min, BloodTuning.Rule_FireWave_number_height_Max);
+        width = (int) number("width", BloodTuning.Rule_FireWave_number_width_Default, BloodTuning.Rule_FireWave_number_width_Min, BloodTuning.Rule_FireWave_number_width_Max);
         bases = new Location[2 * width + 1];
-        damage = number("damage", 3, 0, 1000);
+        damage = number("damage", BloodTuning.Rule_FireWave_number_damage_Default, BloodTuning.Rule_FireWave_number_damage_Min, BloodTuning.Rule_FireWave_number_damage_Max);
         if (begin(false, this::grounded)) {
             bPlayer.addCooldown(this);
             seedLanes();
@@ -60,7 +68,9 @@ public final class FireWave extends FlameCast implements ComboAbility, ContactFi
     private boolean grounded() {
         Location feet = player.getLocation();
         Location base = surface(feet);
-        if (base == null || !clear(feet.clone().add(0, .1, 0), base.clone().add(0, .2, 0))) return false;
+        var liveBranch447 = BloodGate.FireWave_grounded_branch1.observe(base == null);
+        if (liveBranch447.probe == 2) liveBranch447 = liveBranch447.observe(clear(feet.clone().add(0, .1, 0), base.clone().add(0, .2, 0)));
+        if (liveBranch447.accept()) return false;
         at = base;
         return true;
     }
@@ -68,13 +78,15 @@ public final class FireWave extends FlameCast implements ComboAbility, ContactFi
     /** Establish the initial width along supported ground, stopping at gaps on either side. */
     private void seedLanes() {
         bases[width] = at;
-        for (int sign = -1; sign <= 1; sign += 2) {
+        double[] offsets = new double[width * 30];
+        int half = BloodRules.blazejet_seed(width, side.getX(), side.getZ(), offsets);
+        for (int flank = 0; flank < 2; flank++) {
             Location previous = at;
-            for (int step = 1; step <= width * 5 && !isRemoved(); step++) {
-                Location point = at.clone().add(side.clone().multiply(sign * step / 5.0));
+            for (int i = flank*half; i < (flank+1)*half && !isRemoved(); i += 3) {
+                Location point = at.clone().add(offsets[i], 0, offsets[i+1]);
                 previous = follow(previous, point);
                 if (previous == null) break;
-                if (step % 5 == 0) bases[width + sign * (step / 5)] = previous;
+                if (offsets[i+2] >= 0) bases[(int) offsets[i+2]] = previous;
             }
         }
     }
@@ -85,60 +97,84 @@ public final class FireWave extends FlameCast implements ComboAbility, ContactFi
         return base != null && crossing(from, base) ? base : null;
     }
 
+    private static final class Descent {
+        static final int[] DROPS = new int[5];
+        static final int CHECKS = BloodRules.heatwave_descent(DROPS);
+    }
+
     /** Follow a stair or a drop, without climbing a wall or jumping a gap. */
     private Location surface(Location point) {
-        for (int dy = 0; dy >= -4; dy--) {
+        probes: for (int dy : Descent.DROPS) {
             Location check = point.clone().add(0, dy, 0);
             if (!BlockSource.loaded(check)) return null;
             Block floor = check.getBlock();
-            if (floor.isPassable() && !wet(floor)) continue;
-            if (!dryFloor(floor) || !CastChecks.permitted(this, check)) return null;
-            Location base = point.clone();
-            base.setY(floor.getY() + 1);
-            return open(base) ? base : null;
+            for (int checks = Descent.CHECKS; checks != 0; checks >>>= 4) {
+                switch (checks & 15) {
+                    case BloodRules.HEATWAVE_OP_GAP -> { var liveBranch448 = BloodGate.FireWave_surface_branch1.observe(floor.isPassable());
+                    if (liveBranch448.probe == 2) liveBranch448 = liveBranch448.observe(wet(floor));
+                    if (liveBranch448.accept()) continue probes; }
+                    case BloodRules.HEATWAVE_OP_FLOOR -> { if (!dryFloor(floor)) return null; }
+                    case BloodRules.HEATWAVE_OP_PERMIT -> { if (!CastChecks.permitted(this, check)) return null; }
+                    case BloodRules.HEATWAVE_OP_SEAT -> {
+                        Location base = point.clone();
+                        base.setY(floor.getY() + 1);
+                        return open(base) ? base : null;
+                    }
+                }
+            }
         }
         return null;
     }
 
     @Override public void progress() {
-        if (!CastChecks.maintain(this, false) || !player.isSneaking() || !bPlayer.canCurrentlyBendWithWeapons()
-                || getRunningTicks() > 100 || distance + .00001 >= range || !permitted(at)) {
+        var decision692 = BloodGate.FireWave_progress_decision1.observe(CastChecks.maintain(this, false));
+        if (decision692.probe == 2) decision692 = decision692.observe(player.isSneaking());
+        if (decision692.probe == 3) decision692 = decision692.observe(bPlayer.canCurrentlyBendWithWeapons());
+        if (decision692.probe == 4) decision692 = decision692.observe(BloodRules.blazejet_wave(getRunningTicks(), distance, range, height, width, forward.getX(), forward.getY(), forward.getZ(), side.getX(), side.getZ(), wavePlan));
+        if (decision692.probe == 5) decision692 = decision692.observe(permitted(at));
+        if (decision692.accept()) {
             remove();
             return;
         }
-        double advance = Math.min(.2, range - distance);
-        Location next = follow(at, at.clone().add(forward.clone().multiply(advance)));
+        Location next = follow(at, at.clone().add(wavePlan[241], wavePlan[242], wavePlan[243]));
         if (next == null) {
             remove();
             return;
         }
         at = next;
-        distance += advance;
+        distance = wavePlan[244];
         front.clear();
         ContactFields.forget(this);
-        double rise = height * Math.min(1, .2 + distance / 10);
+        int levels = (int) wavePlan[1];
         for (int lane = -width; lane <= width && !isRemoved(); lane++) {
             int index = width + lane;
             if (bases[index] == null) continue;
-            Location foot = lane == 0 ? at : follow(bases[index], at.clone().add(side.clone().multiply(lane)));
+            int row = 3 + index * 14;
+            Location foot = lane == 0 ? at : follow(bases[index], at.clone().add(wavePlan[row], 0, wavePlan[row + 1]));
             bases[index] = foot;
             if (foot == null) continue;
-            Location low = foot.clone().add(0, .2, 0);
-            for (int level = 0; level + .2 <= rise; level++) {
+            Location low = foot.clone().add(0, wavePlan[254], 0);
+            for (int level = 0; level < levels; level++) {
                 Location point = low.clone().add(0, level, 0);
-                if (!open(point) || level > 0 && !clear(point.clone().subtract(0, 1, 0), point)
-                        || reactAt(point, ElementalPart.FIRE_SHOT, forward)) {
+                var gate1271 = BloodGate.FireWave_progress_gate1.observe(open(point));
+                if (gate1271.probe == 2) gate1271 = gate1271.observe(level > 0);
+                if (gate1271.probe == 3) gate1271 = gate1271.observe(clear(point.clone().subtract(0, 1, 0), point));
+                if (gate1271.probe == 4) gate1271 = gate1271.observe(reactAt(point, ElementalPart.FIRE_SHOT, forward));
+                if (gate1271.accept()) {
                     if (level == 0) bases[index] = null;
                     break;
                 }
                 front.add(new Sample(lane, point));
-                if (getRunningTicks() % 2 == 0 || distance <= .2) {
+                if (wavePlan[row + 2 + level] > 0) {
                     playFirebendingParticles(point, 2, .15, .16, .15);
-                    if ((lane + level + getRunningTicks()) % 3 == 0)
+                    if (wavePlan[row + 2 + level] == 2)
                         point.getWorld().spawnParticle(Particle.SMOKE, point, 1, .12, .12, .12, .01);
                 }
-                if (level == 0 && flames.size() < 256 && !flames.containsKey(foot.getBlock())) {
-                    TempBlock lease = light(foot.getBlock(), 130);
+                var gate1272 = BloodGate.FireWave_progress_gate2.observe(level == 0);
+                if (gate1272.probe == 2) gate1272 = gate1272.observe(flames.size() < wavePlan[251]);
+                if (gate1272.probe == 3) gate1272 = gate1272.observe(flames.containsKey(foot.getBlock()));
+                if (gate1272.accept()) {
+                    TempBlock lease = light(foot.getBlock(), (int) wavePlan[252]);
                     if (lease != null) flames.put(foot.getBlock(), lease);
                 }
             }
@@ -148,62 +184,91 @@ public final class FireWave extends FlameCast implements ComboAbility, ContactFi
             remove();
             return;
         }
-        if (getRunningTicks() % 10 == 0) playFirebendingSound(at);
-        ContactFields.publish(this, getLocations(), .76);
+        if (wavePlan[2] != 0) playFirebendingSound(at);
+        ContactFields.publish(this, getLocations(), wavePlan[253]);
         affect();
     }
 
     private boolean crossing(Location from, Location to) {
-        Location high = from.clone();
-        high.setY(Math.max(from.getY(), to.getY()) + .2);
-        Location across = to.clone();
-        across.setY(high.getY());
-        return clear(from.clone().add(0, .2, 0), high) && clear(high, across)
-                && clear(across, to.clone().add(0, .2, 0));
+        BloodRules.blazejet_bridge(from.getY(), to.getY(), span);
+        Location start = from.clone(), high = from.clone(), across = to.clone(), end = to.clone();
+        start.setY(span[0]);
+        high.setY(span[1]);
+        across.setY(span[1]);
+        end.setY(span[2]);
+        var decision693 = BloodGate.FireWave_crossing_decision1.observe(clear(start, high));
+        if (decision693.probe == 2) decision693 = decision693.observe(clear(high, across));
+        if (decision693.probe == 3) decision693 = decision693.observe(clear(across, end));
+        return decision693.accept();
     }
 
     private void affect() {
-        if (front.isEmpty() || isRemoved()) return;
-        double low = Double.POSITIVE_INFINITY, high = Double.NEGATIVE_INFINITY;
-        for (Sample sample : front) {
-            low = Math.min(low, sample.point.getY());
-            high = Math.max(high, sample.point.getY());
-        }
+        double[] contact = new double[1];
+        long sequence = BloodRules.heatwave_wave(front.size(), isRemoved(), contact);
+        if (sequence == 0) return;
+        scanFront(at);
         Location middle = at.clone();
-        middle.setY((low + high) / 2);
+        middle.setY(bounds[0]);
         int seen = 0;
-        for (var entity : at.getWorld().getNearbyEntities(middle, width + 1, (high - low) / 2 + 1, width + 1)) {
-            if (isRemoved() || ++seen > 128) break;
-            if (!(entity instanceof LivingEntity target) || target == player || hit.contains(target.getUniqueId())) continue;
-            Location before = target.getLocation();
-            if (front.stream().noneMatch(p -> ProjectileContact.touches(p.point, p.point, .5, target.getBoundingBox())
-                    && reachable(p.point, target))) continue;
-            if (!DamageHandler.damageEntityConfirmed(target, damage, this)) continue;
-            hit.add(target.getUniqueId());
-            if (!CastChecks.active(this) || !Wilds.hostile(this, target) || !target.getLocation().equals(before)) continue;
-            FireDamageTimer.ignite(this, target, 60);
-            if (Wilds.hostile(this, target) && target.getLocation().equals(before))
-                CastChecks.move(this, target, forward.clone().multiply(.65));
+        candidates: for (var entity : at.getWorld().getNearbyEntities(middle, wavePlan[248], bounds[1], wavePlan[248])) {
+            var liveBranch449 = BloodGate.FireWave_affect_branch1.observe(isRemoved());
+            if (liveBranch449.probe == 2) liveBranch449 = liveBranch449.observe(++seen > wavePlan[249]);
+            if (liveBranch449.accept()) break;
+            if (!(entity instanceof LivingEntity target)) continue;
+            var liveBranch450 = BloodGate.FireWave_affect_branch2.observe(target == player);
+            if (liveBranch450.probe == 2) liveBranch450 = liveBranch450.observe(hit.contains(target.getUniqueId()));
+            if (liveBranch450.accept()) continue;
+            Location before = null;
+            for (long steps = sequence; steps != 0; steps >>>= 4) {
+                switch ((int) steps & 15) {
+                    case BloodRules.HEATWAVE_OP_SNAPSHOT -> before = target.getLocation();
+                    case BloodRules.HEATWAVE_OP_REACH -> {
+                        if (front.stream().noneMatch(p -> ProjectileContact.touches(p.point, p.point, contact[0],
+                                target.getBoundingBox()) && reachable(p.point, target))) continue candidates;
+                    }
+                    case BloodRules.HEATWAVE_OP_DAMAGE -> {
+                        if (!DamageHandler.damageEntityConfirmed(target, damage, this)) continue candidates;
+                    }
+                    case BloodRules.HEATWAVE_OP_CLAIM -> hit.add(target.getUniqueId());
+                    case BloodRules.HEATWAVE_OP_ACTIVE -> { if (!CastChecks.active(this)) continue candidates; }
+                    case BloodRules.HEATWAVE_OP_GUARD -> {
+                        var gate1273 = BloodGate.FireWave_affect_gate1.observe(Wilds.hostile(this, target));
+                        if (gate1273.probe == 2) gate1273 = gate1273.observe(target.getLocation().equals(before));
+                        if (gate1273.accept()) continue candidates;
+                    }
+                    case BloodRules.HEATWAVE_OP_BURN -> FireDamageTimer.ignite(this, target, (int) wavePlan[250]);
+                    case BloodRules.HEATWAVE_OP_PUSH -> CastChecks.move(this, target,
+                            new Vector(wavePlan[245], wavePlan[246], wavePlan[247]));
+                }
+            }
         }
     }
 
     private Sample nearest(Location point) {
-        Sample nearest = null;
-        double best = .76 * .76;
+        int index = scanFront(point);
+        return index < 0 ? null : front.get(index);
+    }
+
+    private int scanFront(Location point) {
+        double[] xyz = new double[front.size() * 3];
+        int i = 0;
         for (Sample sample : front) {
-            double d = point.distanceSquared(sample.point);
-            if (d <= best) {
-                best = d;
-                nearest = sample;
-            }
+            if (sample.point.getWorld() != point.getWorld()) throw new IllegalArgumentException("Cross-world FireWave contact");
+            xyz[i++] = sample.point.getX();
+            xyz[i++] = sample.point.getY();
+            xyz[i++] = sample.point.getZ();
         }
-        return nearest;
+        return BloodRules.embers_front(point.getX(), point.getY(), point.getZ(), xyz, bounds);
     }
 
     @Override public boolean accepts(Reaction reaction, CoreAbility source, Location where) {
         Sample sample = nearest(where);
-        return (reaction == Reaction.FIRE_ABSORPTION || reaction == Reaction.WATER_EXTINGUISHES_FIRE
-                || reaction == Reaction.AIR_EXTINGUISHES_FIRE) && sample != null && open(sample.point);
+        var decision694 = BloodGate.FireWave_accepts_decision1.observe(reaction == Reaction.FIRE_ABSORPTION);
+        if (decision694.probe == 2) decision694 = decision694.observe(reaction == Reaction.WATER_EXTINGUISHES_FIRE);
+        if (decision694.probe == 3) decision694 = decision694.observe(reaction == Reaction.AIR_EXTINGUISHES_FIRE);
+        if (decision694.probe == 4) decision694 = decision694.observe(sample != null);
+        if (decision694.probe == 5) decision694 = decision694.observe(open(sample.point));
+        return decision694.accept();
     }
 
     @Override public boolean receive(Reaction reaction, CoreAbility source, Location where) {
@@ -214,7 +279,7 @@ public final class FireWave extends FlameCast implements ComboAbility, ContactFi
         if (reaction == Reaction.WATER_EXTINGUISHES_FIRE)
             where.getWorld().spawnParticle(Particle.CLOUD, where, 6, .2, .2, .2, .02);
         if (front.isEmpty()) remove();
-        else ContactFields.publish(this, getLocations(), .76);
+        else ContactFields.publish(this, getLocations(), wavePlan[253]);
         return true;
     }
 
@@ -229,8 +294,8 @@ public final class FireWave extends FlameCast implements ComboAbility, ContactFi
     }
 
     @Override public String getName() { return "FireWave"; }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 4000); }
-    @Override public boolean isSneakAbility() { return true; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.FireWave.getCooldown); }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.FireWave.isSneakAbility; }
     @Override public List<Location> getLocations() { return front.stream().map(p -> p.point.clone()).toList(); }
     @Override public ElementalPart elementAt(Location point) { return ElementalPart.FLAME; }
     @Override public Object createNewComboInstance(Player player) { return new FireWave(player); }

@@ -1,0 +1,275 @@
+// Tremorsense. A click needs valid glow support. A passive cast may instead
+// start from visible, grounded sensing in bright light.
+pub fn sense_start(clicked: bool, glow: bool, wants: bool, grounded: bool) -> bool {
+    glow || (!clicked && wants && grounded)
+}
+
+// Start only once. The host publishes the attempt before invoking the
+// cancellable stamina hook. A refusal clears the attempt without touching
+// the existing contact window. Success commits the private sensing reset.
+pub fn sense_begin(started: bool, removed: bool, active: bool, checked: bool, accepted: bool, mut timers: [i64]) -> i32 {
+    if timers.len() < 3 { return 0 }
+    if !checked {
+        if !started || removed || active { return 0 }
+        return 1
+    }
+    if !accepted { return -1 }
+    timers[0] = -1
+    timers[1] = -1
+    timers[2] = std.num.max(0, timers[2])
+    2
+}
+
+pub fn sense_limits(duration: i32, delay: i32, mut limits: [i32]) -> bool {
+    if limits.len() < 7 { return false }
+    limits[0] = std.num.clamp(duration, 1, 1200)
+    limits[1] = std.num.clamp(delay, 0, 1200)
+    limits[2] = 128
+    limits[3] = 64
+    limits[4] = 256
+    limits[5] = 16
+    limits[6] = 768
+    true
+}
+
+// Cursor = east, north, depth, first earth depth, probe. Preserve every
+// live bendability query, even when a protection hook changes its answer.
+// 1 reads a new cell, 2 probes bending, 3 reads air, 4 publishes smoke.
+pub fn sense_column(radius: i32, depth: i32, answer: bool, mut cursor: [i32]) -> i32 {
+    if cursor.len() < 5 { return 0 }
+    let phase = cursor[4]
+    if phase == 0 {
+        if radius < 0 || depth < 0 { return 0 }
+        cursor[0] = -radius
+        cursor[1] = -radius
+        cursor[2] = 0
+        cursor[3] = -1
+        cursor[4] = 1
+        return 1
+    }
+    let earth = cursor[3] >= 0
+    let finish = false
+    if phase == 1 {
+        if answer {
+            cursor[4] = 2
+            return 2
+        }
+        finish = true
+    } else if phase == 2 {
+        if answer && !earth {
+            cursor[3] = cursor[2]
+        } else {
+            cursor[4] = 3
+            return 2
+        }
+    } else if phase == 3 {
+        if !answer && earth {
+            cursor[4] = 5
+            return 3
+        }
+        cursor[4] = 4
+        return 2
+    } else if phase == 4 {
+        if !answer && !earth {
+            cursor[4] = 5
+            return 3
+        }
+    } else if phase == 5 {
+        if earth && answer {
+            cursor[4] = 6
+            return 4
+        }
+        finish = earth || !answer
+    } else {
+        finish = true
+    }
+    if finish || cursor[2] >= depth {
+        cursor[2] = 0
+        cursor[3] = -1
+        if cursor[1] >= radius {
+            if cursor[0] >= radius { return 0 }
+            cursor[0] += 1
+            cursor[1] = -radius
+        } else {
+            cursor[1] += 1
+        }
+        if depth < 0 { return 0 }
+    } else {
+        cursor[2] += 1
+    }
+    cursor[4] = 1
+    1
+}
+
+// Return -1 discard, 0 keep, 1 reveal, 2 restore and move the light.
+pub fn sense_glow(valid: bool, slab: bool, same: bool, lit: bool, prior: bool, retained: bool, sticky: i32, squared: f64) -> i32 {
+    if valid && !slab {
+        if !same { return 2 }
+        return if lit { 0 } else { 1 }
+    }
+    if prior && (!retained || sticky <= 0 || squared > sticky.to_f64()*sticky.to_f64()) { return -1 }
+    0
+}
+
+pub fn sense_reveal(breaking: bool, x: i32, z: i32, last_x: i32, last_z: i32) -> bool {
+    !breaking || x != last_x || z != last_z
+}
+
+// A paid listening stance clears the passive state. A blocked or expired
+// sense clears both contact caches without extending the passive deadline.
+pub fn sense_scan(blocked: bool, now: i64, blind: bool, contact: bool, delay: i32, duration: i32, radius: f64, mut clock: [i64]) -> bool {
+    if clock.len() < 2 { return false }
+    if blocked {
+        clock[0] = -1
+        clock[1] = -1
+        return false
+    }
+    soil_sense(now, blind, contact, delay, duration, radius, mut clock)
+}
+
+// Cull a whole contact or fall cache without a separate native call per key.
+// An expiry equal to the current tick still permits a private marker.
+pub fn sense_prune(falls: bool, now: i64, mut entries: [i64]) -> i32 {
+    let count: i32 = 0
+    for i in 0..entries.len() {
+        let expired = if falls { now.wrapping_sub(entries[i]) > 40 } else { entries[i] < now }
+        if expired { count += 1 }
+        entries[i] = if expired { 1 } else { 0 }
+    }
+    count
+}
+
+// A pulse has separate flat, movement and terrain-following paths. Java
+// supplies the precise five-degree trig table once for all ray families.
+pub fn sense_wave(movement: bool, fall: bool, improved: bool, shock: f64, trig: [f64], mut rays: [f64]) -> i32 {
+    if rays.len() < 74 || trig.len() < 144 { return 0 }
+    let emit = soil_pulse(movement, fall, improved, shock, shock.is_finite(), mut rays)
+    let step = rays[1]
+    let stride = rays[2].to_u64() / 5
+    rays[1] = if improved && (movement || fall) { 1.0 } else { 0.0 }
+    if !emit { return 0 }
+    let n: u64 = 0
+    let angle: u64 = 0
+    while angle < 72 {
+        rays[2+n] = trig[2*angle]*step
+        rays[3+n] = trig[2*angle+1]*step
+        n += 2
+        angle += stride
+    }
+    n.to_i32()
+}
+
+// A pulse increments its age even on a rejected first observation. Result
+// 1 is the last drawable frame, 2 can survive with at least one active ray.
+pub fn sense_advance(duration: i32, mut age: [i32]) -> i32 {
+    if age.len() < 1 { return 0 }
+    let old = age[0]
+    age[0] = old.wrapping_add(1)
+    if old >= duration { return 0 }
+    if age[0] < duration { 2 } else { 1 }
+}
+
+// Surface ordinals: unavailable, air, ground. In earth-only mode a solid
+// candidate requests one permission-sensitive bending check from the host.
+pub fn sense_surface(temporary: bool, air: bool, snow: bool, snow_open: bool, wet: bool, tile: bool, solid: bool, earth_only: bool) -> i32 {
+    if temporary { return 0 }
+    if air || (snow && snow_open) { return 1 }
+    if snow || wet || tile { return 0 }
+    if !solid { return 1 }
+    if earth_only { 3 } else { 2 }
+}
+
+// Blind activity only exposes a nearby permitted marker. A solid surface
+// snaps it to the cell center and raises it just above the top face.
+pub fn sense_activity(passable: bool, x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, range_sq: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    point[0] = if passable { x } else { std.f64.floor(x) + 0.5 }
+    point[1] = if passable { y } else { std.f64.floor(y) + 1.05 }
+    point[2] = if passable { z } else { std.f64.floor(z) + 0.5 }
+    !(moving_norm2(fx-point[0], fy-point[1], fz-point[2]) > range_sq)
+}
+
+// A player on foot may create vibrations. Listening additionally requires
+// a dry stationary footing. Swimming without immersion interrupts listening.
+pub fn sense_body(listening: bool, online: bool, valid: bool, dead: bool, ground: bool, water: bool, swim: bool, glide: bool, fly: bool, vehicle: bool, riptide: bool) -> bool {
+    if !valid || dead || fly || glide || water || vehicle || riptide { return false }
+    !listening || (online && ground && !swim)
+}
+
+pub fn sense_foot(pitch: f32, aiming: bool, top: f64, feet: f64) -> bool {
+    let offset = std.f64.abs(top - feet)
+    if aiming { return !(pitch < 60.0 || offset > 0.065) }
+    offset <= 0.065
+}
+
+pub fn sense_hold(tick: i64, length: i32, sin_yaw: f64, cos_yaw: f64, reach: f64, mut heading: [f64]) -> i64 {
+    if heading.len() < 3 { return tick }
+    heading[0] = -sin_yaw
+    heading[1] = cos_yaw
+    heading[2] = reach*reach
+    tick.wrapping_add(std.num.clamp(length, 1, 120).to_i64())
+}
+
+// 0 wait, -1 abort, 1 report once. Validate again after hooks before sending.
+pub fn sense_listen(valid: bool, now: i64, deadline: i64) -> i32 {
+    if !valid { return -1 }
+    if now >= deadline { 1 } else { 0 }
+}
+
+pub fn sense_dust(x: f64, y: f64, z: f64, trig: [f64], mut ring: [f64]) -> i32 {
+    if trig.len() < 24 || ring.len() < 36 { return 0 }
+    for i in 0..12 {
+        ring[3*i] = x + 0.43*trig[2*i]
+        ring[3*i+1] = y + 0.08
+        ring[3*i+2] = z + 0.43*trig[2*i+1]
+    }
+    36
+}
+
+pub fn sense_step(x: f64, z: f64, ox: f64, oz: f64, ahead: f64, known: bool, count: i32, previous: i64, tick: i64, closest: f64, heading: [f64], mut sample: [f64]) -> i32 {
+    if heading.len() < 3 || sample.len() < 1 { return 0 }
+    let dx = x-ox
+    let dz = z-oz
+    let squared = dx*dx + dz*dz
+    sample[0] = squared
+    ground_step(dx, dz, heading[0], heading[1], heading[2], squared, std.f64.sqrt(squared), ahead, known, count, previous, tick, closest)
+}
+
+// A route counts every horizontal cell and every one-block rise or drop.
+// Return 0 stop, 1 level, 2 rise, 3 descend. Real risers and open headroom
+// are resolved in sequence to avoid querying protected or unloaded terrain.
+pub fn sense_route(ground: bool, above: bool, height: i32, passable: bool, budget: i32, mut hops: [i32]) -> i32 {
+    if hops.len() < 1 { return 0 }
+    let action: i32 = 1
+    if ground {
+        if height < 1 && above { action = 2 }
+    } else {
+        if height <= -1 || !passable { return 0 }
+        action = 3
+    }
+    let cost: i32 = if action == 1 { 1 } else { 2 }
+    hops[0] += cost
+    if hops[0] > budget && action != 3 { return 0 }
+    action
+}
+
+// A retained landing entry can refresh in a full cache. An unknown actor
+// can only claim a released slot after a bulk prune.
+pub fn sense_land(stage: i32, air: bool, size: i32, known: bool) -> i32 {
+    if air { return 0 }
+    if stage == 0 && size >= 1024 { return 2 }
+    if size < 1024 || known { 1 } else { 0 }
+}
+
+pub fn sense_movement(crossed: bool, sprint: bool, ground: bool, fall: f64, start_y: f64, end_y: f64, squared: f64, watching: i32, interrupted: bool) -> i32 {
+    if interrupted { return -1 }
+    ground_motion(crossed, sprint, ground, fall, start_y, end_y, squared, watching)
+}
+
+// The landing watch wins over a decorative step. Airbenders and missing
+// profiles may still make ordinary noise when they are not being watched.
+pub fn sense_emit(events: i32, profile: bool, air: bool, descending: bool, sample: f64) -> i32 {
+    if events / 2 % 2 != 0 && profile && !air { return 1 }
+    if events % 8 >= 4 && !descending && sample < 0.05 { return 2 }
+    0
+}

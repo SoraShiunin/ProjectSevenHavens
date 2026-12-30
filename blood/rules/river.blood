@@ -1,0 +1,138 @@
+// Held Water controls and handoffs. Bukkit owns entity identity, slot reads,
+// cancellation hooks and payment. Each transition occurs before its effects.
+
+// Never open a second river or steal a hand that is still in use. A frozen
+// river excludes another river but no longer reserves either single hand.
+pub fn river_available(count: i32, stream: bool, whip: bool, flow: bool, controlling: bool, opening_flow: bool) -> bool {
+    count < 128 && !stream && !whip && !(flow && (opening_flow || controlling))
+}
+
+// Distinguish a carried portion, a gathering stream and a direct lift.
+// A missing selection may only fall back to a real carried portion.
+pub fn river_draw(source: bool, carried: bool, stream: bool) -> i32 {
+    if !source {
+        if carried { return 1 }
+        return 0
+    }
+    if stream { 2 } else { 3 }
+}
+
+// The return path is dictated by the original intake. Physical parcel
+// bottles can only be refilled in place, never turned into stored credit.
+pub fn river_return(bottle: bool, living: bool, portable: bool, stream: bool) -> i32 {
+    if bottle {
+        if living { return 3 }
+        return 0
+    }
+    if portable { return 1 }
+    if stream { 2 } else { 0 }
+}
+
+// First five entries identify matching technique names in the recipe.
+// Subsequent rows record click-and-name equality for each recent gesture.
+// Favor the longest valid suffix. A one-step match resets the old mark.
+priv fn river_prefix(matrix: [i32], gestures: i32) -> i32 {
+    let prefix = tuning_Rule_RiverInputs_RecipeLength - 1
+    let width = prefix.to_u64()
+    if gestures < 1 || gestures > prefix || matrix.len() < (width + 1) * width { return 0 }
+    let count = gestures.to_u64()
+    let size = width
+    loop {
+        if size <= count && matrix[size-1] != 0 {
+            let start = count - size
+            let matched: u64 = 0
+            while matched < size && matrix[(1 + start + matched)*width + matched] != 0 {
+                matched += 1
+            }
+            if matched == size { return size.to_i32() }
+        }
+        if size <= 2 { return 0 }
+        size -= 2
+    }
+}
+
+// Keep the gesture count in the upper bits. The two flags tell Spigot
+// when to forget a mark or reserve the bottle for the final release.
+priv const river_op_forget_mark: i32 = 1
+priv const river_op_bottle: i32 = 2
+pub fn river_mark(matrix: [i32], gestures: i32, torrent: bool) -> i32 {
+    let size = river_prefix(matrix, gestures)
+    if size == 0 { return 0 }
+    if size == 1 { return size * 4 + river_op_forget_mark }
+    if torrent { return size * 4 + river_op_bottle }
+    size * 4
+}
+
+// Input categories: 1 Stream, 2 Whip, 3 WaterControl prefix, 0 unrelated.
+// Releasing either hand precedes reservation by any other active technique.
+pub fn river_hands(kind: i32, down: bool, up: bool, punch: bool, sneaking: bool, reserved: bool) -> i32 {
+    if up && kind == 1 { return 1 }
+    if up && kind == 2 { return 2 }
+    if (down || up) && reserved { return 3 }
+    if down && kind == 3 { return 4 }
+    if punch && sneaking {
+        if kind == 1 { return 5 }
+        if kind == 2 { return 6 }
+    }
+    0
+}
+
+// Skiff toggles on jump and stops on crouch. Fishing and TideParcel
+// consume repeated crouch presses without paying for a second instance.
+// 0 pass, 1 consume, 2 begin, 3 stop, 4 punch.
+pub fn river_tide(skiff: bool, fishing: bool, active: bool, jump: bool, down: bool, up: bool, punch: bool, catchable: bool) -> i32 {
+    if skiff {
+        if active && (jump || down) { return 3 }
+        if jump { return 2 }
+        return 0
+    }
+    if down {
+        if active { return 1 }
+        return 2
+    }
+    if !active { return 0 }
+    if up { return 3 }
+    if punch && (!fishing || catchable) { return 4 }
+    0
+}
+
+// A mismatched release cancels the previous conversion without consuming
+// the new gesture. Presses stay reserved even when permission is denied.
+pub fn river_land(up: bool, active: bool, matches: bool, purity: bool, corruption: bool, operator: bool) -> i32 {
+    if up {
+        if !active { return 0 }
+        if matches { return 1 }
+        return -1
+    }
+    if !purity && !corruption { return 0 }
+    if !operator { return 2 }
+    if purity { 3 } else { 4 }
+}
+
+// A different technique cannot take over a continuing session. Only the
+// three multi-stage casts reserve a release independently of a full press.
+pub fn river_reserved(selected: i32, release_only: bool, octopus: bool, torrent: bool, surge: bool, vine: bool, blood: bool, healing: bool, mend: bool, frost: bool) -> bool {
+    if (octopus && selected != 1) || (torrent && selected != 2) || (surge && selected != 3) { return true }
+    if release_only { return false }
+    (vine && selected != 4) || (blood && selected != 5) || (healing && selected != 6) ||
+        (mend && selected != 7) || (frost && selected != 8)
+}
+
+// Sample both endpoints and keep repeated cells. A contact, claim or
+// permission can change between successive points within the same cell.
+pub fn river_arm(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut points: [f64]) -> i32 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let length = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    let steps = std.num.clamp(std.f64.ceil(length*2.0).to_i32(), 1, 128)
+    let count = steps.to_u64()+1
+    if points.len() < count*3 { return 0 }
+    for i in 0..count {
+        let scale = i.to_f64() / steps.to_f64()
+        points[i*3] = x + dx*scale
+        points[i*3+1] = y + dy*scale
+        points[i*3+2] = z + dz*scale
+    }
+    (count*3).to_i32()
+}

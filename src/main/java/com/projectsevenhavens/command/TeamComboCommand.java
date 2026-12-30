@@ -1,12 +1,13 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
@@ -15,6 +16,7 @@ import org.bukkit.entity.Player;
 import com.projectsevenhavens.ability.util.TeamComboManager;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.team.TeamLinks;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 import net.md_5.bungee.api.chat.ClickEvent;
 
@@ -22,8 +24,7 @@ import net.md_5.bungee.api.chat.ClickEvent;
 public final class TeamComboCommand extends BendingCommand {
     private static final String PERMISSION = "bending.command.teamcombo";
     private static final String LEAVE = UiColors.DOT + UiColors.LINK + "/b teamcombo leave";
-    private static final long LIFETIME = TimeUnit.SECONDS.toNanos(60);
-    private static final long RESEND_DELAY = TimeUnit.SECONDS.toNanos(15);
+    private static final List<String> VERBS = List.of("leave", "solo", "accept", "decline", "invite");
     private static final Map<UUID, Long> lastSent = new HashMap<>();
     // Index both participants so a second invitation cannot replace either side of the first.
     private static final Map<UUID, Invite> pending = new HashMap<>();
@@ -39,7 +40,7 @@ public final class TeamComboCommand extends BendingCommand {
         }
 
         void show(Player recipient, Player inviter) {
-            long seconds = Math.ceilDiv(LIFETIME - (System.nanoTime() - sent), TimeUnit.SECONDS.toNanos(1));
+            long seconds = BloodRules.commands_invite_time(System.nanoTime(), sent, false);
             recipient.sendMessage(UiColors.TEXT + "Pair with " + inviter.getName() + " for Team Combos until /b teamcombo leave?");
             String yes = "/b teamcombo accept " + code;
             String no = "/b teamcombo decline " + code;
@@ -76,32 +77,27 @@ public final class TeamComboCommand extends BendingCommand {
 
     private static Invite current(UUID id) {
         Invite invite = pending.get(id);
-        if (invite == null || System.nanoTime() - invite.sent < LIFETIME) return invite;
+        if (invite == null || BloodRules.commands_invite_time(System.nanoTime(), invite.sent, false) > 0) return invite;
         invite.clear();
         return null;
     }
 
     @Override public void execute(CommandSender sender, List<String> args) {
-        if (!hasPermission(sender) || !isPlayer(sender) || !correctLength(sender, args.size(), 0, 2)) return;
+        var liveBranch249 = BloodGate.TeamComboCommand_execute_branch1.observe(hasPermission(sender));
+        if (liveBranch249.probe == 2) liveBranch249 = liveBranch249.observe(isPlayer(sender));
+        if (liveBranch249.probe == 3) liveBranch249 = liveBranch249.observe(correctLength(sender, args.size(), 0, 2));
+        if (liveBranch249.accept()) return;
         Player player = (Player) sender;
-        if (args.isEmpty()) {
-            status(player);
-            return;
-        }
-        String action = args.getFirst().toLowerCase(Locale.ROOT);
-        if (args.size() == 2) {
-            switch (action) {
-                case "accept", "decline" -> respond(player, args.get(1), action.equals("accept"));
-                case "invite" -> invite(player, args.get(1)); // Also covers names like Solo and Leave.
-                default -> help(player, false);
-            }
-        } else {
-            switch (action) {
-                case "leave" -> leave(player);
-                case "solo" -> solo(player);
-                case "accept", "decline" -> status(player);
-                default -> invite(player, args.getFirst());
-            }
+        int verb = args.isEmpty() ? -1 : VERBS.indexOf(args.getFirst().toLowerCase(Locale.ROOT));
+        switch (BloodRules.commands_team_action(args.size(), verb)) {
+            case 0 -> status(player);
+            case 1 -> leave(player);
+            case 2 -> solo(player);
+            case 3 -> invite(player, args.getFirst());
+            case 4 -> respond(player, args.get(1), true);
+            case 5 -> respond(player, args.get(1), false);
+            case 6 -> invite(player, args.get(1));
+            default -> help(player, false);
         }
     }
 
@@ -146,13 +142,15 @@ public final class TeamComboCommand extends BendingCommand {
             player.sendMessage(UiColors.WARNING + "Choose another player." + (player.isOp() ? " For solo, use /b teamcombo solo." : ""));
             return;
         }
-        if (!available(player, target) || current(target.getUniqueId()) != null) {
+        var liveBranch250 = BloodGate.TeamComboCommand_invite_branch1.observe(available(player, target));
+        if (liveBranch250.probe == 2) liveBranch250 = liveBranch250.observe(current(target.getUniqueId()) != null);
+        if (liveBranch250.accept()) {
             player.sendMessage(UiColors.WARNING + "That player is unavailable for Team Combos.");
             return;
         }
         long now = System.nanoTime();
         Long last = lastSent.get(id);
-        if (last != null && now - last < RESEND_DELAY) {
+        if (last != null && BloodRules.commands_invite_time(now, last, true) > 0) {
             player.sendMessage(UiColors.WARNING + "Wait a few seconds before inviting again.");
             return;
         }
@@ -167,23 +165,44 @@ public final class TeamComboCommand extends BendingCommand {
     private static void respond(Player player, String code, boolean accept) {
         UUID id = player.getUniqueId();
         Invite invite = current(id);
-        if (invite == null || !invite.to.equals(id) || !invite.code.equalsIgnoreCase(code)) {
+        int[] steps = new int[4];
+        boolean recipient = invite != null && invite.to.equals(id);
+        int count = BloodRules.registergate_reply(recipient, recipient && invite.code.equalsIgnoreCase(code), accept, steps);
+        if (count == 0) {
             player.sendMessage(UiColors.WARNING + "Invalid or expired invitation. Check /b teamcombo.");
             return;
         }
-        invite.clear();
-        Player other = Bukkit.getPlayer(invite.from);
-        if (!available(player, other) || TeamLinks.partner(id) != null) {
-            player.sendMessage(UiColors.WARNING + "That invitation is no longer available.");
-        } else if (!accept) {
-            player.sendMessage(UiColors.TEXT + "Invitation declined.");
-            other.sendMessage(UiColors.TEXT + player.getName() + " declined your invitation.");
-        } else if (TeamLinks.pair(other, player)) {
-            changed(player, "Paired with " + other.getName());
-            changed(other, "Paired with " + player.getName());
-        } else {
-            player.sendMessage(UiColors.NEGATIVE + "Could not save your partnership.");
-            other.sendMessage(UiColors.NEGATIVE + "Could not save your partnership.");
+        Player other = null;
+        for (int i = 0; i < count; i++) {
+            switch (steps[i]) {
+                case BloodRules.REGISTERGATE_OP_CONSUME -> {
+                    invite.clear();
+                    other = Bukkit.getPlayer(invite.from);
+                }
+                case BloodRules.REGISTERGATE_OP_AVAILABLE -> {
+                    var liveBranch251 = BloodGate.TeamComboCommand_respond_branch1.observe(available(player, other));
+                    if (liveBranch251.probe == 2) liveBranch251 = liveBranch251.observe(TeamLinks.partner(id) != null);
+                    if (liveBranch251.accept()) {
+                        player.sendMessage(UiColors.WARNING + "That invitation is no longer available.");
+                        return;
+                    }
+                }
+                case BloodRules.REGISTERGATE_OP_DECLINE -> {
+                    player.sendMessage(UiColors.TEXT + "Invitation declined.");
+                    other.sendMessage(UiColors.TEXT + player.getName() + " declined your invitation.");
+                }
+                case BloodRules.REGISTERGATE_OP_PAIR -> {
+                    if (!TeamLinks.pair(other, player)) {
+                        player.sendMessage(UiColors.NEGATIVE + "Could not save your partnership.");
+                        other.sendMessage(UiColors.NEGATIVE + "Could not save your partnership.");
+                        return;
+                    }
+                }
+                case BloodRules.REGISTERGATE_OP_NOTIFY -> {
+                    changed(player, "Paired with " + other.getName());
+                    changed(other, "Paired with " + player.getName());
+                }
+            }
         }
     }
 
@@ -207,27 +226,37 @@ public final class TeamComboCommand extends BendingCommand {
     private static void leave(Player player) {
         UUID id = player.getUniqueId();
         UUID partner = TeamLinks.partner(id);
-        if (partner == null) {
-            Invite invite = current(id);
-            if (invite == null) {
-                status(player);
-                return;
-            }
-            invite.clear();
-            Player other = invite.other(id);
-            player.sendMessage(UiColors.TEXT + "Invitation canceled.");
-            if (available(player, other)) other.sendMessage(UiColors.TEXT + "Team Combo invitation canceled.");
-        } else if (!TeamLinks.leave(player)) {
-            player.sendMessage(UiColors.NEGATIVE + "Could not save that change. Your link is still active.");
-        } else {
-            TeamComboManager.leave(player);
-            BendingBoardManager.updateModeSlots(player);
-            player.sendMessage(UiColors.TEXT + "Team Combo mode off.");
-            Player other = id.equals(partner) ? null : Bukkit.getPlayer(partner);
-            if (other != null) {
-                TeamComboManager.leave(other);
-                BendingBoardManager.updateModeSlots(other);
-                other.sendMessage(UiColors.TEXT + "Your partner left Team Combo mode.");
+        Invite invite = partner == null ? current(id) : null;
+        int[] steps = new int[3];
+        int count = BloodRules.registergate_leave(partner != null, id.equals(partner), invite != null, steps);
+        for (int i = 0; i < count; i++) {
+            switch (steps[i]) {
+                case BloodRules.REGISTERGATE_OP_STATUS -> status(player);
+                case BloodRules.REGISTERGATE_OP_CANCEL -> {
+                    invite.clear();
+                    Player other = invite.other(id);
+                    player.sendMessage(UiColors.TEXT + "Invitation canceled.");
+                    if (available(player, other)) other.sendMessage(UiColors.TEXT + "Team Combo invitation canceled.");
+                }
+                case BloodRules.REGISTERGATE_OP_UNLINK -> {
+                    if (!TeamLinks.leave(player)) {
+                        player.sendMessage(UiColors.NEGATIVE + "Could not save that change. Your link is still active.");
+                        return;
+                    }
+                }
+                case BloodRules.REGISTERGATE_OP_LEAVE -> {
+                    TeamComboManager.leave(player);
+                    BendingBoardManager.updateModeSlots(player);
+                    player.sendMessage(UiColors.TEXT + "Team Combo mode off.");
+                }
+                case BloodRules.REGISTERGATE_OP_PARTNER -> {
+                    Player other = Bukkit.getPlayer(partner);
+                    if (other != null) {
+                        TeamComboManager.leave(other);
+                        BendingBoardManager.updateModeSlots(other);
+                        other.sendMessage(UiColors.TEXT + "Your partner left Team Combo mode.");
+                    }
+                }
             }
         }
     }
@@ -245,9 +274,13 @@ public final class TeamComboCommand extends BendingCommand {
         }
         if (!args.isEmpty() && !(args.size() == 1 && args.getFirst().equalsIgnoreCase("invite"))) return List.of();
         List<String> options = new ArrayList<>();
-        if (args.isEmpty() && player.isOp()) options.add("solo");
+        var liveBranch252 = BloodGate.TeamComboCommand_getTabCompletion_branch1.observe(args.isEmpty());
+        if (liveBranch252.probe == 2) liveBranch252 = liveBranch252.observe(player.isOp());
+        if (liveBranch252.accept()) options.add("solo");
         for (Player other : getOnlinePlayers(player)) {
-            if (id.equals(other.getUniqueId()) || !other.canSee(player)) continue;
+            var liveBranch253 = BloodGate.TeamComboCommand_getTabCompletion_branch2.observe(id.equals(other.getUniqueId()));
+            if (liveBranch253.probe == 2) liveBranch253 = liveBranch253.observe(other.canSee(player));
+            if (liveBranch253.accept()) continue;
             String name = other.getName();
             boolean reserved = List.of("solo", "leave", "accept", "decline").contains(name.toLowerCase(Locale.ROOT));
             options.add(args.isEmpty() && reserved ? "invite " + name : name);

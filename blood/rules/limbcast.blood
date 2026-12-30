@@ -1,0 +1,150 @@
+// WaterArms. A recovered portion preempts terrain and bottles. Once a
+// terrain selection exists, a veto never falls back to inventory water.
+priv const limbcast_op_search: i32 = 1
+priv const limbcast_op_portable: i32 = 2
+priv const limbcast_op_verify: i32 = 3
+priv const limbcast_op_missing: i32 = 4
+priv const limbcast_op_short: i32 = 5
+priv const limbcast_op_start: i32 = 6
+
+pub fn limbcast_source(phase: i32, success: bool, plants: bool) -> i32 {
+    if phase == 0 {
+        if success { return limbcast_op_portable }
+        return limbcast_op_search
+    }
+    if phase == limbcast_op_search {
+        if success { return limbcast_op_verify }
+        return limbcast_op_portable
+    }
+    if success { return limbcast_op_start }
+    if phase == limbcast_op_portable {
+        if plants { return limbcast_op_missing }
+        return limbcast_op_short
+    }
+    0
+}
+
+// Ending bypasses both anchors. Otherwise anchor motion precedes both
+// drawings, then placement precedes whip contacts and lightning checks.
+// No per-hand state is cached across a host action.
+priv const limbcast_op_left_anchor: i32 = 7
+priv const limbcast_op_right_anchor: i32 = 8
+priv const limbcast_op_left_arm: i32 = 9
+priv const limbcast_op_right_arm: i32 = 10
+priv const limbcast_op_flush: i32 = 11
+priv const limbcast_op_contacts: i32 = 12
+priv const limbcast_op_lightning: i32 = 13
+
+pub fn limbcast_frame(slot: i32, ending: bool, mut tasks: [i32]) -> i32 {
+    if tasks.len() < 7 { return -1 }
+    if slot == 7 && ending { return 0 }
+    tasks[0] = limbcast_op_left_anchor
+    tasks[1] = limbcast_op_right_anchor
+    tasks[2] = limbcast_op_left_arm
+    tasks[3] = limbcast_op_right_arm
+    tasks[4] = limbcast_op_flush
+    tasks[5] = limbcast_op_contacts
+    tasks[6] = limbcast_op_lightning
+    7
+}
+
+// Releasing the mode after the second spear retires only the frame and
+// hotbar. Full removal retires child casts before restoring the overlay.
+pub fn limbcast_exit(detaching: bool, formed: bool, detached: bool, removed: bool, left: bool, right: bool) -> i32 {
+    if removed { return 0 }
+    if !detaching { return 1 }
+    if !formed || detached || !left || !right { return 0 }
+    2
+}
+
+// Binding updates use one-based slot numbers. Moving the selected slot
+// matters only before the overlay has taken over the inventory.
+pub fn limbcast_binding(edit: bool, bound: i32, changed: i32, detached: bool, formed: bool) -> i32 {
+    if edit {
+        if !detached && bound.wrapping_add(1) == changed { return 1 }
+        return 0
+    }
+    if !formed && bound != changed { return 2 }
+    0
+}
+
+// World draws must remain within the original range throughout intake.
+// Portable water has no source cell and is checked through its live lease.
+pub fn limbcast_reach(x: f64, y: f64, z: f64, bx: f64, by: f64, bz: f64, reach: i32) -> bool {
+    let d2 = limbs_square(x-(bx+0.5), y-(by+0.5), z-(bz+0.5))
+    d2 <= reach.to_f64()*reach.to_f64()
+}
+
+// A pending overlay may bind only if the caster has not shifted away from
+// the intake goal. Return the exact squared displacement to arms_gather.
+pub fn limbcast_shift(x: f64, y: f64, z: f64, gx: f64, gy: f64, gz: f64) -> f64 {
+    limbs_square(x-gx,y+1.2-gy,z-gz)
+}
+
+// Translate the existing validated route into world coordinates. The upper
+// body position remains a live eye-height query for each sample.
+pub fn limbcast_route(x: f64, y: f64, z: f64, samples: i32, mut path: [f64]) -> i32 {
+    if samples < 0 { return -1 }
+    let count = samples.to_u64()+1
+    if count*3 > path.len() { return -1 }
+    for i in 0..count {
+        path[3*i] += x
+        path[3*i+1] += y
+        path[3*i+2] += z
+    }
+    (count*3).to_i32()
+}
+
+// New actions try the opposite hand before the original, in snapshot
+// order. The legacy switch uses a left-then-right pass over the live hand.
+// A failed left drawing can fall through to right, but never vice versa.
+pub fn limbcast_order(active: i32, legacy: bool, needs_tip: bool, mut order: [i32]) -> i32 {
+    if order.len() < 2 { return 0 }
+    order[0] = if legacy || active != 1 { 1 } else { 0 }
+    order[1] = if legacy { 0 } else { active }
+    if legacy { return 2 }
+    if needs_tip { 1 } else { 0 }
+}
+
+// A grab replaces the entire elbow path with a taut shoulder-to-body
+// tether. All other poses, including a stationary anchor, keep both legs.
+priv const limbcast_op_tether: i32 = 13
+priv const limbcast_op_elbow: i32 = 15
+
+pub fn limbcast_shape(grabbed: bool, present: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 3 || !present { return 0 }
+    if grabbed {
+        plan[0] = limbcast_op_tether
+        return 1
+    }
+    plan[0] = limbcast_op_elbow
+    plan[1] = arms_op_freeze
+    plan[2] = arms_op_check
+    3
+}
+
+// A custom Freeze slot may coincide with Spear. Probe Freeze permission
+// first, then Spear only when the first permission did not suffice.
+pub fn limbcast_ice(slot: i32, freeze_slot: i32) -> i32 {
+    let checks: i32 = 0
+    if slot == freeze_slot { checks += 1 }
+    if slot == 5 { checks += 2 }
+    checks
+}
+
+// The discharge decision is taken only after an exposed arm has been hit.
+// Damage can be vetoed. The flash belongs exclusively to a confirmed hit.
+pub fn limbcast_strike(lethal: bool, configured: f64, mut effects: [f64]) -> i32 {
+    if effects.len() < 2 { return 0 }
+    effects[0] = if lethal { 60.0 } else { configured }
+    effects[1] = 0.2
+    12
+}
+
+pub fn limbcast_unbreakable(resistance: f64) -> bool {
+    resistance >= 9.0
+}
+
+pub fn limbcast_brightness(level: i32) -> bool {
+    level >= 1 && level <= 15
+}

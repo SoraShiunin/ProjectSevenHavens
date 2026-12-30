@@ -13,6 +13,7 @@ import java.util.zip.CRC32C;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -32,9 +33,7 @@ final class TerrainRecovery {
     private TerrainRecovery() {}
 
     private static final String PREFIX = "terrain_";
-    private static final int MAX_PER_CHUNK = 2048;
     private static final int MAX_DATA = 2048;
-    private static final int MAX_PENDING = 65536;
     private static final Map<ChunkId, Integer> counts = new HashMap<>();
     private static final LinkedHashSet<ChunkId> discovery = new LinkedHashSet<>();
     private static final Set<ChunkId> announced = new HashSet<>();
@@ -64,7 +63,26 @@ final class TerrainRecovery {
         }
     }
 
-    record Proof(String encoded, String original, String installed) {}
+    record Proof(String encoded, String original, String installed) {
+        boolean matchesInstalled(BlockData visible) {
+            return matchesInstalled(visible, visible.getAsString());
+        }
+
+        private boolean matchesInstalled(BlockData visible, String actual) {
+            if (installed.equals(actual)) return true;
+            // A saved flame may have aged before unload. Never reclaim a restored cell
+            // or let a partial or noncanonical record stand in for the installed state.
+            if (visible.getMaterial() != Material.FIRE || original.equals(actual)
+                    || !installed.startsWith("minecraft:fire[")) return false;
+            try {
+                BlockData expected = Bukkit.createBlockData(installed);
+                return installed.equals(expected.getAsString()) && TempBlock.matchesInstalled(expected, visible);
+            } catch (IllegalArgumentException malformed) {
+                warn();
+                return false;
+            }
+        }
+    }
 
     private static String checksum(String value) {
         CRC32C crc = new CRC32C();
@@ -90,17 +108,25 @@ final class TerrainRecovery {
     private static Map.Entry<Cell, Proof> read(Chunk chunk, PersistentDataContainer data, NamespacedKey key) {
         if (!data.has(key, PersistentDataType.STRING)) return null;
         String encoded = data.get(key, PersistentDataType.STRING);
-        if (encoded == null || encoded.length() > MAX_DATA * 2 + 512) return null;
+        var liveBranch680 = BloodGate.TerrainRecovery_read_branch1.observe(encoded == null);
+        if (liveBranch680.probe == 2) liveBranch680 = liveBranch680.observe(encoded.length() > MAX_DATA * 2 + 512);
+        if (liveBranch680.accept()) return null;
         String[] parts = encoded.split("\\|", -1);
-        if (parts.length != 10 || !"1".equals(parts[0]) || parts[7].length() > MAX_DATA || parts[8].length() > MAX_DATA
-                || !checksum(encoded.substring(0, encoded.lastIndexOf('|'))).equals(parts[9])) return null;
+        var gate2378 = BloodGate.TerrainRecovery_proof_gate1.observe(parts.length != 10);
+        if (gate2378.probe == 2) gate2378 = gate2378.observe("1".equals(parts[0]));
+        if (gate2378.probe == 3) gate2378 = gate2378.observe(parts[7].length() > MAX_DATA);
+        if (gate2378.probe == 4) gate2378 = gate2378.observe(parts[8].length() > MAX_DATA);
+        if (gate2378.probe == 5) gate2378 = gate2378.observe(checksum(encoded.substring(0, encoded.lastIndexOf('|'))).equals(parts[9]));
+        if (gate2378.accept()) return null;
         try {
             World world = chunk.getWorld();
-            if (!UUID.fromString(parts[1]).toString().equals(parts[1]) || !world.getUID().toString().equals(parts[2])
-                    || !world.getKey().toString().equals(parts[3])) return null;
+            var gate2379 = BloodGate.TerrainRecovery_proof_gate2.observe(UUID.fromString(parts[1]).toString().equals(parts[1]));
+            if (gate2379.probe == 2) gate2379 = gate2379.observe(world.getUID().toString().equals(parts[2]));
+            if (gate2379.probe == 3) gate2379 = gate2379.observe(world.getKey().toString().equals(parts[3]));
+            if (gate2379.accept()) return null;
             Cell cell = new Cell(world.getUID(), Integer.parseInt(parts[4]), Integer.parseInt(parts[5]), Integer.parseInt(parts[6]));
-            if (cell.x >> 4 != chunk.getX() || cell.z >> 4 != chunk.getZ() || !cell.key().equals(key)
-                    || cell.y < world.getMinHeight() || cell.y >= world.getMaxHeight()) return null;
+            if (!BloodRules.recover_record_cell(cell.x, cell.y, cell.z, chunk.getX(), chunk.getZ(),
+                    world.getMinHeight(), world.getMaxHeight(), cell.key().equals(key))) return null;
             return Map.entry(cell, new Proof(encoded, parts[7], parts[8]));
         } catch (IllegalArgumentException malformed) {
             return null;
@@ -117,11 +143,21 @@ final class TerrainRecovery {
         if (!TempBlock.loaded(block)) return false;
         var data = wrapper(block).getPersistentDataContainer();
         var key = Cell.at(block).key();
-        return data.has(key, PersistentDataType.STRING) && proof.encoded.equals(data.get(key, PersistentDataType.STRING));
+        var decision1146 = BloodGate.TerrainRecovery_current_decision1.observe(data.has(key, PersistentDataType.STRING));
+        if (decision1146.probe == 2) decision1146 = decision1146.observe(proof.encoded.equals(data.get(key, PersistentDataType.STRING)));
+        return decision1146.accept();
     }
 
     static boolean hasRecord(Block block) {
-        return TempBlock.loaded(block) && wrapper(block).getPersistentDataContainer().has(Cell.at(block).key());
+        var policy = BloodGate.TerrainRecovery_hasRecord;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> TempBlock.loaded(block);
+                case 2 -> wrapper(block).getPersistentDataContainer().has(Cell.at(block).key());
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private static void remember(Cell cell, Proof proof) {
@@ -133,7 +169,10 @@ final class TerrainRecovery {
         if (pending.remove(cell) == null) return;
         var id = cell.chunk();
         var cells = pendingByChunk.get(id);
-        if (cells != null && cells.remove(cell) && cells.isEmpty()) pendingByChunk.remove(id);
+        var effectGate458 = BloodGate.TerrainRecovery_forget_effect1.observe(cells != null);
+        if (effectGate458.probe == 2) effectGate458 = effectGate458.observe(cells.remove(cell));
+        if (effectGate458.probe == 3) effectGate458 = effectGate458.observe(cells.isEmpty());
+        if (effectGate458.accept()) pendingByChunk.remove(id);
     }
 
     /** Change only the generation the caller actually owns. A pending or malformed proof fences a new cast. */
@@ -143,25 +182,37 @@ final class TerrainRecovery {
         var data = chunk.getPersistentDataContainer();
         Cell cell = Cell.at(block);
         var key = cell.key();
-        if (previous == null ? data.has(key) : !data.has(key, PersistentDataType.STRING)
-                || !previous.encoded.equals(data.get(key, PersistentDataType.STRING))) return false;
-        if (previous == next) return true;
+        boolean exists = previous == null ? data.has(key) : data.has(key, PersistentDataType.STRING);
+        var decision1147 = BloodGate.TerrainRecovery_replace_decision1.observe(previous != null);
+        if (decision1147.probe == 2) decision1147 = decision1147.observe(exists);
+        if (decision1147.probe == 3) decision1147 = decision1147.observe(previous.encoded.equals(data.get(key, PersistentDataType.STRING)));
+        boolean matches = decision1147.accept();
+        int action = BloodRules.recover_proof(previous != null, exists, matches, previous == next, next != null);
+        if (action == 0) return false;
+        if (action == BloodRules.RECOVER_OP_UNCHANGED) return true;
         ChunkId id = ChunkId.at(chunk);
-        if (next != null) {
-            if (previous == null && discovery.contains(id) && !counts.containsKey(id)) {
+        if (action != BloodRules.RECOVER_OP_ERASE) {
+            var decision1148 = BloodGate.TerrainRecovery_replace_decision2.observe(action == BloodRules.RECOVER_OP_INSERT);
+            if (decision1148.probe == 2) decision1148 = decision1148.observe(discovery.contains(id));
+            if (decision1148.probe == 3) decision1148 = decision1148.observe(counts.containsKey(id));
+            if (decision1148.accept()) {
                 // A cast can precede this chunk's queued scan. Count the already saved cells once.
                 int count = 0;
                 for (var existing : data.getKeys())
-                    if (existing.getNamespace().equals(key.getNamespace()) && existing.getKey().startsWith(PREFIX)) count++;
+                    {
+                        var liveBranch681 = BloodGate.TerrainRecovery_replace_branch1.observe(existing.getNamespace().equals(key.getNamespace()));
+                        if (liveBranch681.probe == 2) liveBranch681 = liveBranch681.observe(existing.getKey().startsWith(PREFIX));
+                        if (liveBranch681.accept()) count++;
+                    }
                 counts.put(id, count);
             }
-            if (next.original.length() > MAX_DATA || next.installed.length() > MAX_DATA
-                    || previous == null && counts.getOrDefault(id, 0) >= MAX_PER_CHUNK) {
+            if (!BloodRules.terrain_record_allowed(next.original.length(), next.installed.length(),
+                    counts.getOrDefault(id, 0), previous != null)) {
                 warn();
                 return false;
             }
             data.set(key, PersistentDataType.STRING, next.encoded);
-            if (previous == null) counts.merge(id, 1, Integer::sum);
+            if (action == BloodRules.RECOVER_OP_INSERT) counts.merge(id, 1, Integer::sum);
         } else {
             data.remove(key);
             counts.computeIfPresent(id, (ignored, count) -> count <= 1 ? null : count - 1);
@@ -176,37 +227,45 @@ final class TerrainRecovery {
         Proof proof = pending.get(cell);
         // A confirmed player placement also wins before the recovery scan or when the
         // pending queue is full. Never remove an unrecognized or malformed record.
-        if (proof == null || !current(block, proof)) {
+        var liveBranch682 = BloodGate.TerrainRecovery_displaced_branch1.observe(proof == null);
+        if (liveBranch682.probe == 2) liveBranch682 = liveBranch682.observe(current(block, proof));
+        if (liveBranch682.accept()) {
             Chunk chunk = wrapper(block);
             var entry = read(chunk, chunk.getPersistentDataContainer(), cell.key());
-            if (entry == null || !entry.getKey().equals(cell)) return;
+            var liveBranch683 = BloodGate.TerrainRecovery_displaced_branch2.observe(entry == null);
+            if (liveBranch683.probe == 2) liveBranch683 = liveBranch683.observe(entry.getKey().equals(cell));
+            if (liveBranch683.accept()) return;
             proof = entry.getValue();
         }
         replace(block, proof, null);
     }
 
     static boolean owns(Block block, BlockData before, boolean edit) {
-        if (block == null || probing || pending.isEmpty() && discovery.isEmpty()) return false;
+        var gate2380 = BloodGate.TerrainRecovery_owns_gate1.observe(block == null);
+        if (gate2380.probe == 2) gate2380 = gate2380.observe(probing);
+        if (gate2380.probe == 3) gate2380 = gate2380.observe(pending.isEmpty());
+        if (gate2380.probe == 4) gate2380 = gate2380.observe(discovery.isEmpty());
+        if (gate2380.accept()) return false;
         Cell cell = Cell.at(block);
         Proof proof = pending.get(cell);
-        if (proof == null) {
-            ChunkId id = cell.chunk();
-            // Neighbor physics may run inside the load callback. Only explicit edit events can
-            // check this cell before the next manager pass. Never claim an entire unknown chunk.
-            if (!discovery.contains(id) || !edit && announced.contains(id)) return false;
-        }
-        if (!TempBlock.loaded(block)) return false;
+        ChunkId id = cell.chunk();
+        int probe = BloodRules.recover_probe(proof != null, discovery.contains(id), announced.contains(id), edit);
+        var gate2381 = BloodGate.TerrainRecovery_owns_gate2.observe(probe == 0);
+        if (gate2381.probe == 2) gate2381 = gate2381.observe(TempBlock.loaded(block));
+        if (gate2381.accept()) return false;
         probing = true;
         try {
-            if (proof == null) {
+            if (probe == 1) {
                 // Admission to the recovery queue can lag behind play. Resolve this one key
                 // directly without scanning the chunk, adopting a lease or writing any state.
                 Chunk chunk = wrapper(block);
                 var entry = read(chunk, chunk.getPersistentDataContainer(), cell.key());
-                if (entry == null || !cell.equals(entry.getKey())) return false;
+                var liveBranch684 = BloodGate.TerrainRecovery_owns_branch1.observe(entry == null);
+                if (liveBranch684.probe == 2) liveBranch684 = liveBranch684.observe(cell.equals(entry.getKey()));
+                if (liveBranch684.accept()) return false;
                 proof = entry.getValue();
             } else if (!current(block, proof)) return false;
-            return proof.installed.equals((before == null ? block.getBlockData() : before).getAsString());
+            return proof.matchesInstalled(before == null ? block.getBlockData() : before);
         } finally {
             probing = false;
         }
@@ -221,16 +280,19 @@ final class TerrainRecovery {
     }
 
     private static void drainDiscovery() {
-        if (discovery.isEmpty() || pending.size() >= MAX_PENDING) return;
+        if (discovery.isEmpty()) return;
         // Take the whole batch before accessing Bukkit. A nested load always waits for another tick.
-        int size = Math.min(32, discovery.size());
+        int size = BloodRules.terrain_discovery_budget(discovery.size(), pending.size());
+        if (size == 0) return;
         var batch = new ArrayList<ChunkId>(size);
         for (var id : discovery) {
             batch.add(id);
             if (batch.size() == size) break;
         }
         for (var id : batch) {
-            if (!discovery.contains(id) || announced.contains(id)) continue;
+            var gate2382 = BloodGate.TerrainRecovery_drainDiscovery_gate1.observe(discovery.contains(id));
+            if (gate2382.probe == 2) gate2382 = gate2382.observe(announced.contains(id));
+            if (gate2382.accept()) continue;
             World world = Bukkit.getWorld(id.world);
             if (world == null || !world.isChunkLoaded(id.x, id.z)) {
                 discovery.remove(id);
@@ -258,7 +320,9 @@ final class TerrainRecovery {
         int count = 0;
         var data = chunk.getPersistentDataContainer();
         for (var key : data.getKeys()) {
-            if (!key.getNamespace().equals(namespace) || !key.getKey().startsWith(PREFIX)) continue;
+            var gate2383 = BloodGate.TerrainRecovery_discover_gate1.observe(key.getNamespace().equals(namespace));
+            if (gate2383.probe == 2) gate2383 = gate2383.observe(key.getKey().startsWith(PREFIX));
+            if (gate2383.accept()) continue;
             count++;
             var entry = read(chunk, data, key);
             if (entry == null) {
@@ -266,8 +330,10 @@ final class TerrainRecovery {
                 continue;
             }
             var cell = entry.getKey();
-            if (TempBlock.get(chunk.getBlock(cell.x & 15, cell.y, cell.z & 15)) != null) continue;
-            if (pending.size() >= MAX_PENDING && !pending.containsKey(cell)) {
+            boolean live = TempBlock.get(chunk.getBlock(cell.x & 15, cell.y, cell.z & 15)) != null;
+            int admission = BloodRules.recover_admit(live, pending.size(), pending.containsKey(cell));
+            if (admission == 0) continue;
+            if (admission < 0) {
                 // Apply backpressure without losing the remainder or creating per-event tasks.
                 incomplete = true;
                 continue;
@@ -276,7 +342,9 @@ final class TerrainRecovery {
         }
         if (count > 0) counts.put(id, count);
         else counts.remove(id);
-        if (incomplete || announced.contains(id)) discovery.addLast(id);
+        var effectGate459 = BloodGate.TerrainRecovery_discover_effect1.observe(incomplete);
+        if (effectGate459.probe == 2) effectGate459 = effectGate459.observe(announced.contains(id));
+        if (effectGate459.accept()) discovery.addLast(id);
         else discovery.remove(id);
     }
 
@@ -319,7 +387,8 @@ final class TerrainRecovery {
     }
 
     private static void retrySavedCells() {
-        int budget = Math.min(16, pending.size());
+        if (pending.isEmpty()) return;
+        int budget = BloodRules.recover_budget(BloodRules.RECOVER_OP_RETRY, pending.size(), true, 0, 0);
         while (budget-- > 0 && !pending.isEmpty()) {
             var entry = pending.firstEntry();
             Cell cell = entry.getKey();
@@ -327,28 +396,44 @@ final class TerrainRecovery {
             forget(cell);
             World world = Bukkit.getWorld(cell.world);
             // A future load will rediscover the native marker. Never request that load here.
-            if (world == null || !world.isChunkLoaded(cell.x >> 4, cell.z >> 4)
-                    || cell.y < world.getMinHeight() || cell.y >= world.getMaxHeight()) continue;
+            var liveBranch685 = BloodGate.TerrainRecovery_retrySavedCells_branch1.observe(world == null);
+            if (liveBranch685.probe == 2) liveBranch685 = liveBranch685.observe(world.isChunkLoaded(cell.x >> 4, cell.z >> 4));
+            if (liveBranch685.probe == 3) liveBranch685 = liveBranch685.observe(cell.y < world.getMinHeight());
+            if (liveBranch685.probe == 4) liveBranch685 = liveBranch685.observe(cell.y >= world.getMaxHeight());
+            if (liveBranch685.accept()) continue;
             try {
                 Block block = world.getBlockAt(cell.x, cell.y, cell.z);
-                if (TempBlock.get(block) != null || !current(block, proof)) continue;
-                String actual = block.getBlockData().getAsString();
-                if (!actual.equals(proof.installed) || actual.equals(proof.original) || block.getState() instanceof TileState) {
+                var gate2384 = BloodGate.TerrainRecovery_retrySavedCells_gate1.observe(TempBlock.get(block) != null);
+                if (gate2384.probe == 2) gate2384 = gate2384.observe(current(block, proof));
+                if (gate2384.accept()) continue;
+                BlockData visible = block.getBlockData();
+                String actual = visible.getAsString();
+                boolean installed = proof.matchesInstalled(visible, actual);
+                boolean originalState = proof.original.equals(actual);
+                if (!BloodRules.terrain_saved_cell(installed, originalState,
+                        installed && !originalState && block.getState() instanceof TileState)) {
                     replace(block, proof, null);
                     continue;
                 }
                 BlockData original = Bukkit.createBlockData(proof.original);
-                if (!original.getAsString().equals(proof.original) || original.createBlockState() instanceof TileState) {
+                boolean valid = original.getAsString().equals(proof.original);
+                var decision1149 = BloodGate.TerrainRecovery_retrySavedCells_decision1.observe(valid);
+                if (decision1149.probe == 2) decision1149 = decision1149.observe(original.createBlockState() instanceof TileState);
+                boolean tile = decision1149.accept();
+                int action = BloodRules.recover_saved(valid, tile, valid && !tile && TempBlock.occupied(block, original));
+                if (action == BloodRules.RECOVER_OP_WARN) {
                     warn();
                     continue;
                 }
-                if (TempBlock.occupied(block, original)) {
+                if (action == BloodRules.RECOVER_OP_WAIT) {
                     remember(cell, proof);
                     continue;
                 }
                 block.setBlockData(original, false);
-                if (!TempBlock.loaded(block) || !current(block, proof)) continue;
-                if (block.getBlockData().getAsString().equals(proof.installed)) remember(cell, proof);
+                var gate2385 = BloodGate.TerrainRecovery_retrySavedCells_gate2.observe(TempBlock.loaded(block));
+                if (gate2385.probe == 2) gate2385 = gate2385.observe(current(block, proof));
+                if (gate2385.accept()) continue;
+                if (proof.matchesInstalled(block.getBlockData())) remember(cell, proof);
                 else replace(block, proof, null);
             } catch (IllegalArgumentException invalid) {
                 warn();

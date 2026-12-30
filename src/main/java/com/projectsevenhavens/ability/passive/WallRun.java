@@ -1,5 +1,10 @@
 package com.projectsevenhavens.ability.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
@@ -38,8 +43,7 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
     private final World originWorld;
     private final BlockDisplay[] chips = new BlockDisplay[3];
     private Block contact;
-    private int normalX, normalZ;
-    private double alongWall;
+    private final double[] poses = new double[27];
 
     public WallRun(final Player player) {
         super(player);
@@ -50,39 +54,50 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         final CoreAbility definition = CoreAbility.getAbility(WallRun.class);
         if (!PassiveManager.hasPassive(player, definition)) return;
         final BendingPlayer bender = BendingPlayer.getBendingPlayer(player);
-        if (bender == null || bender.isOnCooldown("WallRun")) return;
-        final WallRun active = CoreAbility.getAbility(player, WallRun.class);
-        if (active != null && active.originWorld == player.getWorld()) {
-            active.remove();
-            return;
-        }
-        if (active != null) active.remove();
+        var decision58 = BloodGate.WallRun_punch_decision1.observe(bender != null);
+        if (decision58.probe == 2) decision58 = decision58.observe(bender.isOnCooldown("WallRun"));
+        boolean cooling = decision58.accept();
+        final WallRun active = bender == null || cooling ? null : CoreAbility.getAbility(player, WallRun.class);
+        int action = BloodRules.runtime_wall_punch(bender != null, cooling, active != null,
+                active != null && active.originWorld == player.getWorld());
+        if ((action & 2) != 0) active.remove();
+        if ((action & 1) == 0) return;
         final WallRun burst = new WallRun(player);
         if (burst.canMove(player.getLocation())) burst.start(false);
     }
 
     private boolean canMove(final Location at) {
-        if (isRemoved() || originWorld == null || player.getWorld() != originWorld || !player.isOnline() || player.isDead() || player.isOnGround()
-                || !player.isSprinting() || player.isInsideVehicle() || player.isSwimming() || player.isGliding()
-                || player.isFlying() || bPlayer == null || bPlayer.isChiBlocked() || bPlayer.isParalyzed()
-                || bPlayer.isBloodbent() || MovementHandler.isStopped(player) || Suffocate.isBreathbent(player)
-                || !PassiveManager.hasPassive(player, this) || RegionProtection.isRegionProtected(this, at)) return false;
+        var gate80 = BloodGate.WallRun_canMove_gate1.observe(isRemoved());
+        if (gate80.probe == 2) gate80 = gate80.observe(originWorld == null);
+        if (gate80.probe == 3) gate80 = gate80.observe(player.getWorld() != originWorld);
+        if (gate80.probe == 4) gate80 = gate80.observe(player.isOnline());
+        if (gate80.probe == 5) gate80 = gate80.observe(player.isDead());
+        if (gate80.probe == 6) gate80 = gate80.observe(bPlayer == null);
+        if (gate80.accept()) return false;
+        var decision59 = BloodGate.WallRun_canMove_decision1.observe(BloodRules.element_wall_eligible(player.isOnGround(), player.isSprinting(), player.isInsideVehicle(), player.isSwimming(), player.isGliding(), player.isFlying(), bPlayer.isChiBlocked(), bPlayer.isParalyzed(), bPlayer.isBloodbent(), MovementHandler.isStopped(player), Suffocate.isBreathbent(player)));
+        if (decision59.probe == 2) decision59 = decision59.observe(PassiveManager.hasPassive(player, this));
+        if (decision59.probe == 3) decision59 = decision59.observe(RegionProtection.isRegionProtected(this, at));
+        if (decision59.accept()) return false;
         final List<String> invalid = getConfig().getStringList(CONFIG + "InvalidBlocks");
         // Keep the nearest eligible face, including when a velocity listener changes the wall.
         contact = null;
-        double closest = Double.POSITIVE_INFINITY;
-        for (final BlockFace side : SIDES) {
+        int masks = BloodRules.runtime_wall_faces(at.getX(), at.getZ(), at.getBlockX(), at.getBlockZ());
+        int selected = 0;
+        for (int i = 0; i < SIDES.length; i++) {
+            BlockFace side = SIDES[i];
             final int x = at.getBlockX() + side.getModX();
             final int z = at.getBlockZ() + side.getModZ();
             if (!originWorld.isChunkLoaded(x >> 4, z >> 4)) continue;
-            final double distance = side.getModX() == 0 ? Math.abs(z + .5 - at.getZ()) : Math.abs(x + .5 - at.getX());
-            if (distance >= closest) continue;
+            if (((masks >>> (i * 4)) & selected) != 0) continue;
             final Block block = originWorld.getBlockAt(x, at.getBlockY(), z);
             final Material type = block.getType();
-            if (type.isSolid() && type != Material.BARRIER && !invalid.contains(type.name())
-                    && !RegionProtection.isRegionProtected(this, block.getLocation())) {
+            var gate81 = BloodGate.WallRun_canMove_gate2.observe(type.isSolid());
+            if (gate81.probe == 2) gate81 = gate81.observe(type != Material.BARRIER);
+            if (gate81.probe == 3) gate81 = gate81.observe(invalid.contains(type.name()));
+            if (gate81.probe == 4) gate81 = gate81.observe(RegionProtection.isRegionProtected(this, block.getLocation()));
+            if (gate81.accept()) {
                 contact = block;
-                closest = distance;
+                selected = 1 << i;
             }
         }
         return contact != null;
@@ -91,26 +106,34 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
     @Override
     public void progress() {
         final long age = getRunningTicks();
-        if (age <= 0) return;
+        final int step = BloodRules.element_wall_step(age, getConfig().getInt(CONFIG + "DurationTicks", BloodTuning.Read_WallRun_DurationTicks));
+        if (step == 0) return;
         final Location at = player.getLocation();
-        final int duration = Math.clamp(getConfig().getInt(CONFIG + "DurationTicks", 2), 1, 40);
-        if (age > duration || !canMove(at)) {
+        var gate82 = BloodGate.WallRun_progress_gate1.observe(step == 1);
+        if (gate82.probe == 2) gate82 = gate82.observe(canMove(at));
+        if (gate82.accept()) {
             // The boost may end after just one step off the wall. Let the kick finish independently.
             releaseChips();
             remove();
             return;
         }
-        final double configuredSpeed = AvatarState.referenceValue(bPlayer, "Speed", getConfig().getDouble(CONFIG + "Speed", 1.15));
-        final double speed = Double.isFinite(configuredSpeed) ? Math.clamp(configuredSpeed, 0, 4) : 1.15;
-        final Vector velocity = at.getDirection().multiply(speed);
-        if (age > 1) bPlayer.addCooldown("WallRun", getCooldown());
+        final double configuredSpeed = AvatarState.referenceValue(bPlayer, "Speed", getConfig().getDouble(CONFIG + "Speed", BloodTuning.Read_WallRun_Speed));
+        final Vector aim = at.getDirection();
+        if (!BloodRules.element_wall_motion(configuredSpeed, Double.isFinite(configuredSpeed),
+                aim.getX(), aim.getY(), aim.getZ(), poses)) {
+            remove();
+            return;
+        }
+        final Vector velocity = new Vector(poses[0], poses[1], poses[2]);
+        if (step == 3) bPlayer.addCooldown("WallRun", getCooldown());
         if (!acceptsBurst(player, at, velocity) || !GeneralMethods.tryDirectMotion(this, player, velocity,
                 (affected, actual) -> acceptsBurst(affected, at, actual))) {
             if (!isRemoved()) remove();
             return;
         }
-        if (getConfig().getBoolean(CONFIG + "Particles", true)
-                && originWorld.isChunkLoaded(contact.getX() >> 4, contact.getZ() >> 4)) {
+        var decision60 = BloodGate.WallRun_progress_decision1.observe(getConfig().getBoolean(CONFIG + "Particles", BloodTuning.Read_WallRun_Particles));
+        if (decision60.probe == 2) decision60 = decision60.observe(originWorld.isChunkLoaded(contact.getX() >> 4, contact.getZ() >> 4));
+        if (decision60.accept()) {
             final BlockData data = contact.getBlockData();
             originWorld.spawnParticle(Particle.CRIT, at, 4, .4, .4, .4, 0);
             originWorld.spawnParticle(Particle.BLOCK, at, 3, .4, .4, .4, .1, data);
@@ -122,36 +145,37 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
     /** A shallow fan on the exposed side of the wall. Reuse it even on longer configured runs. */
     private void scatter(Location feet, BlockData data, long age, Vector velocity) {
         int nx = feet.getBlockX() - contact.getX(), nz = feet.getBlockZ() - contact.getZ();
-        normalX = nx;
-        normalZ = nz;
-        alongWall = Math.clamp(velocity.getX() * nz - velocity.getZ() * nx, -1, 1);
+        Vector look = feet.getDirection();
+        if (!BloodRules.element_wall_chips(age, feet.getX(), feet.getY(), feet.getZ(),
+                contact.getX(), contact.getY(), contact.getZ(), nx, nz, velocity.getX(), velocity.getZ(),
+                look.getX(), look.getY(), look.getZ(), player.getEyeHeight(), poses)) return;
         float yaw = (float) Math.atan2(nx, nz);
-        double x = nx == 0 ? Math.clamp(feet.getX(), contact.getX() + .32, contact.getX() + .68) : contact.getX() + .5;
-        double z = nz == 0 ? Math.clamp(feet.getZ(), contact.getZ() + .32, contact.getZ() + .68) : contact.getZ() + .5;
-        double y = Math.clamp(feet.getY() + .48, contact.getY() + .34, contact.getY() + .74);
-        double kick = (age % 2 == 0) ? .035 : 0;
         for (int i = 0; i < chips.length; i++) {
-            double side = (i - 1) * (.27 + kick);
-            double outward = .73 + kick + (i == 1 ? .07 : 0);
-            Location center = new Location(originWorld, x + nx * outward + nz * side,
-                    y + (i == 1 ? .17 : -.09) - kick, z + nz * outward - nx * side);
+            int p = i * 8;
+            Location center = new Location(originWorld, poses[p], poses[p + 1], poses[p + 2]);
             // The low chips fall behind the camera almost immediately. Kick one along the wall
             // into the runner's peripheral view, falling back to the contact face in tight spaces.
-            if (i == 2 && (age == 1 || displayMotion.due())) {
-                Vector look = feet.getDirection();
-                double lead = (look.getX() * nz - look.getZ() * nx) * 1.75 + .38 * Math.abs(look.getY());
-                Location ahead = new Location(originWorld, x + nx * outward + nz * lead,
-                        feet.getY() + player.getEyeHeight() + 1.75 * look.getY() - .56, z + nz * outward - nx * lead);
+            var liveBranch6 = BloodGate.WallRun_scatter_branch1.observe(i == 2);
+            if (liveBranch6.probe == 2) liveBranch6 = liveBranch6.observe(age == 1);
+            if (liveBranch6.probe == 3) liveBranch6 = liveBranch6.observe(displayMotion.due());
+            if (liveBranch6.accept()) {
+                Location ahead = new Location(originWorld, poses[24], poses[25], poses[26]);
                 Vector travel = ahead.toVector().subtract(center.toVector());
-                if (AirMovementRoute.clear(this, center, travel, .13)
-                        && originWorld.getWorldBorder().isInside(ahead)) center = ahead;
+                var liveBranch7 = BloodGate.WallRun_scatter_branch2.observe(AirMovementRoute.clear(this, center, travel, .13));
+                if (liveBranch7.probe == 2) liveBranch7 = liveBranch7.observe(originWorld.getWorldBorder().isInside(ahead));
+                if (liveBranch7.accept()) center = ahead;
             }
-            float size = i == 1 ? .32f : .23f;
+            float size = (float) poses[p + 4];
             BlockDisplay chip = chips[i];
-            boolean draw = displayMotion.due() || chip == null;
-            var rotation = draw ? new Quaternionf().rotateY(yaw).rotateZ((float) (side * 3 + age * .28)).rotateX(.38f) : null;
-            draw = draw && (chip == null || !chip.getBlock().equals(data)
-                    || displayMotion.pose(i, chip, center, size, size, size, rotation));
+            var decision61 = BloodGate.WallRun_scatter_decision1.observe(displayMotion.due());
+            if (decision61.probe == 2) decision61 = decision61.observe(chip == null);
+            boolean draw = decision61.accept();
+            var rotation = draw ? new Quaternionf().rotateY(yaw).rotateZ((float) poses[p + 3]).rotateX(.38f) : null;
+            var decision62 = BloodGate.WallRun_scatter_decision2.observe(draw);
+            if (decision62.probe == 2) decision62 = decision62.observe(chip == null);
+            if (decision62.probe == 3) decision62 = decision62.observe(chip.getBlock().equals(data));
+            if (decision62.probe == 4) decision62 = decision62.observe(displayMotion.pose(i, chip, center, size, size, size, rotation));
+            draw = decision62.accept();
             if (chip == null) {
                 chip = MovingBlock.spawn(this, center, data, size);
                 if (chip == null) return;
@@ -167,14 +191,27 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         }
     }
 
+    private static final class Release {
+        static final int[] PLAN = new int[36];
+        static final int FIRST = BloodRules.clashes_release(PLAN);
+    }
+
     private void releaseChips() {
-        for (int i = 0; i < chips.length; i++) {
-            if (chips[i] == null) continue;
-            double along = .38 * alongWall + .14 * (i - 1);
-            double away = i == 1 ? .085 : .05;
-            Vector impulse = new Vector(normalX * away + normalZ * along, i == 1 ? .28 : .21,
-                    normalZ * away - normalX * along);
-            if (ExplosionDebris.releaseChip(this, chips[i], impulse)) chips[i] = null;
+        int[] plan = Release.PLAN;
+        for (int step = Release.FIRST; step >= 0;) {
+            int slot = plan[step], op = plan[step + 1];
+            boolean success = switch (op) {
+                case -1 -> chips[slot] != null;
+                case -2 -> {
+                    chips[slot] = null;
+                    yield true;
+                }
+                default -> {
+                    Vector impulse = new Vector(poses[op], poses[op + 1], poses[op + 2]);
+                    yield ExplosionDebris.releaseChip(this, chips[slot], impulse);
+                }
+            };
+            step = plan[step + (success ? 3 : 2)];
         }
     }
 
@@ -187,31 +224,43 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
     }
 
     @Override public void remove() {
-        if (player == null || isRemoved()) return;
+        var liveBranch8 = BloodGate.WallRun_remove_branch1.observe(player == null);
+        if (liveBranch8.probe == 2) liveBranch8 = liveBranch8.observe(isRemoved());
+        if (liveBranch8.accept()) return;
         try { super.remove(); } finally { clearChips(); }
     }
 
     private boolean acceptsBurst(final Entity affected, final Location start, final Vector velocity) {
-        if (affected != player || isRemoved() || player.getWorld() != originWorld
-                || !Double.isFinite(velocity.lengthSquared())) return false;
+        var gate83 = BloodGate.WallRun_acceptsBurst_gate1.observe(affected != player);
+        if (gate83.probe == 2) gate83 = gate83.observe(isRemoved());
+        if (gate83.probe == 3) gate83 = gate83.observe(player.getWorld() != originWorld);
+        if (gate83.probe == 4) gate83 = gate83.observe(Double.isFinite(velocity.lengthSquared()));
+        if (gate83.accept()) return false;
         final Location at = player.getLocation();
-        if (at.distanceSquared(start) >= .000001 || !canMove(at)) return false;
-        final Location destination = at.clone().add(velocity);
-        return destination.getBlockY() >= originWorld.getMinHeight() && destination.getBlockY() < originWorld.getMaxHeight()
-                && originWorld.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4)
-                && originWorld.getWorldBorder().isInside(destination)
-                && !RegionProtection.isRegionProtected(this, destination) && !isRemoved()
-                && player.getWorld() == originWorld && player.getLocation().distanceSquared(start) < .000001;
+        var gate84 = BloodGate.WallRun_acceptsBurst_gate2.observe(at.distanceSquared(start) >= .000001);
+        if (gate84.probe == 2) gate84 = gate84.observe(canMove(at));
+        if (gate84.accept()) return false;
+        double[] point = new double[3];
+        if (!BloodRules.runtime_wall_destination(at.getX(), at.getY(), at.getZ(), velocity.getX(),
+                velocity.getY(), velocity.getZ(), originWorld.getMinHeight(), originWorld.getMaxHeight(), point)) return false;
+        final Location destination = new Location(at.getWorld(), point[0], point[1], point[2], at.getYaw(), at.getPitch());
+        var decision63 = BloodGate.WallRun_acceptsBurst_decision1.observe(originWorld.isChunkLoaded(destination.getBlockX() >> 4, destination.getBlockZ() >> 4));
+        if (decision63.probe == 2) decision63 = decision63.observe(originWorld.getWorldBorder().isInside(destination));
+        if (decision63.probe == 3) decision63 = decision63.observe(RegionProtection.isRegionProtected(this, destination));
+        if (decision63.probe == 4) decision63 = decision63.observe(isRemoved());
+        if (decision63.probe == 5) decision63 = decision63.observe(player.getWorld() == originWorld);
+        if (decision63.probe == 6) decision63 = decision63.observe(player.getLocation().distanceSquared(start) < .000001);
+        return decision63.accept();
     }
 
-    @Override public boolean isInstantiable() { return false; }
-    @Override public boolean isProgressable() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isSneakAbility() { return false; }
+    @Override public boolean isInstantiable() { return com.projectsevenhavens.util.BloodCatalog.WallRun.isInstantiable; }
+    @Override public boolean isProgressable() { return com.projectsevenhavens.util.BloodCatalog.WallRun.isProgressable; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.WallRun.isHarmlessAbility; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.WallRun.isSneakAbility; }
     @Override public String getName() { return "WallRun"; }
     @Override public Element getElement() { return Element.GLOBAL; }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
-    @Override public long getCooldown() { return Math.clamp(getConfig().getLong(CONFIG + "RecoveryTicks", 16), 0, 1200) * 50L; }
+    @Override public long getCooldown() { return BloodRules.element_wall_recovery(getConfig().getLong(CONFIG + "RecoveryTicks", BloodTuning.Read_WallRun_RecoveryTicks)); }
     @Override public String getDescription() {
         return ConfigManager.languageConfig.get().getString(CONFIG + "Description",
                 "A global physical passive that gives you a short burst in the direction you aim while airborne beside a wall. It needs no bind or element.");
@@ -220,6 +269,6 @@ public final class WallRun extends CoreAbility implements PassiveAbility {
         return ConfigManager.languageConfig.get().getString(CONFIG + "Instructions",
                 "Sprint, jump beside a solid wall, and left-click. Aim upward to climb or along the wall to move sideways.");
     }
-    @Override public boolean isIgniteAbility() { return false; }
-    @Override public boolean isExplosiveAbility() { return false; }
+    @Override public boolean isIgniteAbility() { return com.projectsevenhavens.util.BloodCatalog.WallRun.isIgniteAbility; }
+    @Override public boolean isExplosiveAbility() { return com.projectsevenhavens.util.BloodCatalog.WallRun.isExplosiveAbility; }
 }

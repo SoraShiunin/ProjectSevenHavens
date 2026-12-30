@@ -1,0 +1,451 @@
+// Ordered checks for interaction. Every parameter is a live observation in the Spigot adapter.
+// gates_all, gates_any and gates_not preserve lazy evaluation in declaration order.
+
+priv fn gates_rule_BeamRope_segment_gate1(q_closed: i32, q_cursor_3_Over_parts_length: i32, q_from_getWorld_Differs_to_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_closed, q_cursor_3_Over_parts_length), q_from_getWorld_Differs_to_getWorld)
+}
+
+priv fn gates_rule_BeamRope_segment_gate2(q_line_i_from_to_core_centerWidth: i32, q_line_i_1_a_b_first_strand: i32, q_line_i_2_c_d_second_strand: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_line_i_from_to_core_centerWidth), gates_not(q_line_i_1_a_b_first_strand)), gates_not(q_line_i_2_c_d_second_strand))
+}
+
+priv fn gates_rule_BeamRope_ribbon_gate1(q_closed: i32, q_cursor_AtLeast_parts_length: i32, q_from_getWorld_Differs_to_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_closed, q_cursor_AtLeast_parts_length), q_from_getWorld_Differs_to_getWorld)
+}
+
+priv fn gates_rule_BeamRope_line_gate1(q_closed: i32, q_CastChecks_permitted_owner_from: i32, q_CastChecks_permitted_owner_to: i32) -> i32 {
+    gates_any(gates_any(q_closed, gates_not(q_CastChecks_permitted_owner_from)), gates_not(q_CastChecks_permitted_owner_to))
+}
+
+priv fn gates_rule_BeamRope_line_gate2(q_closed: i32, q_parts_index_Present: i32, q_used_AtLeast_LIMIT: i32) -> i32 {
+    gates_any(gates_any(q_closed, q_parts_index_Present), q_used_AtLeast_LIMIT)
+}
+
+priv fn gates_rule_BeamRope_line_gate3(q_motion_pose_index_part_center_width_height_span_rotation: i32, q_part_getBlock_getMaterial_Is_material: i32) -> i32 {
+    gates_all(gates_not(q_motion_pose_index_part_center_width_height_span_rotation), q_part_getBlock_getMaterial_Is_material)
+}
+
+priv fn gates_rule_BeamRope_line_gate4(q_anchor_Differs_position: i32, q_fresh: i32, q_position_distanceSquared_anchor_Over_000001: i32, q_MovingBlock_move_owner_part_anchor: i32) -> i32 {
+    gates_all(gates_all(q_anchor_Differs_position, gates_not(q_fresh)), gates_all(q_position_distanceSquared_anchor_Over_000001, gates_not(q_MovingBlock_move_owner_part_anchor)))
+}
+
+priv fn gates_rule_BeamRope_line_gate5(q_closed: i32, q_parts_index_Differs_part: i32, q_part_isValid: i32, q_part_getWorld_Differs_center_getWorld: i32, q_CastChecks_active_owner: i32, q_anchor_Differs_position: i32, q_part_getLocation_position_distanceSquared_anchor_Over_001: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_closed, q_parts_index_Differs_part), gates_any(gates_not(q_part_isValid), q_part_getWorld_Differs_center_getWorld)), gates_any(gates_not(q_CastChecks_active_owner), gates_all(q_anchor_Differs_position, q_part_getLocation_position_distanceSquared_anchor_Over_001)))
+}
+
+priv fn gates_rule_CastChecks_open_gate1(q_player_Absent: i32, q_cast_getBendingPlayer_Absent: i32) -> i32 {
+    gates_any(q_player_Absent, q_cast_getBendingPlayer_Absent)
+}
+
+priv fn gates_rule_CastChecks_clearCells_gate1(q_block_isPassable: i32, q_ignore_Present: i32, q_ignore_test_block: i32) -> i32 {
+    gates_any(q_block_isPassable, gates_all(q_ignore_Present, q_ignore_test_block))
+}
+
+priv fn gates_rule_ContactFields_material_gate1(q_BlockSource_loaded_point: i32, q_point_getBlock_getType_Differs_Material_WATER: i32) -> i32 {
+    gates_any(gates_not(q_BlockSource_loaded_point), q_point_getBlock_getType_Differs_Material_WATER)
+}
+
+priv fn gates_rule_ContactFields_waterScreen_gate1(q_Reaction_WATER_EXTINGUISHES_FIRE_enabled: i32, q_blocks_isEmpty: i32) -> i32 {
+    gates_any(gates_not(q_Reaction_WATER_EXTINGUISHES_FIRE_enabled), q_blocks_isEmpty)
+}
+
+priv fn gates_rule_ContactFields_forget_gate1(q_target_Present: i32, q_target_Differs_old_target: i32) -> i32 {
+    gates_all(q_target_Present, q_target_Differs_old_target)
+}
+
+priv fn gates_rule_ContactFields_draw_gate1(q_INDEX_isEmpty: i32, q_CastChecks_active_source: i32, q_CastChecks_permitted_source_origin: i32) -> i32 {
+    gates_any(gates_any(q_INDEX_isEmpty, gates_not(q_CastChecks_active_source)), gates_not(q_CastChecks_permitted_source_origin))
+}
+
+priv fn gates_rule_ContactFields_draw_gate2(q_field_cast_Is_source: i32, q_seen_add_field: i32) -> i32 {
+    gates_any(q_field_cast_Is_source, gates_not(q_seen_add_field))
+}
+
+priv fn gates_rule_ContactFields_draw_gate3(q_origin_distanceSquared_point_Over_squared: i32, q_field_target_material_field_cast_point_reactionTo_request_Absent: i32) -> i32 {
+    gates_any(q_origin_distanceSquared_point_Over_squared, q_field_target_material_field_cast_point_reactionTo_request_Absent)
+}
+
+priv fn gates_rule_ContactFields_draw_gate4(q_distance_Differs_0: i32, q_BlockSource_clearAim_origin_new_Vector_ray_0_ray_1_ray_2_distance: i32) -> i32 {
+    gates_all(q_distance_Differs_0, gates_not(q_BlockSource_clearAim_origin_new_Vector_ray_0_ray_1_ray_2_distance))
+}
+
+priv fn gates_rule_ContactFields_interact_gate1(q_INDEX_isEmpty: i32, q_point_Absent: i32, q_point_isWorldLoaded: i32, q_CastChecks_active_source: i32) -> i32 {
+    gates_any(gates_any(q_INDEX_isEmpty, q_point_Absent), gates_any(gates_not(q_point_isWorldLoaded), gates_not(q_CastChecks_active_source)))
+}
+
+priv fn gates_rule_ContactFields_interact_gate2(q_field_cast_Is_source: i32, q_RESOLVING_contains_field: i32) -> i32 {
+    gates_any(q_field_cast_Is_source, q_RESOLVING_contains_field)
+}
+
+priv fn gates_rule_ContactFields_interact_gate3(q_event_isCancelled: i32, q_result_Absent: i32, q_result_getAbilityFirst_Differs_field_cast: i32, q_result_getAbilitySecond_Differs_source: i32) -> i32 {
+    gates_any(gates_any(q_event_isCancelled, q_result_Absent), gates_any(q_result_getAbilityFirst_Differs_field_cast, q_result_getAbilitySecond_Differs_source))
+}
+
+priv fn gates_rule_DisplayMotion_pose_gate1(q_part_Absent: i32, q_part_isValid: i32, q_part_getWorld_Differs_center_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_part_Absent, gates_not(q_part_isValid)), q_part_getWorld_Differs_center_getWorld)
+}
+
+priv fn gates_rule_EffectTravel_deliver_gate1(q_arrived: i32, q_owner_isRemoved: i32) -> i32 {
+    gates_any(q_arrived, q_owner_isRemoved)
+}
+
+priv fn gates_rule_ExplosionDebris_sides_gate1(q_face_isCartesian: i32, q_face_Differs_block_BlockFace_SELF: i32) -> i32 {
+    gates_all(gates_not(q_face_isCartesian), q_face_Differs_block_BlockFace_SELF)
+}
+
+priv fn gates_rule_ExplosionDebris_changed_gate1(q_emitted: i32, q_cell_Absent: i32, q_before_Absent: i32, q_before_getMaterial_isSolid: i32, q_cell_getWorld_Differs_center_getWorld: i32, q_BlockSource_loaded_cell_getLocation: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_emitted, q_cell_Absent), gates_any(q_before_Absent, gates_not(q_before_getMaterial_isSolid))), gates_any(q_cell_getWorld_Differs_center_getWorld, gates_not(q_BlockSource_loaded_cell_getLocation)))
+}
+
+priv fn gates_rule_ExplosionDebris_emit_gate1(q_emitted: i32, q_FLYING_size_AtLeast_LIMIT: i32, q_permitted_center: i32) -> i32 {
+    gates_any(gates_any(q_emitted, q_FLYING_size_AtLeast_LIMIT), gates_not(q_permitted_center))
+}
+
+priv fn gates_rule_ExplosionDebris_emit_gate2(q_cast_Is_prior_cast: i32, q_prior_center_getWorld_Is_center_getWorld: i32, q_prior_pieces_isEmpty: i32) -> i32 {
+    gates_all(gates_all(q_cast_Is_prior_cast, q_prior_center_getWorld_Is_center_getWorld), q_prior_pieces_isEmpty)
+}
+
+priv fn gates_rule_ExplosionDebris_exposedOrigin_gate1(q_permitted_point: i32, q_point_getBlock_isPassable: i32) -> i32 {
+    gates_all(q_permitted_point, q_point_getBlock_isPassable)
+}
+
+priv fn gates_rule_ExplosionDebris_nearbySurface_gate1(q_eligible_1_UnderUnder_face_Differs_0: i32, q_permitted_sample: i32, q_block_getState_instanceof_TileState: i32) -> i32 {
+    gates_all(gates_all(q_eligible_1_UnderUnder_face_Differs_0, q_permitted_sample), gates_not(q_block_getState_instanceof_TileState))
+}
+
+priv fn gates_rule_ExplosionDebris_releaseChip_gate1(q_chip_isValid: i32, q_FLYING_size_AtLeast_LIMIT: i32) -> i32 {
+    gates_any(gates_not(q_chip_isValid), q_FLYING_size_AtLeast_LIMIT)
+}
+
+priv fn gates_rule_ExplosionDebris_releaseChip_gate2(q_debris_permitted_point: i32, q_point_getBlock_isPassable: i32) -> i32 {
+    gates_any(gates_not(q_debris_permitted_point), gates_not(q_point_getBlock_isPassable))
+}
+
+priv fn gates_rule_ExplosionDebris_launch_gate1(q_display_isValid: i32, q_created_Differs_generation: i32, q_FLYING_size_AtLeast_LIMIT: i32, q_display_getWorld_Differs_at_getWorld: i32, q_display_getLocation_distanceSquared_at_Over_kind_profile_13: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_display_isValid), q_created_Differs_generation), gates_any(q_FLYING_size_AtLeast_LIMIT, q_display_getWorld_Differs_at_getWorld)), q_display_getLocation_distanceSquared_at_Over_kind_profile_13)
+}
+
+priv fn gates_rule_ExplosionDebris_clear_gate1(q_BlockSource_loaded_next: i32, q_GeneralMethods_crossesClosedCorner_probe_next: i32) -> i32 {
+    gates_any(gates_not(q_BlockSource_loaded_next), q_GeneralMethods_crossesClosedCorner_probe_next)
+}
+
+priv fn gates_rule_ExplosionDebris_clear_gate2(q_probe_getBlock_equals_next_getBlock: i32, q_source_permitted_next: i32, q_next_getBlock_isPassable: i32) -> i32 {
+    gates_all(gates_not(q_probe_getBlock_equals_next_getBlock), gates_any(gates_not(q_source_permitted_next), gates_not(q_next_getBlock_isPassable)))
+}
+
+priv fn gates_rule_ExplosionDebris_advance_gate1(q_source_permitted_here: i32, q_here_getBlock_isPassable: i32) -> i32 {
+    gates_any(gates_not(q_source_permitted_here), gates_not(q_here_getBlock_isPassable))
+}
+
+priv fn gates_rule_ExplosionDebris_advance_gate2(q_source_permitted_next: i32, q_next_getBlock_isPassable: i32) -> i32 {
+    gates_any(gates_not(q_source_permitted_next), gates_not(q_next_getBlock_isPassable))
+}
+
+priv fn gates_rule_ExplosionDebris_advance_gate3(q_source_created_Differs_generation: i32, q_display_isValid: i32) -> i32 {
+    gates_any(q_source_created_Differs_generation, gates_not(q_display_isValid))
+}
+
+priv fn gates_rule_Momentum_carry_gate1(q_Reaction_CARRY_MOMENTUM_enabled: i32, q_Double_isFinite_accepted_lengthSquared: i32) -> i32 {
+    gates_any(gates_not(q_Reaction_CARRY_MOMENTUM_enabled), gates_not(q_Double_isFinite_accepted_lengthSquared))
+}
+
+priv fn gates_rule_Momentum_launch_gate1(q_glide_Absent: i32, q_Reaction_CARRY_MOMENTUM_enabled: i32, q_player_getWorld_getUID_equals_glide_world: i32) -> i32 {
+    gates_any(gates_any(q_glide_Absent, gates_not(q_Reaction_CARRY_MOMENTUM_enabled)), gates_not(q_player_getWorld_getUID_equals_glide_world))
+}
+
+priv fn gates_rule_MovingBlock_spawn_gate1(q_display_isValid: i32, q_CastChecks_active_owner: i32) -> i32 {
+    gates_any(gates_not(q_display_isValid), gates_not(q_CastChecks_active_owner))
+}
+
+priv fn gates_rule_PermanentTerrain_unclaimed_gate1(q_TempBlock_loaded_cell: i32, q_TempBlock_isTempBlock_cell: i32, q_TempBlock_hasRecoveryRecord_cell: i32, q_EarthAbility_getPreventEarthbendingBlocks_contains_cell: i32, q_EarthAbility_getPreventPhysicsBlocks_contains_cell: i32, q_EarthAbility_getMovedEarth_containsKey_cell: i32, q_PlantRegrowth_awaitingRegrowth_cell: i32, q_EarthBlast_getBlastFromSource_cell_Present: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_TempBlock_loaded_cell), q_TempBlock_isTempBlock_cell), gates_any(q_TempBlock_hasRecoveryRecord_cell, q_EarthAbility_getPreventEarthbendingBlocks_contains_cell)), gates_any(gates_any(q_EarthAbility_getPreventPhysicsBlocks_contains_cell, q_EarthAbility_getMovedEarth_containsKey_cell), gates_any(q_PlantRegrowth_awaitingRegrowth_cell, q_EarthBlast_getBlastFromSource_cell_Present)))
+}
+
+priv fn gates_rule_PermanentTerrain_permitted_gate1(q_accepted_change: i32, q_edit_after_equals_change_getBlockData: i32) -> i32 {
+    gates_any(gates_not(q_accepted_change), gates_not(q_edit_after_equals_change_getBlockData))
+}
+
+priv fn gates_rule_PermanentTerrain_permitted_gate2(q_CastChecks_active_cast: i32, q_clear_edit: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_active_cast), gates_not(q_clear_edit))
+}
+
+priv fn gates_rule_PermanentTerrain_permitted_gate3(q_accepted_place: i32, q_place_canBuild: i32) -> i32 {
+    gates_any(gates_not(q_accepted_place), gates_not(q_place_canBuild))
+}
+
+priv fn gates_rule_PermanentTerrain_commit_gate1(q_edits_isEmpty: i32, q_edits_size_Over_MAX_CELLS: i32) -> i32 {
+    gates_any(q_edits_isEmpty, q_edits_size_Over_MAX_CELLS)
+}
+
+priv fn gates_rule_PermanentTerrain_authorize_gate1(q_pay_getAsBoolean: i32, q_CastChecks_active_cast: i32, q_clear_edit: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_pay_getAsBoolean), gates_not(q_CastChecks_active_cast)), gates_not(q_clear_edit))
+}
+
+priv fn gates_rule_PermanentTerrain_authorize_gate2(q_Bukkit_isPrimaryThread: i32, q_CastChecks_active_cast: i32) -> i32 {
+    gates_any(gates_not(q_Bukkit_isPrimaryThread), gates_not(q_CastChecks_active_cast))
+}
+
+priv fn gates_rule_PermanentTerrain_authorize_gate3(q_cells_add_cell_block: i32, q_editing_contains_cell_block: i32) -> i32 {
+    gates_any(gates_not(q_cells_add_cell_block), q_editing_contains_cell_block)
+}
+
+priv fn gates_rule_PermanentTerrain_authorize_gate4(q_next_Differs_Material_WATER: i32, q_next_Differs_Material_LAVA: i32) -> i32 {
+    gates_all(q_next_Differs_Material_WATER, q_next_Differs_Material_LAVA)
+}
+
+priv fn gates_rule_PermanentTerrain_authorize_gate5(q_cell_changed: i32, q_CastChecks_active_cast: i32, q_clear_cell: i32, q_permitted_cast_cell: i32) -> i32 {
+    gates_all(q_cell_changed, gates_any(gates_any(gates_not(q_CastChecks_active_cast), gates_not(q_clear_cell)), gates_not(q_permitted_cast_cell)))
+}
+
+priv fn gates_rule_SourceExit_lift_gate1(q_CastChecks_permitted_cast_center: i32, q_aim_Absent: i32, q_center_getWorld_Differs_aim_getWorld: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_permitted_cast_center), q_aim_Absent), q_center_getWorld_Differs_aim_getWorld)
+}
+
+priv fn gates_rule_SourceExit_canThrow_gate1(q_lift_Over_0: i32, q_canExit_cast_cell_cover_center_start_radius_radius: i32) -> i32 {
+    gates_all(q_lift_Over_0, gates_not(q_canExit_cast_cell_cover_center_start_radius_radius))
+}
+
+priv fn gates_rule_SourceExit_canExit_gate1(q_CastChecks_permitted_cast_to: i32, q_AirMovementRoute_permitted_cast_from_path: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_cast_to), gates_not(q_AirMovementRoute_permitted_cast_from_path))
+}
+
+priv fn gates_rule_SourceExit_clear_gate1(q_from_getWorld_Differs_to_getWorld: i32, q_CastChecks_permitted_cast_from: i32, q_CastChecks_permitted_cast_to: i32) -> i32 {
+    gates_any(gates_any(q_from_getWorld_Differs_to_getWorld, gates_not(q_CastChecks_permitted_cast_from)), gates_not(q_CastChecks_permitted_cast_to))
+}
+
+priv fn gates_rule_SourceExit_toward_gate1(q_CastChecks_permitted_cast_center: i32, q_CastChecks_permitted_cast_end: i32) -> i32 {
+    gates_any(gates_not(q_CastChecks_permitted_cast_center), gates_not(q_CastChecks_permitted_cast_end))
+}
+
+priv fn gates_rule_SourceExit_toward_gate2(q_radius_Is_0: i32, q_cell_isPassable: i32, q_clear_cast_center_end_0: i32) -> i32 {
+    gates_all(gates_all(q_radius_Is_0, q_cell_isPassable), q_clear_cast_center_end_0)
+}
+
+priv fn gates_rule_SurfaceMark_aim_gate1(q_block_Absent: i32, q_CastChecks_permitted_cast_block_getLocation: i32) -> i32 {
+    gates_any(q_block_Absent, gates_not(q_CastChecks_permitted_cast_block_getLocation))
+}
+
+priv fn gates_rule_SurfaceMark_aim_gate2(q_hit_Absent: i32, q_hit_getHitBlockFace_Absent: i32) -> i32 {
+    gates_any(q_hit_Absent, q_hit_getHitBlockFace_Absent)
+}
+
+priv fn gates_rule_TerrainReactions_touch_gate1(q_part_Is_ElementalPart_NONE: i32, q_BlockSource_loaded_point: i32) -> i32 {
+    gates_any(q_part_Is_ElementalPart_NONE, gates_not(q_BlockSource_loaded_point))
+}
+
+priv fn gates_rule_TerrainReactions_consumeFlame_gate1(q_rule_enabled: i32, q_BlockSource_loaded_block_getLocation: i32, q_ElementalAbility_isFire_block: i32, q_EXTINGUISHING_add_block: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_rule_enabled), gates_not(q_BlockSource_loaded_block_getLocation)), gates_any(gates_not(q_ElementalAbility_isFire_block), gates_not(q_EXTINGUISHING_add_block)))
+}
+
+priv fn gates_rule_TerrainReactions_canChange_gate1(q_owner_Absent: i32, q_CastChecks_active_owner: i32, q_CastChecks_permitted_owner_layer_getBlock_getLocation: i32) -> i32 {
+    gates_any(gates_any(q_owner_Absent, gates_not(q_CastChecks_active_owner)), gates_not(q_CastChecks_permitted_owner_layer_getBlock_getLocation))
+}
+
+priv fn gates_rule_TerrainReactions_freezeHeld_gate1(q_Reaction_COLD_FREEZES_WATER_enabled: i32, q_CastChecks_active_cast: i32, q_CastChecks_permitted_cast_block_getLocation: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_Reaction_COLD_FREEZES_WATER_enabled), gates_not(q_CastChecks_active_cast)), gates_not(q_CastChecks_permitted_cast_block_getLocation))
+}
+
+priv fn gates_rule_TerrainReactions_thaw_gate1(q_Reaction_HEAT_THAWS_ICE_enabled: i32, q_BlockSource_loaded_block_getLocation: i32, q_frozen_block_getType: i32, q_CastChecks_permitted_cast_block_getLocation: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_Reaction_HEAT_THAWS_ICE_enabled), gates_not(q_BlockSource_loaded_block_getLocation)), gates_any(gates_not(q_frozen_block_getType), gates_not(q_CastChecks_permitted_cast_block_getLocation)))
+}
+
+priv fn gates_rule_TerrainReactions_thaw_gate2(q_canChange_cast_getPlayer_layer: i32, q_releaseIce_layer: i32) -> i32 {
+    gates_any(gates_not(q_canChange_cast_getPlayer_layer), gates_not(q_releaseIce_layer))
+}
+
+priv fn gates_rule_TerrainReactions_thaw_gate3(q_pristine_block: i32, q_frozen_type: i32) -> i32 {
+    gates_any(gates_not(q_pristine_block), gates_not(q_frozen_type))
+}
+
+priv fn gates_rule_TerrainReactions_temporary_gate1(q_lifetime_Is_0: i32, q_cast_isRemoved: i32, q_CastChecks_active_cast: i32) -> i32 {
+    gates_any(gates_any(q_lifetime_Is_0, q_cast_isRemoved), gates_not(q_CastChecks_active_cast))
+}
+
+priv fn gates_rule_TerrainReactions_temporary_gate2(q_CastChecks_permitted_cast_cell_getLocation: i32, q_before_equals_cell_getBlockData: i32, q_TempBlock_get_cell_Differs_previous: i32, q_previous_Present: i32, q_previous_isExposed: i32, q_TempBlock_occupied_cell_after_createBlockData: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_CastChecks_permitted_cast_cell_getLocation), gates_not(q_before_equals_cell_getBlockData)), gates_any(q_TempBlock_get_cell_Differs_previous, gates_all(q_previous_Present, gates_not(q_previous_isExposed)))), q_TempBlock_occupied_cell_after_createBlockData)
+}
+
+priv fn gates_rule_TerrainReactions_temporary_gate3(q_layer_isExposed: i32, q_cast_isRemoved: i32) -> i32 {
+    gates_any(gates_not(q_layer_isExposed), q_cast_isRemoved)
+}
+
+priv fn gates_rule_ThermalPulse_advance_gate1(q_hit_Present: i32, q_hit_getHitBlock_Present: i32) -> i32 {
+    gates_all(q_hit_Present, q_hit_getHitBlock_Present)
+}
+
+priv fn gates_rule_CastChecks_active_decision1(q_cast_isStarted: i32, q_cast_isRemoved: i32, q_player_Present: i32, q_player_isOnline: i32, q_player_isDead: i32, q_BendingPlayer_getBendingPlayer_player_Is_cast_getBendingPlayer: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_cast_isStarted, gates_not(q_cast_isRemoved)), gates_all(q_player_Present, q_player_isOnline)), gates_all(gates_not(q_player_isDead), q_BendingPlayer_getBendingPlayer_player_Is_cast_getBendingPlayer))
+}
+
+priv fn gates_rule_CastChecks_canMove_decision1(q_cast_isRemoved: i32, q_target_isValid: i32, q_target_isDead: i32, q_target_isInsideVehicle: i32, q_target_hasMetadata_BendingMovementImmunity: i32, q_MovementHandler_isStopped_target: i32, q_BloodRules_responses_impulse_velocity_getX_velocity_getY_velocity: i32, q_AirMovementRoute_permitsImpulse_cast_target_velocity: i32) -> i32 {
+    gates_any(gates_any(gates_any(q_cast_isRemoved, gates_not(q_target_isValid)), gates_any(q_target_isDead, q_target_isInsideVehicle)), gates_any(gates_any(q_target_hasMetadata_BendingMovementImmunity, q_MovementHandler_isStopped_target), gates_any(gates_not(q_BloodRules_responses_impulse_velocity_getX_velocity_getY_velocity), gates_not(q_AirMovementRoute_permitsImpulse_cast_target_velocity))))
+}
+
+priv fn gates_rule_CastChecks_canMove_decision2(q_cast_isRemoved: i32, q_target_getWorld_Is_cast_getPlayer_getWorld: i32) -> i32 {
+    gates_all(gates_not(q_cast_isRemoved), q_target_getWorld_Is_cast_getPlayer_getWorld)
+}
+
+priv fn gates_rule_ContactFields_attach_decision1(q_CastChecks_active_cast: i32, q_target_Absent: i32, q_BloodRules_responses_attach_points_size_radius: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_CastChecks_active_cast), q_target_Absent), gates_not(q_BloodRules_responses_attach_points_size_radius))
+}
+
+priv fn gates_rule_ContactFields_openRay_decision1(q_distance_Is_0: i32, q_BlockSource_clearAim_origin_new_Vector_unit_0_unit_1_unit_2_dista: i32) -> i32 {
+    gates_any(q_distance_Is_0, q_BlockSource_clearAim_origin_new_Vector_unit_0_unit_1_unit_2_dista)
+}
+
+priv fn gates_rule_EffectTravel_update_decision1(q_arrived: i32, q_owner_isRemoved: i32) -> i32 {
+    gates_all(q_arrived, gates_not(q_owner_isRemoved))
+}
+
+priv fn gates_rule_ElementalPart_earth_decision1(q_lava: i32, q_EarthAbility_isMetal_material: i32) -> i32 {
+    gates_all(gates_not(q_lava), q_EarthAbility_isMetal_material)
+}
+
+priv fn gates_rule_ElementalPart_earth_decision2(q_lava: i32, q_metal: i32, q_EarthAbility_isSand_material: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_lava), gates_not(q_metal)), q_EarthAbility_isSand_material)
+}
+
+priv fn gates_rule_ExplosionDebris_changed_decision1(q_air: i32, q_cell_isLiquid: i32) -> i32 {
+    gates_all(gates_not(q_air), q_cell_isLiquid)
+}
+
+priv fn gates_rule_ExplosionDebris_changed_decision2(q_air: i32, q_liquid: i32, q_cell_getType_Is_Material_FIRE: i32, q_cell_getType_Is_Material_SOUL_FIRE: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_air), gates_not(q_liquid)), gates_any(q_cell_getType_Is_Material_FIRE, q_cell_getType_Is_Material_SOUL_FIRE))
+}
+
+priv fn gates_rule_ExplosionDebris_afterExplosion_decision1(q_event_isCancelled: i32, q_BloodTuning_Quota_ExplosionDebris_PENDING_admit_PENDING_size: i32) -> i32 {
+    gates_any(q_event_isCancelled, gates_not(q_BloodTuning_Quota_ExplosionDebris_PENDING_admit_PENDING_size))
+}
+
+priv fn gates_rule_ExplosionDebris_permitted_decision1(q_created_Is_generation: i32, q_player_Present: i32, q_player_isOnline: i32, q_player_isDead: i32, q_at_isWorldLoaded: i32, q_at_getWorld_Is_player_getWorld: i32, q_BlockSource_loaded_at: i32, q_RegionProtection_isRegionProtected_cast_at: i32, q_created_Is_generation_2: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(q_created_Is_generation, q_player_Present), gates_all(q_player_isOnline, gates_not(q_player_isDead))), gates_all(gates_all(q_at_isWorldLoaded, q_at_getWorld_Is_player_getWorld), gates_all(q_BlockSource_loaded_at, gates_not(q_RegionProtection_isRegionProtected_cast_at)))), q_created_Is_generation_2)
+}
+
+priv fn gates_rule_PermanentTerrain_clear_decision1(q_claimed: i32, q_edit_before_equals_block_getBlockData: i32) -> i32 {
+    gates_all(gates_not(q_claimed), gates_not(q_edit_before_equals_block_getBlockData))
+}
+
+priv fn gates_rule_PermanentTerrain_clear_decision2(q_claimed: i32, q_stale: i32, q_block_isLiquid: i32) -> i32 {
+    gates_all(gates_all(gates_not(q_claimed), gates_not(q_stale)), q_block_isLiquid)
+}
+
+priv fn gates_rule_PermanentTerrain_clear_decision3(q_claimed: i32, q_stale: i32, q_liquid: i32, q_waterlogged: i32, q_edit_changed: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_not(q_claimed), gates_not(q_stale)), gates_all(gates_not(q_liquid), gates_not(q_waterlogged))), q_edit_changed)
+}
+
+priv fn gates_rule_PermanentTerrain_clear_decision4(q_candidate: i32, q_block_isPassable: i32) -> i32 {
+    gates_all(q_candidate, q_block_isPassable)
+}
+
+priv fn gates_rule_PhysicalObjects_eligible_decision1(q_projectile: i32, q_hook: i32, q_embedded: i32, q_Smokescreen_getSnowballs_containsKey_object_getEntityId: i32) -> i32 {
+    gates_all(gates_all(q_projectile, gates_not(q_hook)), gates_all(gates_not(q_embedded), q_Smokescreen_getSnowballs_containsKey_object_getEntityId))
+}
+
+priv fn gates_rule_PhysicalObjects_eligible_decision2(q_falling_Present: i32, q_TempFallingBlock_get_falling_Present: i32) -> i32 {
+    gates_all(q_falling_Present, q_TempFallingBlock_get_falling_Present)
+}
+
+priv fn gates_rule_PhysicalObjects_eligible_decision3(q_falling_Present: i32, q_leased: i32, q_LavaSurge_getAllFallingBlocks_contains_falling: i32) -> i32 {
+    gates_all(gates_all(q_falling_Present, gates_not(q_leased)), q_LavaSurge_getAllFallingBlocks_contains_falling)
+}
+
+priv fn gates_rule_SurfaceMark_aim_decision1(q_conductors: i32, q_ability_ElementalAbility_isWater_block: i32) -> i32 {
+    gates_all(q_conductors, q_ability_ElementalAbility_isWater_block)
+}
+
+priv fn gates_rule_SurfaceMark_visible_decision1(q_eye_distanceSquared_point_AtMost_range_range: i32, q_clear_cast_eye_point: i32) -> i32 {
+    gates_all(q_eye_distanceSquared_point_AtMost_range_range, q_clear_cast_eye_point)
+}
+
+priv fn gates_rule_SurfaceMark_grounded_decision1(q_BlockSource_loaded_below: i32, q_below_getBlock_getType_isSolid: i32, q_Math_abs_GeneralMethods_collisionTop_below_getBlock_feet_feet_get: i32) -> i32 {
+    gates_all(gates_all(q_BlockSource_loaded_below, q_below_getBlock_getType_isSolid), q_Math_abs_GeneralMethods_collisionTop_below_getBlock_feet_feet_get)
+}
+
+priv fn gates_rule_TerrainReactions_freeze_decision1(q_phase_Is_1: i32, q_temporary_cast_block_Material_ICE_ElementalPart_ICE_TempBlock_ter: i32) -> i32 {
+    gates_all(q_phase_Is_1, q_temporary_cast_block_Material_ICE_ElementalPart_ICE_TempBlock_ter)
+}
+
+priv fn gates_rule_TerrainReactions_releaseIce_decision1(q_surface_matter_Is_Matter_ICE: i32, q_layer_releaseSurface_surface: i32) -> i32 {
+    gates_all(q_surface_matter_Is_Matter_ICE, q_layer_releaseSurface_surface)
+}
+
+priv fn gates_rule_BeamRope_line_effect1(q_action_Is_1: i32, q_part_getBlock_getMaterial_Is_material: i32) -> i32 {
+    gates_all(q_action_Is_1, q_part_getBlock_getMaterial_Is_material)
+}
+
+priv fn gates_rule_BeamRope_line_effect2(q_fresh: i32, q_synchronizedMotion_part: i32) -> i32 {
+    gates_all(gates_not(q_fresh), q_synchronizedMotion_part)
+}
+
+priv fn gates_rule_CastChecks_open_effect1(q_cast_getBendingPlayer_canBend_cast: i32, q_cast_isRemoved: i32) -> i32 {
+    gates_all(q_cast_getBendingPlayer_canBend_cast, gates_not(q_cast_isRemoved))
+}
+
+priv fn gates_rule_CastChecks_number_effect1(q_Double_isFinite_value: i32, q_Double_isNaN_min: i32, q_Double_isNaN_max: i32, q_Double_compare_min_max_Over_0: i32) -> i32 {
+    gates_all(q_Double_isFinite_value, gates_any(gates_any(q_Double_isNaN_min, q_Double_isNaN_max), q_Double_compare_min_max_Over_0))
+}
+
+priv fn gates_rule_ContactFields_interact_effect1(q_result_isRemovingFirst: i32, q_field_cast_isRemoved: i32) -> i32 {
+    gates_all(q_result_isRemovingFirst, gates_not(q_field_cast_isRemoved))
+}
+
+priv fn gates_rule_DisplayMotion_transform_effect1(q_part_getInterpolationDuration_Differs_0: i32, q_part_getInterpolationDelay_Differs_0: i32) -> i32 {
+    gates_any(q_part_getInterpolationDuration_Differs_0, q_part_getInterpolationDelay_Differs_0)
+}
+
+priv fn gates_rule_DisplayMotion_interpolate_effect1(q_move_Differs_0: i32, q_move_Differs_duration: i32) -> i32 {
+    gates_all(q_move_Differs_0, q_move_Differs_duration)
+}
+
+priv fn gates_rule_DisplayMotion_interpolate_effect2(q_pose_Differs_0: i32, q_pose_Differs_duration: i32) -> i32 {
+    gates_all(q_pose_Differs_0, q_pose_Differs_duration)
+}
+
+priv fn gates_rule_EffectTravel_update_effect1(q_action_Under_0: i32, q_owner_isRemoved: i32) -> i32 {
+    gates_all(q_action_Under_0, gates_not(q_owner_isRemoved))
+}
+
+priv fn gates_rule_ExplosionDebris_advance_effect1(q_display_teleport_next: i32, q_display_isValid: i32, q_source_created_Differs_generation: i32, q_display_getWorld_Differs_next_getWorld: i32, q_display_getLocation_distanceSquared_next_Over_tolerance: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_display_teleport_next), gates_not(q_display_isValid)), gates_any(q_source_created_Differs_generation, q_display_getWorld_Differs_next_getWorld)), q_display_getLocation_distanceSquared_next_Over_tolerance)
+}
+
+// Decisions at the Spigot event, target and loop boundaries.
+priv fn gates_rule_BeamRope_begin_branch1(q_widths_Absent: i32, q_widths_length_Under_spans_2: i32) -> i32 {
+    gates_any(q_widths_Absent, q_widths_length_Under_spans_2)
+}
+
+priv fn gates_rule_ContactFields_interact_branch1(q_rule_Absent: i32, q_rule_enabled: i32) -> i32 {
+    gates_any(q_rule_Absent, gates_not(q_rule_enabled))
+}
+
+priv fn gates_rule_DisplayMotion_forget_branch1(q_pieces_Present: i32, q_index_Under_pieces_length: i32) -> i32 {
+    gates_all(q_pieces_Present, q_index_Under_pieces_length)
+}
+
+priv fn gates_rule_ExplosionDebris_afterExplosion_branch1(q_BlockSource_loaded_block_getLocation: i32, q_block_getType_isSolid: i32, q_block_getState_instanceof_TileState: i32) -> i32 {
+    gates_all(gates_all(q_BlockSource_loaded_block_getLocation, q_block_getType_isSolid), gates_not(q_block_getState_instanceof_TileState))
+}
+
+priv fn gates_rule_ExplosionDebris_emit_branch1(q_origin_Absent: i32, q_permitted_origin: i32) -> i32 {
+    gates_any(q_origin_Absent, gates_not(q_permitted_origin))
+}
+
+priv fn gates_rule_ExplosionDebris_advance_branch1(q_age_AtLeast_life: i32, q_display_isValid: i32, q_display_getWorld_Differs_source_center_getWorld: i32) -> i32 {
+    gates_any(gates_any(q_age_AtLeast_life, gates_not(q_display_isValid)), q_display_getWorld_Differs_source_center_getWorld)
+}
+
+priv fn gates_rule_PermanentTerrain_unclaimed_branch1(q_shift_getState_Present: i32, q_cell_equals_shift_getState_getBlock: i32) -> i32 {
+    gates_all(q_shift_getState_Present, q_cell_equals_shift_getState_getBlock)
+}
+
+priv fn gates_rule_PermanentTerrain_unclaimed_branch2(q_vacancy_getState_Present: i32, q_cell_equals_vacancy_getState_getBlock: i32) -> i32 {
+    gates_all(q_vacancy_getState_Present, q_cell_equals_vacancy_getState_getBlock)
+}
+
+priv fn gates_rule_TerrainReactions_releaseIce_branch1(q_layer_Absent: i32, q_Reaction_HEAT_THAWS_ICE_enabled: i32) -> i32 {
+    gates_any(q_layer_Absent, gates_not(q_Reaction_HEAT_THAWS_ICE_enabled))
+}
+
+priv fn gates_rule_TerrainReactions_thaw_branch1(q_coating: i32, q_snow_block_getType: i32, q_pristine_block: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_coating), gates_not(q_snow_block_getType)), gates_not(q_pristine_block))
+}

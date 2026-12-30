@@ -1,0 +1,185 @@
+// FireBlast. The shared burst ledger lives as long as its last ray, including
+// over a reentrant removal. Joining, retiring and crediting confirmed flames
+// are the only mutations. The host owns the corresponding temporary blocks.
+pub fn combustionflight_group(event: i32, radius: f64, mut ledger: [i32]) -> f64 {
+    if ledger.len() < 3 { return 0.0 }
+    if event == 0 {
+        ledger[0] = ledger[0].wrapping_add(1)
+        return fire_bound(radius, 0.05, 8.0)
+    }
+    if event == 1 {
+        ledger[0] = ledger[0].wrapping_sub(1)
+        if ledger[0] == 0 { return 1.0 }
+    } else if event == 2 {
+        ledger[1] = ledger[1].wrapping_add(1)
+        ledger[2] = if ledger[1] >= 1024 { 1 } else { 0 }
+    }
+    0.0
+}
+
+// Inherited distance is a snapshot of the parent before its attributes are
+// cached. The muzzle vector must be normalized for both explicit and eye casts.
+pub fn combustionflight_muzzle(inherited: bool, reach: f64, x: f64, y: f64, z: f64, mut heading: [f64]) -> f64 {
+    if heading.len() < 3 { return reach }
+    let length = std.f64.sqrt(x*x + y*y + z*z)
+    heading[0] = x / length
+    heading[1] = y / length
+    heading[2] = z / length
+    if inherited { fire_bound(reach, 0.1, 128.0) } else { reach }
+}
+
+// Do this after the opening sweep. Both the burst flag and visibility can
+// change inside the first contact, before a fresh movement sweep is requested.
+pub fn combustionflight_plume(burst: bool, visible: bool, radius: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 2 { return 0 }
+    frame[0] = if burst { radius + 0.06 } else { radius }
+    frame[1] = 4.0
+    if visible { 6 } else { 0 }
+}
+
+// Both endpoints have been validated by Bukkit. Include the diagonal
+// neighbors in the signed chunk rectangle, including at negative coordinates.
+pub fn combustionflight_chunks(ax: i32, az: i32, bx: i32, bz: i32, mut chunks: [i32]) -> bool {
+    if chunks.len() < 4 { return false }
+    chunks[0] = std.num.min(ax, bx) >> 4
+    chunks[1] = std.num.max(ax, bx) >> 4
+    chunks[2] = std.num.min(az, bz) >> 4
+    chunks[3] = std.num.max(az, bz) >> 4
+    true
+}
+
+// Read the candidate center again after permission hooks. The unnormalized
+// line is needed for path availability even if it is too short to ray trace.
+pub fn combustionflight_sight(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut line: [f64]) -> f64 {
+    if line.len() < 6 { return 0.0 }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    line[0] = dx
+    line[1] = dy
+    line[2] = dz
+    let square = dx*dx + dy*dy + dz*dz
+    if !(square > 0.0001) { return 0.0 }
+    let distance = std.f64.sqrt(square)
+    line[3] = dx/distance
+    line[4] = dy/distance
+    line[5] = dz/distance
+    distance
+}
+
+// A transmitting liquid bypasses solid contact and drying. Waterlogged
+// solids are immersed too, but never receive that exception.
+pub fn combustionflight_cell(permitted: bool, wet: bool, transmitting: bool, thawed: bool) -> i32 {
+    if !permitted { return -1 }
+    if wet { return if transmitting { 1 } else { -1 } }
+    if thawed { return -1 }
+    0
+}
+
+// Recheck the safety perimeter after build protection and regrowth hooks.
+// A direct shot has no exclusion zone. A burst follows its moving owner.
+pub fn combustionflight_burn(safe: bool, temporary: bool, burst: bool, distance_sq: f64) -> bool {
+    !safe && !temporary && (!burst || distance_sq > 4.0)
+}
+
+// Compare at the moment of dispatch. Earlier explosions/removals can move
+// later shots or invalidate them, so do not snapshot the whole volley here.
+pub fn combustionflight_near(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, radius: f64) -> bool {
+    let a = x - tx
+    let b = y - ty
+    let c = z - tz
+    a*a + b*b + c*c <= radius*radius
+}
+
+// A slot change targets a preparation, not a projectile. Both release and
+// reservation require a live preparation, but only a reservation tests the
+// existing deadline. A different slot cancels even with an identical bind.
+// 0 slot notification, 1 release/query, 2 attempt to reserve, 3 poll expiry.
+pub fn combustionflight_input(event: i32, launched: bool, removed: bool, slot: i32, current: i32, deadline: i64) -> bool {
+    if event == 3 { return deadline >= 0 }
+    if launched { return false }
+    if event == 0 { return slot != current }
+    if removed { return false }
+    if event == 2 { return deadline < 0 }
+    true
+}
+
+// Commit only after the last live clearance and payment hook. A deferred
+// edge stores readiness instead of consuming the preparation. A failed
+// payment disarms even if a hook also removed the cast. A successful one
+// must not resurrect a cast removed by that hook.
+pub fn combustionflight_commit(deferred: bool, mode: i32, clear: bool, paid: bool, removed: bool, mut kick: [i64]) -> i32 {
+    if deferred {
+        if kick.len() >= 3 {
+            kick[2] = if mode == 1 && clear { 1 } else { 0 }
+        }
+        return 0
+    }
+    if mode != 2 || !clear || !paid { return -1 }
+    if removed { return 0 }
+    1
+}
+
+// Recheck launched after gathering particles. Between the charge clock and
+// this decision a synchronous event may have transferred the preparation.
+// 0 no clock edge, 1 update time only, 2 light a held cast, 3 advance.
+pub fn combustionflight_pulse(phase: i32, launched: bool, charged: bool, age: i64, mut clock: [i64]) -> i32 {
+    if phase < 4 || clock.len() == 0 { return 0 }
+    clock[0] = age
+    if launched { return 3 }
+    if charged { 2 } else { 1 }
+}
+
+// After protection has chosen the maximum permitted explosion mode, only
+// owner grief permission allows primed TNT. Otherwise use bounded splash.
+// Keep yield live until the host's actual spawn callback.
+pub fn combustionflight_detonate(mode: i32, grief: bool, mut effects: [i32]) -> i32 {
+    if mode == 0 || effects.len() < 5 { return 0 }
+    if mode == 2 && grief {
+        effects[0] = 0
+        return 2
+    }
+    effects[0] = 512
+    effects[1] = 5
+    effects[2] = 1
+    effects[3] = 1
+    effects[4] = 1
+    1
+}
+
+// Primed TNT is tracked only after a successful spawn. Invalid TNT must be
+// deleted; the cast is retired too unless a hook already retired it.
+pub fn combustionflight_spawn(removed: bool, valid: bool, within_world: bool, owner: bool) -> i32 {
+    if removed { return 0 }
+    if !valid || !within_world || !owner { return -1 }
+    1
+}
+
+// Action at the contact probe. Hard obstructions precede open-air
+// interactions. The host resolves shields and liquids before this point,
+// then dispatches the eventual impact after the appropriate live probes.
+pub fn combustionflight_probe(blocked: bool, obstacle: bool, burst: bool) -> i32 {
+    if blocked { return 0 }
+    if obstacle && !burst { return 1 }
+    if !burst { return 2 }
+    3
+}
+
+// Loose entities are movable without a shooter. A protected shooter
+// disqualifies a projectile, and occupied vehicles must never be pushed.
+pub fn combustionflight_movable(projectile: bool, excluded: bool, grounded: bool, loose: bool, vehicle: bool, empty: bool) -> bool {
+    if projectile { return !excluded && !grounded }
+    loose || (vehicle && empty)
+}
+
+// Drying order matters when one neighbor consumes the last available lease.
+// Face indices use the host's up, down, north, south, west, east table.
+pub fn combustionflight_neighbors(charged: bool, mut path: [i32]) -> i32 {
+    if path.len() < 6 { return 0 }
+    for i in 0..4 {
+        path[i] = i.to_i32()
+    }
+    path[4] = if charged { 5 } else { 4 }
+    path[5] = if charged { 4 } else { 5 }
+    6
+}

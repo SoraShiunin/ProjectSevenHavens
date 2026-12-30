@@ -1,0 +1,39 @@
+// Dodge checks are ordered, with the low nibble read first. A failed
+// observation stops the plan before any subsequent Bukkit query.
+priv const dodge_op_dead: i32 = 1
+priv const dodge_op_cancelled: i32 = 2
+priv const dodge_op_damage: i32 = 3
+priv const dodge_op_fake: i32 = 4
+priv const dodge_op_roll: i32 = 6
+priv const dodge_op_cancel: i32 = 7
+priv const dodge_op_victim: i32 = 8
+priv const dodge_op_visible: i32 = 9
+priv const dodge_op_attacker: i32 = 10
+
+pub fn dodge_open(crouching: bool) -> i64 {
+    if !crouching { return 0 }
+    let order = players_first(dodge_op_damage,dodge_op_fake.to_i64())
+    order = players_first(dodge_op_cancelled,order)
+    players_first(dodge_op_dead,order)
+}
+
+pub fn dodge_blocked(damage: f64) -> bool {
+    damage <= 0.0
+}
+
+// Avoid the shooter callback for self hits and non-projectiles.
+pub fn dodge_check_shooter(self_hit: bool, projectile: bool) -> bool {
+    !self_hit && projectile
+}
+
+// Only direct player attackers can receive a notice. Check visibility
+// after cancellation and the victim's action bar, even on a hidden hit.
+pub fn dodge_attack(self_hit: bool, living: bool, projectile: bool, own_shot: bool, attacker_player: bool) -> i64 {
+    let reaction = stance_dodge(self_hit,living,projectile,own_shot,attacker_player)
+    if reaction == 0 { return 0 }
+    let order: i64 = 0
+    if reaction == 2 { order = players_first(dodge_op_visible,dodge_op_attacker.to_i64()) }
+    order = players_first(dodge_op_victim,order)
+    order = players_first(dodge_op_cancel,order)
+    players_first(dodge_op_roll,order)
+}

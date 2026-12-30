@@ -1,0 +1,289 @@
+// CurrentSkiff steering, Fishing, conversion and flowing water casts.
+// Utility actions and attack actions share the original twentieth-tick rates.
+pub fn tide_skiff(speed: f64, duration: i32, interval: i32, particles: i32, height: f64, mut setup: [f64]) -> bool {
+    if setup.len() < 5 { return false }
+    setup[0] = wave_scale(torrent_limit(speed, 0.1, 1.0), 17)
+    setup[1] = std.num.clamp(duration, 1, 2400).to_f64()
+    setup[2] = std.num.clamp(interval, 1, 20).to_f64()
+    setup[3] = std.num.clamp(particles, 1, 12).to_f64()
+    setup[4] = torrent_limit(height, 0.4, 2.0)
+    true
+}
+
+// Looking vertically keeps the vessel heading. A vertical hull falls back to +Z.
+pub fn tide_heading(x: f64, z: f64, hx: f64, hz: f64, mut forward: [f64]) -> bool {
+    if forward.len() < 2 { return false }
+    let steer = x*x + z*z < 0.0001
+    let a = if steer { hx } else { x }
+    let b = if steer { hz } else { z }
+    let norm = a*a + b*b
+    if norm < 0.0001 {
+        forward[0] = 0.0
+        forward[1] = 1.0
+    } else {
+        let scale = std.f64.sqrt(norm)
+        forward[0] = a / scale
+        forward[1] = b / scale
+    }
+    true
+}
+
+// Traverse both endpoints and the intervening hull or passenger boxes.
+pub fn tide_sweep(volume: f64, x: f64, z: f64, height: f64, offset: f64, distance: f64, mut route: [f64]) -> i32 {
+    if !std.f64.is_finite(volume) || x > 8.0 || z > 8.0 || height > 12.0 || offset > 64.0 { return -1 }
+    let steps = std.f64.ceil(distance / 0.2).to_i32()
+    if steps < 0 || steps.to_u64() >= route.len() { return -1 }
+    for i in 0..(steps.to_u64()+1) {
+        route[i] = distance * i.to_f64() / steps.to_f64()
+    }
+    steps+1
+}
+
+pub fn tide_drive(driving: bool, sneak: bool, tick: i64, duration: i32, interval: i32) -> i32 {
+    if !driving || sneak || tick >= duration.to_i64() { return -1 }
+    if tick % interval.to_i64() == 0 { 1 } else { 0 }
+}
+
+pub fn tide_wake(x: f64, y: f64, z: f64, dx: f64, dz: f64, height: f64, mut points: [f64]) -> bool {
+    if points.len() < 6 { return false }
+    let sx = x - dx * 0.9
+    let sz = z - dz * 0.9
+    for i in 0..2 {
+        let sign: f64 = if i == 0 { -1.0 } else { 1.0 }
+        points[3*i] = sx + (-dz) * 0.65 * sign
+        points[3*i+1] = y + height
+        points[3*i+2] = sz + dx * 0.65 * sign
+    }
+    true
+}
+
+pub fn tide_pool_setup(reach: f64, duration: i32, interval: i32, mut options: [f64]) -> bool {
+    if options.len() < 3 { return false }
+    options[0] = torrent_limit(reach, 1.0, 8.0)
+    options[1] = std.num.clamp(duration, 1, 2400).to_f64()
+    options[2] = std.num.clamp(interval, 1, 10000).to_f64()
+    true
+}
+
+// Expiry is enforced on progress. A reward also prevents the same tick's
+// melee event from lifting a fish. A held cast can begin unpaid.
+pub fn tide_fishing(punch: bool, resolving: bool, lifted: bool, paid: bool, tick: i64, last: i64, sneak: bool, age: i64, duration: i32) -> bool {
+    if lifted || !sneak { return false }
+    if punch { return !resolving && paid && tick != last }
+    age <= duration.to_i64()
+}
+
+// Draw four quadrants of the approaching wake. At full reach the display
+// contracts to one block while the attraction still reaches the whole pool.
+pub fn tide_pool(age: i64, reach: f64, angle: f64, pi: f64, mut points: [f64]) -> bool {
+    if age % 2 != 0 || points.len() < 5 { return false }
+    let distance = contact_reach(age, wave_scale(0.85, 17), reach)
+    points[0] = if distance < reach { distance } else { 1.0 }
+    let phase = wave_scale(age.to_f64() * angle, 17)
+    for i in 0..4 {
+        points[i+1] = phase + i.to_f64() * pi / 2.0
+    }
+    true
+}
+
+// Only roll the host RNG once the wake has reached its limit. Check a single
+// nearby fish before rewarding, or three live candidates on a pulling tick.
+pub fn tide_school(age: i64, range: f64, caught: i32) -> i32 {
+    let pull: i32 = if age % 4 == 0 { 1 } else { 0 }
+    if age.to_f64() * wave_scale(0.85, 17) >= range && caught < 128 { return pull + 2 }
+    pull
+}
+
+// Compute a continuous path to the bounding-box center. Water and line of
+// sight are checked by the host at each sample before the impulse is allowed.
+pub fn tide_channel(age: i64, reach: f64, dx: f64, dy: f64, dz: f64, mut samples: [f64]) -> i32 {
+    let reached = contact_reach(age, wave_scale(0.85, 17), reach)
+    let d2 = wave_norm2(dx, dy, dz)
+    if d2 > reached*reached { return 0 }
+    let count = std.num.max(1, std.f64.ceil(std.f64.sqrt(d2) * 5.0).to_i32())
+    if samples.len()/3 < count.to_u64() { return 0 }
+    for i in 0..count.to_u64() {
+        let scale = (i+1).to_f64() / count.to_f64()
+        samples[3*i] = dx * scale
+        samples[3*i+1] = dy * scale
+        samples[3*i+2] = dz * scale
+    }
+    count * 3
+}
+
+// The charge time is rounded once in the appropriate water cadence. Both
+// the ordinary and player effect specifications carry their own settings.
+pub fn tide_conversion(light: bool, mut options: [f64]) -> i64 {
+    if options.len() < 8 { return 0 }
+    let rate: i32 = if light { 17 } else { 16 }
+    options[0] = torrent_limit(options[0], 1.0, 10.0)
+    options[1] = torrent_limit(options[1], 1.0, 2400.0)
+    let charge = wave_pace(std.f64.maximum(1.0, options[2]), rate, true)
+    options[3] = torrent_limit(options[3], 0.0, 1.0)
+    for i in 0..2 {
+        options[4+2*i] = torrent_limit(options[4+2*i], 1.0, 12000.0)
+        options[5+2*i] = torrent_limit(options[5+2*i], 0.0, 10.0)
+    }
+    std.f64.minimum(options[1], std.f64.floor(charge + 0.5)).to_i64()
+}
+
+// Always give every recipient a chance at an available shard, even when its
+// particles are staggered. Only successful placements advance the shard index.
+pub fn tide_recipients(age: i64, count: i32, angle_cos: f64, angle_sin: f64, mut orbit: [f64], mut trails: [i32]) -> i32 {
+    if count < 0 || count.to_u64() > trails.len() || orbit.len() < 4 { return 0 }
+    let stride = std.num.max(1, (count+15)/16).to_i64()
+    orbit[2] = angle_cos * 0.8
+    orbit[3] = angle_sin * 0.8
+    for i in 0..count.to_u64() {
+        trails[i] = if age.wrapping_add(i.to_i64()) % stride == 0 { 1 } else { 0 }
+    }
+    count
+}
+
+// OctopusForm. Advance only the first pending phase. Preserve any independent
+// flags set by callers via the public ability setters.
+pub fn tide_step(selected: bool, raising: bool, growing: bool, formed: bool) -> i32 {
+    let up = selected
+    let grow = (selected && growing) || (!selected && raising)
+    let ready = formed || (!selected && !raising && growing)
+    let state: i32 = 0
+    if up { state += 1 }
+    if grow { state += 2 }
+    if ready { state += 4 }
+    state
+}
+
+// Physical intake advances on every tick. On the other ticks the strike may
+// still be moving even when the visible frame is not due.
+pub fn tide_form(raising: bool, portable: bool, selected: bool, growing: bool, formed: bool, tick: i64, interval: i64, mut clock: [i64]) -> i32 {
+    if raising && !portable { return 1 }
+    if !wave_due(mut clock, tick, interval, 16) { return 0 }
+    if selected { return 2 }
+    if raising { return 3 }
+    if growing || formed { return 4 }
+    -1
+}
+
+pub fn tide_lift_path(x: f64, y: f64, z: f64, mut path: [f64]) -> bool {
+    if path.len() < 30 { return false }
+    for i in 0..10 {
+        let scale = (i+1).to_f64() / 10.0
+        path[i*3] = x*scale
+        path[i*3+1] = y*scale
+        path[i*3+2] = z*scale
+    }
+    true
+}
+
+// Delay the first strike until the next server tick. A strike is clipped to
+// sixteen blocks, with its last contact resolved before the arms are cleared.
+pub fn tide_strike(tick: i64, last: i64, range: f64) -> f64 {
+    if !std.f64.is_finite(range) || range <= 0.0 { return -1.0 }
+    contact_reach(tick.wrapping_sub(last), wave_scale(1.0, 16), std.f64.minimum(range, 16.0))
+}
+
+// A mounted target can still be freed from breathbending. A coincident
+// unmounted target skips the remainder of this contact.
+pub fn tide_strike_motion(dx: f64, dz: f64, knock: f64, mounted: bool, mut impulse: [f64]) -> i32 {
+    let force = if knock > 4.0 { 4.0 } else { knock }
+    if !std.f64.is_finite(force) || mounted { return 0 }
+    let squared = dx*dx + dz*dz
+    if squared < 1e-10 || impulse.len() < 2 { return -1 }
+    let length = std.f64.sqrt(squared)
+    impulse[0] = dx / length * force
+    impulse[1] = dz / length * force
+    1
+}
+
+// Torrent. Frozen masses continue their own cleanup every tick. Only growth
+// requests attack credit there. Never spend the formation clock during intake.
+pub fn tide_torrent(tick: i64, frozen: i64, revert: bool, delay: i64, timeout: i64, charge_ticks: i64, layer: i32, limit: i32, raising: bool, portable: bool, throwing: bool, interval: i64, mut clock: [i64]) -> i32 {
+    let phase = whirl_clock(tick, frozen, revert, delay, timeout, charge_ticks, layer, limit, raising, portable, throwing)
+    if phase < 1 { return phase }
+    if phase == 1 {
+        if wave_due(mut clock, tick, 50, 16) { return 1 }
+        return 0
+    }
+    if phase == 2 { return 2 }
+    let rate: i32 = if phase == 3 { 16 } else { 17 }
+    if wave_due(mut clock, tick, interval, rate) { phase } else { 0 }
+}
+
+// The impact point is the existing head. A range or arrival impact must
+// short-circuit travel checks. Only an unobstructed head extends the train.
+pub fn tide_throw(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut step: [f64]) -> bool {
+    if step.len() < 6 || !torrent_throw(tx-x, ty-y, tz-z, mut step) { return false }
+    step[3] = x + step[0]
+    step[4] = y + step[1]
+    step[5] = z + step[2]
+    true
+}
+
+pub fn tide_impact(px: f64, py: f64, pz: f64, dx: f64, dy: f64, dz: f64, range: f64) -> bool {
+    wave_norm2(px, py, pz) >= range * range || wave_norm2(dx, dy, dz) <= 1.0
+}
+
+// Knockback is evaluated on every pass through a segment, independently
+// of repeat damage eligibility. A freezing stream applies no velocity.
+pub fn tide_force(freeze: bool, x: f64, y: f64, z: f64, up: f64, knock: f64, mut push: [f64]) -> bool {
+    if freeze || push.len() < 3 { return false }
+    push[0] = x * knock
+    push[1] = (if y > up { up } else { y }) * knock
+    push[2] = z * knock
+    true
+}
+
+// Expanding wave. The last increment may reach beyond the limit. The
+// portable portion is returned on the next scheduled frame, never early.
+pub fn tide_burst(tick: i64, interval: i64, radius: f64, maximum: f64, speed: f64, mut clock: [i64], mut frame: [f64]) -> i32 {
+    if !wave_due(mut clock, tick, interval, 16) { return 0 }
+    if !(radius < maximum) || frame.len() < 1 { return -1 }
+    frame[0] = radius + speed
+    1
+}
+
+// Query dimensions for the burst and the sound stride use the grown radius.
+// Recalculate only when an event callback changes the radius during a frame.
+pub fn tide_wave_frame(radius: f64, height: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 3 { return 1 }
+    frame[0] = radius
+    frame[1] = radius + 2.0
+    frame[2] = (if height > 8.0 { 8.0 } else { height }) + 3.0
+    let squared = radius * radius
+    if squared >= 2147483647.0 { return 2147483647 }
+    if squared >= 1.0 { return squared.to_i32() }
+    1
+}
+
+pub fn tide_return(x: f64, y: f64, z: f64, px: f64, py: f64, pz: f64, radius: f64, limit: f64, carried: bool, mut point: [f64]) -> bool {
+    if point.len() < 1 || !carried { return false }
+    point[0] = x + radius
+    let maximum = limit + 5.0
+    !(wave_norm2(point[0]-px, y-py, z-pz) > maximum*maximum)
+}
+
+// All river gestures share the controlling and just-frozen precedence. A
+// released hand can finish its own cast even while the other hand is busy.
+// Query -1 checks the reservation without causing a gesture.
+pub fn tide_hands(kind: i32, down: bool, up: bool, punch: bool, sneak: bool, controlling: bool, frozen: bool, stream: bool, whip: bool) -> i32 {
+    let reserved = controlling || stream || whip
+    if kind == -1 {
+        if reserved { return 3 }
+        return 0
+    }
+    if punch && controlling { return 7 }
+    if punch && frozen { return 3 }
+    river_hands(kind, down, up, punch, sneak, reserved)
+}
+
+pub fn tide_river(combo: bool, sneak: bool, count: i32, stream: bool, whip: bool, flow: bool, controlling: bool, opening: bool) -> bool {
+    if !combo && !sneak { return false }
+    river_available(count, stream, whip, flow, controlling, opening)
+}
+
+// A surviving river draw is marked returned even when there is no recovery
+// route. A missing layer never commits that transition.
+pub fn tide_recall(paid: bool, returning: bool, exposed: bool, own: bool, water: bool, active: bool, portable: bool, stream: bool) -> i32 {
+    if !paid || returning || !exposed || !own || !water || !active { return -1 }
+    river_return(false, false, portable, stream)
+}

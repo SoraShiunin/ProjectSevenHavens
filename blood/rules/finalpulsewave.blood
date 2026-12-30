@@ -1,0 +1,59 @@
+// Compelled fighters read the interval only on a strike tick. The display
+// cadence follows the cast's own age, independent of the global fight clock.
+// Bits 0 and 1 request a strike and the held-body HUD, respectively.
+pub fn finalpulsewave_frame(fighting: bool, tick: i64, due: i64, age: i64, mut limits: [f64]) -> i32 {
+    limits[0] = 0.000001
+    limits[1] = 0.0
+    let actions: i32 = 0
+    if fighting && tick >= due { actions = 1 }
+    if age % 10 == 0 { actions += 2 }
+    actions
+}
+
+// Recheck the melee radius *after* all damage event handlers have run.
+// Do not use the pre-event pursuit distance for this second check.
+pub fn finalpulsewave_melee(damage: f64, cancelled: bool, mut limits: [f64]) -> bool {
+    limits[0] = 2.5 * 2.5
+    plasma_attack(damage, true, cancelled) > 0.0
+}
+
+// Issue both deadlines from the same observation. The opening hunger
+// delay and the recurring one use server ticks, not resistance clicks.
+pub fn finalpulsewave_begin(tick: i64, mut options: [i32], mut state: [i64]) -> i64 {
+    state[0] = tick.wrapping_add(20)
+    options[4] = 1
+    options[5] = 1
+    seed_struggle(tick, mut options)
+}
+
+// Schedule the caster debit before any expiration or escape decision.
+// The caller gets the live food level only after a successful debit or
+// when none was due. Checking food before the veto could award an escape.
+pub fn finalpulsewave_debit(tick: i64, due: i64, cost: i32, mut state: [i64]) -> i32 {
+    if tick < due { return 0 }
+    state[0] = tick.wrapping_add(20)
+    cost
+}
+
+// Selection, pulse travel and the shared clearance path use distinct
+// radii. Apply the aim padding to a traced selection only, never twice
+// to the range passed in by an already held body's maintenance check.
+priv const finalpulsewave_padding: f64 = 0.45
+pub fn finalpulsewave_trace(mut trace: [f64]) -> i32 {
+    trace[0] = finalpulsewave_padding
+    trace[1] = 0.01
+    trace[2] = 1.0
+    plasma_immunity(false)
+}
+
+pub fn finalpulsewave_reach(x: f64, y: f64, z: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64, reach: f64, traced: bool, mut nearest: [f64]) -> bool {
+    let radius = if traced { reach + finalpulsewave_padding } else { reach }
+    pulse_reach(x, y, z, min_x, min_y, min_z, max_x, max_y, max_z, radius, mut nearest)
+}
+
+// Commit a new nearest distance only when the previous candidate's live
+// line of sight succeeded. A blocked candidate cannot narrow the cone.
+pub fn finalpulsewave_focus(x: f64, eye_x: f64, y: f64, eye_y: f64, z: f64, eye_z: f64, aim_x: f64, aim_y: f64, aim_z: f64, reach: f64, selected: bool, best: f64, width: f64) -> f64 {
+    let limit = if selected { best } else { reach*reach }
+    pulse_focus(x-eye_x, y-eye_y, z-eye_z, aim_x, aim_y, aim_z, reach, limit, width)
+}

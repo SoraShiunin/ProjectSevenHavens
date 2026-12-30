@@ -1,0 +1,441 @@
+// Fire bending. World reads, event hooks and effects stay at their original interruption points.
+priv fn fire_bound(value: f64, low: f64, high: f64) -> f64 {
+    if value <= low { return low }
+    if value > high { return high }
+    value
+}
+
+// One plan per ray per tick, including the extra opening sweep of direct casts.
+// A negative search radius retires the ray after updating its observable state.
+pub fn fire_blast(speed: f64, reach: f64, radius: f64, ticks: i32, maximum: i32, burst: bool, age: i64, visible: i64, mut plan: [f64]) -> f64 {
+    if plan.len() < 4 { return -1.0 }
+    plan[0] = fire_bound(reach, 0.1, 128.0)
+    plan[1] = fire_bound(radius, 0.05, 8.0)
+    plan[2] = fire_bound(speed / 20.0, 0.05, 8.0)
+    plan[3] = if burst && age >= visible { 1.0 } else { 0.0 }
+    if ticks > maximum || (burst && age > 1200) { return -1.0 }
+    let scan = plan[1] + plan[2]
+    if !burst && ticks == 1 { scan + 1.0 } else { scan }
+}
+
+pub fn fire_turn(alignment: f64, angle: f64, budget: f64, rate: f64) -> f64 {
+    if !(alignment > 0.0 && alignment < 1.0 - 0.0000000001) || budget <= 0.0 { return 0.0 }
+    std.num.min(budget, std.num.min(rate, angle))
+}
+
+// Preserve Java's truncating burn conversion including NaN and saturating casts.
+pub fn fire_burn_ticks(seconds: f64) -> i32 {
+    let ticks = seconds * 20.0
+    if !(ticks >= 1.0) { return 1 }
+    if ticks >= 1200.0 { return 1200 }
+    ticks.to_i32()
+}
+
+// A contact can extend a burn but a shorter burn never inherits its attribution.
+pub fn fire_ignition(requested: i32, current: i32) -> i32 {
+    let duration = std.num.min(requested, 1200)
+    if duration <= 0 || current >= duration { return 0 }
+    duration
+}
+
+// Tick zero is never charged. Preparation expiry uses an independent grace period.
+pub fn fire_charge_valid(age: i64, millis: i64) -> bool {
+    age <= std.num.max(1200, millis / 50 + 20)
+}
+
+pub fn fire_charge_tick(millis: i64) -> i64 {
+    std.num.max(0, millis) / 50 + 1
+}
+
+// Kick takes ownership, or a failed kick returns a ready deferred input to FireBlast.
+// -1 cancels, 0 retains preparation, 1 resumes release.
+pub fn fire_kick_resolution(started: bool, pending: bool, ready: bool) -> i32 {
+    if started || (pending && !ready) { return -1 }
+    if pending { 1 } else { 0 }
+}
+
+// Actual TNT keeps the inner plateau. Virtual splash extrapolates the slope even inside.
+pub fn fire_splash(distance: f64, same_world: bool, real_tnt: bool, inner: f64, radius: f64, maximum: f64, minimum: f64) -> f64 {
+    if real_tnt && distance < inner { return maximum }
+    let amount: f64 = 0.0
+    if same_world {
+        let slope = -(maximum * 0.5) / (radius - inner)
+        amount = slope * (distance - inner) + maximum
+    }
+    if amount < minimum { minimum } else { amount }
+}
+
+// Coarsen both angular spacings together to preserve the burst aspect ratio.
+pub fn fire_burst_spacing(theta: f64, phi: f64, pi: f64, mut angles: [f64]) -> bool {
+    if angles.len() < 2 { return false }
+    let lat = fire_bound(theta, 2.0, 180.0)
+    let lon = fire_bound(phi, 2.0, 180.0)
+    while 180.0 / lat * (360.0 / lon) * 2.0 / pi > 1536.0 {
+        lat *= 1.1
+        lon *= 1.1
+    }
+    angles[0] = lat
+    angles[1] = lon
+    true
+}
+
+// Full heat transactions are planned on snapshots before the host invokes payment hooks.
+// Input slots encode empty as 0, unavailable as -1, compatible stacks as their positive count.
+// Output is per-slot increments only. Unrelated items remain byte-identical.
+pub fn fire_smelt(slots: [i32], yield_count: i32, capacity: i32, mut add: [i32]) -> bool {
+    if slots.len() != add.len() || yield_count <= 0 || capacity < 1 { return false }
+    let left = yield_count
+    for i in 0..slots.len() {
+        add[i] = 0
+        if slots[i] > 0 && slots[i] < capacity {
+            let amount = std.num.min(left, capacity - slots[i])
+            add[i] = amount
+            left -= amount
+        }
+    }
+    for i in 0..slots.len() {
+        if left == 0 { break }
+        if slots[i] == 0 {
+            let amount = std.num.min(left, capacity)
+            add[i] = amount
+            left -= amount
+        }
+    }
+    left == 0
+}
+
+// Fast workstations use two ordinary heat units per tick. Round down before debiting.
+pub fn fire_heat_transfer(source: i32, source_rate: i32, target: i32, target_rate: i32, capacity: i32, limit: i32, mut balances: [i32]) -> i32 {
+    if balances.len() < 2 || source_rate < 1 || target_rate < 1 { return 0 }
+    let units = std.num.min(limit, std.num.min(source * source_rate, (capacity - target) * target_rate))
+    units -= units % std.num.max(source_rate, target_rate)
+    if units <= 0 { return 0 }
+    balances[0] = source - units / source_rate
+    balances[1] = target + units / target_rate
+    units
+}
+
+// Generate an open integer sphere. Cooling samples x,z,y and excavation x,y,z.
+// Permute the two inner axes at the call site so ties and random draws keep their order.
+pub fn fire_open_sphere(radius: i32, mut cells: [i32]) -> i32 {
+    if radius <= 0 { return 0 }
+    let n: u64 = 0
+    let extent = radius.to_i64()
+    let side = (2 * extent + 1).to_u64()
+    for a in 0..side {
+        let x = a.to_i64() - extent
+        for b in 0..side {
+            let y = b.to_i64() - extent
+            let xy = x*x + y*y
+            if xy >= extent*extent { continue }
+            for c in 0..side {
+                let z = c.to_i64() - extent
+                if xy + z*z >= extent*extent { continue }
+                if n + 3 > cells.len() { return -1 }
+                cells[n] = x.to_i32()
+                cells[n+1] = y.to_i32()
+                cells[n+2] = z.to_i32()
+                n += 3
+            }
+        }
+    }
+    n.to_i32()
+}
+
+// Flight keeps the vertical lock until the wider exit angle is crossed.
+pub fn fire_jet(x: f64, y: f64, z: f64, strength: f64, boost: bool, carrier: bool, vertical: bool, enter: f64, leave: f64, mut v: [f64]) -> bool {
+    if v.len() < 3 { return false }
+    let threshold = if vertical { leave } else { enter }
+    let locked = !boost && !carrier && y >= threshold
+    let speed = fire_bound(strength, 0.0, 3.0)
+    v[0] = if locked { 0.0 } else { x * speed }
+    v[1] = if locked { speed } else { y * speed }
+    v[2] = if locked { 0.0 } else { z * speed }
+    locked
+}
+
+pub fn fire_ski(x: f64, z: f64, height: f64, target: f64, speed: f64, mut v: [f64]) -> bool {
+    if v.len() < 3 { return false }
+    let h = fire_bound(speed, 0.0, 4.0)
+    v[0] = x*h
+    v[1] = fire_bound(0.08 + (target - height)*0.35, -0.12, 0.2)
+    v[2] = z*h
+    true
+}
+
+pub fn fire_jet_eligible(elapsed: i64, duration: i64, carrier: bool, avatar: bool, toggled: bool) -> bool {
+    !carrier && (elapsed <= duration || (avatar && toggled))
+}
+
+pub fn fire_passive_health(hp: f64, maximum: f64, setting: f64, rage: bool) -> bool {
+    if rage { return !(hp > maximum * fire_bound(setting, 0.0, 1.0)) }
+    let threshold = fire_bound(setting, 0.0, 100000.0)
+    if threshold <= 1.0 {
+        if !(maximum > 0.0) { return false }
+        threshold *= maximum
+    }
+    hp >= threshold
+}
+
+// A four tick debounce prevents a quick crouch from toggling illumination.
+// A negative result commits the new mode, other results count pending ticks.
+pub fn fire_cupping(crouching: bool, cupped: bool, ticks: i32) -> i32 {
+    if crouching == cupped { return 0 }
+    if ticks >= 3 { return -1 }
+    ticks + 1
+}
+
+pub fn fire_external_light(total: i32, block_light: i32, emitted: i32, requested: i32, full: i32, age: i64) -> bool {
+    let spill = if age <= 4 { full } else { std.num.max(emitted, requested) }
+    total > block_light || block_light > spill
+}
+
+// FireWave advances only after the host accepts the floor under its new front.
+pub fn fire_wave(age: i64, traveled: f64, reach: f64, height: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 2 || age > 100 || traveled + 0.00001 >= reach { return false }
+    let step = std.num.min(0.2, reach - traveled)
+    plan[0] = step
+    plan[1] = height * std.num.min(1.0, 0.2 + (traveled + step) / 10.0)
+    true
+}
+
+// Kick and spin share the same accelerated sweep, with different launch schedules.
+pub fn fire_combo_due(age: i32, kick: bool) -> i32 {
+    let windup: i32 = if kick { 3 } else { 2 }
+    let duration: i32 = if kick { 8 } else { 12 }
+    let rays: i32 = if kick { 17 } else { 32 }
+    if age <= windup { return 0 }
+    if age >= windup + duration { return rays }
+    (rays * (age - windup) + duration - 1) / duration
+}
+
+pub fn fire_ribbon(age: i32, kick: bool, speed: f64, reach: f64, traveled: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 2 { return false }
+    let t = std.num.min(1.0, age.to_f64() / 6.0)
+    let factor: f64 = if kick { 0.42 } else { 0.75 }
+    let stride = fire_bound(speed * factor, 0.08, 2.5) * (0.4 + 0.6*t*t*(3.0 - 2.0*t))
+    let limit = fire_bound(reach, 0.1, 64.0)
+    plan[0] = limit
+    plan[1] = if limit - traveled < stride { limit - traveled } else { stride }
+    true
+}
+
+pub fn fire_wheel(age: i32, height: f64, speed: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 2 { return false }
+    let form = std.num.min(1.0, age.to_f64() / 10.0)
+    let radius = height * 0.5 * (0.12 + 0.88 * form * form * (3.0 - 2.0 * form))
+    motion[0] = if radius < 0.15 { 0.15 } else { radius }
+    motion[1] = fire_bound(speed, 0.0, 2.0) * fire_bound((age.to_f64() - 10.0) / 8.0, 0.0, 1.0)
+    age > 10
+}
+
+pub fn fire_wall_pulses(age: i64, paints: i32, hits: i32, paint_ticks: i64, hit_ticks: i64) -> i32 {
+    let mask: i32 = 0
+    if age > paints.to_i64() * std.num.clamp(paint_ticks, 0, 1200) { mask += 1 }
+    if age > hits.to_i64() * std.num.clamp(hit_ticks, 0, 1200) { mask += 2 }
+    mask
+}
+
+pub fn fire_shield_live(dome: bool, crouching: bool, duration: i64, age: i64) -> bool {
+    if dome && !crouching { return false }
+    if duration <= 0 { return dome || age <= 1 }
+    age <= 1 + (duration - 1) / 50
+}
+
+// Resolve FireManipulation's age cap before handling the currently owned stream.
+// 0 expires, 1 draws, 2 gathers, 3 fires, -1 drops an unheld shield.
+pub fn fire_manipulation(age: i64, firing: bool, charging: bool, crouching: bool) -> i32 {
+    if age > 1200 { return 0 }
+    if firing { return 3 }
+    if !crouching { return -1 }
+    if charging { 2 } else { 1 }
+}
+
+// Batch cone distances, particle spread and hit radii without crossing into Java per sample.
+pub fn fire_breath_cone(reach: f64, speed: f64, points: i32, mut cone: [f64]) -> bool {
+    if points < 1 || points > 48 || cone.len() < points.to_u64()*3 { return false }
+    for i in 0..points.to_u64() {
+        let d = reach * (i+1).to_f64() / points.to_f64()
+        let radius = 0.25 * (d - speed)
+        cone[3*i] = d
+        cone[3*i+1] = if radius < 0.1 { 0.1 } else { radius }
+        cone[3*i+2] = cone[3*i+1] * 0.4
+    }
+    true
+}
+
+// A braced breath locks after eight ticks. Movement and aim invalidate the brace.
+pub fn fire_brace(age: i64, movement: f64, alignment: f64, minimum: f64) -> f64 {
+    if movement > 0.25 * 0.25 || alignment < minimum { return -1.0 }
+    if age < 8 { return 0.32 * (1.0 - age.to_f64() / 8.0) }
+    0.0
+}
+
+pub fn fire_breath_profile(focused: bool, reach: f64, step: f64, mut cone: [f64]) -> i32 {
+    let width: f64 = if focused { 0.65 } else { 1.0 }
+    let d = step
+    let n: u64 = 0
+    while d < reach && n + 5 <= cone.len() {
+        cone[n] = d
+        cone[n+1] = (0.08 + d * 0.035) * width
+        cone[n+2] = (0.06 + d * 0.025) * width
+        cone[n+3] = (0.5 + d * 0.04) * width
+        cone[n+4] = (0.8 + d * 0.04) * width
+        d += step
+        n += 5
+    }
+    n.to_i32()
+}
+
+// Keep the legacy sample spacing. Relative strides and absolute volley probes
+// deliberately use different operation order, especially at the last sample.
+pub fn fire_sweep(speed: f64, remaining: f64, spacing: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return 0 }
+    let distance = if remaining < speed || remaining != remaining { remaining } else { speed }
+    let ratio = distance / spacing
+    let count = ratio.to_i32()
+    if count < 2147483647 && count.to_f64() < ratio { count += 1 }
+    if count < 1 { count = 1 }
+    plan[0] = distance
+    plan[1] = distance / count.to_f64()
+    if plan.len() > 2 {
+        for i in 0..count.to_u64() {
+            if i + 2 >= plan.len() { break }
+            plan[i+2] = distance * (i+1).to_f64() / count.to_f64()
+        }
+    }
+    count
+}
+
+// The absorption volume and projectile contacts use a true box distance.
+pub fn fire_box_touch(x: f64, y: f64, z: f64, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, radius: f64) -> bool {
+    let dx = x - fire_bound(x, x0, x1)
+    let dy = y - fire_bound(y, y0, y1)
+    let dz = z - fire_bound(z, z0, z1)
+    !(dx*dx + dy*dy + dz*dz > radius*radius)
+}
+
+// Keep the convergence tick even if the ordinary stride skips over it.
+pub fn fire_crescents(travel: f64, speed: f64, reach: f64, focus: f64, offset: f64, mut curve: [f64]) -> bool {
+    if curve.len() < 3 { return false }
+    let distance = std.num.min(reach, travel + speed)
+    if travel < focus && distance > focus { distance = focus }
+    curve[0] = distance
+    curve[1] = std.num.min(1.0, distance / 1.45)
+    curve[2] = if distance <= focus { std.num.min(offset, focus * 0.22) } else { -std.num.min(offset, (distance - focus) * 0.3) }
+    distance <= focus
+}
+
+pub fn fire_trace(dx: f64, dz: f64, mut path: [f64]) -> i32 {
+    let x: f64 = if dx > 0.0 { 1.0 } else if dx < 0.0 { -1.0 } else { 0.0 }
+    let z: f64 = if dz > 0.0 { 1.0 } else if dz < 0.0 { -1.0 } else { 0.0 }
+    if dx*x > dz*z { z = 0.0 } else { x = 0.0 }
+    for i in 0..(path.len()/2) {
+        path[2*i] = i.to_f64() * x + 0.5
+        path[2*i+1] = i.to_f64() * z + 0.5
+    }
+    (path.len()/2).to_i32()
+}
+
+// Grow a three-layer disc in Chebyshev rings, excluding the paid origin.
+// Only the host knows which visited cells count toward the water cap.
+pub fn fire_steam(radius: f64, mut cells: [i32]) -> i32 {
+    let last = std.num.max(radius.to_i32(), 1)
+    let n: u64 = 0
+    for ring in 1..=last.to_u64() {
+        let r = ring.to_i32()
+        for a in 0..=(ring * 2) {
+            let x = a.to_i32() - r
+            for b in 0..=(ring * 2) {
+                let z = b.to_i32() - r
+                if (x*x + z*z).to_f64() > radius * radius { continue }
+                for c in 0..3 {
+                    let y = c.to_i32() - 1
+                    if x != r && x != -r && z != r && z != -r && y != r && y != -r { continue }
+                    if n + 3 > cells.len() { return -1 }
+                    cells[n] = x
+                    cells[n+1] = y
+                    cells[n+2] = z
+                    n += 3
+                }
+            }
+        }
+    }
+    n.to_i32()
+}
+
+pub fn fire_rush_radius(launch: bool, radius: f64, age: i64, formation: i32, distance_sq: f64) -> f64 {
+    if !launch { return 0.05 + 1.8 * std.num.min(1.0, age.to_f64() / formation.to_f64()) }
+    if distance_sq > 16.0 && radius < 1.4 { return std.num.min(1.4, radius + 0.2) }
+    radius
+}
+
+pub fn fire_blaze_angle(setting: f64, ring: bool) -> f64 {
+    let low: f64 = if ring { 2.0 } else { 0.25 }
+    fire_bound(setting, low, 180.0)
+}
+
+pub fn fire_blaze_fan(first: f64, limit: f64, step: f64, mut directions: [f64]) -> i32 {
+    let n: u64 = 0
+    while n < directions.len() && n < 180 {
+        let degrees = first + n.to_f64() * step
+        if degrees >= limit { break }
+        directions[n] = degrees
+        n += 1
+    }
+    n.to_i32()
+}
+
+pub fn fire_blaze_due(age: i64, previous: i64, interval: i64) -> bool {
+    let wait = if interval <= 0 { 1 } else { std.num.min(400, 1 + (interval - 1)/50) }
+    age.wrapping_sub(previous) >= wait
+}
+
+// JetBlast and JetBlaze share the point trailing the player's gaze.
+pub fn fire_wake(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut position: [f64]) -> bool {
+    if position.len() < 3 { return false }
+    position[0] = x - dx * 0.5
+    position[1] = y - dy * 0.5 + 0.5
+    position[2] = z - dz * 0.5
+    true
+}
+
+// Brake only above the configured horizontal threshold. Never cancel vertical velocity.
+pub fn fire_turbo(brake: bool, x: f64, y: f64, z: f64, minimum: f64, speed: f64, lift: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 3 { return false }
+    let factor = fire_bound(speed, 0.1, 2.0)
+    if brake {
+        let threshold = fire_bound(minimum, 0.05, 2.0)
+        if x*x + z*z < threshold*threshold { return false }
+        factor = fire_bound(speed, 0.1, 0.95)
+    }
+    motion[0] = x * factor
+    motion[1] = if brake { y } else { fire_bound(lift, 0.1, 0.7) }
+    motion[2] = z * factor
+    true
+}
+
+pub fn fire_powered(tick: i64, expiry: i64, sneaking: bool, same_world: bool, mounted: bool) -> bool {
+    tick < expiry && sneaking && same_world && !mounted
+}
+
+pub fn fire_warmth(age: i64, charge: i32) -> i32 {
+    if age > 12000 { return -1 }
+    if age < charge.to_i64() { 0 } else { 1 }
+}
+
+pub fn fire_thaw(frozen: i32, thaw: i32) -> i32 {
+    std.num.max(0, frozen.wrapping_sub(thaw))
+}
+
+// A final health pulse may coincide with expiry.
+pub fn fire_scan(age: i64, started: i64, duration: i32) -> i32 {
+    let elapsed = age.wrapping_sub(started)
+    let flags: i32 = if elapsed % 4 == 0 { 1 } else { 0 }
+    if elapsed >= duration.to_i64() { flags += 2 }
+    flags
+}
+
+pub fn fire_mining(correct: bool) -> f64 {
+    if correct { 6.0 * (100.0 / 30.0) } else { 6.0 }
+}

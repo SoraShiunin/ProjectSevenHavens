@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.lang.reflect.Method;
@@ -26,14 +29,20 @@ public final class HuntStance extends WildsSpiritStance {
     public HuntStance(Player player) {
         super(player);
         var config = SpiritModule.getConfig();
-        double physical = finite(config.getDouble(configPath() + "PhysicalMultiplier", 1.4), 1.4, 1, 3);
-        costMultiplier = finite(config.getDouble(configPath() + "StaminaCostMultiplier", 3), 3, 1, 10);
-        regenerationMultiplier = finite(config.getDouble(configPath() + "StaminaRegenerationMultiplier", 0), 0, 0, 4);
-        if (!toggle() || physical == 1) return;
-        for (Attribute attribute : List.of(Attribute.ATTACK_DAMAGE, Attribute.MOVEMENT_SPEED, Attribute.JUMP_STRENGTH)) {
-            var instance = player.getAttribute(attribute);
+        double[] stats = new double[5];
+        int count = BloodRules.haunt_hunt(config.getDouble(configPath() + "PhysicalMultiplier", 1.4),
+                config.getDouble(configPath() + "StaminaCostMultiplier", 3),
+                config.getDouble(configPath() + "StaminaRegenerationMultiplier", 0), stats);
+        costMultiplier = stats[0];
+        regenerationMultiplier = stats[1];
+        var gate1691 = BloodGate.HuntStance_HuntStance_gate1.observe(toggle());
+        if (gate1691.probe == 2) gate1691 = gate1691.observe(count == 0);
+        if (gate1691.accept()) return;
+        Attribute[] attributes = {Attribute.ATTACK_DAMAGE, Attribute.MOVEMENT_SPEED, Attribute.JUMP_STRENGTH};
+        for (int i = 0; i < count; i++) {
+            var instance = player.getAttribute(attributes[i]);
             if (instance == null) continue;
-            var modifier = new AttributeModifier(KEY, physical - 1,
+            var modifier = new AttributeModifier(KEY, stats[2 + i],
                     AttributeModifier.Operation.MULTIPLY_SCALAR_1, EquipmentSlotGroup.ANY);
             try {
                 applyTransient(instance, modifier);
@@ -68,9 +77,6 @@ public final class HuntStance extends WildsSpiritStance {
         publicTransient.invoke(instance, modifier);
     }
 
-    private static double finite(double value, double fallback, double min, double max) {
-        return Double.isFinite(value) ? Math.clamp(value, min, max) : fallback;
-    }
     private static HuntStance active(Player player) {
         BendingPlayer bp = BendingPlayer.getBendingPlayer(player);
         return bp != null && bp.getStance() instanceof HuntStance stance && !stance.isRemoved() ? stance : null;

@@ -12,6 +12,10 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.HandlerList;
+import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -21,6 +25,8 @@ import org.bukkit.potion.PotionEffectType;
 
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.earthbending.EarthSmash;
+import com.projectsevenhavens.event.AbilityEndEvent;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.TempArmor;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -109,23 +115,35 @@ final class MetalChecks {
             for (int i = 0; i < inventory.getStorageContents().length; i++)
                 inventory.setItem(i, new ItemStack(Material.STONE, 64));
             q.punch(q.one);
-            q.require(q.b(2, 2, 20).getType() == Material.IRON_ORE && count(q.one, Material.RAW_IRON) == 0
-                    && !q.bp(q.one).isOnCooldown("OrePull"), "full inventory spent ore");
-            debit(q, 0);
-            inventory.clear();
         });
-        q.once("one payment and one reward even with a second miner", () -> {
-            Block cell = q.b(2, 2, 20);
+        q.until("keep inventory full through the returning chip's delivery", 8, () -> {
+            if (q.live("OrePull")) return false;
+            q.require(q.b(2, 2, 20).getType() == Material.IRON_ORE && count(q.one, Material.RAW_IRON) == 0
+                    && !q.bp(q.one).isOnCooldown("OrePull") && q.displays() == 0, "full inventory spent ore");
+            debit(q, 0);
+            noDrops(q);
+            q.one.getInventory().clear();
+            return true;
+        });
+        q.once("quick extraction starts a return flight before payment", () -> {
             q.punch(q.one);
+            q.require(q.live("OrePull") && q.b(2, 2, 20).getType() == Material.IRON_ORE
+                    && !q.bp(q.one).isOnCooldown("OrePull") && q.one.getInventory().isEmpty(), "premature extraction");
+            debit(q, 0);
+        });
+        q.until("one payment and one reward even with a second miner", 8, () -> {
+            if (q.live("OrePull")) return false;
+            Block cell = q.b(2, 2, 20);
             q.require(cell.getType() == Material.STONE && !TempBlock.owns(cell) && q.bp(q.one).isOnCooldown("OrePull")
-                    && count(q.one, Material.RAW_IRON) == 1 && !q.live("OrePull"), "quick extraction failed");
+                    && count(q.one, Material.RAW_IRON) == 1 && q.displays() == 0, "quick extraction failed");
             debit(q, 9);
             q.bind(q.two, "OrePull", 1);
             q.face(q.two, q.at(5.5, 1, 20.5), q.mid(cell));
             q.punch(q.two);
-            q.require(q.two.getInventory().isEmpty() && Stamina.remaining(q.two) == Stamina.maximum()
+            q.require(!q.live(q.two, "OrePull") && q.two.getInventory().isEmpty() && Stamina.remaining(q.two) == Stamina.maximum()
                     && cell.getType() == Material.STONE, "host paid out twice");
             noDrops(q);
+            return true;
         });
 
         q.group("OrePull charge");
@@ -249,12 +267,25 @@ final class MetalChecks {
         });
         q.once("spend wear instead of absent ingots", () -> {
             q.one.getInventory().setBoots(worn(Material.IRON_BOOTS, 4));
+            // The loopback client's position/rotation reply can arrive between punches.
+            // Aim this paid shot at the chest independently of the fragile-boots probe.
+            var chest = q.at(7.5, 2.1, 8.5);
+            var eye = q.one.getEyeLocation();
+            if (eye.getDirection().dot(chest.toVector().subtract(eye.toVector()).normalize()) < .99999)
+                q.log("MetalStrips prior aim drift yaw=" + eye.getYaw() + " pitch=" + eye.getPitch());
+            q.aim(q.one, chest);
             q.punch(q.one);
             q.require(wear(q.one.getInventory().getBoots()) == 14 && q.displays() == 1, "armor payment or strip");
             debit(q, 20);
         });
-        q.until("wrap chest and apply fatigue", 16, () -> TempArmor.covers(q.two, 2)
-                && q.two.hasPotionEffect(PotionEffectType.MINING_FATIGUE));
+        q.until("wrap chest and apply fatigue", 16, () -> {
+            if (TempArmor.covers(q.two, 2) && q.two.hasPotionEffect(PotionEffectType.MINING_FATIGUE)) return true;
+            if (q.elapsed == 15) q.log("MetalStrips live=" + q.live("MetalStrips") + " displays=" + q.displays()
+                    + " target=" + q.two.getLocation().toVector() + " covered slots="
+                    + java.util.stream.IntStream.range(0, 4).filter(i -> TempArmor.covers(q.two, i)).boxed().toList()
+                    + " fatigue=" + q.two.hasPotionEffect(PotionEffectType.MINING_FATIGUE));
+            return false;
+        });
         q.once("magnetize toward a different point", () -> {
             q.require(TempArmor.isBorrowed(q.two.getInventory().getChestplate()) && q.displays() == 4,
                     "missing borrowed armor or bands");
@@ -274,6 +305,27 @@ final class MetalChecks {
     }
 
     private static void boulder(WildsCheck q, boolean protectedPiece) {
+        // The end event runs synchronously, before EarthSmash clears its current pieces.
+        // Capture the removal site only if this lift ends before the strip can be fired.
+        class LiftTrace implements Listener {
+            EarthSmash expected;
+            String ended;
+
+            @EventHandler(priority = EventPriority.MONITOR)
+            public void onEnd(AbilityEndEvent event) {
+                if (event.getAbility() != expected) return;
+                HandlerList.unregisterAll(this);
+                var callers = StackWalker.getInstance().walk(frames -> frames
+                        .filter(f -> f.getClassName().startsWith("com.projectsevenhavens."))
+                        .filter(f -> !f.getMethodName().equals("remove") && !f.getMethodName().equals("transition"))
+                        .limit(5).map(f -> f.getFileName() + ":" + f.getLineNumber()).toList());
+                ended = "EarthSmash ended before lift state=" + expected.getState() + " age=" + expected.getRunningTicks()
+                        + " frame=" + expected.getAnimationCounter() + " pieces=" + expected.getCurrentBlocks().size()
+                        + " placed=" + expected.getAffectedBlocks().size() + " cooldown=" + q.bp(q.two).isOnCooldown("EarthSmash")
+                        + " stamina=" + Stamina.remaining(q.two) + " at " + callers;
+            }
+        }
+        var trace = new LiftTrace();
         q.group(protectedPiece ? "MetalStrips protected boulder" : "MetalStrips boulder");
         q.once("charge a real opposing EarthSmash", () -> {
             q.bind("MetalStrips");
@@ -286,11 +338,19 @@ final class MetalChecks {
         q.until("release when charged", 8, () -> {
             var smash = q.active(q.two, EarthSmash.class);
             if (smash.getRunningTicks() * 50L < smash.getChargeTime()) return false;
+            trace.expected = smash;
+            Bukkit.getPluginManager().registerEvents(trace, q);
             q.sneak(q.two, false);
             return true;
         });
-        q.until("wait for exposed boulder", 15, () ->
-                q.active(q.two, EarthSmash.class).getState() == EarthSmash.State.LIFTED);
+        q.until("wait for exposed boulder", 15, () -> {
+            q.require(trace.ended == null, trace.ended);
+            var smash = q.active(q.two, EarthSmash.class);
+            q.require(smash == trace.expected, "EarthSmash replaced during lift");
+            if (smash.getState() != EarthSmash.State.LIFTED) return false;
+            HandlerList.unregisterAll(trace);
+            return true;
+        });
         q.once("crouch to bind", () -> q.sneak(q.one, true));
         q.once("shoot nearest exposed piece with one iron nugget", () -> {
             var eye = q.one.getEyeLocation();
@@ -557,7 +617,7 @@ final class MetalChecks {
     }
 
     private static void disc(WildsCheck q) {
-        q.group("LavaDisc");
+        q.group("LavaDisc queued release");
         q.once("select intact earth", () -> {
             q.bind("LavaDisc");
             q.edit("Abilities.Earth.LavaDisc.Formation", 6);
@@ -565,7 +625,35 @@ final class MetalChecks {
             q.sneak(q.one, true);
             q.require(!q.active("LavaDisc").isCollidable() && q.displays() > 0, "missing disc preparation");
         });
-        q.once("early release discards the preview for free", () -> {
+        q.once("early release queues a throw without a premature debit", () -> {
+            q.sneak(q.one, false);
+            q.require(!q.active("LavaDisc").isCollidable() && q.displays() > 0 && !q.bp(q.one).isOnCooldown("LavaDisc")
+                    && q.b(7, 0, 6).getType() == Material.STONE && !TempBlock.owns(q.b(7, 0, 6)), "unpaid source spent");
+            debit(q, 0);
+            q.aim(q.one, q.at(7.5, 2.8, 17.5));
+        });
+        q.until("queued throw launches on paid formation without another input", 10, () -> {
+            if (!q.active("LavaDisc").isCollidable()) return false;
+            layer(q, q.b(7, 0, 6), "LavaDisc", Material.AIR);
+            debit(q, 24);
+            q.require(!q.bp(q.one).isOnCooldown("LavaDisc"), "premature disc cooldown");
+            return true;
+        });
+        q.until("queued disc travels beyond the source", 7, () -> q.active("LavaDisc").getLocation().getZ() > 8);
+        q.once("retire queued disc and recover its source", () -> {
+            q.active("LavaDisc").remove();
+            q.require(q.displays() == 0 && q.bp(q.one).isOnCooldown("LavaDisc"), "queued disc cleanup");
+            restore(q, q.b(7, 0, 6), "LavaDisc", Material.AIR, Material.STONE);
+            noDrops(q);
+        });
+
+        q.group("LavaDisc");
+        q.once("interrupted unpaid preview releases the model and leaves the source", () -> {
+            q.bind("LavaDisc");
+            q.edit("Abilities.Earth.LavaDisc.Formation", 6);
+            q.top(q.one, q.b(7, 0, 6));
+            q.sneak(q.one, true);
+            q.active("LavaDisc").remove();
             q.sneak(q.one, false);
             q.require(!q.live("LavaDisc") && q.displays() == 0 && !q.bp(q.one).isOnCooldown("LavaDisc")
                     && q.b(7, 0, 6).getType() == Material.STONE && !TempBlock.owns(q.b(7, 0, 6)), "unpaid source spent");
@@ -626,11 +714,17 @@ final class MetalChecks {
             q.protect(null);
         });
         q.once("borrow the pool and lift one stream", () -> {
+            Block pool = q.b(7, 0, 6);
+            if (!pool.equals(BlockSource.aimed(q.one, 20)))
+                q.log("LavaThrow prior aim drift yaw=" + q.one.getEyeLocation().getYaw()
+                        + " pitch=" + q.one.getEyeLocation().getPitch());
+            q.top(q.one, pool);
             q.punch(q.one);
-            layer(q, q.b(7, 0, 6), "LavaThrow", Material.AIR);
+            var cast = q.active("LavaThrow");
+            layer(q, pool, "LavaThrow", Material.AIR);
             layer(q, q.b(7, 1, 6), "LavaThrow", Material.LAVA);
             layer(q, q.b(7, 2, 6), "LavaThrow", Material.LAVA);
-            q.require(q.active("LavaThrow").getLocations().size() == 1, "wrong stream count");
+            q.require(cast.getLocations().size() == 1, "wrong stream count");
             debit(q, 16);
         });
         q.once("cannot redraw from the wake", () -> {

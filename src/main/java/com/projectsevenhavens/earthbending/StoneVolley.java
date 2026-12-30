@@ -1,5 +1,9 @@
 package com.projectsevenhavens.earthbending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.interaction.DisplayMotion;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -17,6 +21,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.ability.util.Collision;
 import com.projectsevenhavens.airbending.AirMovementRoute;
 import com.projectsevenhavens.airbending.AirShield;
@@ -31,7 +36,9 @@ import com.projectsevenhavens.wilds.Wilds;
 /** Independent pieces share one cast and payment, never a shared damage volume or removal. */
 abstract class StoneVolley extends StoneCast {
     final DisplayMotion displayMotion = new DisplayMotion();
-    static final double PACE = .75;
+    static final double PACE = BloodTuning.Constant_StoneVolley_PACE;
+    private static final double DRAG = Math.pow(.98, PACE);
+    final double[] frame = new double[8];
     final List<Piece> pieces = new ArrayList<>();
 
     static final class Piece {
@@ -80,29 +87,32 @@ abstract class StoneVolley extends StoneCast {
 
     /** Sample the model's real width. Each sample checks walls, guards and only then body contact. */
     final boolean advance(Piece piece, Vector delta, double damage, boolean rapid) {
-        if (!piece.display.isValid() || !CastChecks.permitted(this, piece.at)
-                || !GeneralMethods.projectileClear(piece.at.getWorld(), piece.at.toVector(), getCollisionRadius())) return false;
-        int steps = Math.max(1, (int) Math.ceil(delta.length() / .18));
-        Vector step = delta.clone().multiply(1d / steps);
+        var gate930 = BloodGate.StoneVolley_advance_gate1.observe(piece.display.isValid());
+        if (gate930.probe == 2) gate930 = gate930.observe(CastChecks.permitted(this, piece.at));
+        if (gate930.probe == 3) gate930 = gate930.observe(GeneralMethods.projectileClear(piece.at.getWorld(), piece.at.toVector(), getCollisionRadius()));
+        if (gate930.accept()) return false;
+        long checks = BloodRules.ferry_volley(delta.getX(), delta.getY(), delta.getZ(), damage, rapid, frame);
+        Vector step = new Vector(frame[0], frame[1], frame[2]);
+        int contact = (int) frame[3], steps = (int) frame[5], veto = (int) frame[6];
         for (int i = 0; i < steps; i++) {
             Location next = piece.at.clone().add(step);
-            if (!AirMovementRoute.clear(this, piece.at, step, getCollisionRadius()) || isRemoved()
-                    || AirShield.blocksAttack(this, piece.at, next)
-                    || reactAt(next, piece.shot, delta) || !pieces.contains(piece)) return false;
-            if (damage > 0 || !rapid) {
-                for (var body : ProjectileContact.between(this, piece.at, next, getCollisionRadius())) {
-                    if (!(body instanceof LivingEntity target) || piece.vetoed.contains(target.getUniqueId())
-                            || !Wilds.hostile(this, target)) continue;
-                    if (isRemoved() || !pieces.contains(piece)) return false;
-                    boolean hit = damage > 0 && (rapid ? DamageHandler.rapidDamage(target, damage, this)
-                            : DamageHandler.damageEntityConfirmed(target, damage, this));
-                    if (isRemoved() || !pieces.contains(piece)) return false;
-                    if (hit || !rapid) {
-                        piece.at = next;
-                        return false;
+            for (long plan = checks; plan != 0; plan >>>= 4) {
+                switch ((int) (plan & 15)) {
+                    case BloodRules.FERRY_OP_ROUTE -> {
+                        var gate931 = BloodGate.StoneVolley_advance_gate2.observe(AirMovementRoute.clear(this, piece.at, step, getCollisionRadius()));
+                        if (gate931.probe == 2) gate931 = gate931.observe(isRemoved());
+                        if (gate931.accept()) return false;
                     }
-                    // A veto must not be retried at every sample of the same fragment's crossing.
-                    piece.vetoed.add(target.getUniqueId());
+                    case BloodRules.FERRY_OP_SHIELD -> { if (AirShield.blocksAttack(this, piece.at, next)) return false; }
+                    case BloodRules.FERRY_OP_REACT -> {
+                        var gate932 = BloodGate.StoneVolley_advance_gate3.observe(reactAt(next, piece.shot, delta));
+                        if (gate932.probe == 2) gate932 = gate932.observe(pieces.contains(piece));
+                        if (gate932.accept()) return false;
+                    }
+                    case BloodRules.FERRY_OP_CONTACT -> {
+                        if (!contact(piece, next, contact, damage, veto)) return false;
+                    }
+                    default -> { return false; }
                 }
             }
             piece.at = next;
@@ -111,12 +121,45 @@ abstract class StoneVolley extends StoneCast {
                 displayMotion.due() && piece.travel.position(0, piece.display, piece.at));
     }
 
+    private boolean contact(Piece piece, Location next, int contact, double damage, int veto) {
+        for (var body : ProjectileContact.between(this, piece.at, next, getCollisionRadius())) {
+            if (!(body instanceof LivingEntity target)) continue;
+            var liveBranch388 = BloodGate.StoneVolley_contact_branch1.observe(piece.vetoed.contains(target.getUniqueId()));
+            if (liveBranch388.probe == 2) liveBranch388 = liveBranch388.observe(Wilds.hostile(this, target));
+            if (liveBranch388.accept()) continue;
+            var gate933 = BloodGate.StoneVolley_contact_gate1.observe(isRemoved());
+            if (gate933.probe == 2) gate933 = gate933.observe(pieces.contains(piece));
+            if (gate933.accept()) return false;
+            boolean hit = switch (contact) {
+                case 1 -> DamageHandler.rapidDamage(target, damage, this);
+                case 2 -> DamageHandler.damageEntityConfirmed(target, damage, this);
+                default -> false;
+            };
+            var gate934 = BloodGate.StoneVolley_contact_gate2.observe(isRemoved());
+            if (gate934.probe == 2) gate934 = gate934.observe(pieces.contains(piece));
+            if (gate934.accept()) return false;
+            var decision534 = BloodGate.StoneVolley_contact_decision1.observe(hit);
+            if (decision534.probe == 2) decision534 = decision534.observe(veto == BloodRules.FERRY_OP_STOP);
+            if (decision534.accept()) {
+                piece.at = next;
+                return false;
+            }
+            // A veto must not be retried at every sample of the same fragment's crossing.
+            piece.vetoed.add(target.getUniqueId());
+        }
+        return true;
+    }
+
     /** Falling fragments slow as a whole, keeping the arc instead of shortening its reach. */
     final boolean fall(Piece piece, double damage) {
-        piece.velocity.subtract(new Vector(0, .04 * PACE, 0));
-        Vector motion = piece.velocity.clone().multiply(PACE);
-        piece.velocity.multiply(Math.pow(.98, PACE));
-        return ++piece.age <= 50 && advance(piece, motion, damage, true);
+        Vector v = piece.velocity;
+        piece.age = BloodRules.ferry_fall(v.getX(), v.getY(), v.getZ(), piece.age, PACE, DRAG, damage, frame);
+        boolean alive = frame[7] != 0;
+        Vector motion = new Vector(frame[0], frame[1], frame[2]);
+        v.setX(frame[3]).setY(frame[4]).setZ(frame[5]);
+        var decision535 = BloodGate.StoneVolley_fall_decision1.observe(alive);
+        if (decision535.probe == 2) decision535 = decision535.observe(advance(piece, motion, frame[6], true));
+        return decision535.accept();
     }
 
     @Override public Location getLocation() {
@@ -128,7 +171,9 @@ abstract class StoneVolley extends StoneCast {
     }
 
     @Override public List<Location> getLocations() {
-        if (!committed || isRemoved()) return List.of();
+        var gate935 = BloodGate.StoneVolley_getLocations_gate1.observe(committed);
+        if (gate935.probe == 2) gate935 = gate935.observe(isRemoved());
+        if (gate935.accept()) return List.of();
         return pieces.stream().filter(p -> p.velocity != null && p.display.isValid()).map(p -> p.at.clone()).toList();
     }
 
@@ -141,12 +186,26 @@ abstract class StoneVolley extends StoneCast {
     }
 
     @Override public void handleCollision(Collision collision) {
-        if (!collision.isRemovingFirst() || !isCollidable()) return;
-        for (Piece piece : List.copyOf(pieces)) {
-            if (piece.velocity != null && piece.at.equals(collision.getLocationFirst())) {
-                retire(piece);
-                if (pieces.isEmpty() && !continues()) remove();
-                return;
+        long plan = BloodRules.starpush_collision(collision.isRemovingFirst(), true);
+        Piece hit = null;
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case 1 -> { if (!isCollidable()) return; }
+                case 2 -> {
+                    for (Piece stone : List.copyOf(pieces)) {
+                        var gate936 = BloodGate.StoneVolley_handleCollision_gate1.observe(stone.velocity != null);
+                        if (gate936.probe == 2) gate936 = gate936.observe(stone.at.equals(collision.getLocationFirst()));
+                        if (gate936.accept()) {
+                            hit = stone;
+                            break;
+                        }
+                    }
+                    if (hit == null) return;
+                }
+                case 4 -> retire(hit);
+                case 5 -> { if (!pieces.isEmpty()) return; }
+                case 6 -> { if (continues()) return; }
+                case 7 -> remove();
             }
         }
     }

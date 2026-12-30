@@ -1,5 +1,6 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodRules;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,18 +35,17 @@ public final class EnergyCommand extends BendingCommand {
             return;
         }
         String name = args.get(1);
-        if (name.length() == 36) {
+        int kind = BloodRules.chat_identity(name.chars().toArray());
+        if (kind == 2) {
             try {
-                UUID id = UUID.fromString(name);
-                if (id.toString().equalsIgnoreCase(name)) {
-                    finish(sender, id);
-                    return;
-                }
+                finish(sender, UUID.fromString(name));
+                return;
             } catch (IllegalArgumentException ignored) {
-                // Reject malformed IDs without starting an offline name lookup.
+                help(sender, false);
+                return;
             }
         }
-        if (!name.matches("[A-Za-z0-9_]{1,16}")) {
+        if (kind == 0) {
             help(sender, false);
             return;
         }
@@ -55,15 +55,28 @@ public final class EnergyCommand extends BendingCommand {
     }
 
     private void finish(CommandSender sender, UUID id) {
-        if (instances.get(getName()) != this || sender instanceof Player p && !p.isOnline() || !hasPermission(sender)) return;
-        if (id == null) {
-            ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Could not resolve this player. Try their UUID.");
-        } else if (EnergyLocks.restore(sender, id)) {
-            ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + "Energy restriction lifted.");
-        } else if (EnergyLocks.isLocked(id)) {
-            ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Energy lock storage is unavailable. Try again shortly.");
-        } else {
-            ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + "No active Energy restriction for this player.");
+        int plan = BloodRules.profilegate_energy(instances.get(getName()) == this, sender instanceof Player, id != null);
+        for (; plan != 0; plan >>>= 4) {
+            switch (plan & 15) {
+                case BloodRules.PROFILEGATE_OP_SESSION -> { if (!((Player) sender).isOnline()) return; }
+                case BloodRules.PROFILEGATE_OP_ACCESS -> { if (!hasPermission(sender)) return; }
+                case BloodRules.PROFILEGATE_OP_UNKNOWN ->
+                        ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Could not resolve this player. Try their UUID.");
+                case BloodRules.PROFILEGATE_OP_RESTORE -> {
+                    if (EnergyLocks.restore(sender, id)) {
+                        ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + "Energy restriction lifted.");
+                        return;
+                    }
+                }
+                case BloodRules.PROFILEGATE_OP_LOCKED -> {
+                    if (EnergyLocks.isLocked(id)) {
+                        ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + "Energy lock storage is unavailable. Try again shortly.");
+                        return;
+                    }
+                }
+                case BloodRules.PROFILEGATE_OP_UNLOCKED ->
+                        ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + "No active Energy restriction for this player.");
+            }
         }
     }
 

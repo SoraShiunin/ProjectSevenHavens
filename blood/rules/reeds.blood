@@ -1,0 +1,209 @@
+// PlantWhip. Carry the bounded shell and contact-field budgets with each cast.
+// Range and damage remain live attributes and are read at the corresponding hook.
+pub fn reeds_whip(reach: f64, mut limits: [i32]) -> f64 {
+    if limits.len() < 8 { return 0.0 }
+    let distance = roots_whip(reach, mut limits)
+    let width = limits[1]*2+1
+    limits[3] = 3*width*width*width
+    limits[4] = 256
+    limits[5] = 500
+    limits[6] = 4
+    limits[7] = 24
+    distance
+}
+
+pub fn reeds_aim(reach: f64, source: bool) -> f64 {
+    if source { return reach+0.9 }
+    std.num.clamp(reach, 1.0, 96.0)
+}
+
+pub fn reeds_gesture(phase: i32, current: i32, slot: i32, tick: i64, armed: bool, mut input: [f64]) -> i32 {
+    if input.len() < 2 { return 0 }
+    let gesture = roots_tick(phase, true, current, slot, tick, true, armed)
+    input[0] = 4.0
+    input[1] = 0.001
+    gesture
+}
+
+// The draw may invalidate a cast. The cooldown can then remove it again,
+// as can showing its tip. Only a still live shot plays its launch cue.
+pub fn reeds_launch(stage: i32, paid: bool, active: bool, phase: i32, removed: bool) -> i32 {
+    if stage == 0 { return ivy_commit(true, paid, active) }
+    if removed { return 0 }
+    if stage == 1 { return if phase == 1 { 2 } else { 0 } }
+    if stage == 2 { 3 } else { 0 }
+}
+
+pub fn reeds_release(phase: i32, closed: bool, leaves: i32, queued: i32) -> i32 {
+    if closed { return if leaves == 0 && queued == 0 { -1 } else { 0 } }
+    if phase == 2 { 0 } else { 2 }
+}
+
+pub fn reeds_route(mut line: [f64]) -> i32 {
+    if line.len() < 4 { return -1 }
+    let d = std.f64.sqrt(line[0]*line[0]+line[1]*line[1]+line[2]*line[2])
+    line[3] = d
+    if d < 0.001 { return 0 }
+    for i in 0..3 { line[i] /= d }
+    if d > 0.5 { 2 } else { 1 }
+}
+
+// Rejected hits do not count toward the cap. A hit callback may have
+// released the whip before its result becomes visible.
+pub fn reeds_strike(confirmed: bool, flying: bool, live: bool) -> i32 {
+    if !flying || !live { return -1 }
+    if confirmed { 1 } else { 0 }
+}
+
+pub fn reeds_tip(x: f64, y: f64, z: f64, age: i64, pi: f64, mut data: [f64]) -> i32 {
+    let squared = x*x+y*y+z*z
+    if !(squared > 0.001) || data.len() < 49 { return 0 }
+    let magnitude = std.f64.sqrt(squared)
+    data[0] = x/magnitude
+    data[1] = y/magnitude
+    data[2] = z/magnitude
+    if std.f64.abs(data[1]) < 0.9 {
+        data[3] = -data[2]
+        data[4] = 0.0
+        data[5] = data[0]
+    } else {
+        data[3] = 0.0
+        data[4] = data[2]
+        data[5] = -data[1]
+    }
+    let side = std.f64.sqrt(data[3]*data[3]+data[4]*data[4]+data[5]*data[5])
+    for i in 0..3 {
+        data[3+i] /= side
+        data[6+i] = age.to_f64()*0.18 + 2.0*pi*i.to_f64()/3.0
+    }
+    3
+}
+
+// Bukkit supplies the three rotated unit vectors. Each result contains
+// both stem endpoints and the oblique leaf axis, in world coordinates.
+pub fn reeds_leaves(x: f64, y: f64, z: f64, mut data: [f64]) -> i32 {
+    if data.len() < 49 { return 0 }
+    for i in 0..3 {
+        for j in 0..3 {
+            let at = if j == 0 { x } else { if j == 1 { y } else { z } }
+            let edge = data[9+3*i+j]
+            let axis = data[j]
+            let stem = at+edge*0.47-axis*0.35
+            let k = 18+9*i+j
+            data[k] = stem
+            data[k+3] = stem+axis*0.61+edge*0.09
+            data[k+6] = axis+edge*0.4
+        }
+    }
+    data[45] = 0.095
+    data[46] = 0.36
+    data[47] = 0.07
+    data[48] = 0.5
+    3
+}
+
+// Reshape mode policy is fixed. Permission and configured recovery are read
+// from the live player and world each time, independently of these defaults.
+pub fn reeds_mode(mode: i32, mut policy: [i32]) -> bool {
+    if policy.len() < 7 || mode < 0 || mode > 6 { return false }
+    let boost = mode == roots_boost
+    let bloom = mode == roots_bloom
+    policy[0] = if boost { 20 } else { if bloom { 30 } else { 0 } }
+    policy[1] = if boost { 40 } else { if bloom { 60 } else { if mode == 6 { 0 } else { 20 } } }
+    policy[2] = if boost || bloom { 1 } else { 0 }
+    policy[3] = if mode == roots_path { 1 } else { 0 }
+    policy[4] = if bloom { 1 } else { 0 }
+    policy[5] = if mode == roots_prune { 0 } else { 1 }
+    policy[6] = if mode == 6 { 0 } else { 1 }
+    true
+}
+
+pub fn reeds_start(mode: i32, spread: bool, radius: i32, height: i32, now: i64, interval: i64, mut timing: [i64], mut scan: [i32]) -> i32 {
+    if scan.len() < 17 || height < 0 || height > 6 { return -1 }
+    let limit = std.num.clamp(radius, 0, 10)
+    scan[0] = limit
+    let width = limit*2+1
+    scan[1] = 2*width*width
+    scan[2] = 384
+    scan[3] = 2*height+1
+    for i in 0..scan[3].to_u64() { scan[4+i] = height-i.to_i32() }
+    grove_start(mode, spread, now, interval, mut timing)
+}
+
+// Three ordered probes: rise, cross at the higher surface, descend.
+pub fn reeds_bridge(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut route: [f64]) -> bool {
+    if route.len() < 6 { return false }
+    let high = std.f64.maximum(y, ty)
+    route[0] = high
+    route[1] = high-y
+    route[2] = tx-x
+    route[3] = tz-z
+    route[4] = ty-high
+    route[5] = 0.03
+    true
+}
+
+// Run expansion before metering the cells. Scheduling the next expansion
+// uses the post-hook tick, even if a hook finished the current spread.
+pub fn reeds_frame(stage: i32, mode: i32, active: bool, cultivated: bool, tick: i64, spread: bool, radius: i32, maximum: i32, pending: i32, flowing: bool, budget: i32, interval: i64, mut timing: [i64]) -> i32 {
+    if timing.len() < 3 { return -1 }
+    if stage == 4 {
+        timing[2] = tick.wrapping_add(interval)
+    }
+    let step = if stage == 4 { 2 } else { stage }
+    let action = grove_frame(step, mode, active, cultivated, tick, spread, radius, maximum, pending, flowing, budget, mut timing)
+    if stage == 1 {
+        if action == 1 { return radius+1 }
+        if action == 2 { return -1 }
+    }
+    action
+}
+
+// No elapsed timer is consumed by a moving stream. Reset the path before
+// asking the host to commit an arrival. Hooks may end the mode meanwhile.
+pub fn reeds_flow(result: i32, committed: bool, mode: i32, spread: bool, successes: i32, cap: i32) -> i32 {
+    if committed { return grove_irrigated(mode, spread, successes, cap) }
+    if result == 1 { return 0 }
+    if result == 2 { 2 } else { 1 }
+}
+
+pub fn reeds_growth(mode: i32, visible: i32, tick: i64) -> i32 {
+    let events: i32 = if visible < 12 { 1 } else { 0 }
+    if tick%3 == 0 {
+        if mode == roots_boost || mode == roots_bloom { return events+4 }
+        return events+2
+    }
+    events
+}
+
+pub fn reeds_recovery(ticks: i64) -> i64 {
+    if ticks <= 0 { return 0 }
+    ticks.wrapping_mul(50)
+}
+
+pub fn reeds_finish(release: bool, spread: bool, mode: i32, changed: bool, generation: i64, mut result: [i64]) -> i32 {
+    if result.len() < 1 || release && !spread { return -1 }
+    result[0] = generation.wrapping_add(1)
+    if mode < 0 || !changed { return 0 }
+    if spread { 2 } else { 1 }
+}
+
+// Keep the overlay after a local teleport but retire the current spread.
+pub fn reeds_teleport(same: bool, squared: f64) -> i32 {
+    if !same { return -1 }
+    if squared < 0.000001 { 0 } else { 1 }
+}
+
+// The age plan provides the sine phases. Apply the server's sine results
+// in one batch, sharing the dimensions and alternating foliage schedule.
+pub fn reeds_petals(mut shape: [f64], mut profile: [f64]) -> i32 {
+    if profile.len() < 6 { return 0 }
+    for j in 0..(shape.len()/7) {
+        let k = 7*j+6
+        shape[k] *= 0.54
+    }
+    profile[0] = 0.075
+    profile[1] = 0.35
+    for i in 0..4 { profile[2+i] = (i%2).to_f64() }
+    4
+}

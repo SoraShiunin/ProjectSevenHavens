@@ -1,5 +1,11 @@
 package com.projectsevenhavens.team;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -51,49 +57,95 @@ abstract class StormCloud extends CooperativeMove {
 
     protected final boolean permitted(Location at) {
         Player other = partner();
-        return CastChecks.permitted(this, at) && (other == null || other == player
-                || other.getWorld() == at.getWorld() && !RegionProtection.isRegionProtected(other, at, this))
-                && !isRemoved();
+        var decision1062 = BloodGate.StormCloud_permitted_decision1.observe(CastChecks.permitted(this, at));
+        if (decision1062.probe == 2) decision1062 = decision1062.observe(other == null);
+        if (decision1062.probe == 3) decision1062 = decision1062.observe(other == player);
+        if (decision1062.probe == 4) decision1062 = decision1062.observe(other.getWorld() == at.getWorld());
+        if (decision1062.probe == 5) decision1062 = decision1062.observe(RegionProtection.isRegionProtected(other, at, this));
+        if (decision1062.probe == 6) decision1062 = decision1062.observe(isRemoved());
+        return decision1062.accept();
     }
 
+    private static final int[] COLUMN = new int[11];
+    private static final double[] RISE = new double[2];
+    private static final int COLUMN_SIZE = BloodRules.teamstorm_column(COLUMN, RISE);
+
     private boolean clearLift() {
-        if (!permitted(cloud) || AirShield.blocksAttack(this, origin, cloud)) return false;
-        for (int i = 0; i <= 8; i++) {
-            Location cell = origin.clone().add(0, i, 0);
-            if (!permitted(cell)) return false;
-            Block block = cell.getBlock();
-            TempBlock layer = TempBlock.get(block);
-            // The opener can still own visible water until the combo commits. A recent trail
-            // may already be air. Neither case authorizes taking water from another layer.
-            Material type = block.getType();
-            if (layer != null) {
-                var owner = layer.getAbility().orElse(null);
-                if (!layer.isExposed() || type != Material.WATER || owner != openerCast()) return false;
-                type = layer.getState().getType();
-            } else if (TempBlock.hasRecoveryRecord(block)) return false;
-            if (!type.isAir() && !(i == 0 && type == Material.WATER)) return false;
+        for (int i = 0; i < COLUMN_SIZE; i++) {
+            int offset = COLUMN[i] >>> 20;
+            Block block = null;
+            TempBlock layer = null;
+            Material type = null;
+            Object owner = null;
+            for (int plan = COLUMN[i] & 0xfffff; plan != 0; plan >>>= 4) {
+                switch (plan & 15) {
+                    case BloodRules.TEAMSTORM_OP_CLOUD -> { if (!permitted(cloud)) return false; }
+                    case BloodRules.TEAMSTORM_OP_SHIELD -> { if (AirShield.blocksAttack(this, origin, cloud)) return false; }
+                    case BloodRules.TEAMSTORM_OP_CELL -> {
+                        Location cell = origin.clone().add(0, offset, 0);
+                        if (!permitted(cell)) return false;
+                        block = cell.getBlock();
+                        layer = TempBlock.get(block);
+                        type = block.getType();
+                    }
+                    case BloodRules.TEAMSTORM_OP_EXPOSED -> {
+                        if (layer != null) {
+                            owner = layer.getAbility().orElse(null);
+                            var gate2254 = BloodGate.StormCloud_clearLift_gate1.observe(layer.isExposed());
+                            if (gate2254.probe == 2) gate2254 = gate2254.observe(type != Material.WATER);
+                            if (gate2254.accept()) return false;
+                        }
+                    }
+                    case BloodRules.TEAMSTORM_OP_OWNED -> {
+                        if (layer != null) {
+                            if (owner != openerCast()) return false;
+                            type = layer.getState().getType();
+                        }
+                    }
+                    case BloodRules.TEAMSTORM_OP_RECOVERY -> {
+                        var gate2255 = BloodGate.StormCloud_clearLift_gate2.observe(layer == null);
+                        if (gate2255.probe == 2) gate2255 = gate2255.observe(TempBlock.hasRecoveryRecord(block));
+                        if (gate2255.accept()) return false;
+                    }
+                    case BloodRules.TEAMSTORM_OP_SOURCE -> { var liveBranch652 = BloodGate.StormCloud_clearLift_branch1.observe(type.isAir());
+                    if (liveBranch652.probe == 2) liveBranch652 = liveBranch652.observe(type != Material.WATER);
+                    if (liveBranch652.accept()) return false; }
+                    case BloodRules.TEAMSTORM_OP_AIR -> { if (!type.isAir()) return false; }
+                    case BloodRules.TEAMSTORM_OP_ROOM -> { return room(cloud); }
+                    default -> { return false; }
+                }
+            }
         }
-        return room(cloud);
+        return false;
     }
 
     @Override protected final boolean activate() {
         Location impact = arrival();
-        return permitted(impact) && partner().getEyeLocation().distanceSquared(cloud) <= 24 * 24
-                && AirMovementRoute.clear(this, partner(), impact, origin.toVector().subtract(impact.toVector()), .025)
-                && !AirShield.blocksAttack(this, impact, origin) && clearLift();
+        var decision1063 = BloodGate.StormCloud_activate_decision1.observe(permitted(impact));
+        if (decision1063.probe == 2) decision1063 = decision1063.observe(partner().getEyeLocation().distanceSquared(cloud) <= BloodTuning.Rule_StormCloud_ReachSquared);
+        if (decision1063.probe == 3) decision1063 = decision1063.observe(AirMovementRoute.clear(this, partner(), impact, origin.toVector().subtract(impact.toVector()), .025));
+        if (decision1063.probe == 4) decision1063 = decision1063.observe(AirShield.blocksAttack(this, impact, origin));
+        if (decision1063.probe == 5) decision1063 = decision1063.observe(clearLift());
+        return decision1063.accept();
     }
 
     @Override protected final void advance(int tick) {
-        if (!permitted(cloud) || partner().getWorld() != cloud.getWorld()
-                || partner().getLocation().distanceSquared(cloud) > 26 * 26) { remove(); return; }
-        if (!gathered) {
+        var gate2256 = BloodGate.StormCloud_advance_gate1.observe(permitted(cloud));
+        if (gate2256.probe == 2) gate2256 = gate2256.observe(partner().getWorld() != cloud.getWorld());
+        if (gate2256.accept()) { remove(); return; }
+        double distance = partner().getLocation().distanceSquared(cloud);
+        int action = BloodRules.alliance_storm(gathered, distance, tick);
+        if (action < 0) { remove(); return; }
+        if (action == 0) {
             if (!lift()) remove();
             return;
         }
         if (!room(cloud)) { remove(); return; }
         attempted.clear();
         storm(++age);
-        if (!isRemoved() && tick % 2 == 0) render(tick);
+        var effectGate434 = BloodGate.StormCloud_advance_effect1.observe(isRemoved());
+        if (effectGate434.probe == 2) effectGate434 = effectGate434.observe(action == 2);
+        if (effectGate434.accept()) render(tick);
     }
 
     private boolean lift() {
@@ -104,22 +156,36 @@ abstract class StormCloud extends CooperativeMove {
             origin.getWorld().spawnParticle(Particle.SPLASH, origin, 12, .22, .12, .22, .04);
             head = origin.clone();
             // WaterIntake starts within one block of the cell's top center, even at a low corner.
-            head.setY(Math.max(head.getY(), source.getY() + .25));
+            head.setY(BloodRules.teamstorm_origin(head.getY(), source.getY(), RISE[0]));
         }
-        Location next = EffectTravel.tip(head, cloud, .5);
-        if (!permitted(origin) || !permitted(next)) return false;
+        Location next = EffectTravel.tip(head, cloud, RISE[1]);
+        var gate2257 = BloodGate.StormCloud_lift_gate1.observe(permitted(origin));
+        if (gate2257.probe == 2) gate2257 = gate2257.observe(permitted(next));
+        if (gate2257.accept()) return false;
         var status = WaterIntake.step(this, source, head, cloud, true);
-        if (status == WaterIntake.Status.BLOCKED) return false;
-        Location tip = status == WaterIntake.Status.ARRIVED ? cloud : WaterIntake.head(this);
-        if (!permitted(tip) || intercepted(tip) || reactAt(tip, charge(), tip.toVector().subtract(head.toVector())))
-            return false;
-        if (status == WaterIntake.Status.ARRIVED) {
-            if (!room(cloud)) return false;
-            gathered = true;
-            cloud.getWorld().spawnParticle(Particle.CLOUD, cloud, 24, .45, .16, .45, .05);
-        } else {
-            tip.getWorld().spawnParticle(Particle.SPLASH, tip, 4, .25, .15, .25, .02);
-            tip.getWorld().spawnParticle(Particle.CLOUD, tip, 3, .18, .12, .18, .02);
+        int plan = BloodRules.teamstorm_lift(status == WaterIntake.Status.BLOCKED, status == WaterIntake.Status.ARRIVED);
+        if (plan == 0) return false;
+        Location tip = null;
+        for (; plan != 0; plan >>>= 4) {
+            switch (plan & 15) {
+                case BloodRules.TEAMSTORM_OP_TIP -> tip = WaterIntake.head(this);
+                case BloodRules.TEAMSTORM_OP_ARRIVAL -> tip = cloud;
+                case BloodRules.TEAMSTORM_OP_PERMIT -> { if (!permitted(tip)) return false; }
+                case BloodRules.TEAMSTORM_OP_INTERCEPT -> { if (intercepted(tip)) return false; }
+                case BloodRules.TEAMSTORM_OP_REACT -> {
+                    if (reactAt(tip, charge(), tip.toVector().subtract(head.toVector()))) return false;
+                }
+                case BloodRules.TEAMSTORM_OP_ROOM -> { if (!room(cloud)) return false; }
+                case BloodRules.TEAMSTORM_OP_GATHER -> {
+                    gathered = true;
+                    cloud.getWorld().spawnParticle(Particle.CLOUD, cloud, 24, .45, .16, .45, .05);
+                }
+                case BloodRules.TEAMSTORM_OP_TRAIL -> {
+                    tip.getWorld().spawnParticle(Particle.SPLASH, tip, 4, .25, .15, .25, .02);
+                    tip.getWorld().spawnParticle(Particle.CLOUD, tip, 3, .18, .12, .18, .02);
+                }
+                default -> { return false; }
+            }
         }
         return true;
     }
@@ -127,9 +193,17 @@ abstract class StormCloud extends CooperativeMove {
     protected boolean intercepted(Location at) { return false; }
 
     private boolean room(Location next) {
-        return permitted(next) && next.getBlock().getType().isAir()
-                && AirMovementRoute.clear(this, partner(), cloud, next.toVector().subtract(cloud.toVector()), 1)
-                && !AirShield.blocksAttack(this, cloud, next);
+        var policy = BloodGate.StormCloud_room;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> permitted(next);
+                case 2 -> next.getBlock().getType().isAir();
+                case 3 -> AirMovementRoute.clear(this, partner(), cloud, next.toVector().subtract(cloud.toVector()), 1);
+                case 4 -> AirShield.blocksAttack(this, cloud, next);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     /** Steer only the horizontal position. A roof beneath the cloud still catches every falling front. */
@@ -137,9 +211,15 @@ abstract class StormCloud extends CooperativeMove {
         Location aim = BlockSource.projectileAim(partner(), 18, .5,
                 target -> !(target instanceof ArmorStand) && enemy(target));
         if (aim == null || aim.getWorld() != cloud.getWorld()) return;
-        aim.setY(cloud.getY());
-        Location next = EffectTravel.tip(cloud, aim, .72);
-        if (next.distanceSquared(origin) <= 26 * 26 && room(next)) cloud = next;
+        double[] point = new double[3];
+        int result = BloodRules.joint_cloud(cloud.getX(), cloud.getY(), cloud.getZ(), aim.getX(),
+                aim.getY(), aim.getZ(), .72, true, origin.getX(), origin.getY(), origin.getZ(), point);
+        if (result == 0) return;
+        Location next = result == 2 ? aim.clone() : cloud.clone();
+        next.setX(point[0]);
+        next.setY(point[1]);
+        next.setZ(point[2]);
+        if (room(next)) cloud = next;
     }
 
     private void render(int tick) {
@@ -156,12 +236,20 @@ abstract class StormCloud extends CooperativeMove {
 
     protected final void hit(Location from, Location to, double width, double damage) {
         for (var body : ProjectileContact.between(this, from, to, width)) {
-            if (isRemoved() || struck.size() >= 12) return;
-            if (!(body instanceof LivingEntity target) || target instanceof ArmorStand
-                    || struck.contains(target.getUniqueId()) || !enemy(target)) continue;
+            var decision1064 = BloodGate.StormCloud_hit_decision1.observe(isRemoved());
+            if (decision1064.probe == 2) decision1064 = decision1064.observe(BloodTuning.Quota_StormCloud_struck.admit(struck.size()));
+            if (decision1064.accept()) return;
+            if (!(body instanceof LivingEntity target)) continue;
+            var liveBranch653 = BloodGate.StormCloud_hit_branch1.observe(target instanceof ArmorStand);
+            if (liveBranch653.probe == 2) liveBranch653 = liveBranch653.observe(struck.contains(target.getUniqueId()));
+            if (liveBranch653.probe == 3) liveBranch653 = liveBranch653.observe(enemy(target));
+            if (liveBranch653.accept()) continue;
             Location center = body.getBoundingBox().getCenter().toLocation(body.getWorld());
-            if (!permitted(center) || !SurfaceMark.clear(this, from, center)
-                    || AirShield.blocksAttack(this, from, center) || !attempted.add(body.getUniqueId())) continue;
+            var gate2258 = BloodGate.StormCloud_hit_gate1.observe(permitted(center));
+            if (gate2258.probe == 2) gate2258 = gate2258.observe(SurfaceMark.clear(this, from, center));
+            if (gate2258.probe == 3) gate2258 = gate2258.observe(AirShield.blocksAttack(this, from, center));
+            if (gate2258.probe == 4) gate2258 = gate2258.observe(attempted.add(body.getUniqueId()));
+            if (gate2258.accept()) continue;
             if (DamageHandler.damageEntityConfirmed(target, damage, this)) struck.add(body.getUniqueId());
         }
     }

@@ -1,0 +1,71 @@
+// CurrentSkiff. Validate the first sweep before starting, then run a
+// fresh paid steering attempt after the start event. Only that successful
+// attempt takes management of the existing boat and enables the wake.
+priv const skiff_op_setup: i32 = 1
+priv const skiff_op_check: i32 = 2
+priv const skiff_op_start: i32 = 3
+priv const skiff_op_active: i32 = 4
+priv const skiff_op_push: i32 = 5
+priv const skiff_op_drive: i32 = 6
+priv const skiff_op_manage: i32 = 7
+
+pub fn skiff_launch(aboard: bool, crouching: bool) -> i32 {
+    if !aboard || crouching { return 0 }
+    let enter = fatigue_then(skiff_op_drive, skiff_op_manage)
+    enter = fatigue_then(skiff_op_active, fatigue_then(skiff_op_push, enter))
+    enter = fatigue_then(skiff_op_check, fatigue_then(skiff_op_start, enter))
+    fatigue_then(skiff_op_setup, enter)
+}
+
+// Keep the passenger snapshot, duplicate-cast lookup and velocity
+// callbacks lazy. Cache these probe orders, never a rider or boat state.
+priv const skiff_op_occupied: i32 = 1
+priv const skiff_op_capacity: i32 = 2
+priv const skiff_op_first: i32 = 3
+priv const skiff_op_exclusive: i32 = 4
+priv const skiff_op_boat: i32 = 5
+priv const skiff_op_live: i32 = 6
+priv const skiff_op_valid: i32 = 7
+priv const skiff_op_exact: i32 = 8
+priv const skiff_op_empty: i32 = 9
+
+pub fn skiff_seats(braking: bool) -> i32 {
+    if !braking {
+        let captain = fatigue_then(skiff_op_first, skiff_op_exclusive)
+        return fatigue_then(skiff_op_occupied, fatigue_then(skiff_op_capacity, captain))
+    }
+    // An empty boat can be stopped. Never brake under a replacement driver.
+    let stop = fatigue_then(skiff_op_empty, skiff_op_first)
+    stop = fatigue_then(skiff_op_valid, fatigue_then(skiff_op_exact, stop))
+    fatigue_then(skiff_op_boat, fatigue_then(skiff_op_live, stop))
+}
+
+// Reject a redirected velocity before any more protection or payment
+// hooks. Pay at the very end of a successful opening callback only.
+priv const skiff_op_driver: i32 = 1
+priv const skiff_op_world: i32 = 2
+priv const skiff_op_position: i32 = 3
+priv const skiff_op_route: i32 = 4
+priv const skiff_op_pay: i32 = 5
+
+pub fn skiff_steer(opening: bool, same: bool, changed: f64, tolerance: f64) -> i32 {
+    if !same || !(changed < tolerance) { return 0 }
+    let finish = if opening { fatigue_then(skiff_op_route, skiff_op_pay) } else { skiff_op_route }
+    let location = fatigue_then(skiff_op_world, fatigue_then(skiff_op_position, finish))
+    fatigue_then(skiff_op_driver, location)
+}
+
+// A rejected start has no boat to release or cooldown to apply. Mark
+// the cast stopped before any reentrant removal or velocity event.
+priv const skiff_op_exit: i32 = 1
+priv const skiff_op_release: i32 = 2
+priv const skiff_op_brake: i32 = 3
+priv const skiff_op_cooldown: i32 = 4
+priv const skiff_op_remove: i32 = 5
+
+pub fn skiff_close(engaged: bool) -> i32 {
+    if !engaged { return skiff_op_remove }
+    let finish = fatigue_then(skiff_op_cooldown, skiff_op_remove)
+    finish = fatigue_then(skiff_op_release, fatigue_then(skiff_op_brake, finish))
+    fatigue_then(skiff_op_exit, finish)
+}

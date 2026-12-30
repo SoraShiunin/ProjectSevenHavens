@@ -1,0 +1,305 @@
+// The combat clock holds the detonation tick, launch tick and paid recovery.
+// A misfire pays once and enters the same five-tick fuse without a flight.
+pub fn boom_charge(elapsed: i64, minimum: i32, maximum: i32, show: bool, unstable: bool, mut preview: [f64]) -> i32 {
+    if preview.len() < 5 || maximum <= 0 { return 0 }
+    let age = std.num.clamp(elapsed, 0, maximum.to_i64()).to_i32()
+    preview[2] = age.to_f64()
+    if !show { return 0 }
+    preview[3] = if age == minimum { 3.0 } else { 1.0 }
+    preview[4] = (age * 100 / maximum).to_f64()
+    volt_charge(age, minimum, maximum, unstable, mut preview)
+}
+
+pub fn boom_paid(cooldown: i64, penalty: i64, forfeit: bool, mut fuse: [i64]) -> bool {
+    if fuse.len() < 3 { return false }
+    fuse[2] = volt_recovery(cooldown, forfeit, penalty)
+    forfeit
+}
+
+pub fn boom_prime(tick: i64, mut fuse: [i64]) -> bool {
+    if fuse.len() < 3 || fuse[0] >= 0 { return false }
+    fuse[0] = tick.wrapping_add(5)
+    true
+}
+
+pub fn boom_phase(tick: i64, launched: bool, fuse: [i64]) -> i32 {
+    if fuse.len() > 0 && fuse[0] >= 0 {
+        if tick >= fuse[0] { return 3 }
+        return 2
+    }
+    if launched { 1 } else { 0 }
+}
+
+// Sample in half blocks from the live eye. Each accepted position becomes the
+// next start, retaining any changes made by region callbacks before tracing.
+pub fn boom_aim(reach: f64, x: f64, y: f64, z: f64, mut sight: [f64]) -> i32 {
+    if sight.len() < 7 { return 0 }
+    sight[0] = x * 0.5
+    sight[1] = y * 0.5
+    sight[2] = z * 0.5
+    sight[3] = volt_limit(reach, 1.0, 128.0)
+    sight[4] = 0.5
+    sight[5] = 0.7
+    sight[6] = 0.49
+    256
+}
+
+// Curve acquisition is clipped by live ray tests. Extrapolate a short aim
+// from the cast origin before measuring the sixteen-chord quadratic.
+pub fn boom_curve(x: f64, y: f64, z: f64, distance: f64, ax: f64, ay: f64, az: f64, minimum: f64, limit: f64, mut points: [f64]) -> f64 {
+    if points.len() < 9 { return -1.0 }
+    let reach = volt_limit(minimum, 0.0, limit)
+    if distance < reach {
+        points[6] = x + ax * reach
+        points[7] = y + ay * reach
+        points[8] = z + az * reach
+    }
+    volt_curve(mut points)
+}
+
+// Freeze the ring plane for this tick. Movement hooks may still redirect
+// the projectile without rotating its already chosen frame.
+pub fn boom_basis(x: f64, y: f64, z: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 6 { return false }
+    let rx: f64 = 1.0
+    let ry: f64 = 0.0
+    let rz: f64 = 0.0
+    if y > -0.99 && y < 0.99 {
+        rx = y * 0.0 - z
+        ry = z * 0.0 - x * 0.0
+        rz = x - y * 0.0
+        let size = volt_distance(rx, ry, rz)
+        rx /= size
+        ry /= size
+        rz /= size
+    }
+    frame[0] = rx
+    frame[1] = ry
+    frame[2] = rz
+    let ux = ry*z - rz*y
+    let uy = rz*x - rx*z
+    let uz = rx*y - ry*x
+    let norm = volt_distance(ux, uy, uz)
+    frame[3] = ux / norm
+    frame[4] = uy / norm
+    frame[5] = uz / norm
+    true
+}
+
+// Pack a resumable tick of movement and particle events. The host commits
+// the clock and distance only after each substep survives interception.
+pub fn boom_flight(progress: f64, speed: f64, distance: f64, angle: f64, pi: f64, x: f64, y: f64, z: f64, mut steps: [f64]) -> i32 {
+    let at = progress
+    let traveled = distance
+    let phase = angle
+    let count: i32 = 0
+    for i in 0..(steps.len()/7) {
+        if !(at < speed) { break }
+        let length = std.f64.minimum(0.1, speed-at)
+        at += 0.1
+        traveled += length
+        phase += pi / 20.0
+        let pulse = phase >= 4.0 * pi
+        if pulse { phase -= 4.0 * pi }
+        steps[i*7] = x * length
+        steps[i*7+1] = y * length
+        steps[i*7+2] = z * length
+        steps[i*7+3] = at
+        steps[i*7+4] = traveled
+        steps[i*7+5] = phase
+        steps[i*7+6] = if pulse { 1.0 } else { 0.0 }
+        count += 1
+    }
+    count
+}
+
+pub fn boom_ring(x: f64, y: f64, z: f64, size: f64, angles: [f64], frame: [f64], mut rays: [f64]) -> i32 {
+    if angles.len() < 40 || frame.len() < 6 || rays.len() < 61 { return 0 }
+    for i in 0..20 {
+        let c = angles[i*2]
+        let s = angles[i*2+1]
+        let dx = frame[0]*c + frame[3]*s + x*3.0
+        let dy = frame[1]*c + frame[4]*s + y*3.0
+        let dz = frame[2]*c + frame[5]*s + z*3.0
+        let norm = volt_distance(dx,dy,dz)
+        rays[i*3] = dx / norm
+        rays[i*3+1] = dy / norm
+        rays[i*3+2] = dz / norm
+    }
+    rays[60] = 0.275 * size
+    20
+}
+
+pub fn boom_crown(cosine: f64, sine: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 9 { return false }
+    for axis in 0..3 {
+        frame[axis+6] = frame[axis]*(0.2*cosine) + frame[axis+3]*(0.2*sine)
+    }
+    true
+}
+
+// Keep contiguous collision-checked strides within both budgets. Negative
+// signals a discontinuity too large to draw even the newest segment.
+pub fn boom_stride(length: f64, gap: f64, traveled: f64, limit: f64, budget: i32, ends: [f64], dx: f64, dy: f64, dz: f64, mut heading: [f64]) -> i32 {
+    if heading.len() < 3 || !length.is_finite() || length < 0.000001 || length > limit { return -1 }
+    let factor = 1.0 / length
+    heading[0] = dx * factor
+    heading[1] = dy * factor
+    heading[2] = dz * factor
+    if gap > 0.000001 { return ends.len().to_i32() }
+    let discard: u64 = 0
+    while discard < ends.len() && ((ends.len()-discard).to_i32() >= budget || traveled-ends[discard] > limit) {
+        discard += 1
+    }
+    discard.to_i32()
+}
+
+// Cuts arrive tip-first. Widths are indexed in drawing order from the tail.
+// The zero slot indicates whether the tail is still attached to the forehead.
+pub fn boom_knots(traveled: f64, limit: f64, radius: f64, strides: [f64], mut cuts: [f64], mut widths: [f64]) -> i32 {
+    let count = storm_trail(traveled, limit, radius, strides, mut cuts)
+    let n = count.to_u64()
+    if widths.len() <= n { return 0 }
+    let start = traveled
+    if n > 0 { start = cuts[5*n-1] }
+    widths[0] = 0.0
+    if start < 0.000001 {
+        widths[0] = 1.0
+        start = 0.0
+    }
+    for i in 0..n {
+        let end = if i == 0 { traveled } else { cuts[i*5-1] }
+        let taper = std.f64.minimum(1.0, (end-start) / 2.0)
+        widths[n-i] = radius * (0.3 + 0.7 * taper)
+    }
+    count
+}
+
+// The turn boundary uses wrapping 32-bit configuration arithmetic before
+// comparison with the long flight clock, including when both edges coincide.
+pub fn boom_boundary(age: i64, delay: i32, steering_end: i32) -> bool {
+    age == delay.wrapping_add(1).to_i64() || age == steering_end.wrapping_add(1).to_i64()
+}
+
+// Bound the initial wetness probe before reading the optional water settings.
+// Water increases the shock radius but never the direct blast or crater radius.
+pub fn boom_blast(radius: f64, mut plan: [f64]) -> f64 {
+    if plan.len() < 5 { return 0.0 }
+    let reach = volt_limit(radius, 0.0, 10.0)
+    plan[0] = std.f64.minimum(reach, 6.0)
+    plan[3] = 128.0
+    reach
+}
+
+pub fn boom_water(reach: f64, wet: bool, extra: f64, mut plan: [f64]) -> f64 {
+    if plan.len() < 5 { return 0.0 }
+    let outer = if wet { volt_limit(reach + extra, reach, 14.0) } else { reach }
+    plan[1] = std.f64.minimum(outer, 5.0)
+    plan[2] = outer + 1.0
+    outer
+}
+
+// The direct hit alone may ignite, push and release a hold. Water shock is a
+// separate second hit with fresh eligibility and immersion checks in Bukkit.
+pub fn boom_hit(length: f64, reach: f64, width: f64, shock: f64) -> i32 {
+    let direct = length <= reach + width / 2.0
+    if !direct && shock <= 0.0 { return -1 }
+    let effects: i32 = if direct { 1 } else { 0 }
+    if shock > 0.0 { effects |= 2 }
+    effects
+}
+
+pub fn boom_crater(ticks: i32, mut plan: [f64]) -> i64 {
+    if plan.len() < 5 { return 0 }
+    plan[4] = 512.0
+    std.num.clamp(ticks, 1, 12000).to_i64() * 50
+}
+
+// Non-crater hits sample the exposed surface on the six sides and the center.
+// Coalesce consecutive pulses from the same cast before visiting live cells.
+pub fn boom_burst(x: f64, y: f64, z: f64, sides: [f64], recent: [f64], used: i32, mut probes: [f64], mut materials: [i32]) -> i32 {
+    if sides.len() < 21 || probes.len() < 57 || used < 0 || used.to_u64() > recent.len() { return 0 }
+    for i in 0..(used.to_u64()/2) {
+        if recent[i*2] < 1.0 && recent[i*2+1] < 6.0 { return 0 }
+    }
+    let dx = x - (std.f64.floor(x) + 0.5)
+    let dy = y - (std.f64.floor(y) + 0.5)
+    let dz = z - (std.f64.floor(z) + 0.5)
+    for i in 0..7 {
+        let nx = sides[i*3]
+        let ny = sides[i*3+1]
+        let nz = sides[i*3+2]
+        let q = i*8
+        let gap = 0.57 - (dx*nx + dy*ny + dz*nz)
+        probes[q] = nx * gap
+        probes[q+1] = ny * gap
+        probes[q+2] = nz * gap
+        probes[q+3] = gap
+        if nx == 0.0 && ny == 0.0 && nz == 0.0 { probes[q+3] = 2.0 }
+        probes[q+4] = nx * 0.55
+        probes[q+5] = ny * 0.55
+        probes[q+6] = nz * 0.55
+        let sx = std.f64.floor(x + probes[q+4]) + 0.5
+        let sy = std.f64.floor(y + probes[q+5]) + 0.5
+        let sz = std.f64.floor(z + probes[q+6]) + 0.5
+        probes[q+7] = contact_norm(sx-x, sy-y, sz-z)
+    }
+    probes[56] = 0.83
+    for i in 0..materials.len() {
+        materials[i] = if i % 3 == 0 { 0 } else { 1 }
+    }
+    materials.len().to_i32()
+}
+
+// Draws come from ThreadLocalRandom in the original order. Free chips begin
+// in a flat radial fan while terrain chunks use crater depth and separation.
+pub fn boom_eject(chip: bool, x: f64, y: f64, z: f64, horizontal: f64, lateral: f64, vertical: f64, cosine: f64, sine: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 { return false }
+    if !chip {
+        return contact_crater(volt_distance(x,y,z), y, horizontal, lateral, vertical, cosine, sine, mut impulse)
+    }
+    impulse[0] = cosine * lateral
+    impulse[1] = vertical
+    impulse[2] = sine * lateral
+    true
+}
+
+pub fn boom_probe(x: f64, y: f64, z: f64, mut sweep: [f64]) -> i32 {
+    if sweep.len() < 3 { return 0 }
+    let samples = contact_samples(volt_distance(x,y,z), 0.2)
+    let scale = 1.0 / samples.to_f64()
+    sweep[0] = x * scale
+    sweep[1] = y * scale
+    sweep[2] = z * scale
+    samples
+}
+
+// Fallthrough after a blocked sweep. 0 retire, 1 advance, 2 test lift,
+// 3 test above lip, 4 rise and bounce, 5 slide, 6 rebound, 7 rise cleanly.
+pub fn boom_redirect(phase: i32, open: bool, chip: bool, x: f64, y: f64, z: f64, mut route: [f64]) -> i32 {
+    if route.len() < 6 { return 0 }
+    if phase == 0 {
+        let action = react_ricochet(chip,x,y,z,mut route)
+        if action == 1 { return 6 }
+        return action
+    }
+    if phase == 2 {
+        if open { return 3 }
+        route[0] = x
+        route[1] = 0.0
+        route[2] = z
+        return 5
+    }
+    if phase == 3 {
+        if open { return 7 }
+        return 4
+    }
+    if open { return 1 }
+    if phase == 5 {
+        for i in 0..3 {
+            route[i] = route[i+3]
+        }
+        return 6
+    }
+    0
+}

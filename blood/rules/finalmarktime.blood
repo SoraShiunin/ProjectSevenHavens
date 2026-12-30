@@ -1,0 +1,142 @@
+// Sap uses an independent hunger period and growth period. The return
+// flight remains capped at twelve blocks even as the drain front grows.
+pub fn finalmarktime_settings(mut limits: [f64], mut periods: [i32]) -> bool {
+    if limits.len() < 2 || periods.len() < 2 { return false }
+    limits[0] = ghosts_setting(limits[0], 3.0, 0.5, 8.0)
+    limits[1] = ghosts_setting(limits[1], 2.0, 0.0, 40.0)
+    for i in 0..2 { periods[i] = std.num.clamp(periods[i], 1, 1200) }
+    true
+}
+
+pub fn finalmarktime_sap(tick: i64, age: i32, growth: i32, hunger: i32, radius: f64, damage: f64, mut front: [f64]) -> i32 {
+    if front.len() < 6 { return 0 }
+    let actions = dark_sap(tick, age, growth, hunger, radius, damage, mut front)
+    front[1] = front[0] * front[0]
+    front[2] = 12.0 * 12.0
+    front[3] = 0.85
+    front[4] = 0.05
+    front[5] = 1.0
+    actions
+}
+
+// A return flight can carry only actual damage to health. Cap it again
+// at arrival before offering the regain event, then dark_restore applies
+// the independent post-event cap with the current maximum health.
+pub fn finalmarktime_drain(before: f64, after: f64, damage: f64) -> f64 {
+    let stolen = before - after
+    if !(stolen > 0.0) { return 0.0 }
+    if stolen > damage { damage } else { stolen }
+}
+
+pub fn finalmarktime_heal(amount: f64, maximum: f64, health: f64) -> f64 {
+    let room = maximum - health
+    if room != room || room < amount { return room }
+    amount
+}
+
+// Convert advance and pulse into distinct bits. Walk the compact preview
+// backwards so the source pairs survive the in-place expansion to xyz.
+pub fn finalmarktime_screech(tick: i64, reach: f64, age: i64, period: i32, x: f64, y: f64, z: f64, mut wave: [f64]) -> i32 {
+    if wave.len() < 32 { return 0 }
+    let phase = ghosts_screech(tick, reach, age, period, mut wave)
+    if (phase & 1) != 0 {
+        let i: u64 = 8
+        while i > 0 {
+            i -= 1
+            let distance = wave[2*i]
+            wave[4*i+3] = wave[2*i+1]
+            wave[4*i] = x * distance
+            wave[4*i+1] = y * distance
+            wave[4*i+2] = z * distance
+        }
+    }
+    if phase >= 4 { phase + 2 } else { phase }
+}
+
+pub fn finalmarktime_spend(cost: i32, level: i32, progress: i32) -> i32 {
+    std.num.min(cost, spirit_experience(level, progress))
+}
+
+// Keep the original poison order and independently disable zero-length
+// effects. Darkness shares the nausea duration.
+pub fn finalmarktime_doses(health: f64, cost: f64, wither: i32, hunger: i32, nausea: i32, mut doses: [i32]) -> f64 {
+    if doses.len() < 8 { return health }
+    let left = demon_intoxicate(health, cost, wither, hunger, nausea, mut doses)
+    for i in 0..4 {
+        doses[4+i] = if doses[i] > 0 { 1 } else { 0 }
+    }
+    left
+}
+
+// Shadow's final tick still permits a blink. Query bending before
+// protection, since a callback can remove the caster or change a bind.
+priv const finalmarktime_op_bending: i32 = 1
+priv const finalmarktime_op_protection: i32 = 2
+
+pub fn finalmarktime_shadow(tick: i64, duration: i64) -> i64 {
+    if tick > duration { return 0 }
+    players_first(finalmarktime_op_bending, finalmarktime_op_protection.to_i64())
+}
+
+// Delivery order for a confirmed Possess finisher. The caster can still
+// receive the benefits if the target dies from the initial hit.
+priv const finalmarktime_op_eligible: i32 = 1
+priv const finalmarktime_op_wither: i32 = 2
+priv const finalmarktime_op_recheck: i32 = 3
+priv const finalmarktime_op_slow: i32 = 4
+priv const finalmarktime_op_world: i32 = 5
+priv const finalmarktime_op_impact: i32 = 6
+priv const finalmarktime_op_regenerate: i32 = 7
+priv const finalmarktime_op_resist: i32 = 8
+priv const finalmarktime_op_absorb: i32 = 9
+
+pub fn finalmarktime_finish(survived: bool) -> i64 {
+    let plan: i64 = players_first(finalmarktime_op_absorb, 0)
+    plan = players_first(finalmarktime_op_resist, plan)
+    plan = players_first(finalmarktime_op_regenerate, plan)
+    plan = players_first(finalmarktime_op_impact, plan)
+    plan = players_first(finalmarktime_op_world, plan)
+    if !survived { return plan }
+    plan = players_first(finalmarktime_op_slow, plan)
+    plan = players_first(finalmarktime_op_recheck, plan)
+    plan = players_first(finalmarktime_op_wither, plan)
+    plan = players_first(finalmarktime_op_eligible, plan)
+    plan
+}
+
+priv const finalmarktime_op_live: i32 = 1
+priv const finalmarktime_op_victim: i32 = 2
+priv const finalmarktime_op_recoil: i32 = 3
+
+pub fn finalmarktime_resistance(last: i64, tick: i64) -> i64 {
+    if last == tick { return 0 }
+    let plan: i64 = players_first(finalmarktime_op_recoil, 0)
+    plan = players_first(finalmarktime_op_victim, plan)
+    plan = players_first(finalmarktime_op_live, plan)
+    plan
+}
+
+// Infest snapshots durations and powers once. Restorative effects
+// recheck the field between applications. The enemy debuff does not.
+pub fn finalmarktime_infest(human: bool, dark: bool, monster: bool, healing: bool, harm: bool, damage: f64, defense_ticks: i32, defense: i32, attack_ticks: i32, attack: i32, mut effects: [i32]) -> i32 {
+    if effects.len() < 10 { return 0 }
+    let count = haunt_infest_effect(human, dark, monster, healing, harm, damage, defense_ticks, defense, attack_ticks, attack, mut effects)
+    effects[8] = if count > 1 { 1 } else { 0 }
+    effects[9] = if count > 1 { 2 } else { 1 }
+    count
+}
+
+// Nightmare always advances the display during expansion, and checks
+// the sneak state only after the expansion has stopped.
+priv const finalmarktime_op_expand: i32 = 1
+priv const finalmarktime_op_animate: i32 = 2
+priv const finalmarktime_op_held: i32 = 3
+
+pub fn finalmarktime_nightmare(age: i64, size: f64, radius: f64, victims: i32, duration: i64, power: i32, mut wave: [f64]) -> i64 {
+    if wave.len() < 7 { return 0 }
+    let state = haunt_nightmare(age, size, radius, victims, duration, power, mut wave)
+    if state == 0 { return finalmarktime_op_held.to_i64() }
+    wave[6] = if state == 2 { 1.0 } else { 0.0 }
+    players_first(finalmarktime_op_expand, finalmarktime_op_animate.to_i64())
+}
+

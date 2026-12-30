@@ -1,5 +1,7 @@
 package com.projectsevenhavens.earthbending.util;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Bukkit;
 
 import com.projectsevenhavens.ProjectSevenHavens;
@@ -14,10 +16,17 @@ public class EarthbendingManager implements Runnable {
 		this.plugin = plugin;
 	}
 
+	private final long tasks = BloodRules.physics_tasks(1);
+
 	@Override
 	public void run() {
-		RevertChecker.revertEarthBlocks();
-		Shockwave.progressAll();
-		Tremorsense.manage(Bukkit.getServer());
+		for (long plan = tasks; plan != 0; plan >>>= 4) {
+			switch ((int) (plan & 15)) {
+				case BloodRules.PHYSICS_OP_REVERT -> RevertChecker.revertEarthBlocks();
+				case BloodRules.PHYSICS_OP_SHOCK -> Shockwave.progressAll();
+				case BloodRules.PHYSICS_OP_TREMOR -> Tremorsense.manage(Bukkit.getServer());
+				default -> throw new IllegalStateException("Unknown bending task");
+			}
+		}
 	}
 }

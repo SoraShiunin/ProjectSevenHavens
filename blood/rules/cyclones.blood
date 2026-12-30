@@ -1,0 +1,147 @@
+// Neutral vortex, Vanish and the dark rush. Bukkit retains target handles,
+// route permissions and cancellable callbacks between native decisions.
+
+// Pull is stored in hundredths of a block per tick. The old one-second
+// default maps to the three-tick pulse, custom values retain their units.
+pub fn cyclones_vortex(cooldown: i64, duration: i64, radius: f64, pull: f64, level: i32, legacy: i64, mut plan: [f64], mut clock: [i64]) -> i32 {
+    if plan.len() < 4 || clock.len() < 1 { return 0 }
+    clock[0] = std.num.max(0, cooldown)
+    plan[0] = std.num.clamp(combo_ticks(duration), 1, 1200).to_f64()
+    plan[1] = fire_bound(radius, 0.0, 24.0)
+    plan[2] = fire_bound(pull / 100.0, 0.0, 1.5)
+    plan[3] = std.num.clamp(level, 0, 255).to_f64()
+    if legacy == 1 { return 3 }
+    std.num.clamp(legacy.to_f64() * 20.0, 1.0, 12000.0).to_i32()
+}
+
+pub fn cyclones_pulse(radius: f64, pull: f64, ticks: i32) -> i32 {
+    if !(radius > 0.0) || !radius.is_finite() || !pull.is_finite() { return 0 }
+    std.num.clamp(ticks, 1, 12000)
+}
+
+// Stable nearest-first selection after every eligibility callback. Retain
+// at most 128 entries, keeping equal distances in world iteration order.
+// As with Double.compare, NaNs sort after all real squared distances.
+pub fn cyclones_nearest(distances: [f64], mut order: [i32]) -> i32 {
+    let count: u64 = 0
+    let limit: u64 = std.num.min(order.len(), 128)
+    if limit == 0 { return 0 }
+    for i in 0..distances.len() {
+        let d = distances[i]
+        let low: u64 = 0
+        let high = count
+        while low < high {
+            let mid = low + (high - low) / 2
+            let previous = distances[order[mid].to_u64()]
+            if d < previous || (previous != previous && d == d) {
+                high = mid
+            } else {
+                low = mid + 1
+            }
+        }
+        if low >= limit { continue }
+        if count < limit { count += 1 }
+        let j = count - 1
+        while j > low {
+            order[j] = order[j-1]
+            j -= 1
+        }
+        order[low] = i.to_i32()
+    }
+    count.to_i32()
+}
+
+// Re-read the live bounding box after permission hooks. The pull ray
+// starts above the well but target range is relative to the well's base.
+pub fn cyclones_ray(distance2: f64, radius: f64, x: f64, y: f64, z: f64, fx: f64, fy: f64, fz: f64, mut ray: [f64]) -> bool {
+    if distance2 >= radius * radius || ray.len() < 4 { return false }
+    ray[0] = x - fx
+    ray[1] = y - fy
+    ray[2] = z - fz
+    ray[3] = 0.1
+    true
+}
+
+// The listener-adjusted vector has already passed spirit_vortex's speed
+// cap of five. Include the endpoint even for a stationary target.
+pub fn cyclones_route(x: f64, y: f64, z: f64, mut probes: [f64]) -> i32 {
+    let dist = std.f64.sqrt(x*x + y*y + z*z)
+    if !dist.is_finite() || dist > 5.2 { return 0 }
+    let count = std.num.max(1, std.f64.ceil(dist / 0.2).to_i32()).to_u64()
+    if count * 3 > probes.len() { return 0 }
+    for i in 0..count {
+        let fraction = (i+1).to_f64() / count.to_f64()
+        probes[i*3] = x*fraction
+        probes[i*3+1] = y*fraction
+        probes[i*3+2] = z*fraction
+    }
+    (count*3).to_i32()
+}
+
+// A charge frame may be skipped by the cosmetic roll without postponing
+// payment. Successful payment begins steering on the same tick.
+pub fn cyclones_charge(age: i64, duration: i64, held: bool, frequency: i32, mut frame: [f64]) -> i32 {
+    let phase = primal_charge(age, duration, held, false)
+    if phase != 0 { return phase }
+    if frame.len() < 4 { return -1 }
+    let progress = combo_progress(age * 50, duration)
+    frame[0] = std.num.max(1, frequency).to_f64()
+    frame[1] = 0.35 - 0.28 * progress
+    frame[2] = 0.5 + 0.5 * progress
+    frame[3] = 1.0 + (progress * 3.0).to_i32().to_f64()
+    0
+}
+
+// Freeze the drift limit before concealment callbacks but sample the
+// bending eye only afterwards. Keep the two potion checks independent.
+pub fn cyclones_veil(radius: f64, distance2: f64, frequency: i32, mut frame: [f64]) -> bool {
+    if frame.len() < 6 { return false }
+    let limit = fire_bound(radius, 0.0, 16.0)
+    if distance2 > limit*limit { return false }
+    frame[0] = limit
+    frame[1] = std.num.max(1, frequency).to_f64()
+    frame[2] = 2.0
+    frame[3] = 0.0
+    frame[4] = 0.5
+    frame[5] = 0.3
+    true
+}
+
+// Sample the midpoint of the actual event velocity, not the proposal.
+pub fn cyclones_drift(x: f64, y: f64, z: f64, displacement: f64, distance: f64, radius: f64, mut midpoint: [f64]) -> bool {
+    if midpoint.len() < 3 || !primal_drift(x*x + y*y + z*z, displacement, distance, radius) { return false }
+    midpoint[0] = x * 0.5
+    midpoint[1] = y * 0.5
+    midpoint[2] = z * 0.5
+    true
+}
+
+// First entry activates concealment, second entry handles a successful
+// blink. Both may extinguish the player, only the blink sounds on arrival.
+pub fn cyclones_arrival(blink: bool, valid: bool, extinguish: bool) -> i32 {
+    if !valid { return -1 }
+    let action: i32 = if blink { 2 } else { 1 }
+    if extinguish { action += 4 }
+    action
+}
+
+// Recheck the target after a confirmed hit and again after slowness.
+// Losing the target on the latter check skips poison but does not suppress
+// the impact burst if the caster's binding still holds.
+pub fn cyclones_hit(phase: i32, confirmed: bool, valid: bool, closing: bool) -> i32 {
+    if phase == 0 { return if confirmed && valid { 1 } else { 0 } }
+    if phase == 1 { return if valid { 2 } else { 3 } }
+    if phase == 2 && !closing && valid { return 4 }
+    0
+}
+
+// Motion shape and resistance retain the original rush plan. The hit body
+// is expanded against the current crouching pose, after direct motion.
+pub fn cyclones_rush(x: f64, y: f64, z: f64, speed: f64, age: i64, duration: f64, mut rush: [f64]) -> bool {
+    if rush.len() < 10 || !demon_rush(x, y, z, speed, age, duration, mut rush) { return false }
+    rush[6] = 1.0
+    rush[7] = 5.0
+    rush[8] = 0.05
+    rush[9] = 0.2
+    true
+}

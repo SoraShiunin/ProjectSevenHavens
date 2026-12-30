@@ -1,0 +1,85 @@
+// LightSpirit passives, preparation and protection. Event handlers revalidate
+// the world and recipient after each cancellable operation.
+pub fn ray_afterglow(duration_ms: i64, damage: f64, heal: f64, mut effects: [f64]) -> i32 {
+    if effects.len() < 2 { return 0 }
+    let duration = std.num.clamp(duration_ms, 0, 20000)
+    effects[0] = if damage.is_finite() { std.num.clamp(damage, 0.0, 100.0) } else { 0.0 }
+    effects[1] = if heal.is_finite() { std.num.clamp(heal / 13.0, 0.0, 100.0) } else { 0.0 }
+    std.num.max(1, (duration + 49) / 50).to_i32()
+}
+
+// Stable bounded insertion retains the nearest 64 candidates in encounter
+// order on ties. The cap applies before visibility and contact checks.
+pub fn ray_priority(distances: [f64], mut order: [i32]) -> i32 {
+    let count: u64 = 0
+    let limit = std.num.min(64, order.len())
+    if limit == 0 { return 0 }
+    for i in 0..distances.len() {
+        let d = distances[i]
+        let index = count
+        while index > 0 {
+            let previous = order[index - 1]
+            let other = distances[previous.to_u64()]
+            if !(d < other || (other != other && d == d)) { break }
+            if index < limit { order[index] = previous }
+            index -= 1
+        }
+        if index < limit { order[index] = i.to_i32() }
+        if count < limit { count += 1 }
+    }
+    count.to_i32()
+}
+
+// Light takes precedence over hostile or dark classification, even at full
+// health. Ineligible targets do not consume the pulse.
+pub fn ray_recipient(light: bool, dark: bool, monster: bool) -> i32 {
+    if light { return 1 }
+    if monster || dark { return -1 }
+    0
+}
+
+// Quote the event amount against the current health deficit before dispatch,
+// then cap the final health against the live attribute value after dispatch.
+pub fn ray_heal(current: f64, maximum: f64, amount: f64, commit: bool) -> f64 {
+    if !commit { return std.f64.minimum(amount, maximum - current) }
+    if !amount.is_finite() || amount <= 0.0 || amount > 100.0 { return current }
+    std.f64.minimum(maximum, current + amount)
+}
+
+pub fn ray_regeneration(power: i32, seconds: i64, mut effect: [i32]) -> bool {
+    if effect.len() < 2 { return false }
+    effect[0] = std.num.clamp(power, 0, 15)
+    effect[1] = std.num.clamp(seconds.to_f64() * 20.0, 1.0, 1200.0).to_i32()
+    true
+}
+
+// Prepare the descending ring only while it is above the floor. Expiration
+// is strictly after the last permitted tick, including a zero-duration cast.
+pub fn ray_safeguard(tick: i64, duration_ms: i64, pi: f64, mut ring: [f64]) -> bool {
+    if tick * 50 > std.num.min(60000, duration_ms) || ring.len() < 19 { return false }
+    let rotation = tick.to_f64()
+    ring[0] = 2.5 - rotation * 0.15
+    if ring[0] > 0.0 {
+        for i in 0..18 {
+            let degrees = i.to_i32() * 20 - 180
+            ring[i + 1] = degrees.to_f64() * pi / 180.0 + rotation
+        }
+    }
+    true
+}
+
+// A long custom charge retains a full second to punch. A short preparation
+// still includes tick 200. Only the first ready tick emits the cue.
+pub fn ray_charge(age: i64, charge_ticks: i64, was_ready: bool) -> i32 {
+    if age > std.num.max(200, charge_ticks + 20) { return -1 }
+    if age < charge_ticks { return 0 }
+    if was_ready { 2 } else { 1 }
+}
+
+// Shared eligibility for blessings, healing shots, fragments and the dome.
+// An owner can receive their own effects in creative mode. Other accepted
+// targets still require a live visibility check on the server.
+pub fn ray_visibility(owner: bool, player: bool, online: bool, spectator: bool, creative: bool) -> i32 {
+    if player && (!online || spectator || (creative && !owner)) { return -1 }
+    if owner { 1 } else { 0 }
+}

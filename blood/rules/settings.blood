@@ -1,0 +1,215 @@
+// Startup upgrades and reload-time validation. The adapter supplies the YAML
+// types and keeps saved keys distinct from entries inherited from defaults.
+
+// Each row has expected type, actual type and a combo-window flag. Preserve the
+// first invalid key for diagnostics and reject the entire overlay on any error.
+pub fn settings_owner(tags: [i32], numbers: [i64]) -> i32 {
+    if tags.len() != numbers.len() * 3 { return -2 }
+    for i in 0..numbers.len() {
+        let j = i * 3
+        if tags[j] == 4 && tags[j + 1] == 4 { continue }
+        if !profile_override(tags[j], tags[j + 1], numbers[i], tags[j + 2] != 0) {
+            return i.to_i32()
+        }
+    }
+    -1
+}
+
+// Compare canonical Double.doubleToLongBits values. This retains Double.compare
+// semantics for signed zero and NaN. Compact the accepted rows before returning.
+pub fn settings_stamina(mut pairs: [i64]) -> i32 {
+    if pairs.len() % 2 != 0 { return -1 }
+    let count: u64 = 0
+    for i in 0..(pairs.len() / 2) {
+        if pairs[i * 2] != pairs[i * 2 + 1] { continue }
+        pairs[count] = i.to_i64()
+        count += 1
+    }
+    count.to_i32()
+}
+
+// Ability bundle upgrades may use the older inline defaults only on servers
+// without the first marker. An explicit historical value always takes priority.
+pub fn settings_default_sources(revision: i32) -> i32 {
+    if revision >= 2 { return 0 }
+    if revision < 1 { return 3 }
+    1
+}
+
+// Saved values are compared recursively by the YAML adapter. A missing value,
+// a customized historic key or a non-stock list must survive the migration.
+pub fn settings_defaults(sources: i32, mut matches: [i32]) -> i32 {
+    let count: u64 = 0
+    for i in 0..matches.len() {
+        if (sources & matches[i]) != 0 {
+            matches[count] = i.to_i32()
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+// For an old version, stamp even a customized list so deliberately restoring
+// the previous default later cannot trigger another upgrade.
+pub fn settings_list(revision: i32, primary: bool, alternate: bool) -> i32 {
+    if revision >= 1 { return 0 }
+    if primary && alternate { return 2 }
+    1
+}
+
+priv const settings_op_costs: i32 = 1
+priv const settings_op_earth: i32 = 2
+priv const settings_op_terrain: i32 = 3
+priv const settings_op_technique: i32 = 4
+priv const settings_op_charged: i32 = 5
+priv const settings_op_combustion: i32 = 6
+
+// Values are explicit numeric scalars, with NaN for absent or mistyped keys.
+// Edits use Bukkit's original numeric types, since an integral double can be
+// semantically different from an integer when read back from configuration.
+priv const settings_integer: i32 = 1
+priv const settings_decimal: i32 = 2
+priv const settings_delete: i32 = 3
+priv const settings_disable: i32 = 4
+priv const settings_bundled: i32 = 5
+
+priv fn settings_upgrade(mut values: [f64], mut edits: [i32], index: u64, old: f64, replacement: f64, action: i32) {
+    if values[index] == old {
+        values[index] = replacement
+        edits[index] = action
+    }
+}
+
+// One call per revision group. Return the new marker, zero for an already
+// upgraded group, or -1 for a mismatched adapter layout.
+pub fn settings_tuning(group: i32, revision: i32, mut values: [f64], mut edits: [i32]) -> i32 {
+    if values.len() != edits.len() { return -1 }
+    if group == settings_op_combustion {
+        if values.len() != 1 { return -1 }
+        if revision >= 2 { return 0 }
+        // After the first upgrade a speed of 50 is an explicit choice.
+        if (revision < 1 && values[0] == 50.0) || values[0] == 42.5 {
+            edits[0] = settings_bundled
+        }
+        return 2
+    }
+    if revision >= 1 { return 0 }
+    if group == settings_op_costs {
+        if values.len() != 2 { return -1 }
+        settings_upgrade(mut values, mut edits, 0, 24.0, 120.0, settings_decimal) // Abilities.Bloodbending.AddTarget
+        settings_upgrade(mut values, mut edits, 1, 16.0, 80.0, settings_decimal) // Abilities.Bloodbending.PerSecond
+        return 1
+    }
+    if group == settings_op_earth {
+        if values.len() != 3 { return -1 }
+        settings_upgrade(mut values, mut edits, 0, 1.2, 0.9, settings_decimal) // Abilities.Earth.Push.Speed
+        settings_upgrade(mut values, mut edits, 1, 1.2, 0.9, settings_decimal) // Abilities.Earth.MetalClips.Shoot.Speed
+        settings_upgrade(mut values, mut edits, 2, 50.0, 67.0, settings_integer) // Abilities.Earth.EarthSmash.Shoot.AnimationInterval
+        return 1
+    }
+    if group == settings_op_terrain {
+        if values.len() != 29 { return -1 }
+        // An absent match switch, like explicit true, used the old Water speed.
+        if values[1] == 10.0 && values[0] != 0.0 {
+            edits[0] = settings_disable
+            edits[1] = settings_integer
+            values[1] = 5.0
+        }
+        settings_upgrade(mut values, mut edits, 2, 300000.0, 120000.0, settings_integer) // Properties.Earth.RevertCheckTime
+        settings_upgrade(mut values, mut edits, 3, 2000.0, 120000.0, settings_integer) // Abilities.Air.AirBreath.TempBlockRevertTime
+        settings_upgrade(mut values, mut edits, 4, 60.0, 2400.0, settings_integer) // Abilities.Air.AirBlast.CoolingTicks
+        settings_upgrade(mut values, mut edits, 5, 1500.0, 120000.0, settings_integer) // Abilities.Earth.Passive.Duration
+        settings_upgrade(mut values, mut edits, 6, 6000.0, 120000.0, settings_integer) // Abilities.Earth.EarthFold.Duration
+        settings_upgrade(mut values, mut edits, 7, 6000.0, 120000.0, settings_integer) // Abilities.Earth.RaiseEarth.Duration
+        settings_upgrade(mut values, mut edits, 8, 6000.0, 120000.0, settings_integer) // Abilities.Earth.Collapse.Duration
+        settings_upgrade(mut values, mut edits, 9, 6000.0, 120000.0, settings_integer) // Abilities.Earth.EarthDome.Duration
+        settings_upgrade(mut values, mut edits, 10, 300000.0, 120000.0, settings_integer) // Abilities.Earth.Catapult.TerrainRevert
+        settings_upgrade(mut values, mut edits, 11, 3000.0, 120000.0, settings_integer) // Abilities.Earth.EarthArmor.WallDuration
+        settings_upgrade(mut values, mut edits, 12, 300000.0, 120000.0, settings_integer) // Abilities.Earth.EarthPillars.Duration
+        settings_upgrade(mut values, mut edits, 13, 300000.0, 120000.0, settings_integer) // Abilities.Earth.EarthTunnel.RevertCheckTime
+        settings_upgrade(mut values, mut edits, 14, 10000.0, 120000.0, settings_integer) // Abilities.Earth.LavaFlow.ShiftCleanupDelay
+        settings_upgrade(mut values, mut edits, 15, 15500.0, 120000.0, settings_integer) // Abilities.Earth.LavaFlow.ClickLavaCleanupDelay
+        settings_upgrade(mut values, mut edits, 16, 5000.0, 120000.0, settings_integer) // Abilities.Earth.LavaFlow.ClickLandCleanupDelay
+        settings_upgrade(mut values, mut edits, 17, 180000.0, 120000.0, settings_integer) // Abilities.Water.Plantbending.RegrowTime
+        settings_upgrade(mut values, mut edits, 18, 5000.0, 120000.0, settings_integer) // Abilities.Water.IceBridge.SectionLifetime
+        settings_upgrade(mut values, mut edits, 19, 10000.0, 120000.0, settings_integer) // Abilities.Water.FrostBreath.Snow.Duration
+        settings_upgrade(mut values, mut edits, 20, 36000.0, 120000.0, settings_integer) // Abilities.Water.Surge.Wall.SolidifyLava.Duration
+        settings_upgrade(mut values, mut edits, 21, 36000.0, 120000.0, settings_integer) // Abilities.Water.Surge.Wave.SolidifyLava.Duration
+        settings_upgrade(mut values, mut edits, 22, 1800.0, 120000.0, settings_integer) // Abilities.Water.Surge.Wave.IceRevertTime
+        settings_upgrade(mut values, mut edits, 23, 600000.0, 120000.0, settings_integer) // Abilities.Water.Torrent.RevertTime
+        settings_upgrade(mut values, mut edits, 24, 300000.0, 120000.0, settings_integer) // Abilities.Fire.HeatControl.Melt.RevertTime
+        settings_upgrade(mut values, mut edits, 25, 12000.0, 120000.0, settings_integer) // Abilities.Fire.HeatControl.Solidify.RevertTime
+        settings_upgrade(mut values, mut edits, 26, 16.0, 256.0, settings_integer) // Abilities.Water.IceBridge.MaxSections
+        settings_upgrade(mut values, mut edits, 27, 400.0, 2400.0, settings_integer) // Abilities.Fire.Combustion.RevertTicks
+        settings_upgrade(mut values, mut edits, 28, 1.0, 0.0, settings_disable) // Abilities.Water.FrostBreath.Snow.Lasting
+        return 1
+    }
+    if group == settings_op_technique {
+        if values.len() != 24 { return -1 }
+        settings_upgrade(mut values, mut edits, 0, 10.0, 0.0, settings_delete) // Abilities.Air.EchoCast.Charge
+        settings_upgrade(mut values, mut edits, 1, 5.0, 0.0, settings_delete) // Abilities.Air.SlipstreamStep.Charge
+        settings_upgrade(mut values, mut edits, 2, 20.0, 0.0, settings_delete) // Abilities.Air.SlipstreamStep.Timeout
+        settings_upgrade(mut values, mut edits, 3, 20.0, 12.0, settings_integer) // Abilities.Earth.LavaDisc.Formation
+        settings_upgrade(mut values, mut edits, 4, 4.0, 6.0, settings_integer) // Abilities.Earth.LavaDisc.SelectRange
+        settings_upgrade(mut values, mut edits, 5, 9.0, 12.0, settings_integer) // Abilities.Fire.LightningSpan.Range
+        settings_upgrade(mut values, mut edits, 6, 6.0, 10.0, settings_integer) // Abilities.Fire.LightningSpan.Length
+        settings_upgrade(mut values, mut edits, 7, 30.0, 80.0, settings_integer) // Abilities.Fire.LightningSpan.Timeout
+        settings_upgrade(mut values, mut edits, 8, 14.0, 8.0, settings_integer) // Abilities.Fire.LightningSpan.Warning
+        settings_upgrade(mut values, mut edits, 9, 13.0, 0.0, settings_delete) // Abilities.Fire.TwinCrescents.Charge
+        settings_upgrade(mut values, mut edits, 10, 30.0, 0.0, settings_delete) // Abilities.Fire.TwinCrescents.Timeout
+        settings_upgrade(mut values, mut edits, 11, 6.0, 10.0, settings_integer) // Abilities.Fire.TwinCrescents.Range
+        settings_upgrade(mut values, mut edits, 12, 2.0, 1.35, settings_decimal) // Abilities.Fire.TwinCrescents.Offset
+        settings_upgrade(mut values, mut edits, 13, 0.4, 0.8, settings_decimal) // Abilities.Fire.TwinCrescents.Speed
+        settings_upgrade(mut values, mut edits, 14, 3.0, 6.0, settings_integer) // Abilities.Fire.TwinCrescents.Damage
+        settings_upgrade(mut values, mut edits, 15, 20.0, 40.0, settings_integer) // Abilities.Fire.TwinCrescents.Burn
+        settings_upgrade(mut values, mut edits, 16, 6.0, 10.0, settings_integer) // Abilities.Water.IceShelf.SelectRange
+        settings_upgrade(mut values, mut edits, 17, 5.0, 8.0, settings_integer) // Abilities.Water.IceShelf.Range
+        settings_upgrade(mut values, mut edits, 18, 40.0, 120.0, settings_integer) // Abilities.Water.IceShelf.Timeout
+        settings_upgrade(mut values, mut edits, 19, 8.0, 0.0, settings_delete) // Abilities.Water.IceShelf.Preview
+        settings_upgrade(mut values, mut edits, 20, 9.0, 12.0, settings_integer) // Abilities.Water.VineSwing.Range
+        settings_upgrade(mut values, mut edits, 21, 4.0, 2.0, settings_integer) // Abilities.Water.VineSwing.MinimumRange
+        settings_upgrade(mut values, mut edits, 22, 8.0, 0.0, settings_delete) // Abilities.Water.VineSwing.Charge
+        settings_upgrade(mut values, mut edits, 23, 30.0, 50.0, settings_integer) // Abilities.Water.VineSwing.Duration
+        return 1
+    }
+    if group == settings_op_charged {
+        if values.len() != 4 { return -1 }
+        settings_upgrade(mut values, mut edits, 0, 1900.0, 2200.0, settings_integer) // Abilities.Fire.Lightning.ChargeTime
+        settings_upgrade(mut values, mut edits, 1, 300.0, 3000.0, settings_integer) // Abilities.Fire.LightningStream.ChargeTime
+        settings_upgrade(mut values, mut edits, 2, 2000.0, 600.0, settings_integer) // Abilities.Water.FrostBreath.BreathDuration
+        settings_upgrade(mut values, mut edits, 3, 80.0, 10.0, settings_integer) // Abilities.Water.FrostBreath.SlowTicks
+        return 1
+    }
+    -1
+}
+
+// Keys retain original UTF-16 lengths. Avoid crossing into the next name even
+// when a custom key is only a prefix of one of the recognized suffixes.
+priv fn settings_avatar_suffix(units: [i32], end: u64, size: u64, suffix: str) -> bool {
+    size >= suffix.len() && general_token(units, suffix, end - suffix.len())
+}
+
+pub fn settings_avatar(units: [i32], mut plan: [i32]) -> bool {
+    let pos: u64 = 0
+    for i in 0..plan.len() {
+        if plan[i] < 0 { return false }
+        let size = plan[i].to_u64()
+        let end = pos + size
+        if end > units.len() { return false }
+        if (size >= 13 && general_token(units, "PotionEffects", pos)) || (size >= 15 && general_token(units, "PowerMultiplier", pos)) {
+            plan[i] = -1
+        } else if settings_avatar_suffix(units, end, size, "IsAvatarStateToggle") {
+            plan[i] = 1
+        } else if settings_avatar_suffix(units, end, size, "AirBlast.Push.Entities") {
+            plan[i] = 2
+        } else if settings_avatar_suffix(units, end, size, "AirBlast.Push.Self") {
+            plan[i] = 3
+        } else if settings_avatar_suffix(units, end, size, "Push") {
+            plan[i] = 4
+        } else {
+            plan[i] = 0
+        }
+        pos = end
+    }
+    pos == units.len()
+}

@@ -78,10 +78,7 @@ public class TempArmor {
 	 *            - can be set later.
 	 */
 	public TempArmor(final LivingEntity entity, long duration, final CoreAbility ability, final ItemStack[] armorItems) {
-		if (duration <= 0) {
-			duration = defaultDuration;
-		}
-
+		duration = BloodRules.vest_lifetime(duration, defaultDuration);
 		this.entity = entity;
 		this.startTime = System.currentTimeMillis();
 		this.duration = duration;
@@ -108,17 +105,25 @@ public class TempArmor {
 	public List<ItemStack> filterArmor(final List<ItemStack> drops) {
 		final List<ItemStack> newDrops = new ArrayList<>(drops);
 		var layers = INSTANCES.get(entity);
-		if (layers == null || !layers.contains(this)) return newDrops;
+		var liveBranch671 = BloodGate.TempArmor_filterArmor_branch1.observe(layers == null);
+		if (liveBranch671.probe == 2) liveBranch671 = liveBranch671.observe(layers.contains(this));
+		if (liveBranch671.accept()) return newDrops;
 		for (int i = 0; i < SLOTS.length; i++) {
 			var owner = owner(layers, i);
 			if (owner == null) continue;
 			int count = removeBorrowedDrops(newDrops, owner.newArmor[i]);
-			if (count != 1 || oldArmor[i] == null) continue;
-			if (entity instanceof Player player) {
+			boolean displaced = false, valid = true, conflict = false;
+			if (count == 1 && oldArmor[i] != null && entity instanceof Player player) {
 				var current = clean(player.getInventory().getItem(SLOTS[i]));
-				if (current != null && !owner.ownsItem(current, i) || !EquipmentRecovery.matches(player, i, owner.receipts[i])
-						|| EquipmentRecovery.duplicate(player, owner.newArmor[i], current != null)) continue;
+				displaced = current != null && !owner.ownsItem(current, i);
+				var decision1128 = BloodGate.TempArmor_filterArmor_decision1.observe(displaced);
+				if (decision1128.probe == 2) decision1128 = decision1128.observe(EquipmentRecovery.matches(player, i, owner.receipts[i]));
+				valid = decision1128.accept();
+				var decision1129 = BloodGate.TempArmor_filterArmor_decision2.observe(valid);
+				if (decision1129.probe == 2) decision1129 = decision1129.observe(EquipmentRecovery.duplicate(player, owner.newArmor[i], current != null));
+				conflict = decision1129.accept();
 			}
+			if (!BloodRules.recover_filter_drop(count, oldArmor[i] != null, displaced, valid, conflict)) continue;
 			newDrops.add(oldArmor[i].clone());
 		}
 		return newDrops;
@@ -159,17 +164,36 @@ public class TempArmor {
 	}
 
 	static String tag(ItemStack item) {
-		if (item == null || !item.hasItemMeta()) return null;
+		var liveBranch672 = BloodGate.TempArmor_tag_branch1.observe(item == null);
+		if (liveBranch672.probe == 2) liveBranch672 = liveBranch672.observe(item.hasItemMeta());
+		if (liveBranch672.accept()) return null;
 		var data = item.getItemMeta().getPersistentDataContainer();
 		return data.has(BORROWED, PersistentDataType.STRING) ? data.get(BORROWED, PersistentDataType.STRING) : null;
 	}
 
 	public static boolean isBorrowed(ItemStack item) {
-		return item != null && item.hasItemMeta() && item.getItemMeta().getPersistentDataContainer().has(BORROWED);
+		var policy = BloodGate.TempArmor_isBorrowed;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> item != null;
+		        case 2 -> item.hasItemMeta();
+		        case 3 -> item.getItemMeta().getPersistentDataContainer().has(BORROWED);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	private boolean ownsItem(ItemStack item, int slot) {
-		return newArmor[slot] != null && newArmor[slot].equals(item);
+		var policy = BloodGate.TempArmor_ownsItem;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> newArmor[slot] != null;
+		        case 2 -> newArmor[slot].equals(item);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/** Negative means a duplicate or changed token. Never use that drop as proof of displacement. */
@@ -181,10 +205,9 @@ public class TempArmor {
 		for (var it = drops.iterator(); it.hasNext();) {
 			var item = it.next();
 			if (!token.equals(tag(item))) continue;
-			if (installed.equals(item)) {
-				it.remove();
-				matches = matches == 0 ? 1 : -1;
-			} else matches = -1;
+			int evidence = BloodRules.vest_drop(matches, installed.equals(item));
+			if ((evidence & 1) != 0) it.remove();
+			matches = evidence >> 1;
 		}
 		return matches;
 	}
@@ -195,10 +218,13 @@ public class TempArmor {
 		int dropped = removeBorrowedDrops(drops, installed);
 		var current = clean(player.getInventory().getItem(SLOTS[slot]));
 		boolean ours = installed.equals(current);
-		if (dropped < 0 || !ours && (current != null || dropped != 1)
-				|| EquipmentRecovery.duplicate(player, installed, ours)) return;
-		if (EquipmentRecovery.exchange(player, slot, current, keepInventory ? original : null, receipt, null)
-				&& !keepInventory && original != null) drops.add(original.clone());
+		int settlement = BloodRules.terrain_death_armor(dropped, ours, current == null, keepInventory, original != null);
+		var gate2352 = BloodGate.TempArmor_settlePlayerDeath_gate1.observe(settlement == 0);
+		if (gate2352.probe == 2) gate2352 = gate2352.observe(EquipmentRecovery.duplicate(player, installed, ours));
+		if (gate2352.accept()) return;
+		var liveBranch673 = BloodGate.TempArmor_settlePlayerDeath_branch1.observe(EquipmentRecovery.exchange(player, slot, current, settlement == 1 ? original : null, receipt, null));
+		if (liveBranch673.probe == 2) liveBranch673 = liveBranch673.observe(settlement == 2);
+		if (liveBranch673.accept()) drops.add(original.clone());
 	}
 
 	/** Restore only provable, inactive player slots from the native player save. */
@@ -207,12 +233,33 @@ public class TempArmor {
 	}
 
 	private static TempArmor owner(List<TempArmor> layers, int slot) {
-		if (layers == null || slot < 0 || slot >= SLOTS.length) return null;
-		for (int i = layers.size() - 1; i >= 0; i--) {
-			TempArmor layer = layers.get(i);
-			if (layer.newArmor[slot] != null) return layer;
+		var gate2353 = BloodGate.TempArmor_owner_gate1.observe(layers == null);
+		if (gate2353.probe == 2) gate2353 = gate2353.observe(slot < 0);
+		if (gate2353.probe == 3) gate2353 = gate2353.observe(slot >= SLOTS.length);
+		if (gate2353.accept()) return null;
+		int index = visibleSlots(layers)[slot];
+		return index < 0 ? null : layers.get(index);
+	}
+
+	// Resolve all four slot owners before receipt preparation. Discard these
+	// indices before any write, which can run a nested equipment callback.
+	private static int[] visibleSlots(List<TempArmor> layers) {
+		return visibleSlots(layers, null, null);
+	}
+
+	private static int[] visibleSlots(List<TempArmor> layers, TempArmor writer, ItemStack[] next) {
+		int[] masks = new int[layers.size()];
+		int writing = -1, incoming = 0;
+		if (next != null) for (int i = 0; i < next.length; i++) if (next[i] != null) incoming |= 1 << i;
+		for (int i = 0; i < masks.length; i++) {
+			if (layers.get(i) == writer) writing = i;
+			var items = layers.get(i).newArmor;
+			for (int slot = 0; slot < SLOTS.length; slot++)
+				if (items[slot] != null) masks[i] |= 1 << slot;
 		}
-		return null;
+		int[] owners = new int[SLOTS.length * 2 + masks.length];
+		if (!BloodRules.vest_slots(masks, writing, incoming, owners)) throw new IllegalStateException("Invalid equipment layout");
+		return owners;
 	}
 
 	public static boolean covers(LivingEntity entity, int slot) {
@@ -221,14 +268,18 @@ public class TempArmor {
 
 	public void setArmor(final ItemStack[] armor) {
 		var layers = INSTANCES.get(entity);
-		if (layers == null || layers.getLast() != this) return;
+		var liveBranch674 = BloodGate.TempArmor_setArmor_branch1.observe(layers == null);
+		if (liveBranch674.probe == 2) liveBranch674 = liveBranch674.observe(layers.getLast() != this);
+		if (liveBranch674.accept()) return;
 		if (!trySetArmor(armor)) revert();
 	}
 
 	/** A rejected extension must not consume a clip or remove already approved bands. */
 	public boolean trySetArmor(final ItemStack[] armor) {
 		var layers = INSTANCES.get(entity);
-		if (layers == null || layers.getLast() != this) return false;
+		var liveBranch675 = BloodGate.TempArmor_trySetArmor_branch1.observe(layers == null);
+		if (liveBranch675.probe == 2) liveBranch675 = liveBranch675.observe(layers.getLast() != this);
+		if (liveBranch675.accept()) return false;
 		var equipment = entity.getEquipment();
 		if (equipment == null || armor != null && armor.length != SLOTS.length
 				|| entity instanceof Player player && (!player.isOnline() || player.isDead() || Bukkit.getPlayer(player.getUniqueId()) != player)) {
@@ -237,24 +288,34 @@ public class TempArmor {
 		ItemStack[] next = new ItemStack[4];
 		ItemStack[] current = new ItemStack[4];
 		byte[][] prepared = new byte[4][];
+		int[] slots = visibleSlots(layers);
 		// Preflight every requested slot before changing the first one. Uncovered
 		// slots and unrelated pending records do not block a partial armor set.
 		for (int i = 0; i < SLOTS.length; i++) {
 			next[i] = armor == null ? null : clean(armor[i]);
-			if (next[i] == null && newArmor[i] == null) continue;
-			TempArmor visible = owner(layers, i);
+			var gate2354 = BloodGate.TempArmor_trySetArmor_gate1.observe(next[i] == null);
+			if (gate2354.probe == 2) gate2354 = gate2354.observe(newArmor[i] == null);
+			if (gate2354.accept()) continue;
+			TempArmor visible = slots[i] < 0 ? null : layers.get(slots[i]);
 			current[i] = clean(equipment.getItem(SLOTS[i]));
-			if (visible != null && !visible.ownsItem(current[i], i)
-					|| visible == null && isBorrowed(current[i])
-					|| entity instanceof Player player && (!EquipmentRecovery.matches(player, i, visible == null ? null : visible.receipts[i])
-							|| visible != null && EquipmentRecovery.duplicate(player, current[i], true))) {
-				return false;
+			boolean matched = visible != null && visible.ownsItem(current[i], i);
+			boolean borrowed = visible == null && isBorrowed(current[i]);
+			boolean receipt = true, duplicate = false;
+			if ((matched || visible == null && !borrowed) && entity instanceof Player player) {
+				receipt = EquipmentRecovery.matches(player, i, visible == null ? null : visible.receipts[i]);
+				var decision1130 = BloodGate.TempArmor_trySetArmor_decision1.observe(receipt);
+				if (decision1130.probe == 2) decision1130 = decision1130.observe(visible != null);
+				if (decision1130.probe == 3) decision1130 = decision1130.observe(EquipmentRecovery.duplicate(player, current[i], true));
+				duplicate = decision1130.accept();
 			}
-			if (visible == null) oldArmor[i] = current[i];
-			if (next[i] == null) continue;
+			int plan = BloodRules.recover_preflight(visible != null, matched, borrowed, receipt, duplicate,
+					next[i] != null, newArmor[i] != null);
+			if (plan < 0) return false;
+			if ((plan & BloodRules.RECOVER_OP_CAPTURE) != 0) oldArmor[i] = current[i];
+			if ((plan & (BloodRules.RECOVER_OP_NEW_TOKEN | BloodRules.RECOVER_OP_REUSE_TOKEN)) == 0) continue;
 			var meta = next[i].getItemMeta();
 			meta.setUnbreakable(true);
-			String token = newArmor[i] == null ? UUID.randomUUID().toString() : tag(newArmor[i]);
+			String token = (plan & BloodRules.RECOVER_OP_NEW_TOKEN) != 0 ? UUID.randomUUID().toString() : tag(newArmor[i]);
 			meta.getPersistentDataContainer().set(BORROWED, PersistentDataType.STRING, token);
 			if (!next[i].setItemMeta(meta)) return false;
 			if (entity instanceof Player player) {
@@ -265,11 +326,20 @@ public class TempArmor {
 
 		for (int i = 0; i < SLOTS.length && INSTANCES.get(entity) == layers && layers.getLast() == this; i++) {
 			if (Objects.equals(newArmor[i], next[i])) continue;
-			var previous = owner(layers, i);
-			var beneath = owner(layers.subList(0, layers.size() - 1), i);
-			var wanted = next[i] != null ? next[i] : beneath == null ? oldArmor[i] : beneath.newArmor[i];
+			slots = visibleSlots(layers, this, next);
+			var previous = slots[i] == -1 ? null : layers.get(slots[i]);
+			int source = slots[i + SLOTS.length];
+			var wanted = switch (source) {
+				case -2 -> next[i];
+				case -1 -> oldArmor[i];
+				default -> layers.get(source).newArmor[i];
+			};
 			if (entity instanceof Player player) {
-				var after = next[i] != null ? prepared[i] : beneath == null ? null : beneath.receipts[i];
+				var after = switch (source) {
+					case -2 -> prepared[i];
+					case -1 -> null;
+					default -> layers.get(source).receipts[i];
+				};
 				if (!EquipmentRecovery.exchange(player, i, current[i], wanted, previous == null ? null : previous.receipts[i], after)) {
 					revert();
 					return false;
@@ -311,7 +381,9 @@ public class TempArmor {
 	 */
 	public void revert(List<ItemStack> drops, boolean keepInv) {
 		var layers = INSTANCES.get(entity);
-		if (layers == null || !layers.contains(this)) return;
+		var liveBranch676 = BloodGate.TempArmor_revert_branch1.observe(layers == null);
+		if (liveBranch676.probe == 2) liveBranch676 = liveBranch676.observe(layers.contains(this));
+		if (liveBranch676.accept()) return;
 		// Death displaces every layer at once. Settle each actually borrowed slot once,
 		// before an ability's removal callback can retire a sibling without its drop list.
 		var before = List.copyOf(layers);
@@ -327,25 +399,29 @@ public class TempArmor {
 			ItemStack current = equipment == null ? null : clean(equipment.getItem(SLOTS[i]));
 			ItemStack original = oldArmor[i];
 			boolean ours = previous.ownsItem(current, i);
-			if (entity instanceof Player player) {
-				if (drops != null) {
-					settlePlayerDeath(player, i, previous.newArmor[i], original, previous.receipts[i], drops, keepInv);
-				} else if (ours && !EquipmentRecovery.duplicate(player, previous.newArmor[i], true)) {
+			boolean playerSlot = entity instanceof Player;
+			int dropped = playerSlot ? 0 : removeBorrowedDrops(drops, previous.newArmor[i]);
+			int action = BloodRules.recover_retire_slot(playerSlot, drops != null, keepInv, equipment != null,
+					ours, current == null, dropped, original != null);
+			if (action == BloodRules.RECOVER_OP_PLAYER_DEATH) {
+				settlePlayerDeath((Player) entity, i, previous.newArmor[i], original, previous.receipts[i], drops, keepInv);
+			} else if (action == BloodRules.RECOVER_OP_PLAYER_EXCHANGE) {
+				var player = (Player) entity;
+				if (!EquipmentRecovery.duplicate(player, previous.newArmor[i], true))
 					EquipmentRecovery.exchange(player, i, current, visible == null ? original : visible.newArmor[i],
 							previous.receipts[i], visible == null ? null : visible.receipts[i]);
-				}
+			} else if (action == BloodRules.RECOVER_OP_MOB_RESTORE) {
+				equipment.setItem(SLOTS[i], clean(visible == null ? original : visible.newArmor[i]));
 			} else {
-				int dropped = removeBorrowedDrops(drops, previous.newArmor[i]);
-				if (drops != null && !keepInv) {
-					if (dropped == 1 && original != null) drops.add(original.clone());
-					if (ours) equipment.setItem(SLOTS[i], null);
-				} else if (equipment != null && (ours || current == null)) {
-					equipment.setItem(SLOTS[i], clean(visible == null ? original : visible.newArmor[i]));
-				}
+				if ((action & BloodRules.RECOVER_OP_MOB_DROP) != 0) drops.add(original.clone());
+				if ((action & BloodRules.RECOVER_OP_MOB_CLEAR) != 0) equipment.setItem(SLOTS[i], null);
 			}
 		}
 		for (TempArmor retired : drops == null ? List.of(this) : before) {
-			if (retired.removeAbilOnForceRevert && retired.ability != null && !retired.ability.isRemoved())
+			var effectGate454 = BloodGate.TempArmor_revert_effect1.observe(retired.removeAbilOnForceRevert);
+			if (effectGate454.probe == 2) effectGate454 = effectGate454.observe(retired.ability != null);
+			if (effectGate454.probe == 3) effectGate454 = effectGate454.observe(retired.ability.isRemoved());
+			if (effectGate454.accept())
 				retired.ability.remove();
 		}
 	}
@@ -356,11 +432,27 @@ public class TempArmor {
 			var layers = INSTANCES.get(entity);
 			if (layers == null) continue;
 			var equipment = entity.getEquipment();
+			int[] slots = null;
 			for (TempArmor armor : List.copyOf(layers)) {
-				boolean lost = equipment == null || !entity.isValid() || entity.isDead();
-				for (int i = 0; !lost && i < SLOTS.length; i++)
-					lost = owner(layers, i) == armor && !armor.ownsItem(equipment.getItem(SLOTS[i]), i);
-				if (lost || tick - armor.startTick > (armor.duration - 1L) / 50L) armor.revert();
+				int inspect = -1, confirmed = 0;
+				var gate2355 = BloodGate.TempArmor_cleanup_gate1.observe(equipment != null);
+				if (gate2355.probe == 2) gate2355 = gate2355.observe(entity.isValid());
+				if (gate2355.probe == 3) gate2355 = gate2355.observe(entity.isDead());
+				if (gate2355.accept()) {
+					if (slots == null) slots = visibleSlots(layers);
+					int layer = 0;
+					while (layer < layers.size() && layers.get(layer) != armor) layer++;
+					inspect = layer == layers.size() ? 0 : slots[SLOTS.length * 2 + layer];
+					for (int i = 0; i < SLOTS.length; i++) {
+						if ((inspect & (1 << i)) == 0) continue;
+						if (!armor.ownsItem(equipment.getItem(SLOTS[i]), i)) break;
+						confirmed |= 1 << i;
+					}
+				}
+				if (BloodRules.vest_retire(tick, armor.startTick, armor.duration, inspect, confirmed)) {
+					slots = null; // Reversion may trigger a nested equipment write.
+					armor.revert();
+				}
 			}
 		}
 	}
@@ -382,7 +474,15 @@ public class TempArmor {
 	 * @return If the entity has temporary armor on
 	 */
 	public static boolean hasTempArmor(final LivingEntity entity) {
-		return INSTANCES.containsKey(entity) && !INSTANCES.get(entity).isEmpty();
+		var policy = BloodGate.TempArmor_hasTempArmor;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> INSTANCES.containsKey(entity);
+		        case 2 -> INSTANCES.get(entity).isEmpty();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/**

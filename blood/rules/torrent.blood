@@ -1,0 +1,335 @@
+// Torrent, OctopusForm, WaterRing, Surge and WaterSpout.
+// The host applies each decision before the next protection or damage callback.
+priv fn torrent_limit(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    x
+}
+
+// A portable source first rises to the rim's block level, then follows it.
+pub fn torrent_gather(dx: f64, dy: f64, dz: f64, level: bool, reach: f64, mut step: [f64]) -> i32 {
+    if step.len() < 3 { return -1 }
+    if dx*dx + dy*dy + dz*dz > reach*reach { return -1 }
+    let x = if level { dx } else { 0.0 }
+    let z = if level { dz } else { 0.0 }
+    let d2 = x*x + dy*dy + z*z
+    let scale = if d2 > 1.0 { std.f64.sqrt(d2) } else { 1.0 }
+    step[0] = x / scale
+    step[1] = dy / scale
+    step[2] = z / scale
+    let len = std.f64.sqrt(step[0]*step[0] + step[1]*step[1] + step[2]*step[2])
+    std.num.max(std.f64.ceil(len / 0.1).to_i32(), 1)
+}
+
+// Return readiness and all physical arc samples, including clipped ones.
+// Java rotates the bearing with its native floating-point remainder.
+pub fn torrent_arc(angle: f64, bearing: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 13 { return false }
+    let grown = if angle < 220.0 { std.f64.minimum(220.0, angle + 20.0) } else { angle }
+    frame[0] = grown
+    let count: u64 = 0
+    let offset: f64 = 0.0
+    while offset < grown && offset < 220.0 {
+        frame[2 + count] = bearing + offset
+        count += 1
+        offset += 20.0
+    }
+    frame[1] = count.to_f64()
+    grown >= 220.0
+}
+
+pub fn torrent_aim(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, closest: f64) -> bool {
+    if dx*dx + dy*dy + dz*dz > closest || dx*x + dy*y + dz*z <= 0.0 { return false }
+    let a = dy*z - dz*y
+    let b = dz*x - dx*z
+    let c = dx*y - dy*x
+    !(a*a + b*b + c*c >= 2.25)
+}
+
+pub fn torrent_throw(x: f64, y: f64, z: f64, mut step: [f64]) -> bool {
+    if step.len() < 3 { return false }
+    let d2 = x*x + y*y + z*z
+    let len = if d2 > 0.0 { std.f64.sqrt(d2) } else { 1.0 }
+    step[0] = x / len
+    step[1] = y / len
+    step[2] = z / len
+    true
+}
+
+// Damage is committed by the host only after a confirmed hit.
+pub fn torrent_hit(now: i64, last: i64, count: i32, cap: i32, interval: i64) -> i32 {
+    if count >= cap { return 0 }
+    if count == 0 { return 1 }
+    if now.wrapping_sub(last).wrapping_mul(50) < std.num.max(interval, 50) { return 0 }
+    2
+}
+
+// Deflection rotates a horizontal impulse, a burst pushes radially outward.
+pub fn torrent_push(x: f64, z: f64, cosine: f64, sine: f64, force: f64, rotate: bool, mut impulse: [f64]) -> bool {
+    if impulse.len() < 2 { return false }
+    let d2 = x*x + z*z
+    if (rotate && !(d2 > 0.00000001)) || (!rotate && d2 < 0.0000000001) { return false }
+    let a = if rotate { x*cosine - z*sine } else { x }
+    let b = if rotate { x*sine + z*cosine } else { z }
+    let len = std.f64.sqrt(a*a + b*b)
+    impulse[0] = a / len * force
+    impulse[1] = b / len * force
+    true
+}
+
+pub fn torrent_wave_rays(radius: f64, maximum: f64, height: f64, speed: f64, spacing: f64, mut angles: [f64]) -> i32 {
+    if angles.len() < 256 { return -1 }
+    if !std.f64.is_finite(radius) || !std.f64.is_finite(maximum) || !std.f64.is_finite(height) ||
+       !std.f64.is_finite(speed) || speed <= 0.0 || radius < 0.0 || maximum <= 0.0 { return -1 }
+    let i: u64 = 0
+    let theta: f64 = 0.0
+    while theta < 360.0 && i < 256 {
+        angles[i] = theta
+        theta += spacing
+        i += 1
+    }
+    i.to_i32()
+}
+
+// OctopusForm distinguishes cancellation from a paid expiry (cooldown).
+pub fn torrent_octopus_state(increment: f64, radius: f64, sneak: bool, selected: bool, duration: i64, ticks: i64, supplied: bool) -> i32 {
+    if !std.f64.is_finite(increment) || increment <= 0.0 || !std.f64.is_finite(radius) ||
+       radius <= 0.0 || (!sneak && !selected) { return -1 }
+    if duration > 0 && ticks.wrapping_mul(50) > duration {
+        if supplied { return 1 }
+        return -1
+    }
+    0
+}
+
+pub fn torrent_octopus_source(x: f64, z: f64, y: i32, radius: f64, mut step: [f64]) -> i32 {
+    if step.len() < 3 { return -1 }
+    let d2 = x*x + z*z
+    if y == 0 && d2 <= radius*radius { return 1 }
+    if y != 0 {
+        step[0] = 0.0
+        step[1] = if y > 0 { 1.0 } else { -1.0 }
+        step[2] = 0.0
+    } else {
+        if d2 < 0.0000000001 { return -1 }
+        let len = if d2 > 1.0 { std.f64.sqrt(d2) } else { 1.0 }
+        step[0] = x / len
+        step[1] = 0.0
+        step[2] = z / len
+    }
+    0
+}
+
+pub fn torrent_octopus_frame(forming: bool, start: f64, angle: f64, height: f64, tick: i32, stride: i32, phase: i32, mut frame: [f64]) -> bool {
+    if frame.len() < 4 { return false }
+    frame[0] = angle
+    frame[1] = height
+    frame[2] = tick.to_f64()
+    frame[3] = phase.to_f64()
+    if forming {
+        if angle - start >= 360.0 { frame[1] = height + 1.0 } else { frame[0] = angle + 20.0 }
+    } else {
+        let clock = tick.wrapping_add(1)
+        let next = if stride != 0 && (stride == -1 || clock % stride == 0) { phase.wrapping_add(1) } else { phase }
+        frame[2] = clock.to_f64()
+        frame[3] = if next > 8 { 1.0 } else { next.to_f64() }
+    }
+    forming && frame[1] == 2.0
+}
+
+// Batch all arm bearings, joint offsets and tip curls for one pose.
+pub fn torrent_arms(facing: f64, increment: f64, phase: i32, mut pose: [f64]) -> i32 {
+    if pose.len() < 1080 || !(increment > 0.0) { return 0 }
+    let count = std.f64.minimum(360.0, std.f64.ceil(360.0 / increment)).to_i32()
+    let start = facing + increment / 2.0
+    for i in 0..count.to_u64() {
+        let cycle = 1 + phase.wrapping_add(i.to_i32()) % 8
+        pose[3*i] = start + i.to_f64()*increment
+        pose[3*i+1] = if cycle >= 3 && cycle <= 7 { 1.0 } else { 0.0 }
+        pose[3*i+2] = match cycle {
+            1 => -1.0,
+            4 => 1.0,
+            6 => 1.0,
+            5 => 2.0,
+            _ => 0.0,
+        }
+    }
+    count
+}
+
+// A target must lie in this arm's sector. Intersect the reach ball with its box.
+pub fn torrent_contact(x: f64, z: f64, dx: f64, dz: f64, radial: f64, cosine: f64, reach: f64, mut box: [f64]) -> i32 {
+    if box.len() < 9 { return 0 }
+    if x*dx + z*dz < radial*cosine - 0.00000001 { return 0 }
+    let d2: f64 = 0.0
+    for i in 0..3 {
+        let nearest = torrent_limit(box[i], box[i+3], box[i+6])
+        let delta = nearest - box[i]
+        d2 += delta*delta
+        box[i] = nearest
+    }
+    if !(d2 <= reach*reach) { return 0 }
+    if d2 < 0.0002 { 1 } else { 2 }
+}
+
+// Keep liquid portions on their side, retaining the current cell through minor jitter.
+// Emit preferred point, two wide detours, two close detours in search order.
+pub fn torrent_anchors(x: f64, z: f64, orbit: f64, width: f64, side: i32, previous: bool, px: i32, pz: i32, mut points: [f64]) -> bool {
+    if points.len() < 10 { return false }
+    let radius = orbit + std.f64.maximum(0.0, width/2.0 - 0.3)
+    let dx: f64 = if side == 0 { 1.0 } else if side == 2 { -1.0 } else { 0.0 }
+    let dz: f64 = if side == 1 { 1.0 } else if side == 3 { -1.0 } else { 0.0 }
+    points[0] = x + dx*radius
+    points[1] = z + dz*radius
+    for i in 1..5 {
+        let along: f64 = if i < 3 { 1.55 } else { 0.75 }
+        let turn: f64 = if i % 2 == 1 { 1.05 } else { -1.05 }
+        points[2*i] = x + dx*along - dz*turn
+        points[2*i+1] = z + dz*along + dx*turn
+    }
+    previous && std.f64.abs(px.to_f64() + 0.5 - points[0]) <= 0.8 &&
+        std.f64.abs(pz.to_f64() + 0.5 - points[1]) <= 0.8
+}
+
+pub fn torrent_shot(speed: f64, reach: f64, travelled: f64, spacing: f64, mut stride: [f64]) -> i32 {
+    if stride.len() < 1 { return 0 }
+    let travel = std.f64.minimum(speed, torrent_limit(reach, 1.0, 48.0) - travelled)
+    let samples = std.f64.ceil(travel / spacing).to_i32()
+    if samples > 0 { stride[0] = travel / samples.to_f64() }
+    samples
+}
+
+// Check closest approach this tick. Negative means miss, zero is already inside.
+pub fn torrent_intercept(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, guard: f64) -> f64 {
+    let d2 = x*x + y*y + z*z
+    let approach = -(x*vx + y*vy + z*vz)
+    if !(d2 > guard*guard) { return 0.0 }
+    let speed = vx*vx + vy*vy + vz*vz
+    if speed > 25.0 || speed < 0.000001 { return -1.0 }
+    let t = std.f64.minimum(1.0, approach / speed)
+    let a = x + vx*t
+    let b = y + vy*t
+    let c = z + vz*t
+    if a*a + b*b + c*c > guard*guard { return -1.0 }
+    t
+}
+
+// SurgeWall follows the vertical waypoint before crossing to the current shield.
+pub fn torrent_wall(rising: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut step: [f64]) -> bool {
+    if step.len() < 3 { return false }
+    let lift = rising && !(x*x + y*y + z*z < 0.25)
+    let a = if lift { x } else { tx }
+    let b = if lift { y } else { ty }
+    let c = if lift { z } else { tz }
+    let d2 = a*a + b*b + c*c
+    let len = if d2 > 1.0 { std.f64.sqrt(d2) } else { 1.0 }
+    step[0] = a / len
+    step[1] = b / len
+    step[2] = c / len
+    lift
+}
+
+pub fn torrent_wall_action(active: bool, sneak: bool, can_start: bool, forming: bool) -> i32 {
+    if !active {
+        if sneak && can_start { return 1 }
+        return 0
+    }
+    if !sneak { return 2 }
+    if forming { 3 } else { 4 }
+}
+
+pub fn torrent_surge_launch(x: f64, y: f64, z: f64, reach: f64, mut aim: [f64]) -> bool {
+    if aim.len() < 6 { return false }
+    let d2 = x*x + y*y + z*z
+    if d2 <= 0.0001 { return false }
+    let len = std.f64.sqrt(d2)
+    aim[0] = x / len
+    aim[1] = y / len
+    aim[2] = z / len
+    for i in 0..3 {
+        aim[3+i] = aim[i]*reach
+    }
+    true
+}
+
+pub fn torrent_surge_contact(other: bool, freezing: bool, ice: bool, immune: bool, x: f64, y: f64, z: f64, up: f64, force: f64, mut impulse: [f64]) -> i32 {
+    if impulse.len() < 3 { return 0 }
+    if immune { return 0 }
+    if other && freezing && ice { return 2 }
+    impulse[0] = x*force
+    impulse[1] = y*up*force
+    impulse[2] = z*force
+    1
+}
+
+pub fn torrent_surge_frame(distance2: f64, radius: f64, maximum: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 1 { return false }
+    if distance2 < 1.0 { return false }
+    frame[0] = if radius < maximum { std.f64.minimum(maximum, radius + 0.5) } else { radius }
+    true
+}
+
+// Spout control. The caller checks support before applying the vertical component.
+pub fn torrent_column(target: f64, feet: f64, surface: f64, height: f64, jump: bool, crouch: bool, forward: bool, back: bool, left: bool, right: bool, cosine: f64, sine: f64, rate: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 4 { return false }
+    let vertical: f64 = (if jump { 0.25 } else { 0.0 }) - (if crouch { 0.25 } else { 0.0 })
+    let goal = torrent_limit(target + vertical * rate / 20.0, surface + 0.15, surface + std.f64.maximum(0.15, height))
+    let f: f64 = (if forward { 1.0 } else { 0.0 }) - (if back { 1.0 } else { 0.0 })
+    let l: f64 = (if left { 1.0 } else { 0.0 }) - (if right { 1.0 } else { 0.0 })
+    let x = l*cosine - f*sine
+    let z = f*cosine + l*sine
+    let d2 = x*x + z*z
+    motion[0] = x
+    motion[1] = torrent_limit((goal-feet)*0.5, -0.4, 0.4) * rate / 20.0
+    motion[2] = z
+    motion[3] = goal
+    if d2 > 0.0 {
+        let len = std.f64.sqrt(d2)
+        let speed = 0.2 * rate / 20.0
+        motion[0] = x / len * speed
+        motion[2] = z / len * speed
+        return true
+    }
+    false
+}
+
+pub fn torrent_ride(ticks: i32, duration: i64, sneak: bool, speed: f64, rate: f64, x: f64, y: f64, z: f64, mut velocity: [f64]) -> bool {
+    if velocity.len() < 3 { return false }
+    let limit: i64 = if duration < 1 { 1 } else { duration }
+    if ticks.to_i64() >= limit || sneak { return false }
+    let fade = std.f64.maximum(0.0, 1.0 - ticks.to_f64() / limit.to_f64())
+    let power = torrent_limit(speed, 0.0, 3.0) * rate / 20.0 * fade
+    velocity[0] = x*power
+    velocity[1] = y*power
+    velocity[2] = z*power
+    true
+}
+
+// Emit an ordered, clipped sphere of trail cells. Fractional ice extents use
+// floor on both boundaries and the distance check includes the outer shell.
+pub fn torrent_trail(cx: i32, cy: i32, cz: i32, bottom: i32, top: i32, radius: f64, ice: bool, mut cells: [i32]) -> i32 {
+    if cells.len() < 1029 || !std.f64.is_finite(radius) || radius < 0.0 { return 0 }
+    let extent = if ice { std.f64.minimum(3.0, radius) } else { torrent_limit(std.f64.floor(radius), 1.0, 3.0) }
+    let low = std.f64.floor(-extent).to_i32()
+    let high = std.f64.floor(extent).to_i32()
+    let n: u64 = 0
+    for i in 0..7 {
+        let x = low + i.to_i32()
+        if x > high { break }
+        for j in 0..7 {
+            let y = low + j.to_i32()
+            if y > high { break }
+            if cy+y < bottom || cy+y >= top { continue }
+            for k in 0..7 {
+                let z = low + k.to_i32()
+                if z > high { break }
+                if (x*x + y*y + z*z).to_f64() > extent*extent { continue }
+                cells[n] = cx+x
+                cells[n+1] = cy+y
+                cells[n+2] = cz+z
+                n += 3
+            }
+        }
+    }
+    n.to_i32()
+}

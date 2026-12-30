@@ -1,5 +1,10 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -13,12 +18,10 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.BoundingBox;
 
-import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.interaction.CastChecks;
 import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
-import com.projectsevenhavens.spirit.utilities.SpiritFieldTargets;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
 import com.projectsevenhavens.spirit.utilities.SpiritRelocation;
 import com.projectsevenhavens.spirit.utilities.SpiritShards;
@@ -26,11 +29,11 @@ import com.projectsevenhavens.spirit.utilities.SpiritShards;
 /** Two staggered wavefronts share one release point and one hit per target. */
 public final class Echoes extends DarkAbility {
     private static final String PATH = "Abilities.Spirits.DarkSpirit.Echoes.";
-    private static final int PIECES = 30;
-    private static final int TRAVEL = 24;
-    private static final int DELAY = 3;
-    private static final double HEIGHT = .42;
-    private static final double EDGE = .14;
+    private static final int PIECES = BloodTuning.Constant_Echoes_PIECES;
+    private static final int TRAVEL = BloodTuning.Constant_Echoes_TRAVEL;
+    private static final int DELAY = BloodTuning.Constant_Echoes_DELAY;
+    private static final double HEIGHT = BloodTuning.Constant_Echoes_HEIGHT;
+    private static final double EDGE = BloodTuning.Constant_Echoes_EDGE;
     private static final SpiritPalette DARK = SpiritPalette.DARK;
 
     private final SpiritShards charge = new SpiritShards(8, DARK);
@@ -43,109 +46,139 @@ public final class Echoes extends DarkAbility {
     private final double range;
     private Location center;
     private int age;
+    private final double[] wave = new double[4];
+    private final double[] ringPose = new double[3 + PIECES * 2];
     private boolean closing;
 
     public Echoes(Player player) {
         super(player);
         world = player == null ? null : player.getWorld();
         var config = SpiritModule.getConfig();
-        chargeTicks = CastTiming.ticksFromMillis(config.getLong(PATH + "ChargeTime", 3000));
-        darknessTicks = Math.clamp(config.getInt(PATH + "DarknessTicks", 200), 1, 1200);
-        double radius = config.getDouble(PATH + "Range", 10);
-        range = Double.isFinite(radius) ? Math.clamp(radius, 1, 24) : 10;
-        if (player != null && canCharge()) beginSelection();
+        chargeTicks = BloodRules.demon_echo_setup(config.getLong(PATH + "ChargeTime", BloodTuning.Read_Echoes_ChargeTime),
+                config.getInt(PATH + "DarknessTicks", BloodTuning.Read_Echoes_DarknessTicks),
+                config.getDouble(PATH + "Range", BloodTuning.Read_Echoes_Range), wave);
+        darknessTicks = (int) wave[0];
+        range = wave[1];
+        var effectGate294 = BloodGate.Echoes_Echoes_effect1.observe(player != null);
+        if (effectGate294.probe == 2) effectGate294 = effectGate294.observe(canCharge());
+        if (effectGate294.accept()) beginSelection();
     }
 
     int castSlot() { return inputSlot(); }
-    boolean holding() { return isStarted() && !closing && !isRemoved() && center == null; }
+    boolean holding() {
+        var policy = BloodGate.Echoes_holding;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> isStarted();
+                case 2 -> closing;
+                case 3 -> isRemoved();
+                case 4 -> center == null;
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
+    }
 
     private boolean canCharge() {
-        return selectedAtOrigin(world) && bPlayer.canBend(this)
-                && SpiritRelocation.allowed(this, player.getLocation()) && !isRemoved();
+        var policy = BloodGate.Echoes_canCharge;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> selectedAtOrigin(world);
+                case 2 -> bPlayer.canBend(this);
+                case 3 -> SpiritRelocation.allowed(this, player.getLocation());
+                case 4 -> isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     void release() {
         if (!holding()) return;
-        if (getRunningTicks() < chargeTicks || !canCharge()) { remove(); return; }
-        center = player.getLocation().add(0, .8, 0);
-        if (!SpiritRelocation.allowed(this, center) || !CastChecks.pay(this)) { remove(); return; }
+        double[] launch = new double[4];
+        var decision851 = BloodGate.Echoes_release_decision1.observe(BloodRules.finalmalady_echo(getRunningTicks(), chargeTicks, true, launch) < 0);
+        if (decision851.probe == 2) decision851 = decision851.observe(canCharge());
+        if (decision851.accept()) { remove(); return; }
+        center = player.getLocation().add(0, launch[0], 0);
+        var gate1688 = BloodGate.Echoes_release_gate1.observe(SpiritRelocation.allowed(this, center));
+        if (gate1688.probe == 2) gate1688 = gate1688.observe(CastChecks.pay(this));
+        if (gate1688.accept()) { remove(); return; }
         bPlayer.addCooldown(this);
         charge.close();
         if (closing) return;
-        world.playSound(center, Sound.BLOCK_BEACON_DEACTIVATE, .7f, .65f);
+        world.playSound(center, Sound.BLOCK_BEACON_DEACTIVATE, (float) launch[1], (float) launch[2]);
         draw(lower, 0, -HEIGHT, 1);
     }
 
     @Override public void progress() {
         if (holding()) {
-            if (!player.isSneaking()) { release(); return; }
+            if (BloodGate.Echoes_sneakEdge.observe(player.isSneaking()).accept()) { release(); return; }
             if (!canCharge()) { remove(); return; }
             charge.beamCharge(this, chargeTicks);
-            if (!closing && getRunningTicks() == chargeTicks)
-                player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, .8f, .7f);
+            var effectGate295 = BloodGate.Echoes_progress_effect1.observe(closing);
+            if (effectGate295.probe == 2) effectGate295 = effectGate295.observe(BloodRules.finalmalady_echo(getRunningTicks(), chargeTicks, false, wave) == 1);
+            if (effectGate295.accept())
+                player.playSound(player.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, (float) wave[1], (float) wave[2]);
             return;
         }
-        if (closing || player.getWorld() != world || !CastChecks.maintain(this, false)
-                || !SpiritRelocation.allowed(this, center)) { remove(); return; }
+        var gate1689 = BloodGate.Echoes_progress_gate1.observe(closing);
+        if (gate1689.probe == 2) gate1689 = gate1689.observe(player.getWorld() != world);
+        if (gate1689.probe == 3) gate1689 = gate1689.observe(CastChecks.maintain(this, false));
+        if (gate1689.probe == 4) gate1689 = gate1689.observe(SpiritRelocation.allowed(this, center));
+        if (gate1689.accept()) { remove(); return; }
 
-        age++;
+        // Contact trails the displayed radii by one interpolation interval.
+        int tick = BloodRules.demon_echo(age, TRAVEL, DELAY, DisplayMotion.TICKS, range, HEIGHT, EDGE, wave);
+        age = (int) wave[0];
         draw(lower, age, -HEIGHT, 1);
-        draw(upper, age - DELAY, HEIGHT, -1);
-        // The client takes one interpolation interval to reach each displayed radius.
-        int tick = age - DisplayMotion.TICKS;
-        if (tick > TRAVEL + DELAY) { remove(); return; }
-        if (!closing && tick >= 0) sweep(tick);
+        draw(upper, (int) wave[1], HEIGHT, -1);
+        if (tick == -2) { remove(); return; }
+        var effectGate296 = BloodGate.Echoes_progress_effect2.observe(closing);
+        if (effectGate296.probe == 2) effectGate296 = effectGate296.observe(tick >= 0);
+        if (effectGate296.accept()) sweep(tick);
     }
 
     private double radius(int tick) {
-        return .34 + (range - .34) * Math.clamp(tick, 0, TRAVEL) / TRAVEL;
+        return BloodRules.malice_radius(range, tick, TRAVEL);
     }
 
     private void draw(SpiritShards ring, int tick, double height, int direction) {
-        if (tick == TRAVEL + DisplayMotion.TICKS + 1) ring.close();
-        if (tick < 0 || tick > TRAVEL || tick % DisplayMotion.TICKS != 0) return;
-        double radius = radius(tick);
-        // Narrow the shards at the center so the two circles never become solid hoops.
-        float width = (float) Math.min(.18, radius * .10);
+        int phase = BloodRules.malice_echo_ring(tick, TRAVEL, DisplayMotion.TICKS, range, direction,
+                PIECES, Math.TAU, ringPose);
+        if (phase < 0) ring.close();
+        if (phase <= 0) return;
+        double radius = ringPose[0];
+        float width = (float) ringPose[1];
         for (int i = 0; i < PIECES && !closing; i++) {
-            double angle = (i + (direction < 0 ? .5 : 0)) * Math.TAU / PIECES + direction * tick * .012;
+            double angle = ringPose[3 + i * 2];
             Location at = center.clone().add(radius * Math.cos(angle), height, radius * Math.sin(angle));
             if (!SpiritRelocation.allowed(this, at)) { ring.hide(i); continue; }
-            ring.place(i, at, DARK.segment(i), width, i % 3 == 0 ? .28f : .20f, width,
-                    -angle, direction * (.35 + tick * .09));
+            ring.place(i, at, DARK.segment(i), width, (float) ringPose[4 + i * 2], width,
+                    -angle, ringPose[2]);
         }
     }
 
     private void sweep(int tick) {
-        double extent = radius(tick) + EDGE;
-        var area = BoundingBox.of(center, extent, HEIGHT + EDGE, extent);
+        var area = BoundingBox.of(center, wave[2], wave[3], wave[2]);
         for (var entity : world.getNearbyEntities(area, e -> e instanceof LivingEntity && e != player)) {
             if (closing) return;
             var target = (LivingEntity) entity;
             if (hit.contains(target.getUniqueId())) continue;
             var box = target.getBoundingBox();
-            if (!touches(box, tick, -HEIGHT) && !touches(box, tick - DELAY, HEIGHT)) continue;
-            if (DarkInputs.visibleOpponent(this, target, center) && hit.add(target.getUniqueId()))
+            if (!BloodRules.dark_echo(tick, TRAVEL, DELAY, range, HEIGHT, EDGE,
+                    center.getX(), center.getY(), center.getZ(), box.getMinX(), box.getMinY(), box.getMinZ(),
+                    box.getMaxX(), box.getMaxY(), box.getMaxZ())) continue;
+            var effectGate297 = BloodGate.Echoes_sweep_effect1.observe(DarkInputs.visibleOpponent(this, target, center));
+            if (effectGate297.probe == 2) effectGate297 = effectGate297.observe(hit.add(target.getUniqueId()));
+            if (effectGate297.accept())
                 target.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, darknessTicks, 0, false, false, true));
         }
     }
 
-    // The nearest corner/edge must be inside the leading edge, and some part of
-    // the body must still be outside the trailing edge. The space behind is safe.
-    private boolean touches(BoundingBox box, int tick, double height) {
-        if (tick < 0 || tick > TRAVEL) return false;
-        double y = center.getY() + height;
-        if (box.getMinY() > y + EDGE || box.getMaxY() < y - EDGE
-                || !SpiritFieldTargets.overlapsCircle(center, radius(tick) + EDGE, box)) return false;
-        if (tick == 0) return true;
-        double x = Math.max(center.getX() - box.getMinX(), box.getMaxX() - center.getX());
-        double z = Math.max(center.getZ() - box.getMinZ(), box.getMaxZ() - center.getZ());
-        double inner = radius(tick - 1) - EDGE;
-        return x * x + z * z >= inner * inner;
-    }
-
     @Override public void remove() {
-        if (closing || isRemoved()) return;
+        var gate1690 = BloodGate.Echoes_remove_gate1.observe(closing);
+        if (gate1690.probe == 2) gate1690 = gate1690.observe(isRemoved());
+        if (gate1690.accept()) return;
         closing = true;
         try {
             charge.close();
@@ -159,12 +192,12 @@ public final class Echoes extends DarkAbility {
 
     @Override public String getName() { return "Echoes"; }
     @Override public String getAbilityType() { return OFFENSE; }
-    @Override public long getCooldown() { return Math.max(0, SpiritModule.getConfig().getLong(PATH + "Cooldown", 8000)); }
+    @Override public long getCooldown() { return Math.max(0, SpiritModule.getConfig().getLong(PATH + "Cooldown", BloodTuning.Read_Echoes_Cooldown)); }
     @Override public Location getLocation() { return center != null ? center.clone() : player == null ? null : player.getLocation(); }
-    @Override public boolean consumesSustainedStamina() { return false; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isIgniteAbility() { return false; }
-    @Override public boolean isExplosiveAbility() { return false; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.Echoes.consumesSustainedStamina; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.Echoes.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.Echoes.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.Echoes.isHarmlessAbility; }
+    @Override public boolean isIgniteAbility() { return com.projectsevenhavens.util.BloodCatalog.Echoes.isIgniteAbility; }
+    @Override public boolean isExplosiveAbility() { return com.projectsevenhavens.util.BloodCatalog.Echoes.isExplosiveAbility; }
 }

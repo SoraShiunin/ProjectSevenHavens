@@ -1,5 +1,11 @@
 package com.projectsevenhavens.firebending.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
 import com.projectsevenhavens.Element.SubElement;
@@ -83,6 +89,7 @@ public class FireComboStream extends BukkitRunnable {
 	}
 
 	private int ribbonAge;
+	private final double[] ribbonPlan = new double[10];
 	private double traveled;
 	private double kickAngle;
 	private Vector ribbonAim;
@@ -93,47 +100,82 @@ public class FireComboStream extends BukkitRunnable {
 	}
 
 	static boolean ribbonAvailable() {
-		return CoreAbility.getAbilities(FireKick.class).size() + CoreAbility.getAbilities(FireSpin.class).size() < 128;
+		return BloodTuning.Quota_FireKickAndSpinCasts.admit(CoreAbility.getAbilities(FireKick.class).size() + CoreAbility.getAbilities(FireSpin.class).size());
+	}
+
+	// Evaluate all overlapping branches together. Preserve task order and stop
+	// at the same invalid world boundary as Bukkit Location.distanceSquared.
+	static java.util.ArrayList<BukkitRunnable> survivors(java.util.ArrayList<BukkitRunnable> tasks,
+			double first, double second, Location point) {
+		var kept = new java.util.ArrayList<BukkitRunnable>();
+		double[] xyz = new double[tasks.size() * 3];
+		int end = 0;
+		for (BukkitRunnable task : tasks) {
+			if (task instanceof FireComboStream stream) {
+				Location here = stream.getLocation();
+				if (point == null || here.getWorld() == null || here.getWorld() != point.getWorld()) break;
+				xyz[3*end] = here.getX();
+				xyz[3*end+1] = here.getY();
+				xyz[3*end+2] = here.getZ();
+			}
+			end++;
+		}
+		var gate1393 = BloodGate.FireComboStream_survivors_gate1.observe(end > 0);
+		if (gate1393.probe == 2) gate1393 = gate1393.observe(point != null);
+		if (gate1393.accept()) {
+			BloodRules.combojet_cull(first, second, point.getX(), point.getY(), point.getZ(), xyz);
+		}
+		for (int i = 0; i < tasks.size(); i++) {
+			BukkitRunnable task = tasks.get(i);
+			if (task instanceof FireComboStream stream) {
+				if (i >= end) stream.getLocation().distanceSquared(point);
+				if (xyz[i] != 0) { stream.cancel(); continue; }
+			}
+			kept.add(task);
+		}
+		return kept;
 	}
 
 	private void advanceRibbon() {
 		final boolean kick = coreAbility instanceof FireKick;
-		if (coreAbility.isRemoved() || !player.isOnline() || player.isDead()
-				|| player.getWorld() != initialLocation.getWorld()
-				|| !isLoadedRibbonSweep(initialLocation, initialLocation, 0)
-				|| RegionProtection.isRegionProtected(player, initialLocation, coreAbility)) {
+		var gate1394 = BloodGate.FireComboStream_advanceRibbon_gate1.observe(coreAbility.isRemoved());
+		if (gate1394.probe == 2) gate1394 = gate1394.observe(player.isOnline());
+		if (gate1394.probe == 3) gate1394 = gate1394.observe(player.isDead());
+		if (gate1394.probe == 4) gate1394 = gate1394.observe(player.getWorld() != initialLocation.getWorld());
+		if (gate1394.probe == 5) gate1394 = gate1394.observe(isLoadedRibbonSweep(initialLocation, initialLocation, 0));
+		if (gate1394.probe == 6) gate1394 = gate1394.observe(RegionProtection.isRegionProtected(player, initialLocation, coreAbility));
+		if (gate1394.accept()) {
 			remove();
 			return;
 		}
-		Vector heading = direction.clone().normalize();
-		if (kick) {
-			Vector right = new Vector(0, 1, 0).crossProduct(ribbonAim);
-			if (right.lengthSquared() < 0.0001) right = new Vector(1, 0, 0);
-			right.normalize();
-			Vector up = ribbonAim.clone().crossProduct(right).normalize();
-			Vector diagonal = right.multiply(Math.cos(Math.toRadians(35))).add(up.clone().multiply(Math.sin(Math.toRadians(35))));
-			heading = ribbonAim.clone().multiply(Math.cos(kickAngle)).add(diagonal.multiply(Math.sin(kickAngle))).add(up.multiply(0.1)).normalize();
-		}
-		double t = Math.min(1, ++ribbonAge / 6.0);
-		double limit = Math.max(0.1, Math.min(64, distance));
-		double step = Math.min(limit - traveled, Math.clamp(speed * (kick ? 0.42 : 0.75), 0.08, 2.5) * (0.4 + 0.6 * t * t * (3 - 2 * t)));
-		int count = Math.max(1, (int) Math.ceil(step / 0.24));
-		Vector delta = heading.clone().multiply(step / count);
+		Vector aim = kick ? ribbonAim : direction;
+		int count = BloodRules.combojet_ribbon(++ribbonAge, kick, speed, distance, traveled,
+				aim.getX(), aim.getY(), aim.getZ(), kick ? Math.cos(kickAngle) : 1, kick ? Math.sin(kickAngle) : 0,
+				Math.cos(Math.toRadians(35)), Math.sin(Math.toRadians(35)), ribbonPlan);
+		Vector heading = new Vector(ribbonPlan[4], ribbonPlan[5], ribbonPlan[6]);
+		double step = ribbonPlan[1];
+		int actions = (int) ribbonPlan[3];
+		Vector delta = new Vector(ribbonPlan[7], ribbonPlan[8], ribbonPlan[9]);
 		for (int i = 0; i < count; i++) {
 			Location next = location.clone().add(delta);
-			if (!isLoadedRibbonSweep(location, next, .08) || RegionProtection.isRegionProtected(player, next, coreAbility)
-					|| com.projectsevenhavens.airbending.AirShield.blocksAttack(coreAbility, location, next)
-					|| com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player)) {
+			var gate1395 = BloodGate.FireComboStream_advanceRibbon_gate2.observe(isLoadedRibbonSweep(location, next, .08));
+			if (gate1395.probe == 2) gate1395 = gate1395.observe(RegionProtection.isRegionProtected(player, next, coreAbility));
+			if (gate1395.probe == 3) gate1395 = gate1395.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(coreAbility, location, next));
+			if (gate1395.probe == 4) gate1395 = gate1395.observe(com.projectsevenhavens.firebending.FireShield.isWithinShield(next, player));
+			if (gate1395.accept()) {
 				remove();
 				return;
 			}
-			var obstacle = BlockSource.fireObstacle(location, heading, step / count);
+			var obstacle = BlockSource.fireObstacle(location, heading, ribbonPlan[2]);
 			if (obstacle != null) {
 				TerrainReactions.touch(coreAbility, obstacle.getLocation());
 				remove();
 				return;
 			}
-			if (BlockSource.liquidStopsFire(next.getBlock()) || !next.getBlock().isPassable() || coreAbility.reactAt(next, heading)) {
+			var gate1396 = BloodGate.FireComboStream_advanceRibbon_gate3.observe(BlockSource.liquidStopsFire(next.getBlock()));
+			if (gate1396.probe == 2) gate1396 = gate1396.observe(next.getBlock().isPassable());
+			if (gate1396.probe == 3) gate1396 = gate1396.observe(coreAbility.reactAt(next, heading));
+			if (gate1396.accept()) {
 				remove();
 				return;
 			}
@@ -148,23 +190,32 @@ public class FireComboStream extends BukkitRunnable {
 						&& (other.getGameMode() == GameMode.CREATIVE || other.getGameMode() == GameMode.SPECTATOR)
 						|| !isLoadedRibbonSweep(location, center, .05) || RegionProtection.isRegionProtected(player, center, coreAbility)) continue;
 				Vector line = center.toVector().subtract(location.toVector());
-				if (line.lengthSquared() > 0.0001 && location.getWorld().rayTraceBlocks(location, line.clone().normalize(),
-						line.length(), org.bukkit.FluidCollisionMode.NEVER, true) != null) continue;
+				double[] sight = new double[4];
+				var decision744 = BloodGate.FireComboStream_advanceRibbon_decision1.observe(BloodRules.fires_vector(4, line.getX(), line.getY(), line.getZ(), 1, sight));
+				if (decision744.probe == 2) decision744 = decision744.observe(location.getWorld().rayTraceBlocks(location, new Vector(sight[0], sight[1], sight[2]), sight[3], FluidCollisionMode.NEVER, true) != null);
+				if (decision744.accept()) continue;
 				if ((kick ? ((FireKick) coreAbility).getAffectedEntities() : ((FireSpin) coreAbility).getAffectedEntities()).contains(living)) continue;
 				if (coreAbility.reactAt(center, heading)) { remove(); return; }
 				collision(living, heading, coreAbility);
-				if (isCancelled() || coreAbility.isRemoved()) return;
+				var gate1397 = BloodGate.FireComboStream_advanceRibbon_gate4.observe(isCancelled());
+				if (gate1397.probe == 2) gate1397 = gate1397.observe(coreAbility.isRemoved());
+				if (gate1397.accept()) return;
 			}
 		}
 		traveled += step;
-		if (ribbonAge % 2 == 0 && isLoadedRibbonSweep(location, location, 1.2)) for (Block block : GeneralMethods.getBlocksAroundPoint(location, 0.65))
+		var liveBranch411 = BloodGate.FireComboStream_advanceRibbon_branch1.observe((actions & 1) != 0);
+		if (liveBranch411.probe == 2) liveBranch411 = liveBranch411.observe(isLoadedRibbonSweep(location, location, 1.2));
+		if (liveBranch411.accept()) for (Block block : GeneralMethods.getBlocksAroundPoint(location, 0.65))
 			FireAbility.dryContactedBlock(block, location, coreAbility);
-		if (ribbonAge % 3 == 0) ((FireAbility) coreAbility).playFirebendingParticles(location.clone().subtract(heading.multiply(.25)), 1, .1, .1, .1);
-		if (traveled >= limit || ribbonAge >= 160) remove();
+		if ((actions & 2) != 0) ((FireAbility) coreAbility).playFirebendingParticles(location.clone().subtract(heading.multiply(.25)), 1, .1, .1, .1);
+		if ((actions & 4) != 0) remove();
 	}
 	@Override
 	public void run() {
-		if (coreAbility instanceof FireSpin || coreAbility instanceof FireKick && ribbonAim != null) {
+		var gate1398 = BloodGate.FireComboStream_run_gate1.observe(coreAbility instanceof FireSpin);
+		if (gate1398.probe == 2) gate1398 = gate1398.observe(coreAbility instanceof FireKick);
+		if (gate1398.probe == 3) gate1398 = gate1398.observe(ribbonAim != null);
+		if (gate1398.accept()) {
 			advanceRibbon();
 			return;
 		}
@@ -172,12 +223,14 @@ public class FireComboStream extends BukkitRunnable {
 		if (this.coreAbility instanceof AirSweep sweep) {
 			// Check only the distance still in range. Leave the endpoint for the owner's
 			// next contact pass, then retire it before a zero-length step can repeat.
-			step = Math.min(step, this.distance - traveled);
-			if (!(step > 1e-7) || this.direction.lengthSquared() < 1e-10
-					|| !sweep.canAdvanceStream(this.location, this.direction.clone().normalize().multiply(step))) {
-				this.remove();
+			double[] stride = new double[4];
+			var decision745 = BloodGate.FireComboStream_run_decision1.observe(BloodRules.combojet_sweep(speed, distance, traveled, direction.getX(), direction.getY(), direction.getZ(), stride));
+			if (decision745.probe == 2) decision745 = decision745.observe(sweep.canAdvanceStream(location, new Vector(stride[0], stride[1], stride[2])));
+			if (decision745.accept()) {
+				remove();
 				return;
 			}
+			step = stride[3];
 			traveled += step;
 		}
 		final Block block = this.location.getBlock();
@@ -187,15 +240,19 @@ public class FireComboStream extends BukkitRunnable {
 			return;
 		}
 
-		if (!(coreAbility instanceof AirSweep)
-				&& !ElementalAbility.isAir(block.getRelative(BlockFace.UP).getType()) && !ElementalAbility.isPlant(block)) {
+		var gate1399 = BloodGate.FireComboStream_run_gate2.observe(coreAbility instanceof AirSweep);
+		if (gate1399.probe == 2) gate1399 = gate1399.observe(ElementalAbility.isAir(block.getRelative(BlockFace.UP).getType()));
+		if (gate1399.probe == 3) gate1399 = gate1399.observe(ElementalAbility.isPlant(block));
+		if (gate1399.accept()) {
 			this.remove();
 			return;
 		}
 
 		// A count of zero means directional motion on the wire, so a disabled emitter
 		// must send nothing. Legacy world effects do not support a particle count.
-		if (useNewParticles && density > 0) {
+		var liveBranch412 = BloodGate.FireComboStream_run_branch1.observe(useNewParticles);
+		if (liveBranch412.probe == 2) liveBranch412 = liveBranch412.observe(density > 0);
+		if (liveBranch412.accept()) {
 			var data = particle == Particle.EFFECT || particle == Particle.INSTANT_EFFECT
 					? new Particle.Spell(Color.WHITE, 1.0f) : null;
 			location.getWorld().spawnParticle(particle, location, density, spread, spread, spread, 0, data, true);
@@ -208,16 +265,20 @@ public class FireComboStream extends BukkitRunnable {
 		}
 
 		// AirSweep already checked each crossed corner along the entire step in canAdvanceStream.
-		if (!(coreAbility instanceof AirSweep)
-				&& (this.direction.lengthSquared() < 1e-10
-				|| GeneralMethods.checkDiagonalWall(this.location, this.direction.clone().normalize().multiply(this.speed)))) {
-			this.remove();
+		double[] ray = new double[4];
+		var decision746 = BloodGate.FireComboStream_run_decision2.observe(coreAbility instanceof AirSweep);
+		if (decision746.probe == 2) decision746 = decision746.observe(BloodRules.fires_vector(1, direction.getX(), direction.getY(), direction.getZ(), speed, ray));
+		if (decision746.probe == 3) decision746 = decision746.observe(GeneralMethods.checkDiagonalWall(location, new Vector(ray[0], ray[1], ray[2])));
+		if (decision746.accept()) {
+			remove();
 			return;
 		}
 
-		previousLocation = this.location.clone();
-		this.location.add(this.direction.normalize().multiply(step));
-		
+		previousLocation = location.clone();
+		BloodRules.fires_vector(2, direction.getX(), direction.getY(), direction.getZ(), step, ray);
+		direction.setX(ray[0]).setY(ray[1]).setZ(ray[2]);
+		location.add(direction);
+
 		try {
 			this.location.checkFinite();
 		} catch (IllegalArgumentException e) {
@@ -225,13 +286,17 @@ public class FireComboStream extends BukkitRunnable {
 			return;
 		}
 		
-		if (!Double.isFinite(this.collisionRadius)
-				|| !(coreAbility instanceof AirSweep) && this.initialLocation.distanceSquared(this.location) > this.distance * this.distance) {
-			this.remove();
-			return;
-		} else if (this.collides && this.checkCollisionCounter % this.checkCollisionDelay == 0) {
+		boolean sweep = coreAbility instanceof AirSweep;
+		double distance2 = sweep || !Double.isFinite(collisionRadius) ? 0 : initialLocation.distanceSquared(location);
+		int contact = BloodRules.combojet_stream(sweep, distance2, distance, collisionRadius, collides, checkCollisionCounter, checkCollisionDelay);
+		if (contact == -2) throw new ArithmeticException("/ by zero");
+		if (contact < 0) { remove(); return; }
+		if (contact > 0) {
 			for (final Entity entity : ProjectileContact.between(coreAbility, previousLocation, location, ProjectileContact.radius(collisionRadius, .4))) {
-				if (entity instanceof LivingEntity && !entity.equals(this.coreAbility.getPlayer()) && !entity.isDead()) {
+				var gate1400 = BloodGate.FireComboStream_run_gate3.observe(entity instanceof LivingEntity);
+				if (gate1400.probe == 2) gate1400 = gate1400.observe(entity.equals(this.coreAbility.getPlayer()));
+				if (gate1400.probe == 3) gate1400 = gate1400.observe(entity.isDead());
+				if (gate1400.accept()) {
 					this.collision((LivingEntity) entity, this.direction, this.coreAbility);
 				}
 			}
@@ -240,8 +305,10 @@ public class FireComboStream extends BukkitRunnable {
 			}
 		}
 
-		this.checkCollisionCounter++;
-		if (this.singlePoint) {
+		int[] frame = new int[1];
+		boolean retire = BloodRules.fires_endpoint(distance, traveled, false, singlePoint, checkCollisionCounter, frame);
+		checkCollisionCounter = frame[0];
+		if (retire) {
 			this.remove();
 		}
 	}
@@ -251,10 +318,12 @@ public class FireComboStream extends BukkitRunnable {
 
 		if (coreAbility instanceof FireKick fireKick) {
 
-			if (!fireKick.isRemoved() && !fireKick.getAffectedEntities().contains(entity)) {
+			var gate1401 = BloodGate.FireComboStream_collision_gate1.observe(fireKick.isRemoved());
+			if (gate1401.probe == 2) gate1401 = gate1401.observe(fireKick.getAffectedEntities().contains(entity));
+			if (gate1401.accept()) {
 				double before = entity.getHealth() + entity.getAbsorptionAmount();
-				DamageHandler.damageEntity(entity, this.damage, coreAbility);
-				if (entity.getHealth() + entity.getAbsorptionAmount() < before) fireKick.getAffectedEntities().add(entity);
+				if (!DamageHandler.damageEntityConfirmed(entity, this.damage, coreAbility)) return;
+				if (BloodRules.combojet_contact(false, before, entity.getHealth() + entity.getAbsorptionAmount(), 0) >= 0) fireKick.getAffectedEntities().add(entity);
 			}
 		} else if (coreAbility instanceof FireSpin fireSpin) {
 			if (fireSpin.isRemoved() || !FireAbility.canAffectTarget(fireSpin, entity)
@@ -263,57 +332,67 @@ public class FireComboStream extends BukkitRunnable {
 					|| fireSpin.getAffectedEntities().contains(entity)) return;
 			final double newKnockback = this.knockback;
 			double healthBefore = entity.getHealth() + entity.getAbsorptionAmount();
-			DamageHandler.damageEntity(entity, this.damage, fireSpin);
-			if (fireSpin.isRemoved() || this.isCancelled() || entity.getHealth() + entity.getAbsorptionAmount() >= healthBefore) return;
+			final Location contact = entity.getLocation();
+			if (!DamageHandler.damageEntityConfirmed(entity, this.damage, fireSpin)) return;
+			var gate1402 = BloodGate.FireComboStream_collision_gate2.observe(fireSpin.isRemoved());
+			if (gate1402.probe == 2) gate1402 = gate1402.observe(this.isCancelled());
+			if (gate1402.accept()) return;
+			double push = BloodRules.combojet_contact(true, healthBefore, entity.getHealth() + entity.getAbsorptionAmount(), newKnockback);
+			if (push < 0) return;
 			fireSpin.getAffectedEntities().add(entity);
-			if (Double.isFinite(newKnockback) && newKnockback > 0 && !entity.hasMetadata("BendingImmunity")) {
-				Vector motion = direction.clone().normalize().multiply(Math.min(4, newKnockback));
-				if (canApplySpinImpulse(fireSpin, entity, motion)) {
+			var gate1403 = BloodGate.FireComboStream_collision_gate3.observe(push > 0);
+			if (gate1403.probe == 2) gate1403 = gate1403.observe(entity.hasMetadata("BendingImmunity"));
+			if (gate1403.accept()) {
+				double[] impulse = new double[4];
+				BloodRules.fires_vector(3, direction.getX(), direction.getY(), direction.getZ(), push, impulse);
+				Vector motion = new Vector(impulse[0], impulse[1], impulse[2]);
+				if (canApplySpinImpulse(fireSpin, entity, contact, motion)) {
 					GeneralMethods.trySetVelocity(fireSpin, entity, motion, (affected, applied) ->
-							affected == entity && !fireSpin.isRemoved() && canApplySpinImpulse(fireSpin, entity, applied));
+							affected == entity && !fireSpin.isRemoved() && !isCancelled()
+									&& canApplySpinImpulse(fireSpin, entity, contact, applied));
 				}
 			}
-		} else if (coreAbility.getName().equalsIgnoreCase("JetBlaze")) {
-			final JetBlaze jetBlaze = CoreAbility.getAbility(this.player, JetBlaze.class);
-
-			if (!jetBlaze.getAffectedEntities().contains(entity)) {
-				jetBlaze.getAffectedEntities().add(entity);
-				DamageHandler.damageEntity(entity, this.damage, coreAbility);
-				entity.setFireTicks((int) (this.fireTicks * 20));
-				new FireDamageTimer(entity, this.player, coreAbility);
-			}
-		} else if (coreAbility.getName().equalsIgnoreCase("FireWheel")) {
-			final FireWheel fireWheel = CoreAbility.getAbility(this.player, FireWheel.class);
-
-			if (!fireWheel.getAffectedEntities().contains(entity)) {
-				fireWheel.getAffectedEntities().add(entity);
-				DamageHandler.damageEntity(entity, this.damage, coreAbility);
-				entity.setFireTicks((int) (this.fireTicks * 20));
-				new FireDamageTimer(entity, this.player, coreAbility);
-				this.remove();
-			}
+		} else if (coreAbility instanceof JetBlaze jetBlaze && CoreAbility.getAbility(player, JetBlaze.class) == jetBlaze) {
+			ignite(entity, jetBlaze, false, jetBlaze.getAffectedEntities());
+		} else if (coreAbility instanceof FireWheel fireWheel && CoreAbility.getAbility(player, FireWheel.class) == fireWheel) {
+			ignite(entity, fireWheel, true, fireWheel.getAffectedEntities());
 		}
+	}
+
+	private void ignite(LivingEntity entity, CoreAbility owner, boolean wheel, java.util.List<LivingEntity> affected) {
+		if (owner.isRemoved() || isCancelled() || affected.contains(entity)) return;
+		Location contact = entity.getLocation();
+		if (!DamageHandler.damageEntityConfirmed(entity, damage, owner)) return;
+		affected.add(entity);
+		if (owner.isRemoved() || isCancelled() || !FireAbility.canAffectTarget(owner, entity)) return;
+		Location current = entity.getLocation();
+		if (current.getWorld() != contact.getWorld() || !BloodRules.speed_still(false, current.distanceSquared(contact))) return;
+		int[] plan = new int[1];
+		boolean retire = BloodRules.fires_ignite(wheel, fireTicks, plan);
+		entity.setFireTicks(plan[0]);
+		new FireDamageTimer(entity, player, owner);
+		if (retire) remove();
 	}
 
 	private static boolean isLoadedRibbonSweep(final Location from, final Location to, final double margin) {
 		final World world = from.getWorld();
-		if (world == null || world != to.getWorld()
-				|| Math.min(from.getY(), to.getY()) - margin < world.getMinHeight()
-				|| Math.max(from.getY(), to.getY()) + margin >= world.getMaxHeight()) return false;
-		final int minX = Location.locToBlock(Math.min(from.getX(), to.getX()) - margin) >> 4;
-		final int maxX = Location.locToBlock(Math.max(from.getX(), to.getX()) + margin) >> 4;
-		final int minZ = Location.locToBlock(Math.min(from.getZ(), to.getZ()) - margin) >> 4;
-		final int maxZ = Location.locToBlock(Math.max(from.getZ(), to.getZ()) + margin) >> 4;
-		for (int x = minX; x <= maxX; x++) {
-			for (int z = minZ; z <= maxZ; z++) if (!world.isChunkLoaded(x, z)) return false;
+		if (world == null || world != to.getWorld()) return false;
+		int[] chunks = new int[4];
+		if (!BloodRules.fires_loaded(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), margin,
+				world.getMinHeight(), world.getMaxHeight(), chunks)) return false;
+		for (int x = chunks[0]; x <= chunks[1]; x++) {
+			for (int z = chunks[2]; z <= chunks[3]; z++) if (!world.isChunkLoaded(x, z)) return false;
 		}
 		return true;
 	}
 
-	private boolean canApplySpinImpulse(final FireSpin spin, final LivingEntity target, final Vector motion) {
-		if (!FireAbility.canAffectTarget(spin, target) || player.getWorld() != initialLocation.getWorld()
-				|| target.getWorld() != initialLocation.getWorld()) return false;
+	private boolean canApplySpinImpulse(final FireSpin spin, final LivingEntity target, final Location contact, final Vector motion) {
+		var gate1404 = BloodGate.FireComboStream_canApplySpinImpulse_gate1.observe(FireAbility.canAffectTarget(spin, target));
+		if (gate1404.probe == 2) gate1404 = gate1404.observe(player.getWorld() != initialLocation.getWorld());
+		if (gate1404.probe == 3) gate1404 = gate1404.observe(target.getWorld() != initialLocation.getWorld());
+		if (gate1404.accept()) return false;
 		final Location from = target.getLocation();
+		if (from.getWorld() != contact.getWorld() || !BloodRules.speed_still(false, from.distanceSquared(contact))) return false;
 		if (!isLoadedRibbonSweep(from, from.clone().add(motion), 0)) return false;
 		return com.projectsevenhavens.airbending.AirMovementRoute.permitsImpulse(spin, target, motion);
 	}
@@ -328,7 +407,9 @@ public class FireComboStream extends BukkitRunnable {
 	}
 
 	public boolean isSweepEndpoint() {
-		return coreAbility instanceof AirSweep && distance - traveled <= 1e-7;
+		var decision747 = BloodGate.FireComboStream_isSweepEndpoint_decision1.observe(coreAbility instanceof AirSweep);
+		if (decision747.probe == 2) decision747 = decision747.observe(BloodRules.fires_endpoint(distance, traveled, true, false, 0, new int[0]));
+		return decision747.accept();
 	}
 
 	public Location getPreviousLocation() {
@@ -409,7 +490,9 @@ public class FireComboStream extends BukkitRunnable {
 		int brightness = ConfigManager.defaultConfig.get().getInt("Properties.Fire.DynamicLight.Brightness");
 		long keepAlive = ConfigManager.defaultConfig.get().getLong("Properties.Fire.DynamicLight.KeepAlive");
 
-		if (brightness < 1 || brightness > 15) {
+		var gate1405 = BloodGate.FireComboStream_emitFirebendingLight_gate1.observe(brightness < 1);
+		if (gate1405.probe == 2) gate1405 = gate1405.observe(brightness > 15);
+		if (gate1405.accept()) {
 			throw new IllegalArgumentException("Properties.Fire.DynamicLight.Brightness must be between 1 and 15.");
 		}
 

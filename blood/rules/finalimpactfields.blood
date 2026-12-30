@@ -1,0 +1,79 @@
+// Collision broad phase. Build one immutable stencil for all shots. Each
+// regular radius is at most half a cell, so opposite cell faces and all
+// edges and corners must participate. Larger casts bypass this pruning.
+pub fn finalimpactfields_grid(mut cells: [i32]) -> i32 {
+    if cells.len() < 84 { return 0 }
+    cells[0] = 2
+    cells[1] = 2048
+    cells[2] = 16 / 2
+    let k: u64 = 3
+    for x in 0..3 {
+        for y in 0..3 {
+            for z in 0..3 {
+                cells[k] = x.to_i32()-1
+                cells[k+1] = y.to_i32()-1
+                cells[k+2] = z.to_i32()-1
+                k += 3
+            }
+        }
+    }
+    k.to_i32()
+}
+
+// A compatible draw consumes its probe even when the ray is blocked.
+// A direct, zero-length contact spends the same probe but skips ray tracing.
+pub fn finalimpactfields_draw(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut ray: [f64]) -> f64 {
+    if ray.len() < 4 || ray[3] <= 0.0 { return -1.0 }
+    ray[3] -= 1.0
+    responses_ray(x, y, z, tx, ty, tz, true, mut ray)
+}
+
+// Resolve both gesture tables and their registration and cleanup clocks
+// together. The constructor and public scheduler use the same tick counts.
+pub fn finalimpactfields_combo(mut routes: [i32]) -> bool {
+    if routes.len() < 253 { return false }
+    if gestures_admission(mut routes) != 1 || chaincast_table(mut routes) != 1 { return false }
+    // Reserve rows 125 and 126 for clocks. Row 103 ends a shield cast.
+    routes[250] = 1
+    routes[251] = 0
+    routes[252] = 20 * 60
+    true
+}
+
+// Defensive fall landing. Read raw damage only after a positive final
+// amount, and do not call the fake-event guard for a zero-damage fall.
+// Each reservation takes fresh damage, stopping at the first successful one.
+pub fn finalimpactfields_landing(mut plan: [i32]) -> i32 {
+    if plan.len() < 14 { return 0 }
+    gestures_edge(mut plan, 1, 0, 2)
+    gestures_edge(mut plan, 2, 0, 3)
+    gestures_edge(mut plan, 3, 4, 0)
+    gestures_edge(mut plan, 4, 0, 5)
+    gestures_edge(mut plan, 5, 6, 4)
+    gestures_edge(mut plan, 6, 0, 0)
+    1
+}
+
+// Fragment profiles are fixed for the lifetime of the renderer. Preserve
+// ThreadLocalRandom's bounded draws and ordering on the host. Lifetime
+// bounds are exclusive, except equal bounds specify a deterministic arc.
+pub fn finalimpactfields_profile(kind: i32, mut profile: [f64]) -> bool {
+    if profile.len() < 15 || kind < 0 || kind > 2 { return false }
+    let chip = kind != 0
+    profile[0] = if chip { 0.07 } else { 0.72 }
+    profile[1] = if chip { 0.16 } else { 0.94 }
+    profile[2] = if chip { 0.13 } else { -0.135 }
+    profile[3] = if chip { 0.39 } else { 0.135 }
+    profile[4] = if chip { 0.16 } else { -0.12 }
+    profile[5] = if chip { 0.38 } else { 0.12 }
+    profile[6] = if kind == 2 { 24.0 } else if chip { 8.0 } else { 12.0 }
+    profile[7] = if kind == 2 { 24.0 } else if chip { 12.0 } else { 15.0 }
+    profile[8] = if chip { 0.14 } else { 0.29 }
+    profile[9] = if chip { 0.42 } else { 0.59 }
+    profile[10] = 0.1
+    profile[11] = 0.37
+    profile[12] = 0.3
+    profile[13] = 0.001
+    profile[14] = if chip { 0.0 } else { 1.0 }
+    true
+}

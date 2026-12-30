@@ -1,8 +1,9 @@
 package com.projectsevenhavens.ability.util;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.ComboAbility;
@@ -24,45 +25,38 @@ public class ComboUtil {
         ArrayList<AbilityInformation> comboList = new ArrayList<>();
 
         String comboName = ((CoreAbility)combo).getName();
-        Optional<Boolean> sneak = Optional.empty();
+        // Trimmed UTF-16 ranges, shift state, fallback click and warning.
+        int[] row = new int[7];
         for (String line : configList) {
-            String[] split = line.split(":");
-            if (split.length != 2) {
+            if (!BloodRules.pattern_fields(line.chars().toArray(), row)) {
                 ProjectSevenHavens.log.warning("Invalid combination for ability \"" + comboName + "\": Contains no colon and ClickType found!");
                 continue;
             }
-            String ability = split[0].trim();
-            String click = split[1].trim();
+            String ability = line.substring(row[0], row[1]);
+            String click = line.substring(row[2], row[3]);
             CoreAbility coreAbility = CoreAbility.getAbility(ability);
-            if (coreAbility == null) {
+            int code = BloodRules.pattern_step(coreAbility != null, coreAbility instanceof ComboAbility,
+                    coreAbility instanceof PassiveAbility, clickKey(click), row);
+            if (code == -1) {
                 ProjectSevenHavens.log.warning("Invalid combination for ability \"" + comboName + "\": Ability \"" + ability + "\" not found!");
                 continue;
             }
-            if (coreAbility instanceof ComboAbility) {
+            if (code == -2) {
                 ProjectSevenHavens.log.warning("Invalid combination for ability \"" + comboName + "\": Ability \"" + ability + "\" is a combo and can't be used in another combination!");
                 continue;
             }
-            if (coreAbility instanceof PassiveAbility) {
+            if (code == -3) {
                 ProjectSevenHavens.log.warning("Invalid combination for ability \"" + comboName + "\": Ability \"" + ability + "\" is a passive and can't be used in a combination!");
                 continue;
             }
 
-            ClickType clickType = getClickType(click);
-            if (clickType == null) {
-                ProjectSevenHavens.log.warning("Invalid combination for ability \"" + comboName + "\": ClickType \"" + ability + "\" not found! Using LEFT_CLICK instead!");
-                clickType = ClickType.LEFT_CLICK;
+            if (row[5] != 0) {
+                ProjectSevenHavens.log.warning("Invalid combination for ability \"" + comboName + "\": ClickType \"" + click + "\" not found! Using LEFT_CLICK instead!");
             }
-
-            //Checks to make sure the sneak order isn't invalid
-            if (clickType == ClickType.SHIFT_DOWN || clickType == ClickType.SHIFT_UP) {
-                Optional<Boolean> newBool = Optional.of(clickType == ClickType.SHIFT_DOWN);
-                if (newBool.equals(sneak)) {
-                    ProjectSevenHavens.log.severe("Invalid combination for ability \"" + comboName + "\": You have a sneak order that is impossible to pull off!");
-                }
-                sneak = newBool;
+            if (row[6] != 0) {
+                ProjectSevenHavens.log.severe("Invalid combination for ability \"" + comboName + "\": You have a sneak order that is impossible to pull off!");
             }
-
-            comboList.add(new AbilityInformation(ability, clickType));
+            comboList.add(new AbilityInformation(ability, ClickType.values()[code]));
         }
 
         if (comboList.size() == 1) {
@@ -75,42 +69,30 @@ public class ComboUtil {
         return comboList;
     }
 
-    public static ClickType getClickType(String string) {
-        try {
-            ClickType type = ClickType.valueOf(string.toUpperCase());
-            if (type != ClickType.CUSTOM) return type;
-        } catch (IllegalArgumentException ignored) {}
+    private static final String[] SPIRIT_BINDINGS = {
+        "", "SpiritTether", "LightTether", "DarkTether", "Intoxicate", "Onslaught", "Shackle",
+        "MaliceStance", "Alleviate", "Lumen", "Shelter", "Agility", "Vanish", "Possess", "Agility2"
+    };
 
-        switch (string.toUpperCase().replaceAll("[_ ]", "")) {
-            case "CLICK":
-            case "LEFT":
-            case "LEFTCLICK":
-            case "LEFTCLICKBLOCK":
-                return ClickType.LEFT_CLICK;
-            case "RIGHT":
-            case "RIGHTCLICK":
-                return ClickType.RIGHT_CLICK;
-            case "RIGHTCLICKBLOCK":
-                return ClickType.RIGHT_CLICK_BLOCK;
-            case "RIGHTCLICKENTITY":
-                return ClickType.RIGHT_CLICK_ENTITY;
-            case "HITENTITY":
-            case "HITMOB":
-            case "LEFTCLICKENTITY":
-            case "CLICKENTITY":
-            case "HIT":
-                return ClickType.LEFT_CLICK_ENTITY;
-            case "SNEAKUP":
-            case "SHIFTUP":
-                return ClickType.SHIFT_UP;
-            case "SNEAKDOWN":
-            case "SHIFTDOWN":
-                return ClickType.SHIFT_DOWN;
-            case "OFFHAND":
-            case "OFFHANDTRIGGER":
-                return ClickType.OFFHAND_TRIGGER;
-            default:
-                return null;
+    /** Recreate mutable Bukkit combo entries with fresh timestamps on every request. */
+    public static ArrayList<AbilityInformation> spiritSequence(int recipe) {
+        long steps = BloodRules.astral_sequence(recipe);
+        if (steps == 0) throw new IllegalArgumentException("Unregistered Spirit recipe");
+        ClickType[] gestures = ClickType.values();
+        var result = new ArrayList<AbilityInformation>();
+        for (; steps != 0; steps >>>= 8) {
+            int binding = (int) (steps >>> 4) & 15;
+            result.add(new AbilityInformation(SPIRIT_BINDINGS[binding], gestures[(int) steps & 15]));
         }
+        return result;
+    }
+
+    private static int[] clickKey(String string) {
+        return string.toUpperCase().replace("_", "").replace(" ", "").chars().toArray();
+    }
+
+    public static ClickType getClickType(String string) {
+        int code = BloodRules.combo_click(clickKey(string));
+        return code < 0 ? null : ClickType.values()[code];
     }
 }

@@ -1,5 +1,8 @@
 package com.projectsevenhavens.chiblocking.passive;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.board.BendingBoardManager;
 
 import java.util.HashMap;
@@ -8,7 +11,6 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.projectsevenhavens.ability.StanceAbility;
-import com.projectsevenhavens.ability.util.CastTiming;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.chiblocking.ChiContact;
 import com.projectsevenhavens.command.Commands;
@@ -34,17 +36,38 @@ public class ChiPassive {
 	private static final Map<UUID, Map<Object, Long>> blocks = new HashMap<>();
 	/** Ordinary empty-slot melee has no bound ability to check on behalf of the passive. */
 	public static boolean canBlockOnContact(BendingPlayer profile, Player source, Player victim) {
-		if (source == victim || !profile.getBoundAbilityName().isBlank() || !profile.hasElement(Element.CHI)
-				|| !profile.canBendInWorld() || profile.isPermaRemoved() || !source.hasPermission("bending.chi.passive")
-				|| !profile.isToggledPassives() || !profile.isPassiveToggled(Element.CHI) || !profile.isElementToggled(Element.CHI)
-				|| (Commands.isToggledForAll || !profile.isToggled()) && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")
-				|| profile.isChiBlocked() || profile.isParalyzed() || profile.isBloodbent() || profile.isControlledByMetalClips()
-				|| !profile.canBendWithWeapons(Element.CHI) || Stamina.enabled() && Stamina.exhausted(source)
-				|| source.getGameMode() == GameMode.SPECTATOR || !source.getWorld().getPVP() || !source.canSee(victim)
-				|| victim.isInvulnerable() || victim.hasMetadata("BendingImmunity") || victim.getGameMode() == GameMode.CREATIVE
-				|| victim.getGameMode() == GameMode.SPECTATOR || Commands.invincible.contains(victim.getName())) return false;
-		return !BendingBoardManager.isTeammate(source, victim) && ChiContact.reachable(source, victim, 5, false)
-				&& !RegionProtection.isRegionProtected(source, victim.getLocation()) && canReceiveChiBlock(victim);
+		var decision343 = BloodGate.ChiPassive_canBlockOnContact_decision1.observe(source != victim);
+		if (decision343.probe == 2) decision343 = decision343.observe(profile.getBoundAbilityName().isBlank());
+		boolean empty = decision343.accept();
+		long gates = BloodRules.fists_contact(source == victim, empty, empty && profile.hasElement(Element.CHI));
+		if (gates == 0) return false;
+		while (gates != 0) {
+			boolean accepted = switch ((int) (gates & 15)) {
+				case BloodRules.FISTS_OP_WORLD -> profile.canBendInWorld() && !profile.isPermaRemoved();
+				case BloodRules.FISTS_OP_PERMIT -> source.hasPermission("bending.chi.passive");
+				case BloodRules.FISTS_OP_TOGGLE -> profile.isToggledPassives() && profile.isPassiveToggled(Element.CHI)
+						&& profile.isElementToggled(Element.CHI);
+				case BloodRules.FISTS_OP_GLOBAL -> !Commands.isToggledForAll && profile.isToggled()
+						|| !ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending");
+				case BloodRules.FISTS_OP_CONTROL -> !profile.isChiBlocked() && !profile.isParalyzed()
+						&& !profile.isBloodbent() && !profile.isControlledByMetalClips();
+				case BloodRules.FISTS_OP_WEAPON -> profile.canBendWithWeapons(Element.CHI);
+				case BloodRules.FISTS_OP_STAMINA -> !Stamina.enabled() || !Stamina.exhausted(source);
+				case BloodRules.FISTS_OP_SOURCE -> source.getGameMode() != GameMode.SPECTATOR
+						&& source.getWorld().getPVP() && source.canSee(victim);
+				case BloodRules.FISTS_OP_VICTIM -> !victim.isInvulnerable() && !victim.hasMetadata("BendingImmunity")
+						&& victim.getGameMode() != GameMode.CREATIVE && victim.getGameMode() != GameMode.SPECTATOR
+						&& !Commands.invincible.contains(victim.getName());
+				case BloodRules.FISTS_OP_TEAM -> !BendingBoardManager.isTeammate(source, victim);
+				case BloodRules.FISTS_OP_REACH -> ChiContact.reachable(source, victim, 5, false);
+				case BloodRules.FISTS_OP_REGION -> !RegionProtection.isRegionProtected(source, victim.getLocation());
+				case BloodRules.FISTS_OP_AVATAR -> canReceiveChiBlock(victim);
+				default -> false;
+			};
+			if (!accepted) return false;
+			gates >>>= 4;
+		}
+		return true;
 	}
 
 	public static boolean willChiBlock(final Player attacker, final Player player) {
@@ -57,25 +80,13 @@ public class ChiPassive {
 		final StanceAbility stance = source == null ? null : source.getStance();
 		final QuickStrike quickStrike = CoreAbility.getAbility(attacker, QuickStrike.class);
 		final SwiftKick swiftKick = CoreAbility.getAbility(attacker, SwiftKick.class);
-		double newChance = getChance();
-
-		if (stance instanceof AcrobatStance acrobat) {
-			newChance += acrobat.getActiveChiBlockBoost();
-		}
-
-		if (quickStrike != null) {
-			newChance += quickStrike.getBlockChance();
-		} else if (swiftKick != null) {
-			newChance += swiftKick.getBlockChance();
-		}
-
-		if (!(ThreadLocalRandom.current().nextDouble(100) < Math.clamp(newChance, 0, 100))) {
-			return false;
-		} else if (bPlayer.isChiBlocked()) {
-			return false;
-		}
-
-		return true;
+		double chance = getChance();
+		double boost = stance instanceof AcrobatStance acrobat ? acrobat.getActiveChiBlockBoost() : 0;
+		return BloodRules.stance_roll(chance, boost, quickStrike != null,
+				quickStrike == null ? 0 : quickStrike.getBlockChance(),
+				quickStrike == null && swiftKick != null ? swiftKick.getBlockChance() : 0,
+				ThreadLocalRandom.current().nextDouble(100))
+				&& !bPlayer.isChiBlocked();
 	}
 
 	public static boolean willAbilityChiBlock(Player attacker, Player victim, double percentChance) {
@@ -83,20 +94,34 @@ public class ChiPassive {
 	}
 
 	public static boolean willAbilityChiBlock(Player attacker, Player victim, double percentChance, double range) {
-		if (attacker == victim || attacker.isDead() || victim.isDead() || !attacker.isOnline() || !victim.isOnline()
-				|| attacker.getWorld() != victim.getWorld()
-				|| !ChiContact.reachable(attacker, victim, Math.clamp(range, 0, 8), false)) return false;
+		var decision344 = BloodGate.ChiPassive_willAbilityChiBlock_decision1.observe(attacker != victim);
+		if (decision344.probe == 2) decision344 = decision344.observe(attacker.isDead());
+		if (decision344.probe == 3) decision344 = decision344.observe(victim.isDead());
+		boolean dead = decision344.accept();
+		var decision345 = BloodGate.ChiPassive_willAbilityChiBlock_decision2.observe(attacker != victim);
+		if (decision345.probe == 2) decision345 = decision345.observe(dead);
+		if (decision345.probe == 3) decision345 = decision345.observe(attacker.isOnline());
+		if (decision345.probe == 4) decision345 = decision345.observe(victim.isOnline());
+		boolean online = decision345.accept();
+		double reach = BloodRules.stance_reach(attacker == victim, dead, online,
+				online && attacker.getWorld() == victim.getWorld(), range);
+		var gate530 = BloodGate.ChiPassive_willAbilityChiBlock_gate1.observe(reach < 0);
+		if (gate530.probe == 2) gate530 = gate530.observe(ChiContact.reachable(attacker, victim, reach, false));
+		if (gate530.accept()) return false;
 		BendingPlayer source = BendingPlayer.getBendingPlayer(attacker);
 		double boost = source != null && source.getStance() instanceof AcrobatStance stance
 				? stance.getActiveChiBlockBoost() : 0;
-		return canReceiveChiBlock(victim)
-				&& ThreadLocalRandom.current().nextDouble(100) < Math.clamp(percentChance + boost, 0, 100);
+		var decision346 = BloodGate.ChiPassive_willAbilityChiBlock_decision3.observe(canReceiveChiBlock(victim));
+		if (decision346.probe == 2) decision346 = decision346.observe(BloodRules.chi_roll(percentChance, boost, 0, ThreadLocalRandom.current().nextDouble(100)));
+		return decision346.accept();
 	}
 
 	public static boolean canReceiveChiBlock(Player victim) {
 		BendingPlayer bending = BendingPlayer.getBendingPlayer(victim);
-		return bending != null && (!bending.isAvatarState()
-				|| ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.CanBeChiblocked"));
+		var decision347 = BloodGate.ChiPassive_canReceiveChiBlock_decision1.observe(bending != null);
+		if (decision347.probe == 2) decision347 = decision347.observe(bending.isAvatarState());
+		if (decision347.probe == 3) decision347 = decision347.observe(ConfigManager.avatarStateConfig.get().getBoolean("AvatarState.CanBeChiblocked"));
+		return decision347.accept();
 	}
 
 	public static void blockChi(final Player player) {
@@ -112,7 +137,10 @@ public class ChiPassive {
 		applyBlock(player, duration, owner);
 		return () -> {
 			Map<Object, Long> active = blocks.get(player.getUniqueId());
-			if (active != null && active.remove(owner) != null && active.isEmpty()) {
+			var gate531 = BloodGate.ChiPassive_blockChiFor_gate1.observe(active != null);
+			if (gate531.probe == 2) gate531 = gate531.observe(active.remove(owner) != null);
+			if (gate531.probe == 3) gate531 = gate531.observe(active.isEmpty());
+			if (gate531.accept()) {
 				clear(player);
 			}
 		};
@@ -134,37 +162,75 @@ public class ChiPassive {
 	}
 
 	private static void applyBlock(Player player, long duration, Object owner) {
-		if (!player.isOnline() || player.isDead() || !canReceiveChiBlock(player)) return;
-		if (Suffocate.isChannelingSphere(player)) {
-			Suffocate.remove(player);
+		var decision348 = BloodGate.ChiPassive_applyBlock_decision1.observe(player.isOnline());
+		if (decision348.probe == 2) decision348 = decision348.observe(player.isDead());
+		if (decision348.probe == 3) decision348 = decision348.observe(canReceiveChiBlock(player));
+		boolean eligible = decision348.accept();
+		long actions = BloodRules.stance_block(eligible, eligible && Suffocate.isChannelingSphere(player));
+		BendingPlayer bending = null;
+		boolean firstBlock = false;
+		while (actions != 0) {
+			switch ((int) (actions & 15)) {
+				case BloodRules.STANCE_OP_SPHERE -> Suffocate.remove(player);
+				case BloodRules.STANCE_OP_RECHECK -> {
+					bending = BendingPlayer.getBendingPlayer(player);
+					var gate532 = BloodGate.ChiPassive_applyBlock_gate1.observe(bending == null);
+					if (gate532.probe == 2) gate532 = gate532.observe(canReceiveChiBlock(player));
+					if (gate532.accept()) return;
+				}
+				case BloodRules.STANCE_OP_APPLY -> {
+					firstBlock = !bending.isChiBlocked();
+					bending.blockChi();
+				}
+				case BloodRules.STANCE_OP_NOTIFY -> {
+					var effectGate85 = BloodGate.ChiPassive_applyBlock_effect1.observe(firstBlock);
+					if (effectGate85.probe == 2) effectGate85 = effectGate85.observe(bending.isChiBlocked());
+					if (effectGate85.accept())
+						player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+				}
+				case BloodRules.STANCE_OP_DEADLINE -> schedule(player, duration, owner, bending);
+			}
+			actions >>>= 4;
 		}
-		final BendingPlayer bending = BendingPlayer.getBendingPlayer(player);
-		if (bending == null || !canReceiveChiBlock(player)) return;
-		boolean firstBlock = !bending.isChiBlocked();
-		bending.blockChi();
-		// Refresh the expiry for every accepted hit without drowning the individual impacts.
-		if (firstBlock && bending.isChiBlocked()) player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, 2, 0);
+	}
 
-		long expires = CoreAbility.getCurrentTick() + Math.clamp(CastTiming.ticksFromMillis(duration), 1, 1200);
+	private static void schedule(Player player, long duration, Object owner, BendingPlayer bending) {
+		long now = CoreAbility.getCurrentTick();
 		UUID id = player.getUniqueId();
 		Map<Object, Long> current = blocks.get(id);
+		long expires = BloodRules.fists_deadline(now, duration,
+				current == null ? Long.MIN_VALUE : current.getOrDefault(owner, Long.MIN_VALUE));
 		if (current != null) {
-			current.merge(owner, expires, Math::max);
+			current.put(owner, expires);
 			return;
 		}
 		Map<Object, Long> active = new HashMap<>();
 		active.put(owner, expires);
 		blocks.put(id, active);
 		new BukkitRunnable() {
+			private Object[] owners = new Object[1];
+			private long[] expiries = new long[1];
+
 			@Override
 			public void run() {
 				if (blocks.get(id) != active) {
 					this.cancel();
 					return;
 				}
-				long now = CoreAbility.getCurrentTick();
-				active.values().removeIf(until -> until <= now);
-				if (!player.isOnline() || player.isDead() || active.isEmpty()) {
+				long tick = CoreAbility.getCurrentTick();
+				if (expiries.length != active.size()) {
+					expiries = new long[active.size()];
+					owners = new Object[active.size()];
+				}
+				int index = 0;
+				for (var entry : active.entrySet()) {
+					owners[index] = entry.getKey();
+					expiries[index++] = entry.getValue();
+				}
+				boolean online = player.isOnline();
+				int expired = BloodRules.fists_expire(tick, online, online && player.isDead(), expiries);
+				for (int i = 0; i < expired; i++) active.remove(owners[(int) expiries[i]]);
+				if (expired < 0) {
 					blocks.remove(id, active);
 					bending.unblockChi();
 					this.cancel();
@@ -184,6 +250,6 @@ public class ChiPassive {
 	}
 
 	public static long getTicks() {
-		return Math.clamp(CastTiming.ticksFromMillis(getDuration()), 1, 1200);
+		return BloodRules.fists_deadline(0, getDuration(), Long.MIN_VALUE);
 	}
 }

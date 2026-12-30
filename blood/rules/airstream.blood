@@ -1,0 +1,107 @@
+// AirStream and Twister share the transport vector. Stream bodies must
+// have a clear impulse route. Twister validates exposure at the column top.
+priv const airstream_op_reject: i32 = 1
+priv const airstream_op_living: i32 = 2
+priv const airstream_op_missile: i32 = 3
+priv const airstream_op_loose: i32 = 4
+priv const airstream_op_wait: i32 = 5
+priv const airstream_op_fan: i32 = 6
+priv const airstream_op_follow: i32 = 7
+
+// Zero omits the channel hook. Negative requests a final channel check
+// before retiring an immobile stream. The seek limit uses squared units.
+pub fn airstream_channel(age: i64, closed: bool, range: f64, speed: f64, capture: f64, visual: f64, mut plan: [f64]) -> i32 {
+    let capacity = vortexes_stream(age, closed, range, speed, capture, visual, mut plan)
+    if capacity == 0 { return 0 }
+    if !(plan[0] > 0.0 && plan[1] > 0.0) { return -1 }
+    plan[9] = 0.0000000001
+    capacity
+}
+
+// Return a proposed lock. A blocked sight line never changes the nearest
+// accepted distance. The candidate center and the eventual feet differ.
+pub fn airstream_lock(ex: f64, ey: f64, ez: f64, cx: f64, cy: f64, cz: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64, locked: bool, nearest: f64, mut delta: [f64]) -> f64 {
+    let x = cx-ex
+    let y = cy-ey
+    let z = cz-ez
+    let d = wind_size(x,y,z)
+    let limit = if locked { nearest } else { reach * reach }
+    if !currents_target(d, limit, x,y,z, ax,ay,az, reach, width) { return -1.0 }
+    delta[0] = x
+    delta[1] = y
+    delta[2] = z
+    d
+}
+
+pub fn airstream_kind(living: bool, spectator: bool, projectile: bool, display: bool, interaction: bool) -> i32 {
+    if spectator || display || interaction { return airstream_op_reject }
+    if living { return airstream_op_living }
+    if projectile { return airstream_op_missile }
+    airstream_op_loose
+}
+
+pub fn airstream_transport(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, lift: bool, mut impulse: [f64]) -> bool {
+    currents_pull(tx-x, ty-y, tz-z, speed, lift, mut impulse)
+}
+
+// Keep the movement direction independent of any terrain-induced changes
+// in height. Compute the path to the actual supported landing position.
+pub fn airstream_stride(ox: f64, oz: f64, tx: f64, tz: f64, distance: f64, speed: f64, mut delta: [f64]) -> i32 {
+    let action = vortexes_stride(ox-tx, oz-tz, distance, speed, mut delta)
+    delta[6] = 1.0
+    action
+}
+
+pub fn airstream_support_path(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut route: [f64]) -> i32 {
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    route[0] = dx
+    route[1] = dy
+    route[2] = dz
+    currents_samples(wind_size(dx,dy,dz),2)
+}
+
+// Sweep checks the live counter after origin setup and permission callbacks.
+pub fn airstream_phase(tick: i32, release: i32, aimed: bool) -> i32 {
+    if tick < release { return airstream_op_wait }
+    if aimed { airstream_op_follow } else { airstream_op_fan }
+}
+
+pub fn airstream_clouds(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, endpoint: bool, mut travel: [f64], mut path: [f64]) -> i32 {
+    travel[0] = tx-x
+    travel[1] = ty-y
+    travel[2] = tz-z
+    vortexes_clouds(x,y,z,endpoint,mut travel,mut path)
+}
+
+pub fn airstream_sweep(radius: f64, mut query: [f64]) -> i32 {
+    query[0] = vortexes_sweep_radius(radius)
+    128
+}
+
+pub fn airstream_contact(creative: bool, spectator: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut offset: [f64]) -> bool {
+    if creative || spectator { return false }
+    offset[0] = tx - x
+    offset[1] = ty - y
+    offset[2] = tz - z
+    true
+}
+
+pub fn airstream_sweep_impulse(knockback: f64, mut blow: [f64]) -> bool {
+    if !(knockback > 0.0) { return false }
+    wind_sweep(knockback, mut blow)
+    true
+}
+
+// A protection hook may have advanced the same column again. Only now
+// commit the accepted displacement to the current travel counter.
+pub fn airstream_commit(distance: f64, action: i32, mut delta: [f64]) -> bool {
+    delta[5] = distance + delta[4]
+    action == 2
+}
+
+pub fn airstream_collision(launched: bool, distance: f64, limit: f64) -> bool {
+    launched && !(distance > limit)
+}
+

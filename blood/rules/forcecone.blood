@@ -1,0 +1,116 @@
+// AirBreath shares the aid, damage and departure checks with its existing
+// gate table. Connect each successful branch to its motion and tracking.
+pub fn forcecone_breath(mut gates: [i32], mut bounds: [f64]) -> i32 {
+    if gates.len() < 138 || bounds.len() < 10 { return 0 }
+    let aid = finalcentering_breath(mut gates, mut bounds)
+    for i in 2..42 {
+        if gates[i] == -1 { gates[i] = 47 }
+    }
+    for i in 42..58 {
+        if gates[i] == -1 { gates[i] = 50 }
+    }
+    // A body inside the beam leaves the previous set before a possible
+    // motion veto. A veto should never count as leaving the cone.
+    gestures_edge(mut gates, 35, 36, 0)
+    gestures_edge(mut gates, 36, 37, 0)
+    gestures_edge(mut gates, 37, 38, 0)
+    gestures_edge(mut gates, 38, 39, 0)
+    gestures_edge(mut gates, 39, 40, 0)
+    gestures_edge(mut gates, 40, 0, 41)
+    gestures_edge(mut gates, 41, 42, 42)
+    gestures_edge(mut gates, 42, 0, 43)
+    gestures_edge(mut gates, 43, 0, 44)
+    gestures_edge(mut gates, 44, 45, 0)
+    gestures_edge(mut gates, 45, 46, aid)
+    gestures_edge(mut gates, 46, 0, 47)
+    gestures_edge(mut gates, 47, 49, 48)
+    gestures_edge(mut gates, 48, 49, 49)
+    gestures_edge(mut gates, 49, 0, -2)
+    gestures_edge(mut gates, 50, 49, 49)
+
+    // Filter before protection. Re-read the material after the hook.
+    bounds[5] = 1.0
+    bounds[6] = 2.0
+    gestures_edge(mut gates, 51, 52, -1)
+    gestures_edge(mut gates, 52, 0, -1)
+    gestures_edge(mut gates, 53, -1, -2)
+    gestures_edge(mut gates, 54, 0, -1)
+
+    // Resolve the stored drop first. Only the fallback branch queries
+    // the loot table and seed. Natural drops can change the material.
+    bounds[7] = 0.5
+    bounds[8] = 0.7
+    bounds[9] = 0.5
+    gestures_edge(mut gates, 55, 0, 56)
+    gestures_edge(mut gates, 56, 0, 57)
+    gestures_edge(mut gates, 57, 61, 58)
+    gestures_edge(mut gates, 58, 59, 60)
+    gestures_edge(mut gates, 59, 61, 62)
+    gestures_edge(mut gates, 60, 61, 61)
+    gestures_edge(mut gates, 62, 61, 61)
+    gestures_edge(mut gates, 61, 63, 64)
+    gestures_edge(mut gates, 63, 65, 65)
+    gestures_edge(mut gates, 64, 65, 65)
+    gestures_edge(mut gates, 65, 66, 66)
+    gestures_edge(mut gates, 66, 67, 68)
+    gestures_edge(mut gates, 67, 0, 0)
+    gestures_edge(mut gates, 68, 0, 0)
+    35
+}
+
+// Air routes use one ordered set of checks for the origin and a longer
+// one for the following samples. Permission-only traces never inspect
+// physical shapes or corner blocks. The swept cells include fences below.
+pub fn forcecone_cells(x: f64, y: f64, z: f64, radius: f64, index: i32, mut cells: [i32]) -> bool {
+    if index < 0 { return false }
+    let j: u64 = index.to_u64()*6 + 9
+    if j + 6 > cells.len() { return false }
+    // The host rejects invalid coordinates before inspecting collision
+    // shapes. A later invalid sample cannot skip earlier protection hooks.
+    if !std.f64.is_finite(x) || !std.f64.is_finite(y) || !std.f64.is_finite(z) { return true }
+    cells[j] = soil_floor(x - radius)
+    cells[j+1] = soil_floor(x + radius)
+    cells[j+2] = soil_floor(z - radius)
+    cells[j+3] = soil_floor(z + radius)
+    cells[j+4] = soil_floor(y - radius).wrapping_sub(1)
+    cells[j+5] = soil_floor(y + radius)
+    true
+}
+
+pub fn forcecone_route(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, radius: f64, first: i32, count: i32, physical: bool, gust: bool, rider: bool, mut offsets: [f64], mut cells: [i32]) -> i32 {
+    if first < 0 || count < first { return 0 }
+    let steps = sky_route(dx, dy, dz, radius, first, count, mut offsets)
+    if steps == 0 || cells.len() < 9 { return 0 }
+    let j: u64 = 2
+    cells[j] = 1
+    j += 1
+    if physical {
+        cells[j] = 2
+        cells[j+1] = 3
+        j += 2
+    }
+    cells[j] = 4
+    j += 1
+    if rider {
+        cells[j] = 5
+        j += 1
+    }
+    cells[0] = j.to_i32()
+    if physical {
+        if gust {
+            cells[j] = 6
+            j += 1
+        }
+        cells[j] = 7
+        j += 1
+        let span = std.num.min((steps-first).to_u64()+1, offsets.len()/3)
+        for i in 0..span {
+            let at = i*3
+            if !forcecone_cells(x+offsets[at], y+offsets[at+1], z+offsets[at+2], radius, i.to_i32(), mut cells) {
+                return 0
+            }
+        }
+    }
+    cells[1] = j.to_i32()
+    steps
+}

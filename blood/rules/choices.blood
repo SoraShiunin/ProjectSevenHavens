@@ -1,0 +1,210 @@
+// Command plans operate on snapshots taken immediately before the action.
+// A review flag consumes the last argument but is not an implicit menu.
+pub fn choices_request(count: i32, reviewing: bool) -> i32 {
+    if count == 0 { return 0 }
+    let supplied = if reviewing { count - 1 } else { count }
+    if supplied < 1 || supplied > 2 { return -1 }
+    supplied
+}
+
+// Single-letter shortcuts override the addon registry.
+pub fn choices_element(key: [i32]) -> i32 {
+    if key.len() != 1 { return 0 }
+    if key[0] == 97 { return 1 }
+    if key[0] == 101 { return 2 }
+    if key[0] == 102 { return 3 }
+    if key[0] == 119 { return 4 }
+    if key[0] == 99 { return 5 }
+    0
+}
+
+pub fn choices_access(admin: bool, found: bool, universal: bool, child: bool, avatar: bool) -> i32 {
+    if !found || universal || child || (admin && avatar) { return -1 }
+    if admin { return 0 }
+    1
+}
+
+// After the event chain commits: clear a stale exemption timer, add an
+// online recovery, or add then conditionally persist an offline recovery.
+// The high decimal digit selects the localized recipient and article.
+pub fn choices_commit(exempt: bool, cooling: bool, duration: i64, online: bool, personal: bool, vowel: bool) -> i32 {
+    let message: i32 = if personal { 0 } else { 2 }
+    if vowel { message += 1 }
+    let action: i32 = 0
+    if exempt {
+        if cooling { action = 1 }
+    } else if duration > 0 {
+        action = if online { 2 } else { 3 }
+    }
+    message * 10 + action
+}
+
+// Resolve team help, visibility and debug binding before looking at a
+// requested slot. Zero defers the held-slot read until the move is eligible.
+pub fn choices_bind(enabled: bool, help: bool, passive: bool, hidden: bool, combo: bool, debug_bind: bool, supplied: bool, digits: [i32]) -> i32 {
+    let result = menu_bind_target(enabled, help, passive, hidden, combo, debug_bind)
+    if result != 0 { return -result }
+    if !supplied { return 0 }
+    let slot = chat_clear(1, digits)
+    if slot <= 0 { return -4 }
+    slot
+}
+
+// An editing lock takes precedence over loading and syntax errors.
+// Only an absent argument is allowed to clear the entire hotbar.
+pub fn choices_clear(loaded: bool, editing: bool, count: i32, digits: [i32]) -> i32 {
+    if editing { return -2 }
+    if !loaded { return -3 }
+    chat_clear(count, digits)
+}
+
+// A lone recognized element or "all" is personal. A lone player name
+// requests removal of all permanent elements from the named profile.
+// 1 self all, 2 self one, 3 named all, 4 named one.
+pub fn choices_remove_request(count: i32, first_all: bool, known: bool, last_all: bool) -> i32 {
+    if count == 1 {
+        if first_all { return 1 }
+        if known { return 2 }
+        return 3
+    }
+    if last_all { return 3 }
+    4
+}
+
+// Keep dedicated temporary grants ahead of permanent edits. Negative
+// results reject or redirect, positive results select post-commit notices.
+pub fn choices_remove(all: bool, parents: bool, children: bool, temporary: bool, recorded: bool, permanent: bool, personal: bool, online: bool) -> i32 {
+    let result = commands_remove(all, parents, children, temporary, recorded, permanent)
+    if result != 0 { return -result }
+    if personal { return if all { 1 } else { 2 } }
+    if online { return if all { 3 } else { 4 } }
+    if all { return 5 }
+    6
+}
+
+// Resolve /toggle after its length and permission checks. The two-word
+// passive form uses the host's Unicode case comparison, the one-word form
+// uses the root-locale token and the same suffix matching as add-ons.
+pub fn choices_toggle(count: i32, player: bool, token: [i32], passive_pair: bool, root: bool, allowed: bool, disabled: bool) -> i32 {
+    let all = general_exact(token, "all")
+    let passives = if count == 2 { passive_pair } else { general_exact(token, "passives") }
+    let route = commands_toggle(count, player, all, passives, general_ends(token, "passives"), root)
+    if route == 0 && disabled { return -2 }
+    if route == 3 {
+        if !allowed { return -3 }
+        if disabled { return 7 }
+    }
+    route
+}
+
+// Completion uses the same tab permissions for hotbar and element edits.
+// 0 no suggestions, 1 roots, 2 player names, 3 bindable moves, 4 slots,
+// 5 player names and elements, 6 all elements, 7 toggle forms, 8 names only.
+pub fn choices_tab(kind: i32, count: i32, player: bool, admin: bool, passive_word: bool, all_word: bool) -> i32 {
+    if count < 0 || count >= 2 { return 0 }
+    if kind == 1 {
+        if count == 0 { return 1 }
+        if admin { return 2 }
+    } else if kind == 2 && player {
+        if count == 0 { return 3 }
+        return 4
+    } else if kind == 3 && player && count == 0 {
+        return 4
+    } else if kind == 4 {
+        if count == 1 { return 6 }
+        if player { return 5 }
+        return 8
+    } else if kind == 5 {
+        if count == 0 { return 7 }
+        if passive_word { return 6 }
+        if admin && !all_word { return 2 }
+    }
+    0
+}
+
+// Preset grammar. Save can replace personal binds, create never can.
+priv fn choices_verb(word: [i32]) -> i32 {
+    if general_exact(word, "list") || general_exact(word, "l") { return 1 }
+    if general_exact(word, "delete") || general_exact(word, "remove") || general_exact(word, "d") || general_exact(word, "del") { return 2 }
+    if general_exact(word, "bind") || general_exact(word, "equip") || general_exact(word, "load") || general_exact(word, "b") { return 3 }
+    if general_exact(word, "create") || general_exact(word, "c") { return 4 }
+    if general_exact(word, "save") { return 5 }
+    if general_exact(word, "export") || general_exact(word, "e") || general_exact(word, "share") { return 6 }
+    if general_exact(word, "import") || general_exact(word, "i") { return 7 }
+    0
+}
+
+priv fn choices_page_token(word: [i32]) -> bool {
+    if word.len() == 0 { return false }
+    let start: u64 = 0
+    if word[0] == 43 || word[0] == 45 { start = 1 }
+    if start == word.len() { return false }
+    for i in start..word.len() {
+        if word[i] < 48 || word[i] > 57 { return false }
+    }
+    true
+}
+
+// Return the verb and argument offsets [name/code, player, page].
+// Negative offsets request the sender or default page. Listing alone
+// may proceed when the player's normal bar has been replaced by a form.
+pub fn choices_preset(count: i32, word: [i32], value: [i32], editing: bool, mut args: [i32]) -> i32 {
+    if args.len() < 3 || count > 3 { return 0 }
+    let verb: i32 = if count == 0 { 1 } else { choices_verb(word) }
+    if editing && verb != 1 { return -1 }
+    if verb != 1 && count < 2 { return 0 }
+    args[0] = if count > 1 { 1 } else { -1 }
+    args[1] = -1
+    args[2] = -1
+    if verb == 1 {
+        if count == 3 || (count == 2 && !choices_page_token(value)) {
+            args[1] = 1
+            if count == 3 { args[2] = 2 }
+        } else if count == 2 { args[2] = 1 }
+    } else if count == 3 {
+        if verb == 2 {
+            args[0] = 2
+            args[1] = 1
+        } else if verb == 3 { args[1] = 2 }
+    }
+    verb
+}
+
+// A missing offhand placeholder is not a saved preset on a zero-quota
+// account. Free starters remain visible even in this special case.
+pub fn choices_list(size: i32, quota: i32, offhand: bool, starters: bool) -> i32 {
+    if size != 1 || quota >= 1 || offhand { return 0 }
+    if starters { return 1 }
+    2
+}
+
+// Check profile restrictions ahead of name resolution. The saved quota
+// only applies to personal presets, never to server-provided loadouts.
+pub fn choices_equip(locked: bool, revoked: bool, other: bool, personal: bool, external: bool, starter: bool, within: bool) -> i32 {
+    if locked { return -1 }
+    if revoked { return if other { -2 } else { -3 } }
+    let source = chat_preset_load(other, personal, external, starter)
+    if source == 1 && !within { return -4 }
+    source
+}
+
+// Store outcomes: insert, replace, duplicate, quota exceeded.
+pub fn choices_store(verb: i32, exists: bool, within: bool, used: i32, maximum: i32) -> i32 {
+    if exists {
+        if verb != 5 { return 2 }
+        if !within { return 3 }
+        return 1
+    }
+    if used >= maximum { return 3 }
+    0
+}
+
+// A create expects a new name. Save, delete, export, and equip complete
+// existing names. Imports have no completion for their opaque code.
+pub fn choices_preset_tab(count: i32, word: [i32]) -> i32 {
+    if count == 0 { return 0 }
+    let verb = choices_verb(word)
+    if verb == 1 && count <= 2 { return 1 }
+    if count != 1 || verb == 0 || verb == 4 || verb == 7 { return -1 }
+    verb
+}

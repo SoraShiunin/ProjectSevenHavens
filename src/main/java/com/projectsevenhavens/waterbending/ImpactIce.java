@@ -1,6 +1,6 @@
 package com.projectsevenhavens.waterbending;
 
-import java.util.Comparator;
+import com.projectsevenhavens.util.BloodRules;
 import java.util.List;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
@@ -13,12 +13,20 @@ final class ImpactIce {
 
     static List<Block> nearestFirst(Location hit, double radius) {
         List<Block> cells = GeneralMethods.getBlocksAroundPoint(hit, radius);
-        cells.sort(Comparator.comparingDouble(cell -> {
-            double x = cell.getX() + .5 - hit.getX();
-            double y = cell.getY() + .5 - hit.getY();
-            double z = cell.getZ() + .5 - hit.getZ();
-            return x * x + y * y + z * z;
-        }));
+        int count = cells.size();
+        if (count < 2) return cells;
+        double[] coordinates = new double[count * 3];
+        int[] order = new int[count * 2];
+        Block[] original = cells.toArray(Block[]::new);
+        int p = 0;
+        for (Block cell : original) {
+            coordinates[p++] = cell.getX();
+            coordinates[p++] = cell.getY();
+            coordinates[p++] = cell.getZ();
+        }
+        int start = BloodRules.freeze_impact(hit.getX(), hit.getY(), hit.getZ(), coordinates, order);
+        if (start < 0) throw new IllegalStateException("Invalid impact buffers");
+        for (int i = 0; i < count; i++) cells.set(i, original[order[start + i]]);
         return cells;
     }
 }

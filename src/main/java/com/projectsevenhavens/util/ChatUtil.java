@@ -1,5 +1,7 @@
 package com.projectsevenhavens.util;
 
+import com.projectsevenhavens.util.BloodTuning;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.PassiveAbility;
@@ -59,16 +61,42 @@ public class ChatUtil {
         }
 
         boolean matches(Player player, CoreAbility ability) {
-            return profile.getPlayer() == player && selected.getName().equalsIgnoreCase(ability.getName());
+            var policy = BloodGate.ChatUtil_matches;
+            while (policy.probe > 0) {
+                policy = policy.observe(switch (policy.probe) {
+                    case 1 -> profile.getPlayer() == player;
+                    case 2 -> selected.getName().equalsIgnoreCase(ability.getName());
+                    default -> throw new IllegalStateException("Unknown cast observation");
+                });
+            }
+            return policy.accept();
         }
 
         boolean current(Player player) {
-            return player.isOnline() && !player.isDead() && player.getWorld() == world
-                    && BendingPlayer.getBendingPlayer(player) == profile && player.hasPermission("bending.command.status");
+            var policy = BloodGate.ChatUtil_current;
+            while (policy.probe > 0) {
+                policy = policy.observe(switch (policy.probe) {
+                    case 1 -> player.isOnline();
+                    case 2 -> player.isDead();
+                    case 3 -> player.getWorld() == world;
+                    case 4 -> BendingPlayer.getBendingPlayer(player) == profile;
+                    case 5 -> player.hasPermission("bending.command.status");
+                    default -> throw new IllegalStateException("Unknown cast observation");
+                });
+            }
+            return policy.accept();
         }
 
         boolean stillSelected(Player player) {
-            return player.getInventory().getHeldItemSlot() == slot && profile.getBoundAbility() == selected;
+            var policy = BloodGate.ChatUtil_stillSelected;
+            while (policy.probe > 0) {
+                policy = policy.observe(switch (policy.probe) {
+                    case 1 -> player.getInventory().getHeldItemSlot() == slot;
+                    case 2 -> profile.getBoundAbility() == selected;
+                    default -> throw new IllegalStateException("Unknown cast observation");
+                });
+            }
+            return policy.accept();
         }
     }
 
@@ -171,7 +199,7 @@ public class ChatUtil {
             case "EarthTunnel" -> sneak ? null : "EarthTunnel Burst";
             case "HighJump" -> {
                 var config = CoreAbility.getConfig();
-                if (config.getBoolean("Abilities.Chi.HighJump.SharedCooldown", true) || !sneak && !player.isOnGround()) yield null;
+                if (config.getBoolean("Abilities.Chi.HighJump.SharedCooldown", BloodTuning.Read_Chi_HighJump_SharedCooldown) || !sneak && !player.isOnGround()) yield null;
                 String key = sneak ? (player.isOnGround() ? "HighJump.Evade" : "HighJump.AirJump")
                         : (player.isSprinting() ? "HighJump.Lunge" : "HighJump.Jump");
                 yield config.getBoolean("Abilities.Chi." + key + ".Enabled", true) ? key : null;
@@ -200,7 +228,16 @@ public class ChatUtil {
     }
 
     private static boolean mode(Player player) {
-        return MultiAbilityManager.hasMultiAbilityBound(player) || SelfScale.ownsModeInput(player) || LightForm.ownsModeInput(player);
+        var policy = BloodGate.ChatUtil_mode;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> MultiAbilityManager.hasMultiAbilityBound(player);
+                case 2 -> SelfScale.ownsModeInput(player);
+                case 3 -> LightForm.ownsModeInput(player);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private static String modeStatus(String owner, String label) {

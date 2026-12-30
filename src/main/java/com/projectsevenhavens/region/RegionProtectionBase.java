@@ -1,5 +1,7 @@
 package com.projectsevenhavens.region;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.hooks.RegionProtectionHook;
@@ -46,7 +48,7 @@ public abstract class RegionProtectionBase implements RegionProtectionHook {
                 isHarmless = ability.isHarmlessAbility();
             }
 
-            if ((ability == null || isHarmless) && allowHarmless) {
+            if (!BloodRules.records_region_check(ability != null, isHarmless, allowHarmless)) {
                 return false;
             }
             return isRegionProtectedReal(player, location, ability, isIgnite, isExplosive);

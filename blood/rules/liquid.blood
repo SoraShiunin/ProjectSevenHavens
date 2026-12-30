@@ -1,0 +1,248 @@
+// Source decisions, finite patch planning and inventory transfers. World
+// callbacks stay sequenced between the native decisions that require them.
+priv const liquid_op_keep: i32 = 1
+priv const liquid_op_explore: i32 = 2
+priv const liquid_op_scan: i32 = 3
+priv const liquid_op_bottle: i32 = 4
+priv const liquid_op_portion: i32 = 5
+priv const liquid_op_surrender: i32 = 6
+priv const liquid_op_payment: i32 = 7
+priv const liquid_op_release: i32 = 8
+priv const liquid_op_terrain: i32 = 9
+priv const liquid_op_arrive: i32 = 10
+priv const liquid_op_move: i32 = 11
+priv const liquid_op_turn: i32 = 12
+priv const liquid_op_remember: i32 = 13
+priv const liquid_op_both: i32 = 14
+priv const liquid_op_short: i32 = 15
+
+pub fn liquid_connect(marked: bool, armed: bool, reconnect: bool) -> i32 {
+    if marked { return liquid_op_keep }
+    if !armed { return 0 }
+    if reconnect { liquid_op_scan } else { liquid_op_explore }
+}
+
+pub fn liquid_range(range: f64) -> f64 {
+    if range < 1.0 { return 1.0 }
+    if range > 24.0 { return 24.0 }
+    range
+}
+
+pub fn liquid_near(x: i32, y: i32, z: i32, px: f64, py: f64, pz: f64, reach: f64) -> bool {
+    let a = x.to_f64() + 0.5 - px
+    let b = y.to_f64() + 0.5 - py
+    let c = z.to_f64() + 0.5 - pz
+    !(a*a + b*b + c*c > reach*reach)
+}
+
+// Convert the distance-ordered offsets to world coordinates in place.
+// A tread exclusion does spend one candidate, unlike an out-of-height
+// cell. Keep those rows and mark them, rather than filtering them out.
+pub fn liquid_cells(x: i32, y: i32, z: i32, low: i32, high: i32, tread: [i32], mut rows: [i32], length: i32) -> i32 {
+    let used: u64 = 0
+    let count = std.num.min(rows.len()/4, length.to_u64()/4)
+    for i in 0..count {
+        let cy = y.wrapping_add(rows[4*i+1])
+        if cy < low || cy >= high { continue }
+        let cx = x.wrapping_add(rows[4*i])
+        let cz = z.wrapping_add(rows[4*i+2])
+        let excluded: i32 = 0
+        if tread.len() >= 10 && cy >= tread[8] && cy <= tread[9] {
+            for j in 0..4 {
+                if cx == tread[j*2] && cz == tread[j*2+1] { excluded = 1 }
+            }
+        }
+        rows[used] = cx
+        rows[used+1] = cy
+        rows[used+2] = cz
+        rows[used+3] = excluded
+        used += 4
+    }
+    used.to_i32()
+}
+
+// A consumed player-built ice cell either exposes the previous layer or
+// temporarily yields a hole. Both checks surround the synchronous payment.
+pub fn liquid_ice(count: i32, busy: bool, valid: bool, paid: bool, layered: bool) -> i32 {
+    if count <= 0 || busy || !valid { return 0 }
+    if !paid { return liquid_op_payment }
+    if layered { liquid_op_release } else { liquid_op_terrain }
+}
+
+// Marker lifecycle. Queued removals do not retire an underlying ice
+// marker while temporary or pending recovery data still covers it.
+pub fn liquid_origin(deferred: bool, ice: bool, air: bool, covered: bool, recovery: bool, marked: bool) -> bool {
+    if deferred { return !ice && !covered && !recovery }
+    (ice || air) && marked
+}
+
+pub fn liquid_natural(ice: bool, covered: bool, recovery: bool, marked: bool) -> bool {
+    ice && !covered && !recovery && !marked
+}
+
+// Melting and natural formation both leave an unmarked result. Piston
+// destinations are explicitly placed, even when replacing identical ice.
+pub fn liquid_origin_change(before: bool, after: bool, piston: bool) -> i32 {
+    if before == after { return 0 }
+    if piston && after { 1 } else { -1 }
+}
+
+// Classify a preview independently of committing it. Probing a background
+// source must never publish a shortfall or consume the source.
+pub fn liquid_units(units: i32) -> bool {
+    units >= 1 && units <= 128
+}
+
+pub fn liquid_volume(units: i32, kind: i32, found: i32, notify: bool) -> i32 {
+    if !liquid_units(units) { return 0 }
+    if kind == 0 || kind == 2 { return liquid_op_keep }
+    if found < 0 {
+        if kind == 1 { return liquid_op_release }
+        return liquid_op_terrain
+    }
+    if found == units { return liquid_op_payment }
+    if notify && found < units { return liquid_op_short }
+    0
+}
+
+// Drying patches manage their own focus. Successful large draws also
+// become dynamic sourcing hints, even when drawn from a plant.
+pub fn liquid_drawn(success: bool, patch: bool, water: bool, units: i32) -> i32 {
+    if !success { return 0 }
+    if !patch && water {
+        if units > 1 { return liquid_op_both }
+        return liquid_op_release
+    }
+    if units > 1 { return liquid_op_remember }
+    liquid_op_keep
+}
+
+// Recovered portions are consumed at reservation. A bottle is merely
+// observed until payment and may disappear before the commit.
+pub fn liquid_reserve(permitted: bool, removed: bool, reserved: bool) -> bool {
+    permitted && !removed && !reserved
+}
+
+pub fn liquid_claim(recovered: bool, bottle: bool, pending: bool) -> i32 {
+    if recovered { return liquid_op_portion }
+    if pending || bottle { return liquid_op_bottle }
+    0
+}
+
+pub fn liquid_recover(stored: bool, bottle: bool, permitted: bool) -> i32 {
+    if !permitted { return 0 }
+    if !stored || bottle { return liquid_op_bottle }
+    liquid_op_portion
+}
+
+pub fn liquid_lease(now: i64) -> i64 {
+    now.wrapping_add(200)
+}
+
+// Terrain Surge cannot return a stored portion or draw from another
+// cast's endpoint. Portable Surge may return even from a dry endpoint.
+pub fn liquid_recall(portable: bool, water: bool, layer: bool, endpoint: bool, owned: bool) -> i32 {
+    if portable { return liquid_op_portion }
+    if !water || layer || !endpoint || !owned { return 0 }
+    liquid_op_bottle
+}
+
+// A changed inventory after surrender has spent the portion already.
+// Only a split of a plain glass stack needs a second writable slot.
+pub fn liquid_inventory(mut search: [i32], mut snapshot: [i32]) -> bool {
+    if search.len() != 37 || snapshot.len() != 37 { return false }
+    search[0] = 40
+    snapshot[36] = 40
+    for i in 0..36 {
+        search[i+1] = i.to_i32()
+        snapshot[i] = i.to_i32()
+    }
+    true
+}
+
+pub fn liquid_refill(container: i32, output: i32, amount: i32, same: bool, empty: bool) -> i32 {
+    if !same { return -1 }
+    if container == output { return 0 }
+    if !empty { return -1 }
+    amount - 1
+}
+
+pub fn liquid_transfer(refill: bool, planned: bool, unchanged: bool, confirmed: bool) -> i32 {
+    if !planned || !unchanged {
+        if confirmed && refill { return liquid_op_keep }
+        return 0
+    }
+    if confirmed { return liquid_op_bottle }
+    if refill { liquid_op_surrender } else { liquid_op_payment }
+}
+
+// A tick may contain a lift followed by a horizontal sweep. Preserve the
+// lift even if the second leg is out of range. Release on final delivery,
+// or retain a head at intermediate waypoints.
+pub fn liquid_intake(origin: bool, source_y: i32, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, finish: bool, mut segment: [f64]) -> i32 {
+    let motion = aqua_intake(origin, source_y, x, y, z, tx, ty, tz, finish, mut segment)
+    let count: i32 = 0
+    if segment[0] > 0.0 {
+        segment[4] = 0.0
+        segment[5] = segment[0]
+        segment[6] = 0.0
+        count = 1
+    }
+    if motion >= 0 && (motion & 2) != 0 {
+        let base = 4 + count.to_u64()*3
+        for i in 0..3 {
+            segment[base+i] = segment[1+i]
+        }
+        count += 1
+    }
+    segment[10] = count.to_f64()
+    if motion < 0 { return 0 }
+    if (motion & 4) != 0 { return liquid_op_release }
+    if (motion & 1) != 0 { return liquid_op_arrive }
+    liquid_op_move
+}
+
+// Distinguish stale draws from duplicate game-time steps. The idle grace
+// period is applied only by the cleanup sweep, never by a new input.
+pub fn liquid_clock(now: i64, created: i64, updated: i64, sweep: bool) -> bool {
+    if sweep { return now.wrapping_sub(updated) <= 4 }
+    now.wrapping_sub(created) <= 260
+}
+
+// Resolve the order and depth of the wake before placing or releasing any
+// leases. An unclaimed gap occupies its own slot, just like a visible cell.
+pub fn liquid_wake(index: i32, source: bool, vacant: bool, claimed: bool, size: i32, levels: i32, mut wake: [i32]) -> i32 {
+    let action = aqua_wake(index, source, vacant, claimed)
+    if action < 0 { return action }
+    let count = if action > 1 { size } else { size + 1 }
+    wake[0] = if count > levels { 1 } else { 0 }
+    wake[1] = action - 1
+    if action > 1 { return liquid_op_move }
+    if action == 1 { return liquid_op_terrain }
+    liquid_op_keep
+}
+
+pub fn liquid_reaction(extinguish: bool, freeze: bool) -> i32 {
+    if freeze { return 2 }
+    if extinguish { return 1 }
+    0
+}
+
+// Grabber movement plans use the eye height for both legs. Stop short
+// when already centered, otherwise test arrival against the live
+// post-placement position after reentrant block callbacks.
+pub fn liquid_grab(rising: bool, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, speed: f64, mut travel: [f64]) -> i32 {
+    let dy = ty-y
+    let sign: f64 = if dy > 0.0 { 1.0 } else if dy < 0.0 { -1.0 } else { dy }
+    let done = plant_grab(rising, tx-x, dy, tz-z, speed, sign, mut travel)
+    if !done { return liquid_op_move }
+    if rising { liquid_op_turn } else { liquid_op_arrive }
+}
+
+pub fn liquid_finished(rising: bool, turn: bool, distance2: f64) -> i32 {
+    if rising {
+        if turn { return liquid_op_turn }
+        return liquid_op_keep
+    }
+    if distance2 < 1.2 { liquid_op_arrive } else { liquid_op_keep }
+}

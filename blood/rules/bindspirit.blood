@@ -1,0 +1,150 @@
+// A synchronous start owns the lane even before the ability is registered.
+// Prefer either charge stage over either released beam.
+pub fn bindspirit_stages(mut order: [i32]) -> i32 {
+    if order.len() < 5 { return 0 }
+    order[0] = -1
+    order[1] = 0
+    order[2] = 1
+    order[3] = 2
+    order[4] = 3
+    5
+}
+
+priv const bindspirit_op_reserve: i32 = 1
+priv const bindspirit_op_start: i32 = 2
+priv const bindspirit_op_verify: i32 = 3
+priv const bindspirit_op_sample: i32 = 4
+priv const bindspirit_op_consume: i32 = 5
+priv const bindspirit_op_retain: i32 = 6
+
+pub fn bindspirit_start(owners: i32, capacity: i32, mut order: [i32]) -> i32 {
+    if owners >= capacity || order.len() < 3 { return 0 }
+    order[0] = bindspirit_op_reserve
+    order[1] = bindspirit_op_start
+    order[2] = bindspirit_op_verify
+    3
+}
+
+// Each tip is a separate contact. Consume on acceptance, otherwise recheck
+// the live binding before sampling the following span.
+pub fn bindspirit_tips(matches: bool, damaging: bool, drawable: bool, spans: i32, mut order: [i32]) -> bool {
+    if !matches || !damaging || !drawable || spans <= 0 || order.len() < 3 { return false }
+    order[0] = bindspirit_op_sample
+    order[1] = bindspirit_op_consume
+    order[2] = bindspirit_op_retain
+    true
+}
+
+// Rows are "before us" and "after us". Each contains the next row for
+// our own registration, whether to inspect a foreign plugin, and the
+// conservative deferral decision at exhaustion of the listener list.
+pub fn bindspirit_monitors(mut rows: [i32]) -> bool {
+    if rows.len() < 6 { return false }
+    rows[0] = 3
+    rows[1] = 0
+    rows[2] = 1
+    rows[3] = 3
+    rows[4] = 1
+    rows[5] = 0
+    true
+}
+
+priv const bindspirit_op_available: i32 = 1
+priv const bindspirit_op_vulnerable: i32 = 2
+priv const bindspirit_op_immunity: i32 = 3
+priv const bindspirit_op_partner: i32 = 4
+priv const bindspirit_op_opponent: i32 = 5
+priv const bindspirit_op_team: i32 = 6
+priv const bindspirit_op_regions: i32 = 7
+priv const bindspirit_op_alive: i32 = 8
+priv const bindspirit_op_original: i32 = 9
+
+// Opponent and region callbacks can break the bond or veto the original
+// event. Revisit both only after the last callback.
+pub fn bindspirit_mirror(player: bool, original: bool, mut order: [i32]) -> i32 {
+    if order.len() < 9 { return 0 }
+    order[0] = bindspirit_op_available
+    order[1] = bindspirit_op_vulnerable
+    order[2] = bindspirit_op_immunity
+    order[3] = bindspirit_op_partner
+    order[4] = bindspirit_op_opponent
+    let n: u64 = 5
+    if player {
+        order[n] = bindspirit_op_team
+        order[n+1] = bindspirit_op_regions
+        n += 2
+    }
+    order[n] = bindspirit_op_alive
+    n += 1
+    if original {
+        order[n] = bindspirit_op_original
+        n += 1
+    }
+    n.to_i32()
+}
+
+priv const bindspirit_op_identity: i32 = 1
+priv const bindspirit_op_online: i32 = 2
+priv const bindspirit_op_session: i32 = 3
+priv const bindspirit_op_visibility: i32 = 4
+priv const bindspirit_op_profile: i32 = 5
+priv const bindspirit_op_toggle: i32 = 6
+priv const bindspirit_op_element: i32 = 7
+priv const bindspirit_op_permission: i32 = 8
+priv const bindspirit_op_share: i32 = 9
+priv const bindspirit_op_connected: i32 = 10
+priv const bindspirit_op_attached: i32 = 11
+
+// Display queries must never dispatch the live sharing callbacks. Live
+// enumeration tests each copied link before checking for callback removal.
+pub fn bindspirit_lookup(display: bool, mut checks: [i32]) -> i32 {
+    if checks.len() < 8 { return 0 }
+    if !display {
+        checks[0] = bindspirit_op_share
+        checks[1] = bindspirit_op_connected
+        checks[2] = bindspirit_op_attached
+        return 3
+    }
+    checks[0] = bindspirit_op_identity
+    checks[1] = bindspirit_op_online
+    checks[2] = bindspirit_op_session
+    checks[3] = bindspirit_op_visibility
+    checks[4] = bindspirit_op_profile
+    checks[5] = bindspirit_op_toggle
+    checks[6] = bindspirit_op_element
+    checks[7] = bindspirit_op_permission
+    8
+}
+
+// A short link may grow during a quiet display interval. Only its new
+// successor may spawn then. An existing gap cannot be jumped.
+pub fn bindspirit_path(due: bool, attaching: bool, pieces: i32, current: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 13 || pieces < 0 { return 0 }
+    plan[0] = if current > 0 && current < pieces { 1.0 } else { 0.0 }
+    plan[1] = 0.025
+    plan[2] = 1.0
+    plan[3] = -0.5
+    plan[4] = 0.000001
+    plan[5] = 0.0
+    plan[6] = 1.0
+    plan[7] = 0.0
+    plan[8] = 2.0
+    if due || attaching { pieces + 1 } else { 0 }
+}
+
+// Resolve the live endpoints before either relocation hook. Preserve the
+// float rounding of the display length before adding the seam overlap.
+pub fn bindspirit_span(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 13 { return false }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    let square = dx*dx + dy*dy + dz*dz
+    if square < plan[4] { return false }
+    let depth: f32 = std.f64.sqrt(square).to_f32() + plan[1].to_f32()
+    plan[9] = dx
+    plan[10] = dy
+    plan[11] = dz
+    plan[12] = depth.to_f64()
+    true
+}

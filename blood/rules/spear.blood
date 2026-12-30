@@ -1,0 +1,100 @@
+// IceSpikePillar. Acquire a target only after attributes have settled.
+// Keep the squared limit fixed through all protection and targeting hooks.
+pub fn spear_cast(height: i32, distance: f64, mut plan: [f64]) -> f64 {
+    if height <= 0 || !distance.is_finite() || !(distance > 0.0) { return 0.0 }
+    let reach = std.num.min(distance, 64.0)
+    plan[0] = reach * reach
+    reach
+}
+
+// Both field and standalone pillars validate the column again on arrival.
+pub fn spear_column(bx: i32, bz: i32, ex: i32, ez: i32) -> bool {
+    bx != ex || bz != ez
+}
+
+pub fn spear_arm(tick: i64, interval: i64, mut start: [f64]) -> i64 {
+    start[0] += 0.1
+    tick.wrapping_mul(50).wrapping_sub(interval)
+}
+
+// Return the exact target and the moving ripple. The host chooses the
+// matching location handle, preserving its orientation and world.
+pub fn spear_ripple(age: i64, tick: i64, field: bool, cue: i64, same_world: bool, x: f64, y: f64, z: f64, bx: f64, by: f64, bz: f64, mut frame: [f64]) -> i32 {
+    let tx = bx + 0.5
+    let ty = by + 1.05
+    let tz = bz + 0.5
+    let phase = winter_ripple(age, tick, field, cue, same_world, x, y, z, tx, ty, tz, mut frame)
+    frame[4] = tx
+    frame[5] = ty
+    frame[6] = tz
+    if phase <= 0 { return phase }
+    if frame[3] == 0.0 {
+        frame[0] += x
+        frame[1] += y
+        frame[2] += z
+    }
+    frame[7] = 2.0
+    frame[8] = 0.08
+    frame[9] = 0.05
+    frame[10] = 0.002
+    if phase == 2 {
+        frame[11] = 12.0
+        frame[12] = 0.18
+        frame[13] = 0.04
+        frame[14] = 0.005
+    }
+    phase
+}
+
+// Separate a blocked initial cell from a veto after contact. Only the
+// first case retracts immediately. Do not clear the delay after a veto.
+pub fn spear_rise(stage: i32, valid: bool, field: bool, blocked: i32, level: i32, height: i32, mut state: [i32]) -> i32 {
+    if stage == 0 {
+        if !valid { return -1 }
+        return 1
+    }
+    if stage == 1 { return sleet_rise(0, valid, blocked, level, height, mut state) }
+    if stage == 2 {
+        if !valid { return -1 }
+        let _ = sleet_rise(1, false, blocked, level, height, mut state)
+        return if field { 2 } else { 1 }
+    }
+    if stage == 3 { return if level > 0 { 1 } else { 0 } }
+    sleet_rise(2, false, blocked, level, height, mut state)
+}
+
+// PVP and invincibility checks only apply to human targets. The host
+// performs the live teammate lookup last, after this policy.
+pub fn spear_target(pvp: bool, creative: bool, spectator: bool, invincible: bool) -> bool {
+    pvp && !creative && !spectator && !invincible
+}
+
+// FlashFreeze only attaches to its owner's outgoing shot, and consumes
+// that one charge before the first maintain or hostility callback.
+pub fn spear_shot(progressing: bool, displacing: bool, falling: bool) -> bool {
+    progressing && !displacing && !falling
+}
+
+// Stage 0 arms after payment. Stage 1 consumes an accepted match. Stage
+// 2 starts the independent cuff timer after revalidation. Stage 3 polls
+// the trail or hold. Stage 4 closes the arm before releasing the display.
+pub fn spear_flash(stage: i32, valid: bool, armed: bool, cuff: bool, tick: i64, duration: i32, mut effect: [f64]) -> i64 {
+    if stage == 0 || stage == 4 { return if stage == 0 && valid { 1 } else { 0 } }
+    if stage == 1 { return skating_contact(armed, valid, duration).to_i64() }
+    if stage == 2 {
+        effect[0] = 0.8
+        effect[1] = 12.0
+        effect[2] = 0.3
+        effect[3] = 0.02
+        return tick.wrapping_add(duration.to_i64())
+    }
+    if !valid { return -1 }
+    let phase = glacier_flash(armed, tick, cuff)
+    if phase == 1 {
+        effect[0] = 0.0
+        effect[1] = 2.0
+        effect[2] = 0.22
+        effect[3] = 0.01
+    }
+    phase.to_i64()
+}

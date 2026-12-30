@@ -1,0 +1,159 @@
+// Tremorsense. One immutable footprint plan per cast. Observation has a wider
+// origin allowance than contact renewal, even on an already moving wave.
+pub fn hover_limits(duration: i32, delay: i32, mut limits: [i32], mut geometry: [f64]) -> bool {
+    if limits.len() < 8 || geometry.len() < 4 { return false }
+    if !sense_limits(duration, delay, mut limits) { return false }
+    limits[7] = 4
+    geometry[0] = 0.06
+    geometry[1] = 0.12
+    geometry[2] = 1.04
+    geometry[3] = 0.08
+    true
+}
+
+pub fn hover_perception(tick: i64, entity_id: i32, blind: bool, sand: bool, active: bool, radius: f64, blind_factor: f64, sand_factor: f64, mut scan: [f64]) -> i32 {
+    if scan.len() < 3 { return -1 }
+    let phase = iron_perception(tick, entity_id, blind, sand, active, radius, blind_factor, sand_factor, mut scan)
+    if phase >= 0 {
+        let reach = scan[0] + 6.0
+        scan[2] = reach * reach
+    }
+    phase
+}
+
+// Newly detected actors need a free contact slot. A visible landing may
+// refresh an existing actor even if the earlier sample filled the cache.
+pub fn hover_contact(count: i32, capacity: i32, known: bool, grounded: bool) -> bool {
+    grounded && (count < capacity || known)
+}
+
+pub fn hover_deadline(tick: i64, duration: i32) -> i64 {
+    tick.wrapping_add(duration.to_i64())
+}
+
+// Resolve the initial cell and the search below it as two action tables
+// indexed by the live Surface ordinal (blocked, open, solid). Actions:
+// 0 stop, 1 advance to another probe, 2 retain, 3 draw then retain, 4 draw
+// then probe. A ray never probes beyond its first obstruction.
+pub fn hover_wave(movement: bool, fall: bool, improved: bool, radius: f64, trig: [f64], mut path: [f64]) -> i32 {
+    if path.len() < 108 { return 0 }
+    let size = sense_wave(movement, fall, improved, radius, trig, mut path)
+    let flat = path[1] == 0.0
+    path[102] = 0.0
+    path[103] = if flat { 2.0 } else { 1.0 }
+    path[104] = if flat { 3.0 } else { 4.0 }
+    path[105] = 0.0
+    path[106] = 1.0
+    path[107] = 2.0
+    size
+}
+
+pub fn hover_activity(distance: f64, radius_sq: f64, examined: i32, limit: i32) -> i32 {
+    if !distance.is_finite() || distance > radius_sq { return 0 }
+    if examined >= limit { return -1 }
+    1
+}
+
+// EarthSurf. Measurements at launch and during crest prediction deliberately
+// use different tolerances. Sound bounds are exclusive at the high end.
+pub fn hover_launch(cooldown: i64, mut settings: [i32]) -> i64 {
+    if settings.len() >= 3 {
+        settings[0] = 28
+        settings[1] = 26
+        settings[2] = 43
+    }
+    std.num.max(0, cooldown)
+}
+
+pub fn hover_rider(wet: bool, mounted: bool, flying: bool, gliding: bool, swimming: bool, riptide: bool, same_world: bool) -> bool {
+    same_world && !wet && !mounted && !flying && !gliding && !swimming && !riptide
+}
+
+pub fn hover_column(level: f64, rise: f64, epsilon: f64, mut bounds: [f64]) -> bool {
+    if bounds.len() < 2 { return false }
+    bounds[0] = level + rise - epsilon
+    bounds[1] = level - 1.0 - epsilon
+    true
+}
+
+pub fn hover_step(feet: f64, top: f64, preview: bool) -> bool {
+    let tolerance: f64 = if preview { 0.025 } else { 0.12 }
+    !(std.f64.abs(feet - top) > tolerance)
+}
+
+// Expand scalar distances in reverse so a plan can be reused as coordinates.
+// The host replaces consumed stride coordinates with actual heights. Rises
+// use relative displacements, so no addition is applied in that case.
+priv fn hover_expand(count: i32, offset: u64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, relative: bool, mut points: [f64]) -> bool {
+    if count < 0 || offset + 3 * count.to_u64() > points.len() { return false }
+    let i = count.to_u64()
+    while i > 0 {
+        i -= 1
+        let distance = points[offset + i]
+        let p = offset + 3 * i
+        points[p] = if relative { dx * distance } else { x + dx * distance }
+        points[p+1] = if relative { dy * distance } else { y + dy * distance }
+        points[p+2] = if relative { dz * distance } else { z + dz * distance }
+    }
+    true
+}
+
+pub fn hover_corridor(count: i32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut scan: [f64]) -> bool {
+    hover_expand(count, 4, x, y, z, dx, dy, dz, false, mut scan)
+}
+
+pub fn hover_slope(y: f64, count: i32, dx: f64, dy: f64, dz: f64, mut scan: [f64]) -> i32 {
+    let slope = smash_slope(y, count, dx, dy, dz, mut scan)
+    if slope > 0 {
+        let steps = scan[5].to_i32()
+        if !hover_expand(steps, 6, 0.0, 0.0, 0.0, dx, dy, dz, true, mut scan) { return -2 }
+    }
+    slope
+}
+
+// Tone is fixed before the sound hook. Its next deadline is calculated
+// from the live tick only after the hook returns.
+pub fn hover_tone(volume: f64, variation: f32, mut plan: [f64]) -> f32 {
+    if plan.len() < 1 { return 0.0 }
+    let low: f32 = 0.64
+    let span: f32 = 0.24
+    plan[0] = rock_clamp(volume * 0.28, 0.0, 0.45)
+    low + variation * span
+}
+
+pub fn hover_light(fresh: bool, current: f64, target: f64, blocks: i32, sky: i32, mut plates: [f64]) -> f64 {
+    if plates.len() < 3 { return current }
+    plates[0] = std.num.max(8, blocks).to_f64()
+    plates[1] = std.num.max(7, sky).to_f64()
+    let heading = if fresh { target } else { current }
+    plates[2] = target - heading
+    heading
+}
+
+// Each projected probe retains its original distance for the last safe
+// destination, stopping at the first missing floor or change of grade.
+pub fn hover_lead(rise: f64, vx: f64, vy: f64, vz: f64, x: f64, y: f64, z: f64, prior_x: f64, prior_y: f64, prior_z: f64, brake: f64, ticks: i32, epsilon: f64, mut path: [f64]) -> i32 {
+    let count = rocks_lead(rise, vx, vy, vz, x-prior_x, y-prior_y, z-prior_z, brake, ticks, epsilon, mut path)
+    if count < 0 { return -1 }
+    count = std.num.min(count, 3 * ticks)
+    if count < 0 || 3 + 4 * count.to_u64() > path.len() { return -1 }
+    for i in 0..count.to_u64() {
+        path[3 + 3 * count.to_u64() + i] = path[3 + i]
+    }
+    let dx = path[0]
+    let dy = path[1]
+    let dz = path[2]
+    if !hover_expand(count, 3, x, y, z, dx, dy, dz, false, mut path) { return -1 }
+    count
+}
+
+pub fn hover_pose(turn: f64, brake: f64, x: f64, y: f64, z: f64, trig: [f64], mut plates: [f64]) -> i32 {
+    let count = smash_pose(turn, brake, trig, mut plates)
+    for i in 0..count.to_u64() {
+        let p = i * 11
+        plates[p] = x + plates[p]
+        plates[p+1] = y + plates[p+1]
+        plates[p+2] = z + plates[p+2]
+    }
+    count
+}

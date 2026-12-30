@@ -1,0 +1,253 @@
+// Fire terrain, travelling attacks and held techniques. The host resolves live cells and vetoable events.
+
+// Three columns of distance, hit width and spread, followed by signed particle
+// counts. A negative count is a permitted ground-ignition sample.
+pub fn torches_breath(previous: f64, speed: f64, reach: f64, ground: bool, mut cone: [f64]) -> i32 {
+    if cone.len() < 193 { return 0 }
+    let distance = std.num.min(reach, previous + speed)
+    let count = std.num.clamp(std.f64.ceil(distance / speed).to_i32(), 1, 48)
+    if !fire_breath_cone(distance, speed, count, mut cone) { return 0 }
+    for i in 0..count.to_u64() {
+        let d = cone[i*3]
+        let particles = std.num.clamp(std.f64.ceil(d), 1.0, 6.0)
+        cone[144+i] = if ground && d >= reach / 2.0 { -particles } else { particles }
+    }
+    cone[192] = distance
+    count
+}
+
+// The cell order is x, z, y for both ignition trails and fuel collection.
+// The cursor is an ordinal into the original cube, not a count of matches.
+pub fn torches_cells(radius: f64, cx: f64, cy: f64, cz: f64, px: f64, py: f64, pz: f64, fuel: bool, ax: f64, ay: f64, az: f64, mut cells: [i32]) -> i32 {
+    if cells.len() < 4 { return 0 }
+    if !(radius >= 0.0 && radius <= 24.0) {
+        cells[0] = -1
+        return 1
+    }
+    let r = std.f64.ceil(radius).to_i32()
+    let width = r * 2 + 1
+    let size = width * width * width
+    let index = cells[0]
+    let used: u64 = 1
+    while index >= 0 && index < size && used + 2 < cells.len() {
+        let x = index / (width * width) - r
+        let z = (index / width) % width - r
+        let y = index % width - r
+        index += 1
+        let dx = (cx + x.to_f64()) - px
+        let dy = (cy + y.to_f64()) - py
+        let dz = (cz + z.to_f64()) - pz
+        if fuel {
+            if (x*x + y*y + z*z).to_f64() > radius*radius { continue }
+            let square = dx*dx + dy*dy + dz*dz
+            if !(square <= (radius + 1.0)*(radius + 1.0) && dx*ax + dy*ay + dz*az >= 0.5*std.f64.sqrt(square)) { continue }
+        } else if dx*dx + dy*dy + dz*dz > radius*radius { continue }
+        cells[used] = x
+        cells[used+1] = y
+        cells[used+2] = z
+        used += 3
+    }
+    cells[0] = if index < size { index } else { -1 }
+    used.to_i32()
+}
+
+// Seek a moving boost target while preserving quarter-turn inertia. The first
+// two slots use the same distance and stride contract as other fire sweeps.
+pub fn torches_spark(speed: f64, travelled: f64, displacement: f64, x: f64, y: f64, z: f64, hx: f64, hy: f64, hz: f64, mut plan: [f64]) -> i32 {
+    let square = x*x + y*y + z*z
+    if square < 0.01 || travelled > 30.0 || displacement > 400.0 || plan.len() < 5 { return 0 }
+    let distance = std.f64.sqrt(square)
+    let count = fire_sweep(speed, distance, 0.2, mut plan)
+    let a = hx*0.75 + (x/distance)*0.25
+    let b = hy*0.75 + (y/distance)*0.25
+    let c = hz*0.75 + (z/distance)*0.25
+    let magnitude = std.f64.sqrt(a*a + b*b + c*c)
+    plan[2] = a / magnitude
+    plan[3] = b / magnitude
+    plan[4] = c / magnitude
+    count
+}
+
+// The seven physical samples are also the visible blade. Keep local axes
+// separate so the host can add them to the live origin in the original order.
+pub fn torches_blade(side: i32, spread: f64, growth: f64, mut samples: [f64]) -> bool {
+    if samples.len() < 21 { return false }
+    for i in 0..7 {
+        let t = (i.to_f64() - 3.0) / 3.0
+        let bow = t * t * growth
+        samples[i*3] = side.to_f64() * (spread - bow * 0.36)
+        samples[i*3+1] = t * 0.88 * growth
+        samples[i*3+2] = bow * 0.48
+    }
+    true
+}
+
+// Wall offsets in column-major order. Resolve each vertical adjustment first
+// so cell boundaries on the aiming diagonal retain their original rounding.
+pub fn torches_wall(width: i32, height: i32, rx: f64, rz: f64, ux: f64, uy: f64, uz: f64, mut offsets: [f64]) -> i32 {
+    let w = std.num.clamp(width, 0, 16)
+    let h = std.num.clamp(height, 0, 8)
+    let count = (2*w + 1) * (2*h + 1)
+    if offsets.len() < count.to_u64() * 5 { return 0 }
+    let cursor: u64 = 0
+    for column in 0..(2*w+1).to_u64() {
+        let i = column.to_f64() - w.to_f64()
+        for row in 0..(2*h+1).to_u64() {
+            let j = row.to_f64() - h.to_f64()
+            offsets[cursor] = ux*j
+            offsets[cursor+1] = uy*j
+            offsets[cursor+2] = uz*j
+            offsets[cursor+3] = rx*i
+            offsets[cursor+4] = rz*i
+            cursor += 5
+        }
+    }
+    cursor.to_i32()
+}
+
+// Clip the relay beam at the exposed faces. Negative means invalid, zero
+// means adjacent furnace faces and one requires an actual obstruction trace.
+pub fn torches_relay_ray(x: f64, y: f64, z: f64, stove: bool, mut ray: [f64]) -> i32 {
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    if length < 0.001 || ray.len() < 5 { return -1 }
+    let a = x/length
+    let b = y/length
+    let c = z/length
+    let edge = 0.501 / std.num.max(std.f64.abs(a), std.num.max(std.f64.abs(b), std.f64.abs(c)))
+    let offset = if stove { edge } else { 0.0 }
+    if length <= edge + offset { return 0 }
+    ray[0] = a
+    ray[1] = b
+    ray[2] = c
+    ray[3] = offset
+    ray[4] = length - edge - offset
+    1
+}
+
+// Relay selection, idle, source pulse, travel, travel with flame, transfer.
+pub fn torches_relay(age: i64, linked: bool, selection: i32, channel: i64, charge: i32, mut travel: [f64]) -> i32 {
+    if !linked {
+        if age > selection.to_i64() { return -1 }
+        return if age % 8 == 0 { 1 } else { 0 }
+    }
+    let elapsed = age - channel
+    if elapsed >= charge.to_i64() { return 4 }
+    if travel.len() < 1 { return -1 }
+    travel[0] = elapsed.to_f64() / charge.to_f64()
+    if elapsed % 4 == 0 { 3 } else { 2 }
+}
+
+// A negative value retires the channel, zero waits and a positive value is
+// the next eligible tick. The host commits it only after successful smelting.
+pub fn torches_smelt_tick(age: i64, due: i64, ready: bool) -> i64 {
+    if !ready || age > 1200 { return -1 }
+    if age < due { return 0 }
+    age + 6
+}
+
+// Preserve charge periods and the staggered fan. Positive results are the
+// total number of rays due. The host schedules each newly emitted ray.
+pub fn torches_fan(age: i32, kick: bool, emitted: i32, mut angles: [f64]) -> i32 {
+    if age > 180 { return -1 }
+    let due = fire_combo_due(age, kick)
+    if due.to_u64() > angles.len() { return -1 }
+    let n = emitted
+    while n >= 0 && n < due {
+        angles[n.to_u64()] = if kick { -32.0 + 4.0*n.to_f64() } else { 2.0 * 3.141592653589793 * n.to_f64() / 32.0 }
+        n += 1
+    }
+    due
+}
+
+// Resolve the diagonal kick plane, normalize the actual heading, then schedule
+// swept contacts and effects together. The host supplies the exact trig values.
+pub fn torches_ribbon(age: i32, kick: bool, speed: f64, reach: f64, traveled: f64, x: f64, y: f64, z: f64, ca: f64, sa: f64, cd: f64, sd: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 7 || !fire_ribbon(age, kick, speed, reach, traveled, mut plan) { return 0 }
+    let hx = x
+    let hy = y
+    let hz = z
+    if kick {
+        let span = z*z + x*x
+        let rx = if span < 0.0001 { 1.0 } else { z / std.f64.sqrt(span) }
+        let rz = if span < 0.0001 { 0.0 } else { -x / std.f64.sqrt(span) }
+        let ux = y*rz
+        let uy = z*rx - x*rz
+        let uz = -y*rx
+        let scale = std.f64.sqrt(ux*ux + uy*uy + uz*uz)
+        let a = ux / scale
+        let b = uy / scale
+        let c = uz / scale
+        hx = x*ca + (rx*cd + a*sd)*sa + a*0.1
+        hy = y*ca + (b*sd)*sa + b*0.1
+        hz = z*ca + (rz*cd + c*sd)*sa + c*0.1
+    }
+    let length = std.f64.sqrt(hx*hx + hy*hy + hz*hz)
+    plan[4] = hx / length
+    plan[5] = hy / length
+    plan[6] = hz / length
+    let count = std.num.max(1, std.f64.ceil(plan[1] / 0.24).to_i32())
+    plan[2] = plan[1] / count.to_f64()
+    let actions: i32 = 0
+    if age % 2 == 0 { actions += 1 }
+    if age % 3 == 0 { actions += 2 }
+    if traveled + plan[1] >= plan[0] || age >= 160 { actions += 4 }
+    plan[3] = actions.to_f64()
+    count
+}
+
+// Sweep a vertical disc at the nearest height of the target body.
+pub fn torches_chord(y: f64, bottom: f64, top: f64, radius: f64, dx: f64, dy: f64, dz: f64, mut chord: [f64]) -> bool {
+    let offset = std.num.clamp(y, bottom, top) - y
+    if chord.len() < 4 || std.f64.abs(offset) > radius { return false }
+    let half = std.f64.sqrt(std.num.max(0.0, radius*radius - offset*offset))
+    chord[0] = offset
+    chord[1] = dx * half
+    chord[2] = dy * half
+    chord[3] = dz * half
+    true
+}
+
+pub fn torches_light(age: i64, sneaking: bool, cupped: bool, ticks: i32, mut state: [i32]) -> bool {
+    if state.len() < 3 { return false }
+    let next = fire_cupping(sneaking, cupped, ticks)
+    state[0] = std.num.max(0, next)
+    let held = if next < 0 { sneaking } else { cupped }
+    state[1] = if held { 1 } else { 0 }
+    state[2] = if age % 2 == 0 { 1 } else { 0 }
+    next < 0 || age % 4 == 0
+}
+
+// Exact and suffix matches are encoded by the binding alongside the keys it
+// receives from the attribute registry. Charge and cooldown take priority.
+pub fn torches_modifier(cooldown: bool, charge: bool, damage: bool, speed: bool, reach: bool) -> i32 {
+    if cooldown { return 1 }
+    if charge { return 2 }
+    if damage { return 3 }
+    if speed { return 4 }
+    if reach { return 5 }
+    0
+}
+
+// A slot switch checks ownership. A rebind affects only the named slot and
+// keeps a held cast if the replacement still names its original ability.
+pub fn torches_owner(slot: i32, owner: i32, held: bool, rebind: bool, same: bool) -> bool {
+    if !held { return false }
+    if rebind { return owner == slot && !same }
+    owner != slot
+}
+
+// The evaporation queue grows in Chebyshev rings, which need not be sorted
+// by radial distance. Stop at the first unexposed cell, even on a diagonal.
+pub fn torches_evaporate(tick: i64, radius: f64, queued: i32, budget: i32, mut coordinates: [f64]) -> i32 {
+    if coordinates.len() < 17 { return 0 }
+    let spread = if tick == 0 { radius } else if std.f64.is_finite(radius) { contact_reach(tick, 1.0, radius) } else { 0.0 }
+    coordinates[16] = spread
+    let count = std.num.min(queued, std.num.min(budget, 8))
+    if count <= 0 || count.to_u64()*2 > coordinates.len() { return 0 }
+    for i in 0..count.to_u64() {
+        let x = coordinates[2*i]
+        let z = coordinates[2*i+1]
+        if x*x + z*z > spread*spread { return i.to_i32() }
+    }
+    count
+}

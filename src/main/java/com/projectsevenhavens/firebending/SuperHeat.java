@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -45,26 +49,65 @@ public final class SuperHeat extends BlueFireAbility {
         }
     }
 
+    private static final class FurnacePolicy {
+        static final int[] INPUT = new int[7], OUTPUT = new int[7];
+        static final int LIMIT = BloodRules.heated_furnace(true, INPUT);
+        static { BloodRules.heated_furnace(false, OUTPUT); }
+    }
+
     private static boolean safe(ItemStack item, boolean input) {
-        if (item == null || item.getType().isAir() || !item.getType().isItem() || item.getAmount() < 1
-                || item.getAmount() > item.getMaxStackSize() || item.getMaxStackSize() > 99
-                || input && item.getType().getCraftingRemainingItem() != null || TempArmor.isBorrowed(item)) return false;
+        int[] policy = input ? FurnacePolicy.INPUT : FurnacePolicy.OUTPUT;
+        var gate1365 = BloodGate.SuperHeat_safe_gate1.observe(item == null);
+        if (gate1365.probe == 2) gate1365 = gate1365.observe(item.getType().isAir());
+        if (gate1365.probe == 3) gate1365 = gate1365.observe(item.getType().isItem());
+        if (gate1365.probe == 4) gate1365 = gate1365.observe(item.getAmount() < policy[0]);
+        if (gate1365.probe == 5) gate1365 = gate1365.observe(item.getAmount() > item.getMaxStackSize());
+        if (gate1365.probe == 6) gate1365 = gate1365.observe(item.getMaxStackSize() > policy[1]);
+        if (gate1365.probe == 7) gate1365 = gate1365.observe(policy[2] != 0);
+        if (gate1365.probe == 8) gate1365 = gate1365.observe(item.getType().getCraftingRemainingItem() != null);
+        if (gate1365.probe == 9) gate1365 = gate1365.observe(TempArmor.isBorrowed(item));
+        if (gate1365.accept()) return false;
         var meta = item.getItemMeta();
-        if (meta == null || meta instanceof BlockStateMeta || meta instanceof BundleMeta
-                || input && meta.hasUseRemainder()) return false;
-        if (!item.hasItemMeta()) return true;
-        for (var key : meta.getPersistentDataContainer().getKeys()) {
-            if (key.getKey().equals("borrowed-armor") || key.getKey().equals("temporary_mining_tool")) return false;
+        if (meta == null) return false;
+        for (int i = 3; i < policy.length; i++) {
+            switch (policy[i]) {
+                case 1 -> { var liveBranch492 = BloodGate.SuperHeat_safe_branch1.observe(meta instanceof BlockStateMeta);
+                if (liveBranch492.probe == 2) liveBranch492 = liveBranch492.observe(meta instanceof BundleMeta);
+                if (liveBranch492.accept()) return false; }
+                case 2 -> { if (meta.hasUseRemainder()) return false; }
+                case 3 -> {
+                    if (!item.hasItemMeta()) return true;
+                    for (var key : meta.getPersistentDataContainer().getKeys()) {
+                        var gate1366 = BloodGate.SuperHeat_safe_gate2.observe(key.getKey().equals("borrowed-armor"));
+                        if (gate1366.probe == 2) gate1366 = gate1366.observe(key.getKey().equals("temporary_mining_tool"));
+                        if (gate1366.accept()) return false;
+                    }
+                }
+                case 4 -> {
+                    // A data pack can put a container on an arbitrary base material.
+                    String components = meta.getAsComponentString();
+                    var decision728 = BloodGate.SuperHeat_safe_decision1.observe(components.contains("minecraft:container"));
+                    if (decision728.probe == 2) decision728 = decision728.observe(components.contains("minecraft:bundle_contents"));
+                    if (decision728.probe == 3) decision728 = decision728.observe(components.contains("minecraft:charged_projectiles"));
+                    return decision728.accept();
+                }
+            }
         }
-        // An arbitrary base material may also carry container components via a data pack.
-        String components = meta.getAsComponentString();
-        return !components.contains("minecraft:container") && !components.contains("minecraft:bundle_contents")
-                && !components.contains("minecraft:charged_projectiles");
+        return false;
     }
 
     private static boolean accepts(RecipeChoice choice, ItemStack input) {
-        return (choice instanceof RecipeChoice.ExactChoice
-                || !input.hasItemMeta() && choice instanceof RecipeChoice.MaterialChoice) && choice.test(input);
+        var policy = BloodGate.SuperHeat_accepts;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> choice instanceof RecipeChoice.ExactChoice;
+                case 2 -> input.hasItemMeta();
+                case 3 -> choice instanceof RecipeChoice.MaterialChoice;
+                case 4 -> choice.test(input);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private static Match select(ItemStack input) {
@@ -73,14 +116,19 @@ public final class SuperHeat extends BlueFireAbility {
         var recipes = Bukkit.recipeIterator();
         int inspected = 0;
         while (recipes.hasNext()) {
-            if (++inspected > 16384) return null;
+            if (++inspected > FurnacePolicy.LIMIT) return null;
             if (!(recipes.next() instanceof FurnaceRecipe furnace)) continue;
             var choice = furnace.getInputChoice();
-            if (!accepts(choice, input) || !safe(furnace.getResult(), false)) continue;
+            var gate1367 = BloodGate.SuperHeat_select_gate1.observe(accepts(choice, input));
+            if (gate1367.probe == 2) gate1367 = gate1367.observe(safe(furnace.getResult(), false));
+            if (gate1367.accept()) continue;
             boolean exact = choice instanceof RecipeChoice.ExactChoice;
-            boolean priorExact = best != null && best.choice() instanceof RecipeChoice.ExactChoice;
-            if (best == null || exact && !priorExact || exact == priorExact
-                    && furnace.getKey().toString().compareTo(best.key().toString()) < 0) {
+            var decision729 = BloodGate.SuperHeat_select_decision1.observe(best != null);
+            if (decision729.probe == 2) decision729 = decision729.observe(best.choice() instanceof RecipeChoice.ExactChoice);
+            boolean priorExact = decision729.accept();
+            int ordering = best != null && exact == priorExact
+                    ? furnace.getKey().toString().compareTo(best.key().toString()) : 0;
+            if (BloodRules.heated_prefer(best != null, exact, priorExact, ordering)) {
                 best = new Match(furnace.getKey(), choice.clone(), furnace.getResult().clone());
             }
         }
@@ -90,32 +138,41 @@ public final class SuperHeat extends BlueFireAbility {
     /** Work on copies only. Never spill output into the world or merge differently tagged stacks. */
     private ItemStack[] plan(ItemStack[] before, int maximum) {
         ItemStack[] after = before.clone();
-        int left = before[hand].getAmount() - 1;
-        after[hand] = left == 0 ? null : before[hand].clone();
-        if (left > 0) after[hand].setAmount(left);
         ItemStack result = recipe.result();
-        int remaining = result.getAmount();
-        int limit = Math.min(maximum, result.getMaxStackSize());
-        for (int i = 0; i < after.length && remaining > 0; i++) {
-            ItemStack slot = after[i];
-            if (slot == null || !slot.isSimilar(result) || slot.getAmount() >= limit) continue;
-            int amount = Math.min(remaining, limit - slot.getAmount());
-            after[i] = slot.clone();
-            after[i].setAmount(slot.getAmount() + amount);
-            remaining -= amount;
+        int[] slots = new int[before.length], changes = new int[before.length];
+        for (int i = 0; i < before.length; i++) {
+            ItemStack slot = before[i];
+            var effectGate239 = BloodGate.SuperHeat_plan_effect1.observe(slot != null);
+            if (effectGate239.probe == 2) effectGate239 = effectGate239.observe(slot.getType().isAir());
+            if (effectGate239.accept())
+                slots[i] = slot.isSimilar(result) ? slot.getAmount() : -1;
         }
-        for (int i = 0; i < after.length && remaining > 0; i++) {
-            if (after[i] != null && !after[i].getType().isAir()) continue;
-            after[i] = result.clone();
-            after[i].setAmount(Math.min(remaining, limit));
-            remaining -= after[i].getAmount();
+        if (!BloodRules.charge_smelt(hand, before[hand].getAmount(), result.getAmount(), maximum,
+                result.getMaxStackSize(), slots, changes)) return null;
+        for (int i = 0; i < after.length; i++) {
+            if (changes[i] == 0) {
+                if (i == hand) after[i] = null;
+                continue;
+            }
+            after[i] = changes[i] < 0 ? result.clone() : before[i].clone();
+            after[i].setAmount(Math.abs(changes[i]));
         }
-        return remaining == 0 ? after : null;
+        return after;
     }
 
     private boolean ready() {
-        return CastChecks.maintain(this, true) && HeatInputs.inventoryReady(player) && player.isSneaking()
-                && player.getInventory().getHeldItemSlot() == hand && CastChecks.active(this);
+        var policy = BloodGate.SuperHeat_ready;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> CastChecks.maintain(this, true);
+                case 2 -> HeatInputs.inventoryReady(player);
+                case 3 -> player.isSneaking();
+                case 4 -> player.getInventory().getHeldItemSlot() == hand;
+                case 5 -> CastChecks.active(this);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean smelt() {
@@ -125,10 +182,26 @@ public final class SuperHeat extends BlueFireAbility {
         if (!recipe.current(before[hand])) return false;
         int maximum = inventory.getMaxStackSize();
         ItemStack[] after = plan(before, maximum);
-        if (after == null || !ready() || !Arrays.equals(before, inventory.getStorageContents())) return false;
-        if (!(paid ? Stamina.spendAmount(this, .6) : CastChecks.pay(this))) return false;
-        if (!ready() || !recipe.current(before[hand]) || maximum != inventory.getMaxStackSize()
-                || !Arrays.equals(before, inventory.getStorageContents())) return false;
+        if (after == null) return false;
+        boolean active = ready();
+        var decision730 = BloodGate.SuperHeat_smelt_decision1.observe(active);
+        if (decision730.probe == 2) decision730 = decision730.observe(Arrays.equals(before, inventory.getStorageContents()));
+        boolean unchanged = decision730.accept();
+        int[] verify = new int[4];
+        double cost = BloodRules.heated_debit(active, unchanged, paid, verify);
+        var liveBranch493 = BloodGate.SuperHeat_smelt_branch1.observe(cost < 0);
+        if (liveBranch493.probe == 2) liveBranch493 = liveBranch493.observe(cost == 0 ? CastChecks.pay(this) : Stamina.spendAmount(this, cost));
+        if (liveBranch493.accept()) return false;
+        for (int check : verify) {
+            boolean valid = switch (check) {
+                case 1 -> ready();
+                case 2 -> recipe.current(before[hand]);
+                case 3 -> maximum == inventory.getMaxStackSize();
+                case 4 -> Arrays.equals(before, inventory.getStorageContents());
+                default -> false;
+            };
+            if (!valid) return false;
+        }
         if (!apply(inventory, before, after)) return false;
         paid = true;
         return true;
@@ -136,38 +209,45 @@ public final class SuperHeat extends BlueFireAbility {
 
     /** Debit first and write only the affected slots. An unrelated inventory item is never reserialized. */
     private boolean apply(PlayerInventory inventory, ItemStack[] before, ItemStack[] after) {
+        int[] changed = new int[after.length], order = new int[after.length];
+        for (int i = 0; i < after.length; i++) changed[i] = before[i] == after[i] ? 0 : 1;
+        int count = BloodRules.heated_writes(hand, changed, order);
+        if (count == 0) return false;
         boolean complete = false;
         try {
-            inventory.setItem(hand, after[hand]);
-            for (int i = 0; i < after.length; i++) {
-                if (i != hand && before[i] != after[i]) inventory.setItem(i, after[i]);
+            for (int n = 0; n < count; n++) {
+                int i = order[n];
+                inventory.setItem(i, after[i]);
             }
             complete = Arrays.equals(after, inventory.getStorageContents());
             return complete;
         } finally {
             if (!complete) {
                 boolean reclaimed = true;
-                for (int i = 0; i < after.length; i++) {
-                    if (i == hand || before[i] == after[i]) continue;
+                for (int n = 1; n < count; n++) {
+                    int i = order[n];
                     if (Objects.equals(inventory.getItem(i), after[i])) inventory.setItem(i, before[i]);
                     reclaimed &= Objects.equals(inventory.getItem(i), before[i]);
                 }
-                if (reclaimed && Objects.equals(inventory.getItem(hand), after[hand])) inventory.setItem(hand, before[hand]);
+                int debit = order[0];
+                var effectGate240 = BloodGate.SuperHeat_apply_effect1.observe(reclaimed);
+                if (effectGate240.probe == 2) effectGate240 = effectGate240.observe(Objects.equals(inventory.getItem(debit), after[debit]));
+                if (effectGate240.accept()) inventory.setItem(debit, before[debit]);
             }
         }
     }
 
     @Override public void progress() {
-        if (!ready() || getRunningTicks() > 1200) {
+        boolean active = ready();
+        long due = BloodRules.torches_smelt_tick(getRunningTicks(), next, active);
+        if (due == 0) return;
+        var gate1368 = BloodGate.SuperHeat_progress_gate1.observe(due < 0);
+        if (gate1368.probe == 2) gate1368 = gate1368.observe(smelt());
+        if (gate1368.accept()) {
             remove();
             return;
         }
-        if (getRunningTicks() < next) return;
-        if (!smelt()) {
-            remove();
-            return;
-        }
-        next = getRunningTicks() + 6;
+        next = due;
         Location point = player.getEyeLocation();
         point.add(point.getDirection().multiply(.5));
         point.getWorld().spawnParticle(Particle.SOUL_FIRE_FLAME, point, 4, .1, .1, .1, 0);
@@ -182,9 +262,9 @@ public final class SuperHeat extends BlueFireAbility {
 
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
     @Override public String getName() { return "SuperHeat"; }
-    @Override public boolean isHarmlessAbility() { return true; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isIgniteAbility() { return false; }
-    @Override public boolean isCollidable() { return false; }
-    @Override public long getCooldown() { return Wilds.cooldown(this, 300); }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.SuperHeat.isHarmlessAbility; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.SuperHeat.isSneakAbility; }
+    @Override public boolean isIgniteAbility() { return com.projectsevenhavens.util.BloodCatalog.SuperHeat.isIgniteAbility; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.SuperHeat.isCollidable; }
+    @Override public long getCooldown() { return Wilds.cooldown(this, com.projectsevenhavens.util.BloodCatalog.SuperHeat.getCooldown); }
 }

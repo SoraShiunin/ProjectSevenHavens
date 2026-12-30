@@ -1,5 +1,9 @@
 package com.projectsevenhavens.spirit.listeners;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.board.BendingBoardManager;
 import com.projectsevenhavens.command.Commands;
@@ -29,16 +33,29 @@ public final class TetherHealthListener implements Listener {
         boolean permitted() {
             Player caster = tether.getPlayer();
             LivingEntity companion = caster == source ? recipient : source;
-            if (!available(caster) || !available(companion) || caster.isInvulnerable() || companion.isInvulnerable()
-                    || caster.hasMetadata("BendingImmunity") || companion.hasMetadata("BendingImmunity")
-                    || tether.healthPartner(source) != recipient || !Methods.canTargetOpponent(caster, companion, tether)) return false;
-            if (companion instanceof Player other) {
-                if (BendingBoardManager.isTeammate(other, caster)
-                        || RegionProtection.isRegionProtected(other, caster.getLocation(), tether)
-                        || RegionProtection.isRegionProtected(other, other.getLocation(), tether)) return false;
+            int[] checks = new int[9];
+            int count = BloodRules.bindspirit_mirror(companion instanceof Player, original != null, checks);
+            for (int i = 0; i < count; i++) {
+                boolean pass = switch (checks[i]) {
+                    case BloodRules.BINDSPIRIT_OP_AVAILABLE -> available(caster) && available(companion);
+                    case BloodRules.BINDSPIRIT_OP_VULNERABLE -> !caster.isInvulnerable() && !companion.isInvulnerable();
+                    case BloodRules.BINDSPIRIT_OP_IMMUNITY ->
+                            !caster.hasMetadata("BendingImmunity") && !companion.hasMetadata("BendingImmunity");
+                    case BloodRules.BINDSPIRIT_OP_PARTNER -> tether.healthPartner(source) == recipient;
+                    case BloodRules.BINDSPIRIT_OP_OPPONENT -> Methods.canTargetOpponent(caster, companion, tether);
+                    case BloodRules.BINDSPIRIT_OP_TEAM -> !BendingBoardManager.isTeammate((Player) companion, caster);
+                    case BloodRules.BINDSPIRIT_OP_REGIONS -> {
+                        Player other = (Player) companion;
+                        yield !RegionProtection.isRegionProtected(other, caster.getLocation(), tether)
+                                && !RegionProtection.isRegionProtected(other, other.getLocation(), tether);
+                    }
+                    case BloodRules.BINDSPIRIT_OP_ALIVE -> !tether.isRemoved() && caster.getWorld() == companion.getWorld();
+                    case BloodRules.BINDSPIRIT_OP_ORIGINAL -> !original.isCancelled();
+                    default -> false;
+                };
+                if (!pass) return false;
             }
-            return !tether.isRemoved() && caster.getWorld() == companion.getWorld()
-                    && (original == null || !original.isCancelled());
+            return count != 0;
         }
     }
 
@@ -48,20 +65,29 @@ public final class TetherHealthListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void verifyMirror(EntityDamageEvent event) {
         var current = applying;
-        if (current != null && current.recipient() == event.getEntity()
-                && DamageHandler.isReceivingDamage(current.recipient()) && !current.permitted()) event.setCancelled(true);
+        var liveBranch616 = BloodGate.TetherHealthListener_verifyMirror_branch1.observe(current != null);
+        if (liveBranch616.probe == 2) liveBranch616 = liveBranch616.observe(current.recipient() == event.getEntity());
+        if (liveBranch616.probe == 3) liveBranch616 = liveBranch616.observe(DamageHandler.isReceivingDamage(current.recipient()));
+        if (liveBranch616.probe == 4) liveBranch616 = liveBranch616.observe(current.permitted());
+        if (liveBranch616.accept()) event.setCancelled(true);
     }
 
     /** Called around the plugin's own synchronous damage path, where the actual loss is known. */
     public static void committedDamage(LivingEntity source, Map<TetherAbility, LivingEntity> links, double loss) {
-        if (mirroring || links.isEmpty() || !(loss > 0) || !Double.isFinite(loss)) return;
+        var gate2136 = BloodGate.TetherHealthListener_committedDamage_gate1.observe(mirroring);
+        if (gate2136.probe == 2) gate2136 = gate2136.observe(links.isEmpty());
+        if (gate2136.probe == 3) gate2136 = gate2136.observe(loss > 0);
+        if (gate2136.probe == 4) gate2136 = gate2136.observe(Double.isFinite(loss));
+        if (gate2136.accept()) return;
         guarded(() -> mirror(source, links, null, loss));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void damage(EntityDamageEvent event) {
         if (mirroring || !(event.getEntity() instanceof LivingEntity source)) return;
-        if (DamageHandler.isReceivingDamage(source) || GeneralMethods.isFakeEvent(event)) return;
+        var gate2137 = BloodGate.TetherHealthListener_damage_gate1.observe(DamageHandler.isReceivingDamage(source));
+        if (gate2137.probe == 2) gate2137 = gate2137.observe(GeneralMethods.isFakeEvent(event));
+        if (gate2137.accept()) return;
         observe(source, event, event.getFinalDamage());
     }
 
@@ -70,7 +96,7 @@ public final class TetherHealthListener implements Listener {
         if (mirroring || !(event.getEntity() instanceof LivingEntity source)) return;
         var maximum = source.getAttribute(Attribute.MAX_HEALTH);
         if (maximum == null) return;
-        double amount = Math.min(event.getAmount(), maximum.getValue() - source.getHealth());
+        double amount = BloodRules.soul_healing(event.getAmount(), source.getHealth(), maximum.getValue());
         observe(source, event, amount);
     }
 
@@ -86,7 +112,10 @@ public final class TetherHealthListener implements Listener {
     }
 
     private <E extends Event & Cancellable> void observe(LivingEntity source, E event, double amount) {
-        if (event.isCancelled() || !(amount > 0) || !Double.isFinite(amount)) return;
+        var gate2138 = BloodGate.TetherHealthListener_guarded_gate1.observe(event.isCancelled());
+        if (gate2138.probe == 2) gate2138 = gate2138.observe(amount > 0);
+        if (gate2138.probe == 3) gate2138 = gate2138.observe(Double.isFinite(amount));
+        if (gate2138.accept()) return;
         guarded(() -> {
             var links = TetherAbility.healthLinks(source);
             if (links.isEmpty()) return;
@@ -104,27 +133,45 @@ public final class TetherHealthListener implements Listener {
         });
     }
 
+    private static final class MonitorOrder {
+        static final int[] ROWS = new int[6];
+        static final boolean VALID = BloodRules.bindspirit_monitors(ROWS);
+    }
+
     private boolean laterExternalMonitor(Event event) {
-        boolean seen = false;
+        if (!MonitorOrder.VALID) return true;
+        int[] rows = MonitorOrder.ROWS;
+        int state = 0;
         for (var handler : event.getHandlers().getRegisteredListeners()) {
             if (handler.getPriority() != EventPriority.MONITOR) continue;
-            if (handler.getListener() == this) seen = true;
-            else if (seen && handler.getPlugin() != SpiritModule.getInstance() && handler.getPlugin().isEnabled()) return true;
+            if (handler.getListener() == this) state = rows[state];
+            else {
+                var liveBranch617 = BloodGate.TetherHealthListener_laterExternalMonitor_branch1.observe(rows[state + 1] != 0);
+                if (liveBranch617.probe == 2) liveBranch617 = liveBranch617.observe(handler.getPlugin() != SpiritModule.getInstance());
+                if (liveBranch617.probe == 3) liveBranch617 = liveBranch617.observe(handler.getPlugin().isEnabled());
+                if (liveBranch617.accept()) return true;
+            }
         }
-        return !seen;
+        return rows[state + 2] != 0;
     }
 
     private static void mirror(LivingEntity source, Map<TetherAbility, LivingEntity> links,
             Cancellable event, double amount) {
-        if (event != null && event.isCancelled()) return;
-        double applied = event instanceof EntityDamageEvent damage ? Math.min(amount, damage.getFinalDamage())
-                : event instanceof EntityRegainHealthEvent restore ? Math.min(amount, restore.getAmount()) : amount;
-        if (!(applied > 0) || !Double.isFinite(applied)) return;
+        var liveBranch618 = BloodGate.TetherHealthListener_mirror_branch1.observe(event != null);
+        if (liveBranch618.probe == 2) liveBranch618 = liveBranch618.observe(event.isCancelled());
+        if (liveBranch618.accept()) return;
+        double settled = event instanceof EntityDamageEvent damage ? damage.getFinalDamage()
+                : event instanceof EntityRegainHealthEvent restore ? restore.getAmount() : amount;
+        double applied = BloodRules.soul_mirror(amount, settled);
+        if (applied == 0) return;
         for (var entry : links.entrySet()) {
             TetherAbility tether = entry.getKey();
             LivingEntity target = entry.getValue();
             if (event instanceof EntityRegainHealthEvent healing) {
-                if (available(target) && tether.healthPartner(source) == target && !healing.isCancelled())
+                var effectGate402 = BloodGate.TetherHealthListener_mirror_effect1.observe(available(target));
+                if (effectGate402.probe == 2) effectGate402 = effectGate402.observe(tether.healthPartner(source) == target);
+                if (effectGate402.probe == 3) effectGate402 = effectGate402.observe(healing.isCancelled());
+                if (effectGate402.accept())
                     restore(tether, source, target, applied, healing);
             } else {
                 var hit = new Mirror(tether, source, target, event);
@@ -144,18 +191,26 @@ public final class TetherHealthListener implements Listener {
             EntityRegainHealthEvent original) {
         var cap = target.getAttribute(Attribute.MAX_HEALTH);
         if (cap == null) return;
-        double healing = Math.min(amount, cap.getValue() - target.getHealth());
+        double healing = BloodRules.soul_healing(amount, target.getHealth(), cap.getValue());
         if (!(healing > 0)) return;
         var copy = new EntityRegainHealthEvent(target, healing, EntityRegainHealthEvent.RegainReason.CUSTOM);
         Bukkit.getPluginManager().callEvent(copy);
-        if (copy.isCancelled() || !Double.isFinite(copy.getAmount()) || copy.getAmount() <= 0
-                || !available(target) || tether.healthPartner(source) != target || original.isCancelled()) return;
+        var gate2139 = BloodGate.TetherHealthListener_restore_gate1.observe(copy.isCancelled());
+        if (gate2139.probe == 2) gate2139 = gate2139.observe(Double.isFinite(copy.getAmount()));
+        if (gate2139.probe == 3) gate2139 = gate2139.observe(copy.getAmount() <= 0);
+        if (gate2139.probe == 4) gate2139 = gate2139.observe(available(target));
+        if (gate2139.probe == 5) gate2139 = gate2139.observe(tether.healthPartner(source) != target);
+        if (gate2139.probe == 6) gate2139 = gate2139.observe(original.isCancelled());
+        if (gate2139.accept()) return;
         target.setHealth(Math.min(cap.getValue(), target.getHealth() + copy.getAmount()));
     }
 
     private static boolean available(LivingEntity target) {
-        return target.isValid() && !target.isDead() && (!(target instanceof Player player)
-                || (player.isOnline() || player.hasMetadata("NPC")) && player.getGameMode() != GameMode.CREATIVE
-                && player.getGameMode() != GameMode.SPECTATOR && !Commands.invincible.contains(player.getName()));
+        Player player = target instanceof Player p ? p : null;
+        return BloodRules.spirits_health_target(target.isValid(), target.isDead(), player != null,
+                player != null && player.isOnline(), player != null && player.hasMetadata("NPC"),
+                player != null && player.getGameMode() == GameMode.CREATIVE,
+                player != null && player.getGameMode() == GameMode.SPECTATOR,
+                player != null && Commands.invincible.contains(player.getName()));
     }
 }

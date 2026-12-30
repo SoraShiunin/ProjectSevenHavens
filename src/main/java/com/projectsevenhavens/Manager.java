@@ -91,8 +91,11 @@ public abstract class Manager implements Listener {
 	 * Deactivate this {@link Manager}
 	 */
 	public final void deactivate() {
-		HandlerList.unregisterAll(this);
-		this.onDeactivate();
+		try {
+			HandlerList.unregisterAll(this);
+		} finally {
+			this.onDeactivate();
+		}
 	}
 
 	/**
@@ -119,7 +122,10 @@ public abstract class Manager implements Listener {
 		MANAGERS.clear();
 	}
 	static void suspend() {
-		MANAGERS.values().forEach(Manager::deactivate);
+		// A deactivation hook may change the registry or fail before other managers release their state.
+		for (Manager manager : java.util.List.copyOf(MANAGERS.values())) {
+			ProjectSevenHavens.cleanup(manager.getClass().getName(), manager::deactivate);
+		}
 	}
 
 	static void resume() {

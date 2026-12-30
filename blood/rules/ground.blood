@@ -1,0 +1,183 @@
+// Connected excavations, transferable stone, reversible layers and ground vibrations.
+priv fn ground_abs(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+// Emit candidate offsets in priority order. A ground patch stays flat, a pillar
+// tries both vertical pieces first. The live world decides which can be connected.
+pub fn ground_patch(anchor_y: i32, feet_y: i32, eye_y: f64, upper_face: bool, cover: bool, dx: f64, dz: f64, mut offsets: [i32]) -> f64 {
+    if offsets.len() < 24 { return 0.0 }
+    let floor = anchor_y < feet_y || upper_face || cover
+    let across_x = ground_abs(dz) >= ground_abs(dx)
+    let n: u64 = 0
+    for i in 1..=2 {
+        let step = i.to_i32()
+        if !floor {
+            offsets[n] = 0
+            offsets[n+1] = step
+            offsets[n+2] = 0
+            offsets[n+3] = 0
+            offsets[n+4] = -step
+            offsets[n+5] = 0
+            n += 6
+        }
+        let x = if across_x { step } else { 0 }
+        let z = if across_x { 0 } else { step }
+        offsets[n] = -x
+        offsets[n+1] = 0
+        offsets[n+2] = -z
+        offsets[n+3] = x
+        offsets[n+4] = 0
+        offsets[n+5] = z
+        n += 6
+    }
+    if !floor { return 0.0 }
+    let lift = eye_y - anchor_y.to_f64() - 0.5
+    if lift < 1.0 { 1.0 } else if lift > 2.0 { 2.0 } else { lift }
+}
+
+// The first triple is the displacement. Remaining triples are clearance probes
+// relative to the live center, including the endpoint.
+pub fn ground_pull(dx: f64, dy: f64, dz: f64, distance: f64, speed: f64, mut probes: [f64]) -> i32 {
+    if distance < 0.001 { return 0 }
+    let step = if speed < distance { speed } else { distance }
+    let scale = step / distance
+    let x = dx * scale
+    let y = dy * scale
+    let z = dz * scale
+    let samples: u64 = 0
+    while samples.to_f64() < step / 0.2 {
+        if samples >= probes.len()/3 { return -1 }
+        samples += 1
+    }
+    if (samples+1)*3 > probes.len() { return -1 }
+    probes[0] = x
+    probes[1] = y
+    probes[2] = z
+    for i in 1..=samples {
+        let fraction = i.to_f64() / samples.to_f64()
+        probes[i*3] = x*fraction
+        probes[i*3+1] = y*fraction
+        probes[i*3+2] = z*fraction
+    }
+    (samples*3).to_i32()
+}
+
+// Dig and Bulldoze reach at most four blocks from the cursor. Build the six-face
+// adjacency graph in one pass. Each interior target grants an edge to its neighbors.
+// Dynamic obstructions are discovered only when a reachable cell is dequeued.
+pub fn ground_tunnel(cx: f64, cy: f64, cz: f64, bx: i32, by: i32, bz: i32, radius: f64, mut edges: [i32]) -> bool {
+    if edges.len() != 729 || radius > 4.0 { return false }
+    for i in 0..edges.len() { edges[i] = 0 }
+    let limit = radius*radius
+    for ix in 0..9 {
+        let x = (bx + ix.to_i32() - 4).to_f64() + 0.5 - cx
+        let xx = x*x
+        if xx > limit { continue }
+        for iy in 0..9 {
+            let y = (by + iy.to_i32() - 4).to_f64() + 0.5 - cy
+            let xy = xx + y*y
+            if xy > limit { continue }
+            for iz in 0..9 {
+                let z = (bz + iz.to_i32() - 4).to_f64() + 0.5 - cz
+                if !(xy + z*z <= limit) { continue }
+                let index = ix*81 + iy*9 + iz
+                if iy > 0 { edges[index-9] += 1 }
+                if iy < 8 { edges[index+9] += 2 }
+                if iz < 8 { edges[index+1] += 4 }
+                if iz > 0 { edges[index-1] += 8 }
+                if ix > 0 { edges[index-81] += 16 }
+                if ix < 8 { edges[index+81] += 32 }
+            }
+        }
+    }
+    true
+}
+
+// A reading requires two connected footsteps. Admission, direction and
+// nearest-distance policy are independent of Bukkit's actor and terrain checks.
+pub fn ground_step(dx: f64, dz: f64, fx: f64, fz: f64, range_sq: f64, d: f64, distance: f64, ahead: f64, known: bool, count: i32, last: i64, tick: i64, closest: f64) -> i32 {
+    if (known && last == tick) || (!known && count >= 32) { return 0 }
+    let forward = dx*fx + dz*fz
+    if d < 0.001 || d > range_sq || forward < 0.5*distance { return 0 }
+    if known && d >= closest { return 1 }
+    if forward >= ahead*distance { return 2 }
+    if dz*fx - dx*fz > 0.0 { 3 } else { 4 }
+}
+
+// Two possible paths, each with at most one corner. Riser and headroom
+// inspections consume the shared eight-hop budget as the host walks a path.
+pub fn ground_paths(dx: i32, dy: i32, dz: i32, budget: i32, x_first: bool, mut paths: [i32]) -> i32 {
+    if dy < -1 || dy > 1 || dx < -budget || dx > budget || dz < -budget || dz > budget { return -1 }
+    let nx = if dx < 0 { -dx } else { dx }
+    let nz = if dz < 0 { -dz } else { dz }
+    let hops = nx + nz
+    if hops > budget || paths.len() < hops.to_u64()*2 { return -1 }
+    let sx: i32 = if dx < 0 { -1 } else { 1 }
+    let sz: i32 = if dz < 0 { -1 } else { 1 }
+    for i in 0..hops.to_u64() {
+        let at = i*2
+        let take_x = if x_first { i < nx.to_u64() } else { i >= nz.to_u64() }
+        paths[at] = if take_x { sx } else { 0 }
+        paths[at+1] = if take_x { 0 } else { sz }
+    }
+    hops*2
+}
+
+// Bit 0 delivers a footstep. Bit 1 starts watching a fall. Bit 2 permits
+// decorative sampling after descent registration has had a chance to suppress it.
+pub fn ground_motion(crossed: bool, sprinting: bool, grounded: bool, fall: f64, from_y: f64, to_y: f64, distance_sq: f64, watching: i32) -> i32 {
+    let events: i32 = 0
+    if crossed && grounded && ground_abs(from_y - to_y) < 0.01 {
+        events += 4
+        if sprinting && fall == 0.0 && distance_sq <= 1.0 { events += 1 }
+    }
+    if fall >= 5.0 && watching < 1024 && to_y <= from_y { events += 2 }
+    events
+}
+
+// Natural cells need a clean recovery ledger. A settled surface can be
+// borrowed only while reuse and the appropriate restoration rules permit it.
+pub fn ground_molten(liquid: bool, can_melt: bool, solid: bool, prior: bool, recorded: bool, reuse: bool, settled: bool, supplies: bool) -> bool {
+    if liquid {
+        if !can_melt { return false }
+    } else if !solid { return false }
+    if !prior { return !recorded }
+    reuse && settled && supplies
+}
+
+// A roof may remain only over a subsurface source. Air and vegetation must be unclaimed.
+pub fn ground_cover(air: bool, plant: bool, snow: bool, exposed: bool, solid: bool, gravity: bool) -> i32 {
+    if air { return 1 }
+    if plant || snow { return 2 }
+    if !exposed && solid && !gravity { return 3 }
+    0
+}
+
+// Restore the floor first, then the lower stem and finally the upper half.
+pub fn ground_recovery(delay: i64, layers: i32, mut clocks: [i64]) -> bool {
+    if layers < 1 || layers > 3 || layers.to_u64() > clocks.len() { return false }
+    for i in 0..layers.to_u64() {
+        clocks[i] = delay + (layers.to_i64() - i.to_i64() - 1) * 50
+    }
+    true
+}
+
+// Recover released source blocks in reverse order. A layer that only restores
+// empty sky must yield immediately, even under a non-zero recovery delay.
+pub fn ground_retention(configured: i64, exposed: bool, standalone: bool, identical: bool) -> i64 {
+    if configured <= 0 || !exposed || (standalone && identical) { return 0 }
+    if configured > 600000 { 600000 } else { configured }
+}
+
+// Reserve a whole metal display model and resolve its forward axis for JOML.
+// -2 means clear a bad heading, -1 means no capacity, otherwise return the new total.
+pub fn ground_model(active: i32, pieces: i32, limit: i32, allocated: bool, x: f64, y: f64, z: f64, length_sq: f64, length: f64, mut axis: [f64]) -> i32 {
+    if length_sq < 0.00000001 || axis.len() < 3 { return -2 }
+    let next = if allocated { active } else { active + pieces }
+    if !allocated && next > limit { return -1 }
+    axis[0] = x / length
+    axis[1] = y / length
+    axis[2] = z / length
+    next
+}

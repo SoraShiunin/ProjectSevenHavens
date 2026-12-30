@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.List;
@@ -22,11 +25,19 @@ public class BoardCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (!this.hasPermission(sender) || !this.isPlayer(sender) || !this.correctLength(sender, args.size(), 0, 1)) {
+		var liveBranch146 = BloodGate.BoardCommand_execute_branch1.observe(this.hasPermission(sender));
+		if (liveBranch146.probe == 2) liveBranch146 = liveBranch146.observe(this.isPlayer(sender));
+		if (liveBranch146.accept()) return;
+		int action = BloodRules.admin_personal(3, args.size(), Commands.optionWord(args), false);
+		if (action < 0) {
+			help(sender, false);
 			return;
 		}
-		if (!args.isEmpty()) {
-			if (!args.get(0).equalsIgnoreCase("stamina")) { sender.sendMessage(UiColors.SETTING + "/b board [stamina]"); return; }
+		if (action == 0) {
+			sender.sendMessage(UiColors.SETTING + "/b board [stamina]");
+			return;
+		}
+		if (action == 2) {
 			boolean enabled = Stamina.toggleBar((Player) sender);
 			var language = ConfigManager.languageConfig.get();
 			sender.sendMessage(UiColors.state(enabled) + (enabled ? language.getString("Commands.Board.StaminaOn", "Stamina bar preference enabled.")
@@ -38,7 +49,7 @@ public class BoardCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(CommandSender sender, List<String> args) {
-		return args.isEmpty() && sender instanceof Player && sender.hasPermission("bending.command.board")
+		return BloodRules.admin_suggestion(3, args.size(), sender instanceof Player) && sender.hasPermission("bending.command.board")
 				? List.of("stamina") : List.of();
 	}
 }

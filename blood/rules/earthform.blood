@@ -1,0 +1,186 @@
+// EarthFold validates the strip before spawning its displays and again
+// afterwards. The actual borrowing and payment occur inside the lift hook.
+priv const earthform_op_target: i32 = 1
+priv const earthform_op_space: i32 = 2
+priv const earthform_op_displays: i32 = 3
+priv const earthform_op_lift: i32 = 4
+priv const earthform_op_active: i32 = 5
+priv const earthform_op_occupants: i32 = 6
+priv const earthform_op_borrow: i32 = 7
+priv const earthform_op_pay: i32 = 8
+
+pub fn earthform_prepare(callback: bool) -> i32 {
+    let check = earthform_op_target | (earthform_op_space << 4)
+    if callback {
+        let commit = earthform_op_occupants | (earthform_op_borrow << 4) | (earthform_op_pay << 8)
+        return earthform_op_active | (check << 4) | (commit << 12)
+    }
+    check | (earthform_op_displays << 8) | (earthform_op_space << 12) | (earthform_op_lift << 16)
+}
+
+// The low probe collects riders. Upper probes and the rotation's clearance
+// pass inspect only the rising cells. Keep the rider order of the first hit.
+priv const earthform_op_probe: i32 = 1
+priv const earthform_op_collect: i32 = 2
+priv const earthform_op_reset: i32 = 4
+priv const earthform_op_verify: i32 = 8
+
+pub fn earthform_room(collect: bool, probes: [i32], axis: [f64]) -> i32 {
+    if probes.len() != 3 || axis.len() < 6 { return 0 }
+    let checks: i32 = 0
+    let digit: i32 = 1
+    for i in 0..3 {
+        let probe = if collect && probes[i] == axis[2].to_i32() { earthform_op_collect } else { earthform_op_probe }
+        checks += probe * digit
+        digit *= 16
+    }
+    if collect { checks = checks | (earthform_op_reset << 12) | (earthform_op_verify << 12) }
+    checks
+}
+
+// The preview floats above a missed ray or backs away from the face hit
+// along the aim vector. Only an absent marker needs a spawn and lighting.
+pub fn earthform_preview(hit: bool, dx: f64, dy: f64, dz: f64, mut cue: [f64]) -> bool {
+    if cue.len() < 7 { return false }
+    cue[0] = if hit { dx * 0.22 } else { 0.0 }
+    cue[1] = if hit { dy * 0.22 } else { 0.66 }
+    cue[2] = if hit { dz * 0.22 } else { 0.0 }
+    cue[3] = 0.13
+    cue[4] = 0.5
+    cue[5] = 0.2
+    cue[6] = 12.0
+    hit
+}
+
+pub fn earthform_marker(due: bool, present: bool, same_world: bool) -> i32 {
+    if !present { return 1 }
+    if !due && same_world { return 0 }
+    2
+}
+
+// Crevice. Compute the broad query and then reduce each expanded body
+// against the full list of openings. Layer ownership remains a live probe.
+pub fn earthform_gap(cells: [i32], lift: f64, mut box: [f64]) -> i32 {
+    if cells.len() < 3 || box.len() < 10 { return 0 }
+    for k in 0..3 {
+        let low = cells[k]
+        let high = low
+        let p = k + 3
+        while p < cells.len() {
+            low = std.num.min(low, cells[p])
+            high = std.num.max(high, cells[p])
+            p += 3
+        }
+        let pad: f64 = if k == 1 { 0.08 } else { 0.0 }
+        box[k] = low.to_f64() - pad
+        box[k+3] = high.to_f64() + 1.0 + pad
+    }
+    box[6] = 0.08
+    box[7] = 0.0
+    box[8] = lift
+    box[9] = 0.0
+    64
+}
+
+pub fn earthform_touches(cells: [i32], x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, mut indices: [i32]) -> i32 {
+    let used: u64 = 0
+    let count = cells.len() / 3
+    for i in 0..count {
+        let x = cells[3*i].to_f64()
+        let y = cells[3*i+1].to_f64()
+        let z = cells[3*i+2].to_f64()
+        if x < x1 && x + 1.0 > x0 && y < y1 && y + 1.0 > y0 && z < z1 && z + 1.0 > z0 {
+            if used == indices.len() { break }
+            indices[used] = i.to_i32()
+            used += 1
+        }
+    }
+    used.to_i32()
+}
+
+// EarthLine. The column and the snow must be borrowed together. Dispose
+// of their layers in reverse order before the moving debris can react.
+priv const earthform_op_floor: i32 = 1
+priv const earthform_op_snow: i32 = 2
+priv const earthform_op_take: i32 = 3
+priv const earthform_op_retire: i32 = 4
+priv const earthform_op_expire: i32 = 5
+priv const earthform_op_advance: i32 = 6
+priv const earthform_op_shield: i32 = 7
+priv const earthform_op_react: i32 = 8
+priv const earthform_op_survives: i32 = 9
+priv const earthform_op_strike: i32 = 10
+
+pub fn earthform_eruption(trail: i64) -> i64 {
+    let cleanup = if trail == 0 { earthform_op_retire } else { earthform_op_expire }
+    let plan = players_first(earthform_op_survives,earthform_op_strike.to_i64())
+    plan = players_first(earthform_op_shield,players_first(earthform_op_react,plan))
+    plan = players_first(cleanup,players_first(earthform_op_advance,plan))
+    players_first(earthform_op_floor,players_first(earthform_op_snow,players_first(earthform_op_take,plan)))
+}
+
+// Toss preserves a direct hit. With no hit the first solid cell wins,
+// while liquid or a nonpassable obstruction ends the downward scan.
+priv const earthform_op_solid: i32 = 1
+priv const earthform_op_dry: i32 = 2
+priv const earthform_op_passable: i32 = 3
+pub fn earthform_aim(hit: bool, mut scan: [i32]) -> i32 {
+    if hit { return -1 }
+    if scan.len() < 2 { return 0 }
+    scan[0] = earthform_op_solid | (earthform_op_dry << 4) | (earthform_op_passable << 8)
+    scan[1] = 1
+    128
+}
+
+priv const earthform_op_distinct: i32 = 1
+priv const earthform_op_source: i32 = 2
+priv const earthform_op_match: i32 = 3
+priv const earthform_op_permit: i32 = 4
+priv const earthform_op_sound: i32 = 5
+priv const earthform_op_ring: i32 = 6
+pub fn earthform_warning(sound: bool, mut cue: [f64]) -> i32 {
+    if cue.len() < 5 { return 0 }
+    cue[0] = 0.5
+    cue[1] = 1.04
+    cue[2] = 0.5
+    cue[3] = 0.55
+    cue[4] = 0.65
+    let checks = earthform_op_distinct | (earthform_op_source << 4) | (earthform_op_match << 8) | (earthform_op_permit << 12)
+    let publish = if sound { earthform_op_sound | (earthform_op_ring << 4) } else { earthform_op_ring }
+    checks | (publish << 16)
+}
+
+// Armor paint skips matching terrain and the caster's own position.
+// Sample the lower cell only before replacing it with a new lease.
+priv const earthform_op_route: i32 = 1
+priv const earthform_op_skip: i32 = 2
+priv const earthform_op_compare: i32 = 3
+priv const earthform_op_cache: i32 = 4
+priv const earthform_op_install: i32 = 5
+priv const earthform_op_head: i32 = 6
+priv const earthform_op_legs: i32 = 7
+pub fn earthform_paint(upper: bool) -> i32 {
+    let checks = earthform_op_route | (earthform_op_skip << 4) | (earthform_op_compare << 8)
+    let handoff = if upper {
+        earthform_op_install | (earthform_op_head << 4)
+    } else {
+        earthform_op_cache | (earthform_op_install << 4) | (earthform_op_legs << 8)
+    }
+    checks | (handoff << 12)
+}
+
+// Decouple terrain cleanup from the shield. Re-read formation after
+// callbacks from reverting worn items before choosing the final effects.
+priv const earthform_op_recover: i32 = 1
+priv const earthform_op_rollback: i32 = 2
+priv const earthform_op_unequip: i32 = 3
+priv const earthform_op_absorption: i32 = 4
+priv const earthform_op_shatter: i32 = 5
+pub fn earthform_release(formed: bool, after_items: bool) -> i32 {
+    if after_items {
+        if !formed { return 0 }
+        return earthform_op_absorption | (earthform_op_shatter << 4)
+    }
+    let terrain = if formed { earthform_op_recover } else { earthform_op_rollback }
+    terrain | (earthform_op_unequip << 4)
+}

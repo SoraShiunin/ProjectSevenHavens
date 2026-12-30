@@ -1,0 +1,206 @@
+// Listener decisions. Each edge stores the next operation for a failed or
+// successful live query. The host can cache the routes, never their results.
+// Physics terminals: -1 veto, -2 explicitly allow, 0 leave cancellation alone.
+pub fn casts_physics(kind: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 60 { return 0 }
+    match kind {
+        1 => {
+            // Outflow needs permission only from a protected source, and
+            // never overrides destination ownership, even in disabled worlds.
+            gestures_edge(mut plan, 1, 2, -1)
+            gestures_edge(mut plan, 2, 4, 3)
+            gestures_edge(mut plan, 3, -1, 4)
+            gestures_edge(mut plan, 4, 5, 0)
+            gestures_edge(mut plan, 5, 7, 6)
+            gestures_edge(mut plan, 6, -1, -2)
+            gestures_edge(mut plan, 7, 0, 8)
+            gestures_edge(mut plan, 8, 9, -1)
+            gestures_edge(mut plan, 9, -1, -2)
+            1
+        },
+        2 => {
+            // Level change. Protect neighbors only while bending is enabled.
+            gestures_edge(mut plan, 2, 4, -1)
+            gestures_edge(mut plan, 4, 10, 0)
+            gestures_edge(mut plan, 10, 0, -1)
+            2
+        },
+        3 => {
+            // Powder must have a real adjacent water cell to solidify.
+            gestures_edge(mut plan, 2, 4, -1)
+            gestures_edge(mut plan, 4, 11, 0)
+            gestures_edge(mut plan, 11, -1, 12)
+            gestures_edge(mut plan, 12, -1, 13)
+            gestures_edge(mut plan, 13, 0, 14)
+            gestures_edge(mut plan, 14, -1, 15)
+            gestures_edge(mut plan, 15, 14, 16)
+            gestures_edge(mut plan, 16, 0, 14)
+            2
+        },
+        4 => {
+            // Fire fades normally. Other cells also require thaw permission.
+            gestures_edge(mut plan, 2, 17, -1)
+            gestures_edge(mut plan, 17, 11, 0)
+            gestures_edge(mut plan, 11, -1, 12)
+            gestures_edge(mut plan, 12, -1, 18)
+            gestures_edge(mut plan, 18, 19, -1)
+            gestures_edge(mut plan, 19, -1, 20)
+            gestures_edge(mut plan, 20, -1, -2)
+            2
+        },
+        5 => {
+            // Suspend sand, red sand, gravel, anvils and dragon eggs only
+            // when the air below them belongs to a temporary edit.
+            gestures_edge(mut plan, 2, 11, -1)
+            gestures_edge(mut plan, 11, -1, 12)
+            gestures_edge(mut plan, 12, -1, 21)
+            gestures_edge(mut plan, 21, 22, -1)
+            gestures_edge(mut plan, 22, 23, 27)
+            gestures_edge(mut plan, 23, 24, 27)
+            gestures_edge(mut plan, 24, 25, 27)
+            gestures_edge(mut plan, 25, 26, 27)
+            gestures_edge(mut plan, 26, 0, 27)
+            gestures_edge(mut plan, 27, 0, 28)
+            gestures_edge(mut plan, 28, 0, -1)
+            2
+        },
+        _ => 0,
+    }
+}
+
+// Tremorsense may veto a break without terminating terrain cleanup.
+// Plant ownership on the other hand consumes the event before any edit.
+pub fn casts_mining(mut plan: [i32]) -> i32 {
+    if plan.len() < 40 { return 0 }
+    gestures_edge(mut plan, 1, 7, 2)
+    gestures_edge(mut plan, 2, 7, 3)
+    gestures_edge(mut plan, 3, 7, 4)
+    gestures_edge(mut plan, 4, 7, 5)
+    gestures_edge(mut plan, 5, 6, 7)
+    gestures_edge(mut plan, 6, 7, 7)
+    gestures_edge(mut plan, 7, 19, 8)
+    gestures_edge(mut plan, 8, 19, 9)
+    // Resolve the secondary plant-facing variants of Surge, Torrent and WaterSpout.
+    gestures_edge(mut plan, 9, 10, 12)
+    gestures_edge(mut plan, 10, 11, 13)
+    gestures_edge(mut plan, 11, 15, 14)
+    gestures_edge(mut plan, 12, 19, 16)
+    gestures_edge(mut plan, 13, 19, 16)
+    gestures_edge(mut plan, 14, 19, 16)
+    gestures_edge(mut plan, 15, 19, 16)
+    gestures_edge(mut plan, 16, 17, 19)
+    gestures_edge(mut plan, 17, 19, 18)
+    gestures_edge(mut plan, 18, 19, -1)
+    gestures_edge(mut plan, 19, 0, 0)
+    1
+}
+
+// Finishers reserve the swing even when a weapon, cooldown or concurrent
+// rapid punch prevents the combo from completing. Only -1 means consumed.
+pub fn casts_reserved(owner: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 24 { return 0 }
+    if owner == 1 || owner == 2 {
+        gestures_edge(mut plan, 1, -1, if owner == 1 { 2 } else { 3 })
+        gestures_edge(mut plan, 2, -1, 3)
+        gestures_edge(mut plan, 3, -1, 4)
+        gestures_edge(mut plan, 4, if owner == 1 { 5 } else { 6 }, -1)
+        gestures_edge(mut plan, 5, -1, -1)
+        gestures_edge(mut plan, 6, -1, -1)
+        return 1
+    }
+    if owner == 3 || owner == 4 {
+        gestures_edge(mut plan, 7, -1, 1)
+        gestures_edge(mut plan, 8, -1, 1)
+        gestures_edge(mut plan, 1, -1, 9)
+        gestures_edge(mut plan, 9, 10, -1)
+        gestures_edge(mut plan, 10, -1, -1)
+        return if owner == 4 { 8 } else { 7 }
+    }
+    0
+}
+
+// Movement priority is restraint, stop, spouts, blood control, normal travel.
+// A consumed travel event cannot also trigger a passive or a jump.
+pub fn casts_movement(mut plan: [i32]) -> i32 {
+    if plan.len() < 48 { return 0 }
+    gestures_edge(mut plan, 1, -1, 2)
+    gestures_edge(mut plan, 2, -1, 3)
+    gestures_edge(mut plan, 3, 4, 5)
+    gestures_edge(mut plan, 4, 5, 5)
+    gestures_edge(mut plan, 5, 6, 0)
+    gestures_edge(mut plan, 6, 7, -1)
+    gestures_edge(mut plan, 7, 8, 9)
+    gestures_edge(mut plan, 8, 10, 9)
+    gestures_edge(mut plan, 9, 0, 0)
+    gestures_edge(mut plan, 10, 15, 11)
+    gestures_edge(mut plan, 11, 12, -1)
+    gestures_edge(mut plan, 12, 0, 13)
+    gestures_edge(mut plan, 13, 0, 14)
+    gestures_edge(mut plan, 14, 0, 0)
+    gestures_edge(mut plan, 15, 18, 16)
+    gestures_edge(mut plan, 16, 18, 17)
+    gestures_edge(mut plan, 17, 18, 18)
+    // Upward movement on a ladder or vine is climbing. Account for new
+    // jump statistics before filtering fractional step heights.
+    gestures_edge(mut plan, 18, 0, 19)
+    gestures_edge(mut plan, 19, 20, 0)
+    gestures_edge(mut plan, 20, 21, 0)
+    gestures_edge(mut plan, 21, 0, 22)
+    gestures_edge(mut plan, 22, 0, 23)
+    gestures_edge(mut plan, 23, 0, 0)
+    1
+}
+
+pub fn casts_spout(x: f64, prior_x: f64, z: f64, prior_z: f64, mut motion: [f64]) -> bool {
+    input_spout(x - prior_x, z - prior_z, mut motion)
+}
+
+pub fn casts_uses_hunger(amount: f32) -> bool {
+    amount > 0.0 && std.f32.is_finite(amount)
+}
+
+pub fn casts_exhaustion(amount: f32, factor: f64) -> f32 {
+    (amount.to_f64() * factor).to_f32()
+}
+
+// Route conditional input_action IDs. Nonzero entries are live probes or
+// effect callbacks. Zero is terminal, including all single-action leaves.
+pub fn casts_variants(mut path: [i32]) -> i32 {
+    if path.len() < 280 { return 0 }
+    // A held phase change switches between melting and freezing in place.
+    gestures_edge(mut path, 14, 111, 112)
+    gestures_edge(mut path, 67, 113, 114)
+    // A listening tremor suppresses the toggle. Successful listeners
+    // and rope arrows consume the original swing.
+    gestures_edge(mut path, 36, 115, 0)
+    gestures_edge(mut path, 115, 116, 116)
+    gestures_edge(mut path, 116, 117, 117)
+    gestures_edge(mut path, 87, 118, 119)
+    gestures_edge(mut path, 106, 0, 119)
+    // Controlling a target while crouched prevents a shot even when
+    // there are too few clips to crush it.
+    gestures_edge(mut path, 40, 120, 121)
+    gestures_edge(mut path, 88, 122, 123)
+    gestures_edge(mut path, 123, 124, 125)
+    gestures_edge(mut path, 125, 124, 126)
+    gestures_edge(mut path, 126, 0, 127)
+    gestures_edge(mut path, 86, 0, 128)
+    gestures_edge(mut path, 128, 0, 129)
+    // Ski input takes priority over a new jet. Passive illumination
+    // refreshes preview and board just like the tremor toggle.
+    gestures_edge(mut path, 96, 130, 0)
+    gestures_edge(mut path, 98, 131, 132)
+    gestures_edge(mut path, 132, 116, 116)
+    1
+}
+
+// Evaluate the spirit reservation first. A blocked move must never reach
+// the weapon and element checks on a stale binding.
+pub fn casts_bound(mut plan: [i32]) -> i32 {
+    if plan.len() < 10 { return 0 }
+    gestures_edge(mut plan, 1, 2, 0)
+    gestures_edge(mut plan, 2, 0, 3)
+    gestures_edge(mut plan, 3, 0, 4)
+    gestures_edge(mut plan, 4, 0, -1)
+    1
+}

@@ -1,0 +1,156 @@
+// WaterManipulation and shared physical draw transactions.
+// Choose one opening gesture. Only a paid slot may source independently of the aim.
+// A held follow-up waits for release. An idle punch fires immediately.
+pub fn draw_gesture(armed: bool, punch: bool, aimed: bool, can_release: bool) -> i32 {
+    if !armed || (!punch && aimed) { return 0 }
+    if !punch { return 1 }
+    if !can_release { return -1 }
+    2
+}
+
+// An in-flight shot can be steered independently of the latest held draw.
+// Actions: ignore, replace held, count flight, steer.
+pub fn draw_input(prepared: bool, flying: bool, falling: bool, rising: bool, present: bool, held: bool, newest: i32, id: i32) -> i32 {
+    let action = wave_input(prepared, flying, falling, rising, present)
+    if action == 1 && held && id <= newest { return 0 }
+    action
+}
+
+// clock = attack credit, last attack tick, last displayed tick.
+// Check the automatic release before spending any frame credit. A released mark
+// never moves during the same progress invocation. Negative actions wait or exit.
+pub fn draw_tick(valid: bool, release: bool, tick: i64, interval: i64, falling: bool, flying: bool, rising: bool, displacing: bool, height: f64, top: f64, mut clock: [i64]) -> i32 {
+    if !valid || clock.len() < 3 { return -3 }
+    if release { return -2 }
+    if flying && !falling {
+        if !wave_due(mut clock, tick, interval, 16) { return -1 }
+    } else {
+        let delay = std.f64.ceil(interval.to_f64() / 50.0).to_i64()
+        if tick.wrapping_sub(clock[2]) < std.num.max(delay, 1) { return -1 }
+    }
+    clock[2] = tick
+    wave_frame(falling, flying, rising, displacing, height, top)
+}
+
+// Reroute around the shot's head using the accepted cast turn. Preserve the
+// aim's own coordinates for ordinary shots, even when the heading is rounded.
+pub fn draw_steer(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, through: bool, ux: f64, uy: f64, uz: f64, reach: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 6 { return false }
+    let distance = std.f64.minimum(128.0, reach)
+    let ax = if through { tx + ux*distance } else { tx }
+    let ay = if through { ty + uy*distance } else { ty }
+    let az = if through { tz + uz*distance } else { tz }
+    if wave_motion(ax-x, ay-y, az-z, 1.0, true, false, mut plan) == 0 { return false }
+    plan[3] = ax
+    plan[4] = ay
+    plan[5] = az
+    true
+}
+
+// Displacement follows a moving aim but cannot overshoot. An ordinary shot
+// retains its full fractional heading even if the resulting block is unchanged.
+// Sweep using the actual world-space delta after addition, not the nominal step.
+pub fn draw_advance(x: f64, y: f64, z: f64, displaced: bool, a: f64, b: f64, c: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 6 { return false }
+    if displaced {
+        let _ = wave_motion(a, b, c, 1.0, false, false, mut plan)
+    } else {
+        plan[0] = a
+        plan[1] = b
+        plan[2] = c
+    }
+    let px = x + plan[0]
+    let py = y + plan[1]
+    let pz = z + plan[2]
+    plan[0] = px
+    plan[1] = py
+    plan[2] = pz
+    plan[3] = px - x
+    plan[4] = py - y
+    plan[5] = pz - z
+    wave_norm2(px-x, py-y, pz-z) > 0.0
+}
+
+pub fn draw_deflect(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, width: f64) -> bool {
+    let forward = dx*x + dy*y + dz*z
+    let miss = general_line_distance(x, y, z, dx, dy, dz)
+    wave_deflect(forward, wave_norm2(dx, dy, dz), miss, reach, width)
+}
+
+// Decide the terrain response before any plant callbacks. A lift can cross
+// its own spent source but must leave that source and the visible trail alone.
+pub fn draw_terrain(lift: bool, transparent: bool, liquid: bool, plant: bool, passable: bool, air: bool, water: bool) -> i32 {
+    if lift { return -2 }
+    if transparent && !liquid {
+        if plant && passable { return 1 }
+        return 0
+    }
+    if !air && !water { return -1 }
+    0
+}
+
+// A rejected hit leaves the train live. Multiple enemies can take confirmed
+// damage inside the same cell, but only the first may trigger FlashFreeze.
+pub fn draw_contact(active: bool, accepted: bool, flying: bool) -> i32 {
+    if !active { return -1 }
+    if !accepted { return 0 }
+    if flying { 2 } else { 1 }
+}
+
+// Trail actions: keep the current cell, retain a tail layer, bubble in real
+// water, attempt a fresh lease, or advance through a cell without a lease.
+// The two rotation outputs say whether to shift the near layer and expire the far one.
+pub fn draw_trail(owned: bool, head: bool, near: bool, far: bool, water: bool, empty: bool, air: bool, recovery: bool, mut rotate: [i32]) -> i32 {
+    if rotate.len() < 2 || (owned && head) { return 0 }
+    rotate[0] = if owned && near { 0 } else { 1 }
+    rotate[1] = if owned && (near || far) { 0 } else { 1 }
+    if owned { return 1 }
+    if water { return 2 }
+    if empty && air && !recovery { return 3 }
+    4
+}
+
+// Determine how to pay. Artificial ice must consume real cells, even for an
+// ice cast with a matching selection. A natural ice source is revalidated
+// around the payment callback. Finite plants pay for a complete patch.
+pub fn draw_volume(ice: bool, natural: bool, temporary: bool, reusable: bool, preserve: bool, frozen: bool, organic: bool, ice_cast: bool, plant_cast: bool) -> i32 {
+    let finite = vine_finite(ice, natural, temporary, reusable, preserve, frozen, organic, ice_cast, plant_cast)
+    if ice {
+        if finite { return 1 }
+        return 2
+    }
+    if finite { 3 } else { 0 }
+}
+
+// A different shortage, ability or clock reset must be visible immediately.
+pub fn draw_feedback(now: i64, previous: i64, same: bool, prior_count: i32, prior_cost: i32, available: i32, required: i32, selected: bool, ice: bool, plant: bool) -> i32 {
+    if same && previous <= now && now.wrapping_sub(previous) < 10 &&
+       prior_count == available && prior_cost == required { return -1 }
+    if required <= 0 || !selected { return 0 }
+    if ice { return 1 }
+    if plant { return 2 }
+    0
+}
+
+// Validate every outstanding portion against a snapshot of the owner's
+// current session. A stored unit expires on its deadline, even if unclaimed.
+pub fn draw_recovered(owner: bool, online: bool, dead: bool, world: bool, until: i64, now: i64) -> bool {
+    owner && online && !dead && world && until > now
+}
+
+// Compact the expiry flags for a single host pass. A valid portion cannot be
+// replaced. An expired one frees capacity before evaluating the new claim.
+pub fn draw_prune(now: i64, mut entries: [i64]) -> bool {
+    let remaining: i32 = 0
+    let duplicate = false
+    for i in 0..(entries.len()/5) {
+        let j = 5*i
+        let live = draw_recovered(true, entries[j] != 0, entries[j+1] != 0, entries[j+2] != 0, entries[j+3], now)
+        entries[j] = if live { 1 } else { 0 }
+        if live {
+            remaining += 1
+            if entries[j+4] != 0 { duplicate = true }
+        }
+    }
+    !duplicate && remaining < 512
+}

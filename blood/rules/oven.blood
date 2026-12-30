@@ -1,0 +1,282 @@
+// HeatControl, RagingFire and WallOfFire use live Bukkit observations between native phases.
+
+// Dispatch a requested mode after its inventory, cooldown or sight probe.
+// Modes match HeatControlType, including both chained fallbacks.
+pub fn oven_start(mode: i32, available: bool) -> i32 {
+    if mode < 0 { return -1 }
+    if mode == 0 { return if available { 0 } else { 4 } }
+    if mode == 1 { return if available { 1 } else { 5 } }
+    if mode == 2 {
+        return if available { 2 } else { -1 }
+    }
+    if mode == 3 { return if available { 3 } else { 6 } }
+    -1
+}
+
+// Requests for an already paid action never charge activation twice.
+// Cooking additionally spends the Cell debit after the inventory snapshot check.
+pub fn oven_debit(paid: bool, cooking: bool) -> i32 {
+    let mask: i32 = if paid { 0 } else { 1 }
+    if cooking { mask += 2 }
+    mask
+}
+
+// Input IDs are the host material registry. Outputs are alphabetic, with
+// soul torches reserved for a blue-fire caster using a stick.
+pub fn oven_recipe(input: i32, blue: bool) -> i32 {
+    if input == 0 { return 1 }
+    if input == 1 { return 2 }
+    if input == 2 { return 3 }
+    if input == 3 { return 5 }
+    if input == 4 { return 0 }
+    if input == 5 { return 6 }
+    if input == 6 { return 4 }
+    if input == 7 { return 7 }
+    if input == 8 { return 8 }
+    if input == 9 { return 11 }
+    if input == 10 { return 9 }
+    if input == 11 { return if blue { 10 } else { 12 } }
+    -1
+}
+
+// A moving pulse stays active. Contact or a blocked ray consumes the attempt.
+// The two landing outcomes use the actual surface or the last clear head.
+pub fn oven_impact(result: i32, radius: f64, mut scan: [f64]) -> i32 {
+    if result == 0 { return 0 }
+    if !std.f64.is_finite(radius) || scan.len() < 2 { return -1 }
+    scan[0] = std.num.clamp(radius, 0.0, 6.0)
+    scan[1] = std.f64.ceil(scan[0])
+    if result == 2 { return 1 }
+    if result == 3 { return 2 }
+    -1
+}
+
+// Clip the extinguish wave to world build height. A tap can remove fire on
+// its owner before the radial wave reaches its first block.
+pub fn oven_wave(age: i64, reach: f64, x: f64, y: f64, z: f64, bottom: i32, top: i32, mut cursor: [i32], mut bounds: [i32]) -> f64 {
+    let radius = contact_reach(age, 1.0, reach)
+    if radius <= 0.0 || !std.f64.is_finite(reach) || bounds.len() < 6 || cursor.len() < 4 { return 0.0 }
+    cursor[0] = std.f64.floor(x-radius).to_i32()
+    cursor[1] = std.num.max(bottom, std.f64.floor(y-radius).to_i32())
+    cursor[2] = std.f64.floor(z-radius).to_i32()
+    bounds[0] = cursor[1]
+    bounds[1] = cursor[2]
+    bounds[2] = std.f64.floor(x+radius).to_i32()
+    bounds[3] = std.num.min(top-1, std.f64.floor(y+radius).to_i32())
+    bounds[4] = std.f64.floor(z+radius).to_i32()
+    bounds[5] = 128
+    radius
+}
+
+// Cooling needs a real block. A new target sends a fresh flight. A lost
+// target invalidates the flight but leaves the previous radius anchor intact.
+pub fn oven_flight(target: bool, same: bool, arrived: bool, advanced: bool) -> i32 {
+    if !target { return -1 }
+    if !same { return 1 }
+    if arrived { return 3 }
+    if advanced { 0 } else { 2 }
+}
+
+// A fixed anchor expands only after exhausting a whole search shell.
+// Operations 0,1,2 handle acquisition, the empty shell and a confirmed cell.
+pub fn oven_cool(op: i32, age: i64, last: i64, radius: i32, cells: i32) -> i32 {
+    if op == 0 { return if last == age || cells >= 128 { -1 } else { radius } }
+    if op == 1 { return radius.wrapping_add(1) }
+    cells.wrapping_add(1)
+}
+
+// The scheduled cooling callback checks that the original magma lease is
+// still exposed before supplying its coin toss. Negative means rollback,
+// 1/2 place temporary stone/cobblestone, 3/4 commit them permanently.
+pub fn oven_settle(allowed: bool, revert: bool, stone: bool) -> i32 {
+    if !allowed { return -1 }
+    let code: i32 = if stone { 1 } else { 2 }
+    if revert { code } else { code + 2 }
+}
+
+// Grow each column to a fractional height. Probe the ceiling even if it
+// cannot yet emit a particle. Store the height after a blocked probe for
+// every band so a live obstruction can truncate the walk immediately.
+pub fn oven_column(previous: f64, maximum: f64, growth: f64, mut plan: [f64]) -> i32 {
+    let height = std.f64.minimum(maximum, previous+growth)
+    let extent = std.f64.ceil(height).to_i32()
+    if extent < 0 || extent > 16 || plan.len() < 20 { return 0 }
+    plan[0] = height
+    plan[1] = std.f64.floor(height)
+    plan[2] = 0.7
+    for i in 0..(extent+1).to_u64() {
+        plan[3+i] = std.num.max(0.0, i.to_f64()-1.0)
+    }
+    extent+1
+}
+
+// Begin, refresh and republish the field before support is allowed to run.
+pub fn oven_field(maintained: bool, age: i64, duration: i32, columns: i32, support: bool, mut state: [i32]) -> i32 {
+    if !maintained || age > duration.to_i64() || state.len() < 2 { return -1 }
+    state[0] = 128
+    state[1] = 32
+    if columns == 0 { return 0 }
+    if support { 2 } else { 1 }
+}
+
+pub fn oven_cone(radius: f64, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64) -> bool {
+    let square = x*x + y*y + z*z
+    square <= (radius+1.0)*(radius+1.0) && x*dx+y*dy+z*dz >= 0.5*std.f64.sqrt(square)
+}
+
+// A winning blast roll consumes this opportunity even if no column can
+// supply it. Only a failed roll can fall through to the single jet boost.
+pub fn oven_support(blast: bool, roll: f64, chance: f64, boosted: bool, rider: bool, sparks: i32, capacity: i32, columns: i32, reach: f64, mut limits: [f64]) -> i32 {
+    if sparks >= capacity || columns <= 0 || limits.len() < 2 { return 0 }
+    limits[0] = 0.00001
+    limits[1] = reach*reach
+    if blast && roll < chance { return 1 }
+    if !boosted && rider { return 2 }
+    0
+}
+
+pub fn oven_launch(x: f64, y: f64, z: f64, mut heading: [f64]) -> bool {
+    if heading.len() < 3 { return false }
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    heading[0] = x/length
+    heading[1] = y/length
+    heading[2] = z/length
+    true
+}
+
+// Read jet speed and duration again after canTravel. The event can adjust
+// either attribute. Never shorten an already extended duration above the cap.
+pub fn oven_jet(speed: f64, gain: f64, ticks: i32, mut plan: [f64]) -> i64 {
+    if plan.len() < 1 { return 0 }
+    plan[0] = std.num.clamp(speed+gain, 0.0, 3.0)
+    50 * std.num.min(1200, ticks).to_i64()
+}
+
+pub fn oven_boost(permitted: bool, removed: bool, speed: f64, duration: i64, extra: i64, mut plan: [f64], mut clock: [i64]) -> i32 {
+    if removed { return 0 }
+    if !permitted || plan.len() < 1 || clock.len() < 1 { return -1 }
+    plan[0] = std.f64.maximum(plan[0], speed)
+    if duration >= 120000 { return 1 }
+    clock[0] = std.num.min(120000, duration.wrapping_add(extra))
+    2
+}
+
+// Full swept support path. Use repeated addition to match Location.add.
+// The distance debit is held until every crossed cell accepts the step.
+pub fn oven_spark(speed: f64, traveled: f64, displacement: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, hx: f64, hy: f64, hz: f64, mut plan: [f64]) -> i32 {
+    let count = torches_spark(speed, traveled, displacement, tx-x, ty-y, tz-z, hx, hy, hz, mut plan)
+    if count <= 0 || plan.len() < 6 + 3*count.to_u64() { return 0 }
+    let dx = plan[2]*plan[1]
+    let dy = plan[3]*plan[1]
+    let dz = plan[4]*plan[1]
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count.to_u64() {
+        px += dx
+        py += dy
+        pz += dz
+        plan[6+3*i] = px
+        plan[7+3*i] = py
+        plan[8+3*i] = pz
+    }
+    plan[0] = traveled + plan[0]
+    plan[5] = 0.01
+    count
+}
+
+// Cast ray advances in fixed steps, including the final overshoot. Replan
+// from the distance cursor if a protection hook modifies the live range.
+pub fn oven_aim(distance: f64, reach: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 164 { return 0 }
+    let limit = std.num.clamp(reach, 0.1, 32.0)
+    plan[0] = 0.2 * dx
+    plan[1] = 0.2 * dy
+    plan[2] = 0.2 * dz
+    plan[3] = 0.2
+    let d = distance
+    let i: u64 = 4
+    while d < limit && i < plan.len() {
+        d += 0.2
+        plan[i] = d
+        i += 1
+    }
+    i.to_i32()
+}
+
+// Place the planar wall vertically or horizontally using the same basis
+// vectors and the original column-major visitation order.
+pub fn oven_layout(width: i32, height: i32, x: f64, y: f64, z: f64, horizontal: bool, mut offsets: [f64]) -> i32 {
+    if horizontal { return torches_wall(width, height, -z, x, x, y, z, mut offsets) }
+    torches_wall(width, height, -z, x, 0.0, 1.0, 0.0, mut offsets)
+}
+
+// Travel and opening are separate phases. The first active pulse can happen
+// in the arrival tick. A negative result cancels, zero waits, one opens.
+pub fn oven_wall(allowed: bool, flying: bool, arrived: bool, age: i64, duration: i64, pending: bool, mut frame: [f64]) -> i32 {
+    if !allowed || frame.len() < 1 { return -1 }
+    if flying { return if arrived { 1 } else { 0 } }
+    if age > std.num.clamp(duration, 1, 1200) { return -1 }
+    if !pending { return 2 }
+    let reach = contact_reach(age, 1.0, 32.0)
+    frame[0] = reach*reach
+    3
+}
+
+// Pending cells use half-integer centers. A changed origin invalidates
+// only the remaining decisions, never the effects already accepted.
+pub fn oven_open(x: f64, y: f64, z: f64, square: f64, count: i32, xyz: [i32], mut ready: [i32]) -> i32 {
+    if count < 0 || count.to_u64()*3 > xyz.len() || count.to_u64() > ready.len() { return 0 }
+    let due: i32 = 0
+    for i in 0..count.to_u64() {
+        let dx = xyz[i*3].to_f64()+0.5-x
+        let dy = xyz[i*3+1].to_f64()+0.5-y
+        let dz = xyz[i*3+2].to_f64()+0.5-z
+        if dx*dx+dy*dy+dz*dz > square { ready[i] = 0 } else {
+            ready[i] = 1
+            due += 1
+        }
+    }
+    due
+}
+
+// Paint precedes damage. The host checks cancellation between them and
+// commits each counter immediately before its corresponding callback.
+pub fn oven_pulses(age: i64, paints: i32, hits: i32, paint_ticks: i64, hit_ticks: i64, mut state: [i32]) -> i32 {
+    if state.len() < 3 { return 0 }
+    let mask = fire_wall_pulses(age, paints, hits, paint_ticks, hit_ticks)
+    state[0] = if mask == 1 || mask == 3 { 1 } else { 0 }
+    state[1] = if mask >= 2 { 1 } else { 0 }
+    state[2] = 128
+    mask
+}
+
+pub fn oven_targets(height: f64, width: f64) -> f64 {
+    let radius = std.f64.maximum(height, width) + 1.0
+    std.f64.minimum(40.0, radius*2.0 + 1.0)
+}
+
+// Reject occluded contacts without loading chunks. The host checks the
+// resulting sample points and finally ray-traces along the unit vector.
+pub fn oven_trace(x: f64, y: f64, z: f64, start: i32, mut ray: [f64]) -> i32 {
+    let length = std.f64.sqrt(x*x+y*y+z*z)
+    if !std.f64.is_finite(length) || ray.len() < 8 { return -1 }
+    if length <= 0.01 { return 0 }
+    let steps = std.f64.ceil(length/0.2).to_i32()
+    ray[0] = length
+    ray[1] = x/length
+    ray[2] = y/length
+    ray[3] = z/length
+    let i = start.to_i64()
+    let pos: u64 = 5
+    while i <= steps.to_i64() && pos+2 < ray.len() {
+        let t = i.to_f64()/steps.to_f64()
+        ray[pos] = x*t
+        ray[pos+1] = y*t
+        ray[pos+2] = z*t
+        pos += 3
+        i += 1
+    }
+    ray[4] = if i <= steps.to_i64() { i.to_f64() } else { 0.0 }
+    pos.to_i32()
+}

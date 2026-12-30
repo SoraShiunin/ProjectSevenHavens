@@ -1,0 +1,262 @@
+// EarthBlast owns either a marked block, a moving lease, or a hovering display.
+// Opening mode is also the cooldown policy and first action after the start callback.
+pub fn blast_open(managed: bool, direct: bool, follow: bool, speed: f64, mut delay: [i64]) -> i32 {
+    if delay.len() == 0 { return 0 }
+    if direct && (!std.f64.is_finite(speed) || speed <= 0.0) { return 0 }
+    delay[0] = (1000.0 / speed).to_i64()
+    if follow && !direct { return 0 }
+    if !managed { return 1 }
+    if !direct { return 2 }
+    if follow { return 3 }
+    4
+}
+
+// Determine the representation while retaining the original source for restore and damage.
+// No material ordinal crosses the ABI. A caller supplies the source's physical properties.
+pub fn blast_material(lava: bool, slab: bool, opaque: bool, metal: bool, sand: bool) -> i32 {
+    if lava { return 1 }
+    if slab { return 2 }
+    if opaque { return 3 }
+    if metal { return 4 }
+    if sand { return 5 }
+    0
+}
+
+priv fn blast_length(x: f64, y: f64, z: f64) -> f64 {
+    std.f64.sqrt(x * x + y * y + z * z)
+}
+
+// The distance budget comes from the actual goal even for a vertical escape.
+// Negative results encode a hand hold (-1), queued throw (-2) or completed lift (-3).
+// Output holds stride, clearance radius, direction, vertical alternative and ordered sweep distances.
+pub fn blast_flight(direct: bool, fired: bool, lifting: bool, queued: bool, dx: f64, dy: f64, dz: f64, reach: f64, travelled: f64, selection: f64, speed: f64, width: f64, block_radius: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 7 { return 0 }
+    let squared = dx * dx + dy * dy + dz * dz
+    if lifting && squared < 0.0001 { return -3 }
+    let length = std.f64.sqrt(squared)
+    let clearance = if std.f64.is_finite(width) { width } else { 1.0 }
+    let count = rock_blast(direct, fired, length, squared, reach, travelled, selection, speed, clearance, block_radius, mut plan)
+    if count < 0 && queued { return -2 }
+    if count <= 0 { return count }
+    if plan.len() < 7 + count.to_u64() { return 0 }
+    plan[2] = dx / length
+    plan[3] = dy / length
+    plan[4] = dz / length
+    if !fired && dy != 0.0 { plan[5] = dy / std.f64.sqrt(dy * dy) }
+    let stride = plan[0]
+    let i: u64 = 0
+    while i <= count.to_u64() {
+        plan[6 + i] = stride * i.to_f64() / count.to_f64()
+        i += 1
+    }
+    count
+}
+
+// Resolve a body sweep before stopping at a wall. Real blocks check bodies only at a new head cell.
+// Bit 1 requests a swept body check, bit 2 is a block ray hit, bit 4 is a width obstruction.
+pub fn blast_obstruction(direct: bool, flying: bool, ray_hit: bool, distance: f64, clearance: f64, step: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 { return 0 }
+    let reach = if ray_hit { rock_min(clearance, distance) } else { clearance }
+    plan[0] = reach
+    let action: i32 = 0
+    if !direct && flying && reach > 0.0 { action = 1 }
+    if ray_hit { return action + 2 }
+    if clearance < step { return action + 4 }
+    action
+}
+
+// Normalize only when a legacy block or a grabbed boulder exceeds its one-step budget.
+// An already launched boulder always travels a full unit and retires within two blocks.
+pub fn blast_motion(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, grabbed: bool, thrown: bool, mut point: [f64]) -> bool {
+    if point.len() < 6 { return false }
+    let dx = tx - x
+    let dy = ty - y
+    let dz = tz - z
+    let squared = dx * dx + dy * dy + dz * dz
+    let limit: f64 = if grabbed { 0.36 } else { 1.0 }
+    // A held boulder can already be at the throw endpoint. Preserve its
+    // center for cleanup instead of normalizing a zero or invalid vector.
+    if thrown && (!(squared > 0.0) || !std.f64.is_finite(squared)) {
+        point[0] = x
+        point[1] = y
+        point[2] = z
+        point[3] = 0.0
+        point[4] = 0.0
+        point[5] = 0.0
+        return false
+    }
+    if thrown || squared > limit {
+        let length = std.f64.sqrt(squared)
+        let step: f64 = if grabbed { 0.6 } else { 1.0 }
+        dx = dx / length * step
+        dy = dy / length * step
+        dz = dz / length * step
+    }
+    point[0] = x + dx
+    point[1] = y + dy
+    point[2] = z + dz
+    point[3] = dx
+    point[4] = dy
+    point[5] = dz
+    if !thrown { return true }
+    let rx = point[0] - tx
+    let ry = point[1] - ty
+    let rz = point[2] - tz
+    !(rx * rx + ry * ry + rz * rz < 4.0)
+}
+
+// Generate the complete packet-capped knockback route before the host checks build permissions.
+pub fn blast_knockback(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mut route: [f64]) -> i32 {
+    if !rock_impulse(vx, vy, vz, mut route) { return 0 }
+    let dx = route[0]
+    let dy = route[1]
+    let dz = route[2]
+    let length = blast_length(dx, dy, dz)
+    if length < 0.00001 { return 0 }
+    let steps = std.num.max(1, rock_ceil(length / 0.2))
+    if route.len() < (steps.to_u64() + 1) * 3 { return 0 }
+    let i: u64 = 0
+    while i <= steps.to_u64() {
+        let t = i.to_f64() / steps.to_f64()
+        route[3 * i] = x + dx * t
+        route[3 * i + 1] = y + dy * t
+        route[3 * i + 2] = z + dz * t
+        i += 1
+    }
+    steps + 1
+}
+
+// EarthSmash timing after the server's permission hooks. Actions: wait, charge,
+// fully charged, quarry, animate, or release an incomplete charge.
+@overflow(wrap)
+pub fn blast_charge(starting: bool, progress: i32, requested: bool, sneaking: bool, ticks: i64, charge: i64, animation: i32, delay: i64, interval: i64) -> i32 {
+    let now = ticks * 50
+    if !starting {
+        if animation == 0 || now - delay >= interval { return 4 }
+        return 0
+    }
+    if progress <= 1 { return 0 }
+    if requested || !sneaking {
+        if now >= charge { return 3 }
+        return -1
+    }
+    if now >= charge { return 2 }
+    1
+}
+
+// Preserve x/y/z iteration for both the display and the collision hull. The excavation
+// has a different order: take the deeper cross before the surface block in its column.
+pub fn blast_shape(solid: bool, excavate: bool, mut offsets: [i32]) -> i32 {
+    let k: u64 = 0
+    let x: i32 = -1
+    while x <= 1 {
+        let y: i32 = -1
+        while y <= 1 {
+            let z: i32 = -1
+            while z <= 1 {
+                if excavate {
+                    if (x + z) % 2 != 0 {
+                        if k + 3 > offsets.len() { return 0 }
+                        offsets[k] = x
+                        offsets[k + 1] = -2
+                        offsets[k + 2] = z
+                        k += 3
+                    }
+                    if k + 3 > offsets.len() { return 0 }
+                    offsets[k] = x
+                    offsets[k + 1] = -1
+                    offsets[k + 2] = z
+                    k += 3
+                } else if solid || (x + y + z) % 2 == 0 {
+                    if k + 3 > offsets.len() { return 0 }
+                    offsets[k] = x
+                    offsets[k + 1] = y
+                    offsets[k + 2] = z
+                    k += 3
+                }
+                z += 1
+            }
+            if excavate { break }
+            y += 1
+        }
+        x += 1
+    }
+    (k / 3).to_i32()
+}
+
+// A grab compares the forward projection, then the perpendicular residual.
+// Ties go to the last surviving candidate after protection and lease checks.
+pub fn blast_grab(dx: f64, dy: f64, dz: f64, x: f64, y: f64, z: f64, limit: f64, radius: f64) -> f64 {
+    let along = dx * x + dy * y + dz * z
+    if along < 0.0 || along > limit { return -1.0 }
+    let rx = dx - x * along
+    let ry = dy - y * along
+    let rz = dz - z * along
+    if rx * rx + ry * ry + rz * rz > radius * radius { return -1.0 }
+    along
+}
+
+// Surviving pieces can share a column. Only the lowest piece feels terrain.
+pub fn blast_steer(pieces: [i32], eye_x: f64, eye_z: f64, fx: f64, fz: f64, x: f64, z: f64, speed: f64, mut feet: [i32], mut target: [f64]) -> bool {
+    if feet.len() < 9 || target.len() < 2 { return false }
+    for i in 0..9 { feet[i] = -1 }
+    let j: u64 = 0
+    while j + 2 < pieces.len() {
+        let px = pieces[j]
+        let pz = pieces[j + 2]
+        if px < -1 || px > 1 || pz < -1 || pz > 1 { return false }
+        let index = ((px + 1) * 3 + pz + 1).to_u64()
+        let old = feet[index]
+        if old < 0 || pieces[old.to_u64() * 3 + 1] > pieces[j + 1] {
+            feet[index] = (j / 3).to_i32()
+        }
+        j += 3
+    }
+    let dx = eye_x + fx * 6.0 - x
+    let dz = eye_z + fz * 6.0 - z
+    let square = dx * dx + dz * dz
+    if square > 0.0001 {
+        let length = std.f64.sqrt(square)
+        let step = rock_clamp(speed, 0.1, 0.5)
+        dx = dx / length * step
+        dz = dz / length * step
+    }
+    target[0] = x + dx
+    target[1] = z + dz
+    true
+}
+
+// A legacy throw selects a vertical exit or a flat offset along the original
+// normalized aim. At exactly one block the cover was cleared but launch is cancelled.
+pub fn blast_launch(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, eye: f64, above: bool, second: bool, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    let dx = tx - x
+    let dy = ty - y
+    let dz = tz - z
+    let squared = dx * dx + dy * dy + dz * dz
+    if rock_lift_height(y, ty, eye, above, second, mut point) {
+        let height = point[0]
+        point[0] = x
+        point[1] = height
+        point[2] = z
+    } else {
+        let length = std.f64.sqrt(squared)
+        point[0] = x + dx / length
+        point[1] = y
+        point[2] = z + dz / length
+    }
+    !(squared <= 1.0)
+}
+
+// Managed sources retain a hole until rollback or scheduled recovery. With no
+// lease, restore only an unlaunched focus. A transferred head keeps its new owner.
+pub fn blast_release(managed: bool, launched: bool, targeted: bool, original: bool, borrowed: bool) -> i32 {
+    if !managed {
+        if targeted { return 1 }
+        if original { return 2 }
+        return 0
+    }
+    let action: i32 = if launched { 4 } else { 3 }
+    if borrowed { action += 8 }
+    action
+}

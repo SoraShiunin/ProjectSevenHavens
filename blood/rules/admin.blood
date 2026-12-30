@@ -1,0 +1,78 @@
+// Dispatch uses the current registry order, including add-on aliases and
+// duplicate names. Each UTF-16 alias ends with -(command index + 1).
+pub fn admin_dispatch(word: [i32], aliases: [i32]) -> i32 {
+    let start: u64 = 0
+    for i in 0..aliases.len() {
+        let terminator = aliases[i]
+        if terminator >= 0 { continue }
+        if i - start == word.len() {
+            let matches_word = true
+            for j in 0..word.len() {
+                if word[j] != aliases[start + j] {
+                    matches_word = false
+                    break
+                }
+            }
+            if matches_word { return -(terminator + 1) }
+        }
+        start = i + 1
+    }
+    -1
+}
+
+// Resolve receipt operations before touching receipt storage. Unknown
+// requests still go to the recovery parser for its precise usage errors.
+// 1 ordinary, 2 show resolution guidance, 3 require resolve permission.
+priv fn admin_receipt(word: [i32]) -> i32 {
+    if general_exact(word, "inspect") { return 2 }
+    if general_exact(word, "reconcile") || general_exact(word, "forfeit") || general_exact(word, "retire") { return 3 }
+    1
+}
+
+// Only offer confirmation after both ID and review token have been supplied.
+// Completion results are 0 none, 1 read-only verbs, 2 all verbs, 3 confirm.
+pub fn admin_extraction(word: [i32], count: i32, completing: bool, may_resolve: bool) -> i32 {
+    if !completing { return admin_receipt(word) }
+    if count == 0 { return if may_resolve { 2 } else { 1 } }
+    if may_resolve && count == 3 && admin_receipt(word) == 3 { return 3 }
+    0
+}
+
+// Shared grammar for personal commands. Modes 1 permanent removal,
+// 2 invincibility, 3 board, 4 spirit. The host checks sender permissions
+// at the original call sites. Form-specific error messages stay distinct.
+// -1 standard usage, 0 invalid form, 1 default action, 2 alternate action.
+pub fn admin_personal(kind: i32, count: i32, word: [i32], protected_now: bool) -> i32 {
+    if kind == 4 {
+        if count == 1 && general_exact(word, "keep") { return 1 }
+        return 0
+    }
+    if kind == 2 {
+        if count != 0 { return -1 }
+        if protected_now { return 2 }
+        return 1
+    }
+    if count > 1 { return -1 }
+    if count == 0 { return 1 }
+    if kind == 1 || general_exact(word, "stamina") { return 2 }
+    0
+}
+
+// Suggestions at the first word only. Staff may name an online player
+// from console. Board and Spirit options are restricted to players.
+pub fn admin_suggestion(kind: i32, count: i32, player: bool) -> bool {
+    if count != 0 { return false }
+    if kind == 1 { return true }
+    player && (kind == 3 || kind == 4)
+}
+
+// Revocation must pass through the cancellable element edit. Restoration
+// refreshes live subelements, passives and board in that order. The sender
+// identity is checked by the host after the target message callback.
+pub fn admin_permanent(removed: bool, online: bool, mut actions: [i32]) -> bool {
+    if actions.len() < 3 { return false }
+    actions[0] = if removed { 0 } else { 1 }
+    actions[1] = if removed && online { 1 } else { 0 }
+    actions[2] = if online { 1 } else { 0 }
+    removed
+}

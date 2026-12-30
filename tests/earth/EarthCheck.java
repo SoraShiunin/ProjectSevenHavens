@@ -48,6 +48,7 @@ import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.Element;
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.EarthAbility;
 import com.projectsevenhavens.ability.util.ComboManager;
@@ -380,6 +381,61 @@ public final class EarthCheck extends JavaPlugin {
         require(shot.isRemoved() && !CoreAbility.hasAbility(one, EarthBlast.class)
                 && !TempBlock.isTempBlock(source) && source.getType() == expected,
                 "cast leaked or wrong source after cleanup: " + source.getType());
+    }
+
+    private void legacyRejection() {
+        var config = ConfigManager.getConfig();
+        String key = "Abilities.Earth.EarthBlast.HoveringSource";
+        boolean hovering = config.getBoolean(key);
+        Block cover = source.getRelative(BlockFace.UP);
+        BlockData original = source.getBlockData(), above = cover.getBlockData();
+        var snow = (Snow) Material.SNOW.createBlockData();
+        snow.setLayers(4);
+        boolean addedMetal = profile(one).getSubElements().add(Element.METAL);
+        try {
+            config.set(key, false);
+            put(source, Material.IRON_BLOCK);
+            cover.setBlockData(snow, false);
+            select(0);
+            face(one, source);
+            sneak(true);
+            sneak(false);
+            shot = CoreAbility.getAbility(one, EarthBlast.class);
+            require(shot != null && shot.isStarted() && source.equals(shot.getSourceBlock())
+                    && shot.getSourcetype() == Material.IRON_BLOCK && source.getType() == Material.STONE,
+                    "legacy iron focus missing");
+            double base = config.getDouble("Abilities.Earth.EarthBlast.Damage");
+            double factor = config.getDouble("Properties.Earth.MetalPowerFactor");
+            require(base > 0 && factor != 1 && Math.abs(shot.getDamage() - base * factor) < 1e-6,
+                    "legacy focus lost metal power, damage=" + shot.getDamage());
+
+            // Legacy release aims at the entity's feet. Keep both attempts on the same
+            // mark in one tick so neither movement nor the input cooldown masks a failure.
+            for (double gap : new double[] {1.0, .5}) {
+                require(two.teleport(source.getLocation().subtract(0, 0, gap))
+                        && two.getLocation().distanceSquared(source.getLocation()) == gap * gap
+                        && GeneralMethods.getTargetedEntity(one, shot.getRange()) == two,
+                        "wrong point-blank target at " + gap);
+                shot.throwEarth();
+                require(!shot.isRemoved() && !shot.isProgressing() && source.getType() == Material.STONE
+                        && snow.equals(cover.getBlockData()), "rejected legacy launch consumed mark or snow at " + gap);
+            }
+            shot.remove();
+            released(Material.IRON_BLOCK);
+            require(shot.getDestination() == null && snow.equals(cover.getBlockData())
+                    && !TempBlock.isTempBlock(cover) && !TempBlock.hasRecoveryRecord(cover)
+                    && !TempBlock.hasRecoveryRecord(source), "rejected legacy launch leaked target or terrain");
+        } finally {
+            config.set(key, hovering);
+            if (addedMetal) profile(one).getSubElements().remove(Element.METAL);
+            if (shot != null && !shot.isRemoved()) shot.remove();
+            source.setBlockData(original, false);
+            cover.setBlockData(above, false);
+            BlockSource.forget(one);
+            ComboManager.forget(one);
+            face(one, null);
+            face(two, null);
+        }
     }
 
     private void queueLaunch() {
@@ -1384,7 +1440,10 @@ public final class EarthCheck extends JavaPlugin {
         }
     }
 
-    /** The protocol harness acknowledges these two stationary players and checks private DUST receipts. */
+    // The release tick starts at zero reach. The five-block gap then needs six 0.95-block steps.
+    private static final int PILLAR_LAUNCH_TIMEOUT = 9;
+
+    /** The protocol harness acknowledges these two stationary players and checks private DUST_PLUME receipts. */
     private final class Observers implements Listener {
         private final Block floorOne = cell(7, 0, 4), floorTwo = cell(12, 0, 4), rock = cell(12, 1, 8);
         private EarthBlast held;
@@ -1524,7 +1583,16 @@ public final class EarthCheck extends JavaPlugin {
         }
 
         boolean paidLaunch() {
-            if (lifts == 0) return false;
+            if (lifts == 0) {
+                if (pillars.isRemoved() || elapsed + 1 >= PILLAR_LAUNCH_TIMEOUT) {
+                    throw new IllegalStateException("EarthPillars missing lift, ticks=" + pillars.getRunningTicks()
+                            + ", removed=" + pillars.isRemoved() + ", grounded=" + two.isOnGround()
+                            + ", health=" + targetHealth + "->" + two.getHealth()
+                            + ", cost=" + (before - Stamina.remaining(one))
+                            + ", cooldown=" + profile(one).isOnCooldown("EarthPillars") + ", vetoes=" + vetoes);
+                }
+                return false;
+            }
             require(lifts == 1 && vetoes > 0 && two.getHealth() < targetHealth
                     && profile(one).isOnCooldown("EarthPillars"), "missing paid hit or late headroom recheck");
             ColumnChecks.paidOnce(one, before, "EarthPillars");
@@ -1576,7 +1644,8 @@ public final class EarthCheck extends JavaPlugin {
             Bukkit.getPluginManager().registerEvents(observers, this);
             observers.admit(true);
         });
-        stages.add(new Stage("EarthPillars one payment and late movement veto", 6, () -> observers.paidLaunch()));
+        stages.add(new Stage("EarthPillars one payment and late movement veto", PILLAR_LAUNCH_TIMEOUT,
+                () -> observers.paidLaunch()));
     }
 
     private void plan() {
@@ -1596,6 +1665,8 @@ public final class EarthCheck extends JavaPlugin {
         config.set("Abilities.Earth.EarthBlast.Speed",10);
         stages.add(new Stage("warmup", 280, () -> two.getTicksLived() >= 80
                 && Stamina.remaining(one) == Stamina.maximum() && one.getLocation().getBlock().getLightLevel() >= 7));
+        once("legacy EarthBlast metal power and point-blank source and snow retention", this::legacyRejection);
+        recover("recover after legacy EarthBlast");
         pushChecks();
         recover("recover after Push");
         once("Shockwave damage-free landing and native duplicate suppression", this::landingChecks);
@@ -1675,10 +1746,13 @@ public final class EarthCheck extends JavaPlugin {
             profile(one).getSubElements().add(Element.LAVA);
             put(source, Material.LAVA);
             prepare();
+            // Both private SourceFocus markers also use magma. Only the public projectile
+            // belongs to the cast and must disappear immediately when the cast is removed.
             var visuals = world.getNearbyEntities(source.getLocation().add(.5, .5, .5), 1, 1, 1).stream()
                     .filter(org.bukkit.entity.BlockDisplay.class::isInstance)
                     .map(org.bukkit.entity.BlockDisplay.class::cast)
-                    .filter(display -> display.getBlock().getMaterial() == Material.MAGMA_BLOCK).toList();
+                    .filter(display -> display.isValid() && display.isVisibleByDefault()
+                            && display.getBlock().getMaterial() == Material.MAGMA_BLOCK).toList();
             require(visuals.size() == 1 && visuals.getFirst().getBillboard() == org.bukkit.entity.Display.Billboard.FIXED,
                     "missing fixed magma visual");
             shot.remove();
@@ -1778,15 +1852,38 @@ public final class EarthCheck extends JavaPlugin {
         recover("recover before snow columns");
         once("snow columns", () -> ColumnChecks.snow(this, one, cell(4, 2, 12)));
         recover("recover before grouped dome");
-        // Both rings always sample the positive X axis. Place only these two independent
-        // seeds at the top of the arena so the second one has an extra step to travel.
-        once("open dome with two source depths", () -> {
+        // Both rings sample the positive X axis. Keep the two depths separate from the caster's support.
+        once("EarthDome self opener on RaiseEarth", () -> {
             initial = Stamina.remaining(one);
+            Block support = cell(4, 6, 12);
+            put(support, Material.STONE);
             put(cell(6, 6, 12), Material.STONE);
             put(cell(7, 6, 12), Material.STONE);
             put(cell(7, 5, 12), Material.DIRT);
-            var dome = new EarthDome(one, cell(4, 6, 12).getLocation().add(.5, 0, .5));
-            require(dome.isStarted() && !dome.isRemoved() && Stamina.remaining(one) == initial, "dome charged before movement");
+            require(one.teleport(new Location(world, 4.5, floor + 7, 12.5, 0, 90)), "stand on dome center");
+            var binds = profile(one).getAbilities();
+            require(!binds.containsKey(8) && !binds.containsKey(9), "occupied dome recipe slots");
+            binds.put(8, "RaiseEarth");
+            binds.put(9, "Shockwave");
+            ComboManager.forget(one);
+            select(7);
+            Bukkit.getPluginManager().callEvent(new PlayerInteractEvent(one, Action.RIGHT_CLICK_BLOCK, null,
+                    support, BlockFace.UP, EquipmentSlot.HAND));
+            require(!CoreAbility.hasAbility(one, EarthDome.class) && !CoreAbility.hasAbility(one, RaiseEarth.class)
+                    && Stamina.remaining(one) == initial, "dome activated on opening gesture");
+        });
+        once("EarthDome self Shockwave use opens one dome with two source depths", () -> {
+            select(8);
+            Block support = cell(4, 6, 12);
+            Bukkit.getPluginManager().callEvent(new PlayerInteractEvent(one, Action.RIGHT_CLICK_BLOCK, null,
+                    support, BlockFace.UP, EquipmentSlot.HAND));
+            // EarthDomeSelf forwards the combo to EarthDomeHidden, the registered terrain cast.
+            EarthDome dome = CoreAbility.getAbility(one, EarthDome.class);
+            require(dome != null && dome.isStarted() && !dome.isRemoved()
+                    && CoreAbility.getAbilities(one, EarthDome.class).size() == 1
+                    && support.equals(dome.getLocation().getBlock()) && !CoreAbility.hasAbility(one, Shockwave.class)
+                    && ComboManager.getRecentlyUsedAbilities(one, 2).isEmpty(), "self dome recipe or center lost");
+            require(Stamina.remaining(one) == initial, "dome charged before movement");
         });
         stages.add(new Stage("short dome column waits for sibling", 12, () -> {
             TempBlock shortColumn = TempBlock.get(cell(6, 7, 12));
@@ -1815,6 +1912,17 @@ public final class EarthCheck extends JavaPlugin {
                     && cell(6, 6, 12).getType() == Material.STONE && cell(6, 7, 12).getType().isAir()
                     && cell(7, 5, 12).getType() == Material.DIRT && cell(7, 6, 12).getType() == Material.STONE
                     && cell(7, 7, 12).getType().isAir() && cell(7, 8, 12).getType().isAir(), "dome cleanup or duration");
+            require(!CoreAbility.hasAbility(one, EarthDome.class) && !CoreAbility.hasAbility(one, RaiseEarth.class)
+                    && cell(4, 6, 12).getType() == Material.STONE, "self dome leaked a cast or moved its center");
+            for (Block block : List.of(cell(4, 6, 12), cell(6, 6, 12), cell(6, 7, 12), cell(7, 5, 12),
+                    cell(7, 6, 12), cell(7, 7, 12), cell(7, 8, 12))) {
+                require(!TempBlock.isTempBlock(block) && !TempBlock.hasRecoveryRecord(block), "dome retained " + block);
+            }
+            select(2);
+            profile(one).getAbilities().remove(8, "RaiseEarth");
+            profile(one).getAbilities().remove(9, "Shockwave");
+            face(one, null);
+            put(cell(4, 6, 12), Material.AIR);
             return true;
         }));
         recover("recover before aimed grass columns");

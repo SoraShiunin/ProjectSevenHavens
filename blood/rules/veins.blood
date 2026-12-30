@@ -1,0 +1,167 @@
+// Ordered BloodControl actions and classic Bloodbending hold transactions.
+// Host operations are packed low nibble first. Never precompute the result
+// of a permission, stamina, damage or hunger event across a prior callback.
+priv const veins_op_close: i32 = 1
+priv const veins_op_add: i32 = 2
+priv const veins_op_group: i32 = 3
+priv const veins_op_pay: i32 = 4
+priv const veins_op_hurt: i32 = 6
+priv const veins_op_weaken: i32 = 7
+priv const veins_op_drain: i32 = 8
+priv const veins_op_kill: i32 = 9
+priv const veins_op_hud: i32 = 10
+
+// One immutable set of tolerances and action defaults per bar. Add is
+// charged on actual arrival. PassOut is charged once per approved group.
+pub fn veins_bar(slot: i32, range: f64, mut measures: [f64], mut fees: [i32]) -> i32 {
+    measures[0] = range + 0.45
+    measures[1] = 0.000001
+    fees[0] = 10
+    fees[1] = 50
+    fees[2] = 100
+    slot.wrapping_add(1)
+}
+
+// The dispatch gate has already applied the cooldown and contest policy.
+// A passive mode still checks the group for invalid holds, without a HUD
+// refresh. Fight and Weaken refresh after a rejected debit. Hurt does not.
+pub fn veins_dispatch(action: i32, rejected: bool) -> i32 {
+    if rejected {
+        if action == 1 || action == 3 { return veins_op_hud }
+        return 0
+    }
+    if action == -2 { return veins_op_close }
+    if action < 0 { return 0 }
+    if action == 9 { return veins_op_hud }
+    if action == 0 { return veins_op_add | (veins_op_hud << 4) }
+    if action == 6 { return veins_op_group | (veins_op_drain << 4) | (veins_op_hud << 8) }
+    if action == 7 { return veins_op_group | (veins_op_kill << 4) | (veins_op_hud << 8) }
+    let effect: i32 = 0
+    if action == 1 { return veins_op_group | (veins_op_pay << 4) | (veins_op_hud << 8) }
+    if action == 2 { effect = veins_op_hurt }
+    if action == 3 { effect = veins_op_weaken }
+    if effect == 0 { return veins_op_group }
+    veins_op_group | (veins_op_pay << 4) | (effect << 8) | (veins_op_hud << 12)
+}
+
+// Compute state only after stamina has been spent. A callback can start a
+// struggle, change the fight flag, or complete another Add in the meantime.
+pub fn veins_paid(slot: i32, now: i64, previous: i64, cooldown: i32, fighting: bool, mut state: [i64]) -> bool {
+    state[0] = if slot == 0 { previous } else { now.wrapping_add(cooldown.to_i64()) }
+    if slot == 1 { !fighting } else { fighting }
+}
+
+// A victim can veto without aborting the entire group. Once a victim is
+// approved the first caster debit must succeed before any food is removed.
+priv const veins_op_victim: i32 = 1
+priv const veins_op_caster: i32 = 2
+priv const veins_op_health: i32 = 3
+priv const veins_op_source: i32 = 4
+priv const veins_op_target: i32 = 5
+pub fn veins_drain(debit: i32, food: i32, floor_level: i32, health_cost: f64, mut cost: [i32]) -> i32 {
+    cost[0] = food.wrapping_sub(floor_level)
+    if debit != 2 { return veins_op_victim | (veins_op_target << 4) }
+    let tail = veins_op_source | (veins_op_target << 4)
+    if health_cost > 0.0 { tail = veins_op_health | (tail << 4) }
+    veins_op_victim | (veins_op_caster << 4) | (tail << 8)
+}
+
+pub fn veins_health(current: f64, cost: f64, mut remaining: [f64]) -> bool {
+    let charge = if cost < 0.0 { 0.0 } else { cost }
+    remaining[0] = charge
+    remaining[1] = current - charge
+    !(current <= charge)
+}
+
+// Exhaustion always takes precedence. Player targets begin an exclusive
+// struggle. Mob damage, hunger payment and exhaustion check stay ordered.
+priv const veins_op_collapse: i32 = 1
+priv const veins_op_struggle: i32 = 2
+priv const veins_op_damage: i32 = 3
+priv const veins_op_food: i32 = 4
+priv const veins_op_check: i32 = 5
+priv const veins_op_release: i32 = 6
+pub fn veins_verdict(action: i32, resolving: bool) -> i32 {
+    if action < 0 { return veins_op_collapse }
+    if resolving {
+        if action == 1 { return veins_op_damage | (veins_op_release << 4) }
+        return veins_op_release
+    }
+    if action == 1 { return veins_op_struggle }
+    veins_op_damage | (veins_op_food << 4) | (veins_op_check << 8)
+}
+
+// Classic casts. The binding is one-based. Attribute callbacks can change
+// reach at any point, so only fixed shape and effect data are cached.
+priv const veins_op_snapshot: i32 = 1
+priv const veins_op_slow: i32 = 2
+priv const veins_op_fall: i32 = 3
+priv const veins_op_suppress: i32 = 4
+priv const veins_op_notify: i32 = 5
+priv const veins_op_breath: i32 = 6
+pub fn veins_classic(slot: i32, mut settings: [i32]) -> i32 {
+    settings[0] = slot.wrapping_add(1)
+    settings[1] = 60
+    settings[2] = 1
+    settings[3] = 200
+    veins_op_snapshot | (veins_op_slow << 4) | (veins_op_fall << 8) | (veins_op_suppress << 12) | (veins_op_notify << 16) | (veins_op_breath << 20)
+}
+
+pub fn veins_ray(reach: f64, mut ray: [f64]) -> bool {
+    if reach == 0.0 { return false }
+    ray[0] = 0.45
+    ray[1] = reach * reach
+    ray[2] = 0.001
+    true
+}
+
+// Non-avatar captures spend stamina, verify the live lease again and
+// clear retained launch momentum. Avatar captures instead emit a zero
+// damage event. Neither path publishes a target until insertion succeeds.
+priv const veins_op_acquire: i32 = 1
+priv const veins_op_momentum: i32 = 2
+priv const veins_op_mark: i32 = 3
+priv const veins_op_contact: i32 = 4
+priv const veins_op_spend: i32 = 5
+priv const veins_op_interrupt: i32 = 6
+pub fn veins_claim(avatar: bool, population: i32, valid: bool) -> i32 {
+    if !valid { return 0 }
+    if avatar {
+        if population >= 1024 { return 0 }
+        return veins_op_acquire | (veins_op_mark << 4) | (veins_op_contact << 8)
+    }
+    veins_op_spend | (veins_op_acquire << 4) | (veins_op_momentum << 8) | (veins_op_mark << 12) | (veins_op_interrupt << 16)
+}
+
+// A wave that has not reached the body yet has only a visual tip.
+// Select one endpoint for the host's line test without changing the
+// original center point used when a pulse reaches the target.
+pub fn veins_wave(contact: i32, x: f64, y: f64, z: f64, mut tip: [f64]) -> i32 {
+    if contact == 0 { return 0 }
+    if contact == 1 {
+        tip[0] += x
+        tip[1] += y
+        tip[2] += z
+        return 1
+    }
+    2
+}
+
+// Relative formation offsets become world coordinates only once the
+// last unobstructed center has been selected by the protection hooks.
+pub fn veins_positions(x: f64, z: f64, mut offsets: [f64]) -> i32 {
+    let count = offsets.len()/2
+    for i in 0..count {
+        offsets[i*2] += x
+        offsets[i*2+1] += z
+    }
+    count.to_i32()
+}
+
+pub fn veins_guide(valid: bool, distance2: f64, range: f64) -> bool {
+    valid && !(distance2 > range*range)
+}
+
+pub fn veins_close(control: bool, used: bool, started: bool, acquired: bool) -> bool {
+    if control { used } else { started && acquired }
+}

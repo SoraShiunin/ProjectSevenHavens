@@ -1,0 +1,106 @@
+// Fire terrain programs use a live probe at each node. A node stores its
+// operation in the low nibble, then the success and failure successors.
+// Zero advances to the next cell. STOP ends the entire scan.
+priv fn firecharge_node(op: i32, yes: i32, no: i32) -> i32 {
+    op + 16 * yes + 256 * no
+}
+
+priv const firecharge_op_live: i32 = 1
+priv const firecharge_op_budget: i32 = 2
+priv const firecharge_op_burnable: i32 = 3
+priv const firecharge_op_ignitable: i32 = 4
+priv const firecharge_op_build: i32 = 5
+priv const firecharge_op_grief: i32 = 6
+priv const firecharge_op_plant: i32 = 7
+priv const firecharge_op_snow: i32 = 8
+priv const firecharge_op_regrowth: i32 = 9
+priv const firecharge_op_create: i32 = 10
+priv const firecharge_op_owned: i32 = 11
+priv const firecharge_op_credit: i32 = 12
+priv const firecharge_op_stop: i32 = 15
+
+// Build protection may change the cell or retire the burst. Repeat both
+// checks afterwards. Only plants and snow subject to grief rules pass
+// through the regrowth lease. Credit a burst only for its own surviving fire.
+pub fn firecharge_ignition(mut nodes: [i32]) -> i32 {
+    if nodes.len() < 16 { return 0 }
+    nodes[1] = firecharge_node(firecharge_op_live, 2, 15)
+    nodes[2] = firecharge_node(firecharge_op_budget, 3, 15)
+    nodes[3] = firecharge_node(firecharge_op_burnable, 4, 0)
+    nodes[4] = firecharge_node(firecharge_op_ignitable, 5, 0)
+    nodes[5] = firecharge_node(firecharge_op_build, 6, 0)
+    nodes[6] = firecharge_node(firecharge_op_burnable, 7, 0)
+    nodes[7] = firecharge_node(firecharge_op_ignitable, 8, 0)
+    nodes[8] = firecharge_node(firecharge_op_grief, 9, 12)
+    nodes[9] = firecharge_node(firecharge_op_plant, 11, 10)
+    nodes[10] = firecharge_node(firecharge_op_snow, 11, 12)
+    nodes[11] = firecharge_node(firecharge_op_regrowth, 13, 0)
+    nodes[12] = firecharge_node(firecharge_op_create, 13, 0)
+    nodes[13] = firecharge_node(firecharge_op_owned, 14, 0)
+    nodes[14] = firecharge_node(firecharge_op_credit, 0, 0)
+    nodes[15] = firecharge_node(firecharge_op_stop, 0, 0)
+    1
+}
+
+priv const firecharge_op_available: i32 = 2
+priv const firecharge_op_intercept: i32 = 3
+priv const firecharge_op_touch: i32 = 4
+priv const firecharge_op_passable: i32 = 5
+priv const firecharge_op_particles: i32 = 6
+priv const firecharge_op_light: i32 = 7
+priv const firecharge_op_roll: i32 = 8
+priv const firecharge_op_sound: i32 = 9
+priv const firecharge_op_dry: i32 = 10
+priv const firecharge_op_path: i32 = 11
+priv const firecharge_op_protection: i32 = 12
+priv const firecharge_op_neighbors: i32 = 13
+
+// The wall resolves field and terrain contacts before testing solidity.
+// A charged projectile dries its trail even when the sound roll misses.
+pub fn firecharge_cells(wall: bool, mut nodes: [i32], mut settings: [f64]) -> i32 {
+    if nodes.len() < 12 || settings.len() < 4 { return 0 }
+    settings[0] = 0.5
+    settings[1] = if wall { 3.0 } else { 5.0 }
+    settings[2] = if wall { 0.25 } else { 0.5 }
+    settings[3] = if wall { 7.0 } else { 4.0 }
+    if wall {
+        nodes[1] = firecharge_node(firecharge_op_live, 2, 10)
+        nodes[2] = firecharge_node(firecharge_op_available, 3, 0)
+        nodes[3] = firecharge_node(firecharge_op_intercept, 4, 0)
+        nodes[4] = firecharge_node(firecharge_op_touch, 5, 0)
+        nodes[5] = firecharge_node(firecharge_op_passable, 6, 9)
+        nodes[6] = firecharge_node(firecharge_op_particles, 7, 0)
+        nodes[7] = firecharge_node(firecharge_op_light, 8, 0)
+        nodes[8] = firecharge_node(firecharge_op_roll, 11, 0)
+        nodes[9] = firecharge_node(firecharge_op_dry, 0, 0)
+        nodes[10] = firecharge_node(firecharge_op_stop, 0, 0)
+        nodes[11] = firecharge_node(firecharge_op_sound, 0, 0)
+    } else {
+        nodes[1] = firecharge_node(firecharge_op_path, 2, 0)
+        nodes[2] = firecharge_node(firecharge_op_protection, 3, 0)
+        nodes[3] = firecharge_node(firecharge_op_particles, 4, 0)
+        nodes[4] = firecharge_node(firecharge_op_light, 5, 0)
+        nodes[5] = firecharge_node(firecharge_op_roll, 6, 7)
+        nodes[6] = firecharge_node(firecharge_op_sound, 7, 0)
+        nodes[7] = firecharge_node(firecharge_op_dry, 8, 0)
+        nodes[8] = firecharge_node(firecharge_op_neighbors, 0, 0)
+    }
+    1
+}
+
+priv const firecharge_op_launched: i32 = 1
+priv const firecharge_op_world: i32 = 2
+priv const firecharge_op_foreign: i32 = 3
+priv const firecharge_op_near: i32 = 4
+priv const firecharge_op_remove: i32 = 5
+priv const firecharge_op_detonate: i32 = 6
+
+// Annihilation preserves the owner's shots and detonates launched charges.
+// A plain clear ignores ownership and never creates an explosion.
+pub fn firecharge_search(charged: bool, annihilate: bool) -> i32 {
+    let action = if charged && annihilate { firecharge_op_detonate } else { firecharge_op_remove }
+    let steps = fatigue_then(firecharge_op_near, action)
+    let ownership = if annihilate { fatigue_then(firecharge_op_foreign, steps) } else { steps }
+    let scan = fatigue_then(firecharge_op_world, ownership)
+    if charged { fatigue_then(firecharge_op_launched, scan) } else { scan }
+}

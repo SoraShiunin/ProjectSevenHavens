@@ -11,6 +11,8 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.Snowable;
+import org.bukkit.block.data.type.Snow;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -22,6 +24,8 @@ import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.avatar.EnergyLocks;
 import com.projectsevenhavens.avatar.EnergySeal;
+import com.projectsevenhavens.interaction.ElementalPart;
+import com.projectsevenhavens.interaction.TerrainReactions;
 import com.projectsevenhavens.util.TempArmor;
 import com.projectsevenhavens.util.TempBlock;
 
@@ -51,6 +55,106 @@ public final class RecoveryCheck extends JavaPlugin {
     private static NamespacedKey key(Block block) {
         return new NamespacedKey("projectsevenhavens", "terrain_" + (block.getX() & 15) + "_"
                 + block.getY() + "_" + (block.getZ() & 15));
+    }
+
+    private static void snowSupport(Block cover, boolean replaceSupport) {
+        Block ground = cover.getRelative(0, -1, 0);
+        require(cover.getType().isAir() && ground.getType().isAir()
+                && !TempBlock.hasRecoveryRecord(cover) && !TempBlock.hasRecoveryRecord(ground), "snow fixture occupied");
+        var grass = (Snowable) Material.GRASS_BLOCK.createBlockData();
+        grass.setSnowy(true);
+        var snow = (Snow) Material.SNOW.createBlockData();
+        snow.setLayers(5);
+        ground.setBlockData(grass, false);
+        cover.setBlockData(snow, false);
+        var cleared = new TempBlock(cover, Material.AIR);
+        try {
+            require(cleared.isExposed() && cover.getType().isAir() && TempBlock.hasRecoveryRecord(cover),
+                    "temporary snow clearing did not own the cover");
+            require(grass.equals(ground.getBlockData()) && !TempBlock.isTempBlock(ground)
+                    && !TempBlock.hasRecoveryRecord(ground), "snow clearing borrowed or changed the support");
+            if (replaceSupport) ground.setType(Material.PODZOL, false);
+            var support = ground.getBlockData();
+            require(!replaceSupport || support instanceof Snowable changed && !changed.isSnowy(),
+                    "replacement support must start without snow");
+            cleared.revertBlock();
+            require(snow.equals(cover.getBlockData()) && !TempBlock.isTempBlock(cover)
+                    && !TempBlock.hasRecoveryRecord(cover), "snow depth or cover cleanup lost");
+            require(support.equals(ground.getBlockData()) && !TempBlock.hasRecoveryRecord(ground),
+                    "snow recovery changed " + (replaceSupport ? "a replacement support" : "the original grass"));
+        } finally {
+            cleared.revertBlock();
+            cover.setType(Material.AIR, false);
+            ground.setType(Material.AIR, false);
+        }
+    }
+
+    private static String receipt(Block cell) {
+        return cell.getChunk().getPersistentDataContainer().get(key(cell), PersistentDataType.STRING);
+    }
+
+    private record Refreeze(Block cell, TempBlock water, TempBlock ice, String waterProof, String iceProof) {
+        static Refreeze start(Block cell) {
+            require(cell.getType().isAir() && !TempBlock.hasRecoveryRecord(cell), "refreeze fixture occupied");
+            cell.setType(Material.PACKED_ICE, false);
+            var water = TempBlock.thawedWater(cell, 400L, null);
+            String waterProof = receipt(cell);
+            require(water.isExposedThaw() && !water.allowsOutflow() && waterProof != null, "missing timed melt");
+            var ice = new TempBlock(cell, Material.ICE).surface(ElementalPart.ICE, null);
+            String iceProof = receipt(cell);
+            require(ice.isExposed() && !water.isExposedThaw() && !water.isReverted()
+                    && iceProof != null && !waterProof.equals(iceProof), "freeze did not cover the original melt");
+            return new Refreeze(cell, water, ice, waterProof, iceProof);
+        }
+
+        void exposeWater() {
+            require(TerrainReactions.releaseIce(ice) && ice.isReverted() && water.isExposedThaw()
+                    && !water.allowsOutflow() && cell.getType() == Material.WATER
+                    && waterProof.equals(receipt(cell)), "early thaw lost the existing water layer");
+        }
+
+        void checkRestored() {
+            require(water.isReverted() && ice.isReverted() && cell.getType() == Material.PACKED_ICE
+                    && !TempBlock.isTempBlock(cell) && !TempBlock.hasRecoveryRecord(cell),
+                    "refreeze lost original ice, retained a receipt or restarted the melt clock");
+        }
+
+        void leaveForRestart() {
+            require(water.isReverted() && ice.isExposed() && cell.getType() == Material.ICE
+                    && iceProof.equals(receipt(cell)), "hidden expiry disturbed the exposed ice or its receipt");
+            require(TerrainReactions.releaseIce(ice), "late thaw did not release the visible ice");
+            checkRestored();
+            // Recreate the saved visible pair without a live layer, just as leaveTerrain does.
+            cell.setType(Material.ICE, false);
+            cell.getChunk().getPersistentDataContainer().set(key(cell), PersistentDataType.STRING, iceProof);
+        }
+    }
+
+    private void seedLayers(Player one, Player two, Block origin) {
+        snowSupport(origin.getRelative(5, 0, 0), false);
+        snowSupport(origin.getRelative(5, 0, 0), true);
+        var early = Refreeze.start(origin.getRelative(7, 0, 0));
+        var late = Refreeze.start(origin.getRelative(9, 0, 0));
+        // The real manager expires both melts at tick eight. Releasing at tick five
+        // must not push the first deadline to tick thirteen or retire it immediately.
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            try {
+                early.exposeWater();
+                Bukkit.getScheduler().runTaskLater(this, () -> {
+                    try {
+                        early.checkRestored();
+                        early.cell().setType(Material.AIR, false);
+                        late.leaveForRestart();
+                        getLogger().info("RECOVERY_CHECK SNOW_SUPPORT_AND_LAYER_EXPIRY_PASS");
+                        seedEnergy(one, two, origin.getX() + 5, origin.getZ() + 5);
+                    } catch (Throwable failure) {
+                        getLogger().log(Level.SEVERE, "RECOVERY_CHECK FAILED", failure);
+                    }
+                }, 5L);
+            } catch (Throwable failure) {
+                getLogger().log(Level.SEVERE, "RECOVERY_CHECK FAILED", failure);
+            }
+        }, 5L);
     }
 
     private static void leaveTerrain(Block block, boolean replaced, Material displayed,
@@ -182,7 +286,7 @@ public final class RecoveryCheck extends JavaPlugin {
                 leaveTerrain(a.getRelative(2,0,0), false, Material.ICE, com.projectsevenhavens.interaction.ElementalPart.ICE);
                 leaveTerrain(a.getRelative(3,0,0), true, Material.STONE,
                         com.projectsevenhavens.interaction.ElementalPart.earth(Material.STONE, com.projectsevenhavens.interaction.ElementalPart.State.SETTLED));
-                seedEnergy(one, two, x + 5, z + 5);
+                seedLayers(one, two, a);
             } else {
                 require(Files.readString(MARKER).equals(world.getUID().toString()), "world identity changed");
                 // Accommodate a chunk that loaded only when the clients joined.
@@ -196,6 +300,9 @@ public final class RecoveryCheck extends JavaPlugin {
                                 "temporary ice survives restart");
                         require(earth.getType()==Material.GOLD_BLOCK && !TempBlock.hasRecoveryRecord(earth),
                                 "intervening earth change overwritten");
+                        Block refrozen = a.getRelative(9, 0, 0);
+                        require(refrozen.getType() == Material.PACKED_ICE && !TempBlock.isTempBlock(refrozen)
+                                && !TempBlock.hasRecoveryRecord(refrozen), "restart recovered an intermediate melt");
                         getLogger().info("RECOVERY_CHECK RESTART_PASS");
                     } catch (Throwable failure) {
                         getLogger().log(Level.SEVERE, "RECOVERY_CHECK FAILED", failure);

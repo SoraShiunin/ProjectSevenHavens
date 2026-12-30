@@ -1,0 +1,118 @@
+// Orb. Keep the warmup and expiry decision before the live proximity
+// query. Hiding the core can cancel the cast before its first burst tick.
+pub fn arcplasma_trigger(stage: i32, now: i64, planted: i64, duration: i64, warmup: i64, age: i32, nearby: bool, closing: bool) -> i32 {
+    if stage == 0 {
+        if age >= 0 { return 4 }
+        return light_orb_armed(now, planted, duration, warmup)
+    }
+    if stage == 1 { return if nearby { 2 } else { 0 } }
+    if closing { -2 } else { 3 }
+}
+
+// The low bits request the next hook. Bit 16 remembers whether any work
+// succeeded. A veto on a paid hit forbids both effects, and sight is checked
+// again before nausea even if the blindness hook rejected its application.
+pub fn arcplasma_hit(action: i32, burst: i32, damage: f64, success: bool, shattered: bool, closing: bool, removed: bool) -> i32 {
+    let step = action & 15
+    let applied = action & 16
+    if step == 0 { return if damage > 0.0 { 1 } else { 2 } }
+    if step == 1 {
+        if !success { return 0 }
+        return if damage > 0.0 { 18 } else { 2 }
+    }
+    if step == 2 && success {
+        if (burst & 4) != 0 { return applied+3 }
+        if (burst & 8) != 0 { return applied+4 }
+    }
+    if step == 3 || step == 5 {
+        if success { applied = 16 }
+        if step == 3 && (burst & 8) != 0 { return applied+4 }
+    }
+    if step == 4 && success { return applied+5 }
+    if applied != 0 && !shattered && !closing && !removed { 6 } else { 0 }
+}
+
+// Target search and hit revalidation share the same radius and sweep width.
+pub fn arcplasma_search(radius: f64, mut limits: [f64]) -> i32 {
+    if radius <= 0.0 || limits.len() < 2 { return 0 }
+    limits[0] = radius * radius
+    limits[1] = 0.05
+    128
+}
+
+pub fn arcplasma_orbit(bursting: bool, mut parts: [f64]) -> i32 {
+    if parts.len() < 63 || !shadow_orb_vectors(bursting, mut parts) { return -1 }
+    for i in 1..7 {
+        let row = 6*i
+        let k = 42+3*i
+        parts[k] = parts[row]*parts[row+2]
+        parts[k+1] = parts[row+1]*parts[row+2]
+        parts[k+2] = parts[row+5]*parts[row+2]
+    }
+    if bursting { 1 } else { 0 }
+}
+
+// Orb and LightShot use the same polar shell. Retain the host's exact
+// trigonometric functions while unfolding all offsets in one batch.
+pub fn arcplasma_shell(mut shell: [f64], angles: [f64]) -> i32 {
+    let n = shell.len()/3
+    if angles.len()/2 < n { return 0 }
+    for i in 0..n {
+        let r = shell[3*i]
+        shell[3*i] = r * angles[2*i]
+        shell[3*i+2] = r * angles[2*i+1]
+    }
+    n.to_i32()
+}
+
+// LightShot. The caster is measured at their feet but sight runs to the eye.
+// Other recipients are measured and sighted at the middle of the body.
+pub fn arcplasma_bless(caster: bool, feet_sq: f64, middle_sq: f64, gift: [f64], mut path: [f64]) -> i32 {
+    if gift.len() < 4 || path.len() < 9 { return 0 }
+    let distance = if caster { feet_sq } else { middle_sq }
+    if distance > gift[1] { return 0 }
+    for i in 0..3 { path[i] = path[i+3]-path[i] }
+    path[3] = gift[2]
+    path[4] = gift[3]
+    path[5] = 0.0
+    path[6] = 1.0
+    path[7] = 2.0
+    path[8] = 3.0
+    3
+}
+
+pub fn arcplasma_flare(crystal: bool, reach: f64, removed: bool, visible: i32) -> bool {
+    crystal && reach > 0.0 && !removed && visible < 16
+}
+
+// The rays survive the original projectile. Each frame carries the exact
+// swept start, displacement and center of the visible fragment. Occluded
+// rays stay retired, including on the terminal frame.
+pub fn arcplasma_flash(frame: i32, frames: i32, reach: f64, previous: f64, rays: [f64], blocked: [i32], mut shape: [f64]) -> i32 {
+    if frame >= frames || rays.len()/5 < blocked.len() || shape.len() < 6+9*blocked.len() { return -1 }
+    let next = frame+1
+    let distance = day_flash(next, frames, reach, previous, mut shape)
+    shape[5] = distance
+    for i in 0..blocked.len() {
+        if blocked[i] != 0 { continue }
+        let row = 5*i
+        let k = 6+9*i
+        for j in 0..3 {
+            let axis = if j == 1 { rays[row+1] } else { rays[row]*rays[row+2+j] }
+            shape[k+j] = axis*previous
+            shape[k+3+j] = axis*shape[2]
+            shape[k+6+j] = axis*shape[4]
+        }
+    }
+    next
+}
+
+// Hit sight uses the settled burst radius even when an effect callback
+// changes attributes. Keep the zero radius case legal for exact overlap.
+pub fn arcplasma_burst(age: i32, ticks: i32, radius: f64, blind: i32, nausea: i32, mut frame: [f64]) -> i32 {
+    if frame.len() < 6 { return 2 }
+    let flags = shadow_orb_burst(age, ticks, radius, blind, nausea, mut frame)
+    frame[4] = frame[0]*frame[0]
+    frame[5] = 0.05
+    flags
+}

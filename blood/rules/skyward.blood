@@ -1,0 +1,76 @@
+// Soar samples its binding and input again inside the velocity hook.
+// No Bukkit query results survive a tick, only the captured slot and order
+// of the checks. The saved loadout takes priority over a temporary one.
+pub fn skyward_soar(selected: i32, mut ownership: [i32], mut tick: [i32], mut motion_checks: [i32]) -> i32 {
+    if ownership.len() < 6 || tick.len() < 4 || motion_checks.len() < 8 { return 0 }
+    ownership[0] = selected
+    ownership[1] = 1
+    ownership[2] = 2
+    ownership[3] = 3
+    ownership[4] = 4
+    ownership[5] = 5
+    motion_checks[0] = 5
+    motion_checks[1] = 6
+    // Online, alive, crouched and still controlling this cast.
+    for i in 0..4 {
+        tick[i] = i.to_i32() + 1
+        motion_checks[i + 2] = tick[i]
+    }
+    motion_checks[6] = 7
+    motion_checks[7] = 6
+    selected.wrapping_add(1)
+}
+
+// The well retires before the bend and protection callbacks on expiry.
+// Publish a zero radius without pulling. A protected caster skips the pull
+// but still gets the ordinary animation if the cast survives.
+pub fn skyward_vortex(age: i64, duration: i32, radius: f64, mut rings: [f64], mut steps: [i32]) -> i32 {
+    if rings.len() < 97 || steps.len() < 6 { return 0 }
+    let phase = ghosts_vortex(age, duration, radius, mut rings)
+    steps[0] = 1
+    if phase < 0 {
+        steps[1] = 2
+        return 2
+    }
+    steps[1] = 3
+    steps[2] = 4
+    steps[3] = 5
+    if phase == 0 { return 4 }
+    steps[4] = 6
+    steps[5] = if phase == 2 { 8 } else { 7 }
+    6
+}
+
+// Eligibility is re-evaluated after the velocity event. Even excluded
+// display classes must pass through the original early validity probes.
+pub fn skyward_target(display: bool, stand: bool, living: bool, player: bool, tameable: bool, projectile: bool, mut checks: [i32]) -> i32 {
+    if checks.len() < 13 { return 0 }
+    let count = garden_vortex(display, stand, living, player, tameable, projectile, mut checks)
+    let n = count.to_u64()
+    while n > 0 {
+        n -= 1
+        checks[n+3] = checks[n]
+    }
+    checks[0] = 10
+    checks[1] = 11
+    checks[2] = 12
+    if count == 0 {
+        checks[3] = 13
+        return 4
+    }
+    count + 3
+}
+
+// A listener may cancel, redirect or replace the vector. Apply only the
+// validated impulse to its original target. Living targets also get slow.
+pub fn skyward_pull(living: bool, downward: f64, mut impulse: [f64]) -> i32 {
+    if impulse.len() < 3 || !spirit_vortex(true, downward, mut impulse) { return 0 }
+    if living { 2 } else { 1 }
+}
+
+// Drift aborts before any region callback. A rejected route instead
+// retires after region and target validation as in the direct motion hook.
+pub fn skyward_route(drift: f64, x: f64, y: f64, z: f64, mut probes: [f64]) -> i32 {
+    if drift > 0.000001 { return -1 }
+    cyclones_route(x, y, z, mut probes)
+}

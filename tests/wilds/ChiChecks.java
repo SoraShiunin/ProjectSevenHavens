@@ -200,13 +200,22 @@ final class ChiChecks {
             q.require(velocity.getY() > .1 && velocity.getZ() > 1 && !q.live("SwiftKick"), "launch " + velocity);
             spent(18);
             q.sneak(q.one, false);
+            // The loopback client acknowledges positions but does not integrate velocity.
+            // Supply the first position from the actual impulse so the foot sweeps the target.
+            q.require(q.two.getHealth() == 20 && q.hits("FlyingKick", q.two) == 0, "hit before motion");
+            q.face(q.one, q.one.getLocation().add(velocity), null);
         });
         q.until("flight contact", 5, () -> q.two.getHealth() < 20);
         q.once("same opponent remains in reach", () -> {
+            q.active("FlyingKick");
             q.require(q.two.getHealth() == 18 && q.one.getLocation().distance(q.two.getLocation()) < 2,
                     "first kick health " + q.two.getHealth());
             q.two.setNoDamageTicks(0);
             q.two.setLastDamage(0);
+            // Sweep a second segment through that opponent on the way back to solid ground.
+            var landing = q.one.getLocation().add(0, 0, .6);
+            landing.setY(q.at(7.5, 1, 4.5).getY());
+            q.face(q.one, landing, null);
         });
         q.until("ground contact ends flight", 14, () -> !q.live("FlyingKick"));
         q.once("one kick per enemy", () -> {

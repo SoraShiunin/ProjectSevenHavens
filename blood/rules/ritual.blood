@@ -1,0 +1,121 @@
+// Whirlpool opens only in connected water. Opening can trigger another
+// cast, so re-check aim and the entire depth before paying for the combo.
+// 1 start, 2 validate, 3 pay, 4 consume the precursor, -1 remove, 0 stop.
+pub fn ritual_open(after: i32, depth: i32, valid: bool) -> i32 {
+    if after == 0 {
+        if depth < 2 { return 0 }
+        return 1
+    }
+    if after == 1 {
+        if !valid { return 0 }
+        return 2
+    }
+    if !valid { return -1 }
+    if after == 2 { return 3 }
+    4
+}
+
+// Expire before running the sustain hooks. A live frame uses the same
+// movement tolerance for every victim and a common surface crest tilt.
+pub fn ritual_active(ticks: i64, duration: i32, mut pool: [f64]) -> bool {
+    if ticks >= duration.to_i64() || pool.len() < 2 { return false }
+    pool[0] = 0.000001
+    pool[1] = 0.18
+    true
+}
+
+// Determine the vertical interval before checking the target's water and
+// immunity. The caster is affected too, except in creative or spectator.
+pub fn ritual_swimmer(source: i32, depth: i32, feet: f64, mut entry: [f64]) -> bool {
+    if entry.len() < 3 { return false }
+    let bottom = source.wrapping_sub(depth).wrapping_add(1).to_f64()
+    if feet < bottom || feet >= source.wrapping_add(1).to_f64() { return false }
+    entry[0] = bottom
+    entry[1] = 0.1
+    entry[2] = 0.04
+    true
+}
+
+// Measure radial travel after live protection callbacks. Preserve the
+// host hypot for the exact advancing edge used by flood_drift.
+pub fn ritual_inward(cx: f64, cy: f64, cz: f64, x: f64, y: f64, z: f64, mut ray: [f64]) -> bool {
+    if ray.len() < 4 { return false }
+    let dx = cx-x
+    let dz = cz-z
+    ray[0] = dx
+    ray[1] = dz
+    ray[2] = std.f64.sqrt(dx*dx + dz*dz)
+    ray[3] = if cy-y <= 0.0 { 0.0 } else { cy-y }
+    true
+}
+
+// Only the surface has persistent crests. Submerged rows use transient
+// bubbles on their scheduled frames. The first entry is the axis offset.
+pub fn ritual_foam(row: i32, cues: i32, width: f64, mut frame: [f64]) -> i32 {
+    if frame.len() != 25 { return 0 }
+    frame[0] = 0.35 - row.to_f64()
+    if row > 0 && (cues & 2) == 0 { return 0 }
+    for i in 0..(frame.len()/3) {
+        let start = i*3 + 1
+        frame[start] *= width
+        frame[start+1] *= width
+        frame[start+2] = if row != 0 { 0.0 } else if i % 2 == 0 { 1.0 } else { 2.0 }
+    }
+    8
+}
+
+// Spout. A hop needs positive squared travel before any path queries.
+// Keep the two path samples separate so each can veto the actual motion.
+pub fn ritual_push(x: f64, y: f64, z: f64, power: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 6 { return false }
+    impulse[0] = x * power
+    impulse[1] = y * power
+    impulse[2] = z * power
+    impulse[3] = 0.3
+    impulse[4] = 0.31
+    impulse[5] = 0.25
+    wave_norm2(impulse[0], impulse[1], impulse[2]) > 0.0
+}
+
+// Existing layers must still be exposed and match their expected data.
+// 1 retain, 2 use natural water, 3 install a new non-bendable layer.
+pub fn ritual_layer(existing: bool, matching: bool, passable: bool, liquid: bool, water: bool, count: i32) -> i32 {
+    if existing {
+        if matching { return 1 }
+        return 0
+    }
+    if !passable { return 0 }
+    if liquid {
+        if water { return 2 }
+        return 0
+    }
+    if count >= 128 { return 0 }
+    3
+}
+
+// The configured height sets the initial ride, while live height changes
+// are respected by every support scan and after temporary water events.
+pub fn ritual_height(height: f64, phase: i32, y: i32, base: i32) -> f64 {
+    if phase == 0 { return torrent_limit(height, 1.0, 24.0) }
+    if phase == 1 { return height + 5.0 }
+    let delta = y.wrapping_sub(base).to_f64()
+    if delta < height { delta } else { height }
+}
+
+pub fn ritual_cues(roll: i32, mut frame: [f64]) -> bool {
+    if frame.len() < 2 { return false }
+    frame[0] = 0.2
+    frame[1] = 160.0
+    roll == 0
+}
+
+// Cancel only the horizontal component if a neighboring column lacks a
+// base. The rider keeps the already computed vertical impulse.
+pub fn ritual_steer(supported: bool, mut movement: [f64]) -> bool {
+    if movement.len() < 4 { return false }
+    if !supported {
+        movement[0] = 0.0
+        movement[2] = 0.0
+    }
+    movement[0] != 0.0 || movement[2] != 0.0
+}

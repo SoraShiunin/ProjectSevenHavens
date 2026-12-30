@@ -1,0 +1,265 @@
+// Shared projectile, restraint and terrain selection rules. Bukkit remains
+// responsible for ray tracing world shapes and dispatching live events.
+priv fn moving_norm2(x: f64, y: f64, z: f64) -> f64 {
+    x*x + y*y + z*z
+}
+
+// Lag, swing and transported lateral direction. Reset only the inertial
+// terms on teleport. A vertical or stalled line retains its orientation.
+pub fn moving_follow(previous: bool, sx: f64, sy: f64, sz: f64, dx: f64, dy: f64, dz: f64, mut state: [f64]) -> bool {
+    if state.len() < 9 { return false }
+    if previous {
+        if moving_norm2(sx, sy, sz) > 25.0 {
+            for i in 0..6 { state[i] = 0.0 }
+        } else {
+            state[3] = state[3]*0.72 - state[0]*0.16 - sx*0.55
+            state[4] = state[4]*0.72 - state[1]*0.16 - sy*0.55
+            state[5] = state[5]*0.72 - state[2]*0.16 - sz*0.55
+            for i in 0..3 { state[i] = state[i] + state[i+3] }
+            let squared = moving_norm2(state[0], state[1], state[2])
+            if squared > 1.21 {
+                let length = std.f64.sqrt(squared)
+                for i in 0..3 { state[i] = state[i] / length * 1.1 }
+            }
+        }
+    }
+    let distance = moving_norm2(dx, dy, dz)
+    if distance < 0.00000001 { return true }
+    let length = std.f64.sqrt(distance)
+    let x = dx / length
+    let y = dy / length
+    let z = dz / length
+    let dot = x*state[6] + y*state[7] + z*state[8]
+    let a = state[6] - x*dot
+    let b = state[7] - y*dot
+    let c = state[8] - z*dot
+    if moving_norm2(a, b, c) < 0.01 {
+        if std.f64.abs(y) > 0.9 {
+            a = y
+            b = -x
+            c = 0.0
+        } else {
+            a = -z
+            b = 0.0
+            c = x
+        }
+    }
+    let scale = std.f64.sqrt(moving_norm2(a, b, c))
+    state[6] = a / scale
+    state[7] = b / scale
+    state[8] = c / scale
+    true
+}
+
+// Java supplies the exact oscillation samples used for chunk checks.
+// Preserve the original sequence of coordinate additions at chunk edges.
+pub fn moving_point(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, length: f64, t: f64, separation: f64, flex: f64, envelope: f64, wave: f64, lift: f64, state: [f64], mut xyz: [f64]) -> bool {
+    if state.len() < 9 || xyz.len() < 3 { return false }
+    let drift = (wave * std.f64.minimum(0.08, length * 0.025) * flex + separation) * envelope
+    let sag = (lift * 0.03 - std.f64.minimum(0.8, length * 0.085)) * envelope * flex
+    let drag = envelope * flex
+    xyz[0] = x + dx*t + state[6]*drift + 0.0 + state[0]*drag
+    xyz[1] = y + dy*t + state[7]*drift + sag + state[1]*drag
+    xyz[2] = z + dz*t + state[8]*drift + 0.0 + state[2]*drag
+    true
+}
+
+// Publish all segment fractions and tapered widths in one pass.
+pub fn moving_stem(length: f64, plant: bool, mut layout: [f64]) -> i32 {
+    if layout.len() < 48 || !length.is_finite() || length < 0.001 { return 0 }
+    let minimum: f64 = if plant { 0.6 } else { 0.9 }
+    let spacing = std.f64.maximum(minimum, length / 24.0)
+    let ratio = length / spacing
+    let count: u64 = 1
+    while count < 24 && count.to_f64() < ratio { count += 1 }
+    for i in 0..count {
+        let t = if i+1 == count { 1.0 } else { (i+1).to_f64() * spacing / length }
+        layout[2*i] = t
+        layout[2*i+1] = if plant { 0.14 - 0.068*t } else { 0.055 }
+    }
+    count.to_i32()
+}
+
+pub fn moving_coil(width: f64, height: f64, mut xyz: [f64]) -> bool {
+    if xyz.len() < 39 { return false }
+    let radius = std.num.clamp(width * 0.5 + 0.055, 0.15, 0.95)
+    for i in 0..13 {
+        let t = i.to_f64() / 12.0
+        xyz[3*i] = radius * xyz[3*i]
+        xyz[3*i+1] = height * (1.0 - 0.86 * t)
+        xyz[3*i+2] = radius * xyz[3*i+2]
+    }
+    true
+}
+
+// Action 1 takes AI ownership on landing. Action 2 releases the restraint.
+// A mob's landing tick is free. Players count from the first action bar.
+pub fn moving_restraint(player: bool, ground: bool, mut restraint: [i64]) -> i32 {
+    if restraint.len() < 2 { return 2 }
+    if !player && restraint[1] == 0 {
+        if !ground { return 0 }
+        restraint[1] = 1
+        return 1
+    }
+    if restraint[0] > 0 {
+        restraint[0] -= 1
+        if restraint[0] == 0 { return 2 }
+    }
+    0
+}
+
+pub fn moving_hurt_window(damage: f64, remaining: i32, maximum: i32, last: f64) -> bool {
+    remaining.to_f32() > maximum.to_f32() / 2.0 && damage <= last
+}
+
+// Applied on both sides of the cancellable ability hook. Zero is legal
+// only for a normal contact that already started at zero.
+pub fn moving_damage(requested: f64, amount: f64, normal: bool, misfire: bool) -> bool {
+    if !amount.is_finite() || amount < 0.0 || amount > 1000000.0 { return false }
+    if misfire && amount > 1000.0 { return false }
+    amount != 0.0 || (normal && requested == 0.0)
+}
+
+pub fn moving_committed(dead: bool, vitality: f64, health: f64, absorption: f64) -> bool {
+    dead || health + absorption < vitality - 0.000000001
+}
+
+// A parent element setting overrides the subelement unless a per-ability
+// override was set. Non-finite overrides disable bypass.
+pub fn moving_piercing(fallback: f64, skill: bool, special: f64, element: bool, local_amount: f64, parent: bool, inherited: f64) -> f64 {
+    let fraction = if skill { special } else if parent { inherited } else if element { local_amount } else { fallback }
+    if !fraction.is_finite() || fraction <= 0.0 { return 0.0 }
+    std.f64.minimum(fraction, 1.0)
+}
+
+pub fn moving_sphere(x: f64, y: f64, z: f64, radius: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64) -> bool {
+    let dx = x - std.num.clamp(x, lx, hx)
+    let dy = y - std.num.clamp(y, ly, hy)
+    let dz = z - std.num.clamp(z, lz, hz)
+    radius.is_finite() && radius >= 0.0 && moving_norm2(dx, dy, dz) <= radius*radius
+}
+
+// Build the shared source search table once. The stable tie order is
+// x, z, y, with +/-3 vertical reach, even in the outer six-block ring.
+pub fn moving_offsets(mut packed: [i32]) -> i32 {
+    if packed.len() < 13*13*7*4 { return 0 }
+    let used: u64 = 0
+    for ring in 0..37 {
+        for ix in 0..13 {
+            let x = ix.to_i32() - 6
+            for iz in 0..13 {
+                let z = iz.to_i32() - 6
+                for iy in 0..7 {
+                    let y = iy.to_i32() - 3
+                    if x*x + y*y + z*z != ring.to_i32() { continue }
+                    packed[used] = x
+                    packed[used+1] = y
+                    packed[used+2] = z
+                    packed[used+3] = ring.to_i32()
+                    used += 4
+                }
+            }
+        }
+    }
+    used.to_i32()
+}
+
+pub fn moving_followup(press: bool, tick: i64, cooling: bool, mut deadline: [i64]) -> bool {
+    if deadline.len() < 1 { return false }
+    if press && cooling { deadline[0] = tick.wrapping_add(12) }
+    !cooling && (press || deadline[0] >= tick)
+}
+
+priv fn moving_face(origin: f64, cell: i32, direction: f64, parallel: f64) -> f64 {
+    if direction == 0.0 { return parallel }
+    let edge: f64 = if direction > 0.0 { 1.0 } else { 0.0 }
+    (cell.to_f64() + edge - origin) / direction
+}
+
+// A skipped outline must advance through its nearest exit without
+// overlooking a wall directly behind it. Negative means stop on this cell.
+pub fn moving_exit(start: f64, x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, dx: f64, dy: f64, dz: f64, parallel: f64) -> f64 {
+    let tx = moving_face(x, bx, dx, parallel)
+    let ty = moving_face(y, by, dy, parallel)
+    let tz = moving_face(z, bz, dz, parallel)
+    let edge = std.f64.minimum(tx, std.f64.minimum(ty, tz))
+    if !edge.is_finite() || edge < start - 0.000001 { return -1.0 }
+    std.f64.maximum(start, edge) + 0.000001
+}
+
+// BlockSourceType ordinals. Recording a water gesture gives plants
+// priority, whereas the move's family permissions give snow priority.
+pub fn moving_mark(plant: bool, snow: bool, ice: bool, mud: bool) -> i32 {
+    if plant { return 2 }
+    if snow { return 6 }
+    if ice { return 1 }
+    if mud { return 7 }
+    0
+}
+
+pub fn moving_allowed(snow: bool, ice: bool, plant: bool, water_ok: bool, ice_ok: bool, plant_ok: bool, snow_ok: bool) -> bool {
+    if snow { return snow_ok }
+    if ice { return ice_ok }
+    if plant { return plant_ok }
+    water_ok
+}
+
+pub fn moving_cover(passable: bool, snow: bool, liquid: bool, water: bool, temporary: bool, owned: bool, recovery: bool) -> bool {
+    (passable || snow) && !liquid && !water && !temporary && !owned && !recovery
+}
+
+// Bit zero selects the second axis. Bit one slows chips on the exposed side.
+pub fn moving_orbit(open_a: i32, open_b: i32, dot_a: f64, dot_b: f64) -> i32 {
+    let choose_a = if open_a == open_b { std.f64.abs(dot_a) <= std.f64.abs(dot_b) } else { open_a > open_b }
+    let mode: i32 = if choose_a { 0 } else { 1 }
+    if open_a < 2 && open_b < 2 { mode + 2 } else { mode }
+}
+
+pub fn moving_phases(mut degrees: [i32]) -> bool {
+    if degrees.len() < 16 { return false }
+    for i in 0..8 { degrees[i] = i.to_i32() * 45 }
+    degrees[8] = 0
+    degrees[9] = 23
+    degrees[10] = 46
+    degrees[11] = 113
+    degrees[12] = 180
+    degrees[13] = 247
+    degrees[14] = 314
+    degrees[15] = 337
+    true
+}
+
+// Nine columns per part: roll about flight, local xyz, scale xyz, pitch, yaw.
+// Spin uses float precision to match the server's display quaternions.
+priv fn moving_part(mut pose: [f64], p: u64, roll: f32, x: f64, z: f64, width: f64, height: f64, depth: f64, pitch: f32, yaw: f32) {
+    pose[p] = roll.to_f64()
+    pose[p+1] = x
+    pose[p+2] = 0.0
+    pose[p+3] = z
+    pose[p+4] = width
+    pose[p+5] = height
+    pose[p+6] = depth
+    pose[p+7] = pitch.to_f64()
+    pose[p+8] = yaw.to_f64()
+}
+
+pub fn moving_shot(shape: i32, frame: i32, mut pose: [f64]) -> i32 {
+    if pose.len() < 27 { return 0 }
+    let spin: f32 = frame.to_f32() * 0.31
+    if shape == 0 {
+        let roll: f32 = spin + 0.7854
+        moving_part(mut pose, 0, roll, 0.0, -0.07, 0.22, 0.22, 0.54, 0.0, 0.0)
+        moving_part(mut pose, 9, roll, 0.0, 0.18, 0.22, 0.22, 0.22, 0.61548, 0.7854)
+        return 2
+    }
+    if shape == 1 {
+        moving_part(mut pose, 0, -spin, 0.0, 0.0, 0.32, 0.32, 0.32, 0.61548, 0.7854)
+        moving_part(mut pose, 9, spin, 0.24, -0.09, 0.10, 0.21, 0.50, 0.0, -0.38)
+        moving_part(mut pose, 18, spin, -0.24, -0.09, 0.10, 0.21, 0.50, 0.0, 0.38)
+    } else {
+        moving_part(mut pose, 0, 0.0, 0.0, 0.0, 0.40, 0.40, 0.40, spin * 0.55, spin * 0.33)
+        moving_part(mut pose, 9, -spin, 0.40, 0.04, 0.14, 0.14, 0.23, spin, 0.65)
+        moving_part(mut pose, 18, -spin, -0.38, -0.13, 0.12, 0.12, 0.18, -spin, -0.65)
+    }
+    3
+}

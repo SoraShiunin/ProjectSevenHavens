@@ -1,0 +1,195 @@
+// Cooldown commands resolve once before player lookup, then validate the
+// canonical arguments again after the asynchronous profile load.
+pub fn latch_verb(word: [i32]) -> i32 {
+    if general_exact(word, "view") || general_exact(word, "v") { return 1 }
+    if general_exact(word, "set") || general_exact(word, "s") { return 2 }
+    if general_exact(word, "reset") || general_exact(word, "r") { return 3 }
+    0
+}
+
+// Return the action and write [use sender, join timer up to, keep duration].
+// Joining is only needed for a key containing multiple words.
+pub fn latch_request(word: [i32], count: i32, mut args: [i32]) -> i32 {
+    if args.len() < 3 || count == 0 { return 0 }
+    let verb = latch_verb(word)
+    if verb == 0 || (verb == 1 && count > 2) { return 0 }
+    if (verb == 2 && count < 4) || (verb == 3 && count < 3) { return 0 }
+    args[0] = if count == 1 { 1 } else { 0 }
+    let end = if verb == 2 { count - 1 } else { count }
+    args[1] = if end > 3 { end } else { 0 }
+    args[2] = if verb == 2 { 1 } else { 0 }
+    verb
+}
+
+// The direct executor historically treats any non-view, non-set word as
+// reset. The user-facing entry point rejects unknown words before lookup.
+pub fn latch_dispatch(word: [i32], count: i32, blank: bool) -> i32 {
+    let verb = latch_verb(word)
+    if verb == 1 { return 1 }
+    if blank { return 0 }
+    if verb == 2 { return if count == 4 { 2 } else { 0 } }
+    if count == 3 { return 3 }
+    0
+}
+
+// A zero-length set additionally requires reset permission, even on a
+// wildcard. Single zero sets retain the set acknowledgement.
+pub fn latch_update(verb: i32, wildcard: bool, duration: i64, mut plan: [i32]) -> i32 {
+    if plan.len() < 2 || duration < 0 { return -1 }
+    plan[0] = if verb == 2 && duration == 0 { 1 } else { 0 }
+    plan[1] = if verb == 2 { 1 } else { 0 }
+    if wildcard {
+        if duration == 0 { return 1 }
+        return -2
+    }
+    0
+}
+
+// Keep an eleventh candidate to select the overflow heading. The host
+// reads each live entry again when sending its timer.
+pub fn latch_timers(now: i64, deadlines: [i64], mut order: [i32]) -> i32 {
+    if order.len() < 11 { return 0 }
+    let count = menu_cooldowns(now, deadlines, mut order)
+    let visible = std.num.min(count, 10)
+    if count > 10 { return -visible }
+    visible
+}
+
+// Player, individual timers, timers plus all, or duration suggestions.
+pub fn latch_timer_tab(setting: bool, resetting: bool, count: i32, wildcard: bool) -> i32 {
+    if count < 2 { return 1 }
+    if count == 2 {
+        if resetting { return 3 }
+        if setting { return 2 }
+    } else if setting && !wildcard { return 4 }
+    0
+}
+
+// The verb and the required permission can differ. The name, target and
+// page slots are followed by permission, player guard and late arity error.
+pub fn latch_preset(count: i32, word: [i32], value: [i32], editing: bool, mut args: [i32]) -> i32 {
+    if args.len() < 6 { return 0 }
+    let verb = choices_preset(count, word, value, editing, mut args)
+    if verb <= 0 { return verb }
+    args[3] = if verb == 5 { 4 } else { verb }
+    args[4] = if verb != 1 && args[1] < 0 { 1 } else { 0 }
+    args[5] = if args[3] == 4 && count != 2 { 1 } else { 0 }
+    verb
+}
+
+// Signed decimal input uses UTF-16 decimal digit values from the host.
+// A missing page defaults to one. A malformed supplied page is invalid.
+pub fn latch_page(digits: [i32]) -> i32 {
+    if digits.len() == 0 { return -1 }
+    let negative = digits[0] == 11
+    let start: u64 = 0
+    if negative || digits[0] == 10 { start = 1 }
+    if start == digits.len() { return -1 }
+    let limit: i64 = 2147483647
+    let value: i64 = 0
+    for i in start..digits.len() {
+        let digit = digits[i]
+        if digit < 0 || digit > 9 { return -1 }
+        value = value * 10 + digit.to_i64()
+        if value > limit + 1 { return -1 }
+    }
+    if negative { value = -value }
+    if value > limit { return -1 }
+    value.to_i32()
+}
+
+// Completion controls the permission, offhand inclusion and whether to
+// extend personal names with free starters and owner presets.
+pub fn latch_preset_tab(count: i32, word: [i32], mut flags: [i32]) -> i32 {
+    if flags.len() < 2 { return -1 }
+    let verb = choices_preset_tab(count, word)
+    flags[0] = if verb == 2 || verb == 5 { 1 } else { 0 }
+    flags[1] = if verb == 3 { 1 } else { 0 }
+    if verb == 5 { return 4 }
+    verb
+}
+
+// Group starter buttons in pairs. A trailing single button flushes the
+// last row without a separator. 0 append, 1 flush single, 2 join and flush.
+pub fn latch_rows(mut rows: [i32]) -> i32 {
+    let count: i32 = 0
+    for i in 0..rows.len() {
+        if i % 2 == 1 {
+            rows[i] = 2
+            count += 1
+        } else if i + 1 == rows.len() {
+            rows[i] = 1
+            count += 1
+        } else { rows[i] = 0 }
+    }
+    count
+}
+
+// A loading or editing profile cannot ask the live hook to bind.
+// Once allowed, an inactive element is advisory and does not veto.
+pub fn latch_bind(loaded: bool, editing: bool, allowed: bool, toggled: bool, avatar: bool, owns: bool, child: bool, parent: bool) -> i32 {
+    if !loaded { return -1 }
+    if editing { return -2 }
+    menu_bind_result(allowed, toggled, avatar, owns, child, parent)
+}
+
+// Bind and clear share the same one-based hotbar range, including slots
+// that are empty or already occupied.
+pub fn latch_hotbar(binding: bool, count: i32, mut slots: [i32]) -> i32 {
+    let kind: i32 = if binding { 2 } else { 3 }
+    let tab = choices_tab(kind, count, true, false, false, false)
+    if tab != 4 { return tab }
+    if slots.len() < 9 { return 0 }
+    for i in 0..9 { slots[i] = i.to_i32() + 1 }
+    tab
+}
+
+// Private toggles use the same path for passive and bending state.
+// Global changes specify state, combo cleanup, and a console notification.
+// The first two fields carry passive mode and the UTF-16 element boundary.
+pub fn latch_toggle(count: i32, player: bool, token: [i32], pair: bool, root: bool, allowed: bool, disabled: bool, mut plan: [i32]) -> i32 {
+    if plan.len() < 5 { return -1 }
+    let route = choices_toggle(count, player, token, pair, root, allowed, disabled)
+    plan[0] = if route == 4 || route == 5 { 1 } else { 0 }
+    plan[1] = token.len().to_i32()
+    if route == 4 { return 0 }
+    if route == 5 {
+        plan[1] -= 8
+        return 6
+    }
+    if route == 3 || route == 7 {
+        plan[2] = if route == 7 { 1 } else { 0 }
+        plan[3] = if route == 3 { 1 } else { 0 }
+        plan[4] = if player { 0 } else { 1 }
+        return 3
+    }
+    route
+}
+
+// Return the rejection notice or redirect before committing a removal.
+// After a successful event, the two entries independently select the
+// sender confirmation and the target notice. Offline targets are silent.
+pub fn latch_remove(all: bool, parents: bool, children: bool, temporary: bool, recorded: bool, permanent: bool, personal: bool, online: bool, mut notices: [i32]) -> i32 {
+    let route = choices_remove(all, parents, children, temporary, recorded, permanent, personal, online)
+    if route == -2 && !personal { return -5 }
+    if route == -4 && !personal { return -6 }
+    if route < 0 { return route }
+    if notices.len() < 2 { return -4 }
+    notices[0] = 0
+    notices[1] = 0
+    if route == 3 || route == 5 { notices[0] = 1 }
+    if route == 4 || route == 6 { notices[0] = 2 }
+    if route == 1 || route == 3 { notices[1] = 1 }
+    if route == 2 { notices[1] = 2 }
+    if route == 4 { notices[1] = 3 }
+    0
+}
+
+// A single valid slot may already be empty. Preserve that warning and
+// skip the edit hook entirely in that case, even for an empty hotbar.
+pub fn latch_clear(loaded: bool, editing: bool, count: i32, digits: [i32], occupied: [i32]) -> i32 {
+    let slot = choices_clear(loaded, editing, count, digits)
+    if slot <= 0 { return slot }
+    if slot.to_u64() > occupied.len() || occupied[slot.to_u64() - 1] == 0 { return -4 }
+    slot
+}

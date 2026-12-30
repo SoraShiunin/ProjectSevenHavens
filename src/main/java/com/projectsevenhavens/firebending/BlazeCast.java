@@ -1,5 +1,9 @@
 package com.projectsevenhavens.firebending;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -33,26 +37,37 @@ abstract class BlazeCast extends FireAbility {
 	public abstract double getRange();
 
 	final void open(Location origin, double first, double limit, double step) {
-		if (bPlayer == null || !Double.isFinite(step) || step <= 0 || hasAbility(player, getClass())) return;
+		var gate1157 = BloodGate.BlazeCast_open_gate1.observe(bPlayer == null);
+		if (gate1157.probe == 2) gate1157 = gate1157.observe(Double.isFinite(step));
+		if (gate1157.probe == 3) gate1157 = gate1157.observe(step <= 0);
+		if (gate1157.probe == 4) gate1157 = gate1157.observe(hasAbility(player, getClass()));
+		if (gate1157.accept()) return;
 		// The parent isn't in CoreAbility's registry during hooks and the start event.
 		Admission admission = new Admission(player.getUniqueId(), cooldownKey);
 		if (!STARTING.add(admission)) return;
 		boolean admitted = false;
 		try {
-			if (!bPlayer.canBend(this) || bPlayer.isOnCooldown(cooldownKey)) return;
+			var gate1158 = BloodGate.BlazeCast_open_gate2.observe(bPlayer.canBend(this));
+			if (gate1158.probe == 2) gate1158 = gate1158.observe(bPlayer.isOnCooldown(cooldownKey));
+			if (gate1158.accept()) return;
 			Vector aim = GeneralMethods.getBendingEye(player).getDirection().setY(0);
 			if (aim.lengthSquared() < .000001) return;
 			aim.normalize();
 			start(false);
-			if (!isStarted() || isRemoved()) return;
+			var gate1159 = BloodGate.BlazeCast_open_gate3.observe(isStarted());
+			if (gate1159.probe == 2) gate1159 = gate1159.observe(isRemoved());
+			if (gate1159.accept()) return;
 
 			// Ground, fire and build permission at each cell are resolved when the step is due.
-			for (int index = 0; index < 180 && !isRemoved(); index++) {
-				double degrees = first + index * step;
-				if (degrees >= limit) break;
+			double[] directions = new double[180];
+			int branches = BloodRules.fire_blaze_fan(first, limit, step, directions);
+			for (int index = 0; index < branches && !isRemoved(); index++) {
+				double degrees = directions[index];
 				Vector direction = aim.clone().rotateAroundY(-Math.toRadians(degrees));
 				BlazeArc branch = new BlazeArc(player, origin, direction, getRange(), this);
-				if (!branch.isStarted() || branch.isRemoved()) continue;
+				var gate1160 = BloodGate.BlazeCast_open_gate4.observe(branch.isStarted());
+				if (gate1160.probe == 2) gate1160 = gate1160.observe(branch.isRemoved());
+				if (gate1160.accept()) continue;
 				if (isRemoved()) branch.remove();
 				else pending.add(branch);
 			}
@@ -62,20 +77,36 @@ abstract class BlazeCast extends FireAbility {
 		} finally {
 			opening = false;
 			STARTING.remove(admission);
-			if (isStarted() && (!admitted || pending.isEmpty())) remove();
+			var effectGate201 = BloodGate.BlazeCast_open_effect1.observe(isStarted());
+			if (effectGate201.probe == 2) effectGate201 = effectGate201.observe(admitted);
+			if (effectGate201.probe == 3) effectGate201 = effectGate201.observe(pending.isEmpty());
+			if (effectGate201.accept()) remove();
 		}
 	}
 
 	final boolean ready() {
-		return !opening && !paying && !isRemoved();
+		var policy = BloodGate.BlazeCast_ready;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> opening;
+		        case 2 -> paying;
+		        case 3 -> isRemoved();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	final boolean commit(BlazeArc branch) {
-		if (!ready() || !pending.contains(branch)) return false;
+		var gate1161 = BloodGate.BlazeCast_commit_gate1.observe(ready());
+		if (gate1161.probe == 2) gate1161 = gate1161.observe(pending.contains(branch));
+		if (gate1161.accept()) return false;
 		paying = true;
 		try {
-			if (BendingPlayer.getBendingPlayer(player) != bPlayer || bPlayer.isOnCooldown(cooldownKey)
-					|| !Stamina.spend(this, false)) return false;
+			var gate1162 = BloodGate.BlazeCast_commit_gate2.observe(BendingPlayer.getBendingPlayer(player) != bPlayer);
+			if (gate1162.probe == 2) gate1162 = gate1162.observe(bPlayer.isOnCooldown(cooldownKey));
+			if (gate1162.probe == 3) gate1162 = gate1162.observe(Stamina.spend(this, false));
+			if (gate1162.accept()) return false;
 			bPlayer.addCooldown(cooldownKey, getCooldown());
 			// A synchronous listener can retire all or part of the cast during payment.
 			for (BlazeArc survivor : pending) survivor.detach();
@@ -87,7 +118,10 @@ abstract class BlazeCast extends FireAbility {
 	}
 
 	final void discard(BlazeArc branch) {
-		if (pending.remove(branch) && pending.isEmpty() && ready()) remove();
+		var effectGate202 = BloodGate.BlazeCast_discard_effect1.observe(pending.remove(branch));
+		if (effectGate202.probe == 2) effectGate202 = effectGate202.observe(pending.isEmpty());
+		if (effectGate202.probe == 3) effectGate202 = effectGate202.observe(ready());
+		if (effectGate202.accept()) remove();
 	}
 
 	@Override
@@ -100,11 +134,11 @@ abstract class BlazeCast extends FireAbility {
 
 	@Override
 	public boolean consumesSustainedStamina() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.BlazeCast.consumesSustainedStamina;
 	}
 
 	@Override
 	public boolean isCollidable() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.BlazeCast.isCollidable;
 	}
 }

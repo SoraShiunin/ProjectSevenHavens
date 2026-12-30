@@ -30,7 +30,7 @@ import com.projectsevenhavens.waterbending.WaterManipulation;
 import com.projectsevenhavens.waterbending.plant.PlantRegrowth;
 import com.projectsevenhavens.board.BendingBoardManager;
 
-/** Only observes actions arriving over the 26.3 protocol. No grants, binds or artificial events. */
+/** Only observes actions arriving over the loopback connection. No grants, binds or artificial events. */
 public final class PacketCheck extends JavaPlugin implements Listener {
     private static final Set<String> WATCH = Set.of("AirBlast", "FireBlast", "Agility2", "Agility", "Float2", "SpiritStruck", "AirShield", "AirSuction", "AirStream", "Tornado", "Twister",
             "RaiseEarth", "Torrent", "OctopusForm", "RapidPunch", "WaterManipulation");
@@ -86,7 +86,7 @@ public final class PacketCheck extends JavaPlugin implements Listener {
         if(e.getDamager() instanceof Player p && e.getEntity() instanceof Player target)
             note("DAMAGE "+p.getName()+" "+target.getName()+" "+e.getCause()+" "+e.getFinalDamage()+" canceled="+e.isCancelled());
     }
-    private int waterSamples;
+    private final Set<Integer> waterPair = new java.util.HashSet<>();
     private final Set<String> observed = new java.util.HashSet<>();
     private CoreAbility gather;
     private int plants, travelTicks;
@@ -136,17 +136,26 @@ public final class PacketCheck extends JavaPlugin implements Listener {
                 if (active.size() == 1 && BendingPlayer.getBendingPlayer(owner).isOnCooldown(pending)
                         && observed.add("recalled")) note("WATER recalled");
             }
-            if (observed.contains("pair") && !observed.contains("redirect") && waterSamples++ < 15) {
+            // Trace the two turns themselves. A bounded number of progress events can
+            // run out before the client receives the pair marker and sends its punch.
+            if (observed.contains("redirect")) return;
+            boolean pair = waterPair.isEmpty() && active.size() == 2 && shots.size() == 2
+                    && active.stream().allMatch(shot -> !shot.isSettingUp() && shot.getTargetDirection().getZ() < -.7);
+            if (pair) {
+                for (var shot : active) waterPair.add(shot.getId());
+                note("WATER pair");
+            }
+            if (waterPair.size() != 2) return;
+            // A ready punch also launches a third shot. It cannot count as a redirect.
+            boolean redirect = active.stream().filter(shot -> waterPair.contains(shot.getId())
+                    && !shot.isSettingUp() && shot.getTargetDirection().getX() > .6).count() == 2;
+            if (pair || redirect || (GeneralMethods.getBendingEye(owner).getDirection().getX() > .6
+                    && observed.add("turned"))) {
                 for (var shot : active) note("WATER trace yaw=" + owner.getLocation().getYaw()
                         + " head=" + shot.getId() + " pos=" + shot.getLocation().toVector()
                         + " dir=" + shot.getTargetDirection() + " setup=" + shot.isSettingUp());
             }
-            if (active.size() == 2 && shots.size() == 2 && active.stream().noneMatch(WaterManipulation::isSettingUp)) {
-                if (active.stream().allMatch(shot -> shot.getTargetDirection().getZ() < -.7)
-                        && observed.add("pair")) note("WATER pair");
-                if (observed.contains("pair") && active.stream().allMatch(shot -> shot.getTargetDirection().getX() > .6)
-                        && observed.add("redirect")) note("WATER redirect");
-            }
+            if (redirect && observed.add("redirect")) note("WATER redirect");
             return;
         }
         if (cast == gather && cast instanceof Torrent t)

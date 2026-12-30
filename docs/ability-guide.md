@@ -12,7 +12,7 @@ Use `/b display binds` to check your slots. For example, an Air player can use `
 - **Watch the leading edge.** A ranged effect needs time to reach its target. Give a distant ally a moment to receive a heal or shield. Self-casts and melee hits keep their usual timing.
 - For a **combo**, bind each move in its recipe and follow the steps in order. **Passives** work without a bind. For a **hotbar** move, bind it once. Its temporary slots replace your usual binds until you exit.
 - You’ll need any branch listed beside a move. Open `/elements` to preview branches under their parents. Use `/b list Sound` or `/b help Sound` to explore a branch. Use `/b toggle Sound` to switch that branch on or off. Turning off the parent also turns off its branches.
-- **Stamina** lists the starting cost and any ongoing cost per second. **Cooldown** shows the base wait in seconds. Server settings, passives and other bonuses can change both.
+- **Stamina** lists the starting cost and any ongoing cost per second. **Cooldown** shows the base wait in seconds. Server settings, passives and other bonuses can change both. Use `/b board stamina` to show or hide your stamina bar.
 
 ## Air
 
@@ -21,7 +21,7 @@ Use `/b display binds` to check your slots. For example, an Air player can use `
 | Move | Controls and effects | Stamina | Cooldown |
 | --- | --- | --- | --- |
 | **AirBlade** | Punch at an opponent within six blocks to send a vertical slice of air. | 16 | 0.7s |
-| **AirGlide** | Tap Sneak in midair to glide. Look ahead to steer or down to slow. Tap again or land to stop. | 10 + 5/s | — |
+| **AirGlide** | Tap Sneak in open air. Look ahead to steer or down to slow. Tap again or land to stop. Deep water, swimming, flight, Elytra and Riptide also end the glide. | 10 + 5/s | — |
 | **AirKick** | Face a group within four blocks and tap Sneak to sweep them sideways. | 80 | 1.5s |
 | **DeflectStance** | Punch to toggle. A close melee hit still hurts you, but pushes the attacker back. Each counter costs 8, at most once a second. | 0 | 2s |
 | **GaleGust** | Punch to launch a gust. Hold Sneak and turn to steer the push. | 28 | 1.5s |
@@ -117,7 +117,7 @@ Bloodless creatures and immune players resist these moves. With BloodControl, **
 | **Fissure** · Lava | Punch earth to split it with lava. Tap Sneak to widen the crack. At full width, aim at it and tap again to cool it. | 32 | 4s |
 | **LavaDisc** · Lava | Hold Sneak on earth or lava and release to throw. Aim to steer. Hold Sneak again to recall, then release to rethrow. Raise a spinning disc of molten rock. It cuts through earth on the way out and stops at cover on the way back. You get up to three recalls. Releasing early queues the throw. | 24 + 4/s | 2s |
 | **LavaFlux** · Lava | Punch toward exposed earth to send a lava wave. It cools to stone before the original ground returns. | 28 | 2s |
-| **LavaThrow** · Lava | Punch at a nearby lava pool. Aim and punch again for up to five shots. Each shot needs a fresh block. | 16 | 0.8s |
+| **LavaThrow** · Lava | Punch at a nearby lava pool. Stay on this slot and punch again within 1.25 seconds of each shot, even after a hit. You can fire up to five shots in five seconds. Keep the pool in reach. Each shot needs a fresh block. | 16 | 0.8s |
 
 **Metal supplies.** In Survival or Adventure, carry plain materials for metal moves. Another MetalGloves throw costs 8 stamina. Each MetalStrips shot uses an iron ingot or nugget. If both run out, the move takes 10 durability from worn iron or chainmail armor. Follow-up strips cost 1.6 stamina each and pulling costs 0.8 per second. Each extra QuickWeld repair costs 3.
 
@@ -140,7 +140,7 @@ Aim at connected earth or ice within eight blocks. Leave the entire path and lan
 | **FlameWelding** | In Survival, tap Sneak with an empty hand to mine with Haste and the strength of an iron pickaxe. Each harvest costs 3 more. Tap again or switch moves to stop. | 60 | 1s |
 | **HeatRelay** | Tap Sneak at a burning furnace, smoker or blast furnace. Punch the receiving one and keep the slot selected while the heat transfers. | 9 | 4s |
 | **InnerWarmth** | Hold Sneak to thaw yourself. Release to stop. Health and other effects stay the same. | 8 | 2s |
-| **Jets** | Hold Sneak and aim along a short flight path. Release to stop. | 5 + 1/s | 1s |
+| **Jets** | Hold Sneak and steer with your aim for up to 1.2 seconds. Release early to stop. | 5 + 1/s | 1s |
 | **FieryCalm** · Passive | At 90% health or higher, fire moves take 20% less time to charge and recover. | 0 | — |
 | **FieryRage** · Passive | At 20% health or lower, regain stamina at half speed even during a cast or sprint. Wait out exhaustion before casting again. | 0 | — |
 | **Evaporate** · Combo | On FireBlast, tap Sneak and then hold it. Aim at water and release on HeatControl to dry the area temporarily. Swimmers take no damage. | 15 | 3s |
@@ -200,9 +200,14 @@ These five moves require `bending.avatar`. Holding all four elements or receivin
 | **AirScooter** | Steer over stairs and slabs. The scooter follows the tread below you. |
 | **AirSpout** | Hold Jump to rise. Under a low ceiling the top ring narrows. Move out from underneath to keep rising, or Sneak to descend. |
 | **AirBreath** | Aim steeply down at solid ground to launch yourself once per exhale. |
+| **AirSuction** | If your chosen destination flashes red, aim at a point more than one block from it and within range. Punch again while the mark is still active. The failed pull costs no stamina. |
 | **Tornado** | Low ceilings limit both the funnel and how high it can lift targets. It grows back as you move into open space. |
 | **FastSwim** | Look level underwater to keep your depth. Tilt up or down to resume climbing or diving. |
-| **HealingWaters** | Punch a recipient to switch. A miss keeps the selection. If range or cover interrupts healing, get back in sight within 12 ticks. Start a fresh cast to heal yourself. |
+| **HealingWaters** | Punch a recipient to switch. A miss keeps the selection. If range or cover interrupts healing, get back in range and in sight within 12 ticks. Healing resumes on a scheduled pulse once the stream reaches them again. Missed pulses are lost. Start a fresh cast to heal yourself. |
+| **PhaseChange** | Hold Sneak to melt ice, release it and punch the exposed meltwater to refreeze it. You can do this while the melt is still active. The new ice counts as bent ice. |
+| **WaterManipulation** | Turn and punch to redirect your moving streams, even during cooldown. Once the move is ready, the same punch can also launch a new shot from a repeat source. That shot costs stamina. |
+| **WaterRing** | Punch to fire the portion closest to your target that has a clear path out of the ring. With PhaseChange, aim at a moving portion and punch to freeze just that shot. |
+| **IceWave** | If the wave hits you, move out of the marked area within six ticks. The ice forms around the impact point and cannot spread through a solid wall. |
 | **WaterBubble** | Swim away after releasing the bubble. The remaining air closes from the outside in at its last position. |
 | **Torrent** | To steer by crosshair alone, hold Back when you punch to throw the ring. Punch again to freeze on impact with Icebending. |
 | **OctopusForm** | Strike through a visible, connected tentacle. A blocked or missing arm leaves a gap in your reach. |
@@ -250,7 +255,7 @@ Use the usual sources for both moves. Normal costs and cooldowns apply even on a
 |---|---|---|---:|---:|
 | CloudBending | Sweep AirSweep through a WaterSpout column. The cloud takes one draw from the spout’s original support when both players hold Sneak. Air guides the mist. | Hold | 28 | 12s |
 | Slurry | Send EarthBlast into a moving Surge wave to turn it into heavy mud. | Hold | 28 | 12s |
-| WaterSaw | Cross two WaterManipulation streams within six blocks of a source both players can bend. Both hold Sneak while the second steers for up to six seconds. Only the teeth deal damage. Full water sources, bubble columns and natural ice last. Finite sources such as bent ice, snow and plants pay one draw per second. The saw switches to another nearby source when needed. | Hold | 30 | 12s |
+| WaterSaw | Cross two WaterManipulation streams within six blocks of a source both players can bend. Both hold Sneak while the second steers for up to six seconds. Only the teeth deal damage. A wall shortens the blade and its reach. Full water sources, bubble columns and natural ice last. Finite sources such as bent ice, snow and plants pay one draw per second. The saw switches to another nearby source when needed. | Hold | 30 | 12s |
 | SiegePillar | Land AirSlam on a pillar from RaiseEarth. The impact sends a rupture through the ground. | Impact | 30 | 12s |
 | PalaceBreach | Raise two touching ridges with RaiseEarth. Stay close to ride the moving wall. | Hold | 34 | 15s |
 | AirNation | Overlap two Tornado funnels to pull airborne targets down. | Hold | 38 | 20s |

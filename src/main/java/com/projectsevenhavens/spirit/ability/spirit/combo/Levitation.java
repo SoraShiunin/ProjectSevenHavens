@@ -1,5 +1,11 @@
 package com.projectsevenhavens.spirit.ability.spirit.combo;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.ArrayList;
 
 import org.bukkit.Location;
@@ -48,41 +54,71 @@ public class Levitation extends SpiritAbility implements ComboAbility {
     public Levitation(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this) || CoreAbility.hasAbility(player, Levitation.class)
-                || hasAbility(player, Phase.class) || hasAbility(player, com.projectsevenhavens.spirit.ability.spirit.Vanish.class)
-                || getAbilities(Levitation.class).size() >= 256) return;
+        var decision968 = BloodGate.Levitation_Levitation_decision1.observe(bPlayer == null);
+        if (decision968.probe == 2) decision968 = decision968.observe(bPlayer.canBendIgnoreBinds(this));
+        if (decision968.probe == 3) decision968 = decision968.observe(CoreAbility.hasAbility(player, Levitation.class));
+        if (decision968.probe == 4) decision968 = decision968.observe(hasAbility(player, Phase.class));
+        if (decision968.probe == 5) decision968 = decision968.observe(hasAbility(player, com.projectsevenhavens.spirit.ability.spirit.Vanish.class));
+        if (decision968.probe == 6) decision968 = decision968.observe(BloodTuning.Quota_LevitationCasts.admit(getAbilities(Levitation.class).size()));
+        if (decision968.accept()) return;
         setFields();
-        if (!permitted(origin) || !Double.isFinite(range) || !Double.isFinite(allowedHealthLoss)) return;
+        var gate2068 = BloodGate.Levitation_Levitation_gate1.observe(permitted(origin));
+        if (gate2068.probe == 2) gate2068 = gate2068.observe(Double.isFinite(range));
+        if (gate2068.probe == 3) gate2068 = gate2068.observe(Double.isFinite(allowedHealthLoss));
+        if (gate2068.accept()) return;
         start();
-        if (!isStarted() || isRemoved()) return;
+        var gate2069 = BloodGate.Levitation_Levitation_gate2.observe(isStarted());
+        if (gate2069.probe == 2) gate2069 = gate2069.observe(isRemoved());
+        if (gate2069.accept()) return;
         if (!live()) { remove(); return; }
         flight = new Phase.FlightLease(player, getName(), flightHandler, flightSpeed);
         Location lifted = origin.clone().add(0, .3, 0);
-        if (!player.isInsideVehicle() && player.getPassengers().isEmpty() && permitted(lifted)
-                && com.projectsevenhavens.spirit.utilities.SpiritRelocation.canOccupy(this, player, lifted)
-                && com.projectsevenhavens.airbending.AirMovementRoute.clear(this, player.getEyeLocation(),
-                        new org.bukkit.util.Vector(0, .3, 0), .3) && live()
-                && player.getLocation().distanceSquared(origin) < .000001) player.teleport(lifted);
+        var liveBranch587 = BloodGate.Levitation_open_branch1.observe(player.isInsideVehicle());
+        if (liveBranch587.probe == 2) liveBranch587 = liveBranch587.observe(player.getPassengers().isEmpty());
+        if (liveBranch587.probe == 3) liveBranch587 = liveBranch587.observe(permitted(lifted));
+        if (liveBranch587.probe == 4) liveBranch587 = liveBranch587.observe(com.projectsevenhavens.spirit.utilities.SpiritRelocation.canOccupy(this, player, lifted));
+        if (liveBranch587.probe == 5) liveBranch587 = liveBranch587.observe(com.projectsevenhavens.airbending.AirMovementRoute.clear(this, player.getEyeLocation(),
+                        new org.bukkit.util.Vector(0, .3, 0), .3));
+        if (liveBranch587.probe == 6) liveBranch587 = liveBranch587.observe(live());
+        if (liveBranch587.probe == 7) liveBranch587 = liveBranch587.observe(player.getLocation().distanceSquared(origin) < .000001);
+        if (liveBranch587.accept()) player.teleport(lifted);
     }
 
     public static boolean permitsMove(Player player, Location destination) {
         Levitation levitation = getAbility(player, Levitation.class);
-        return levitation == null || levitation.flight == null || levitation.permitted(destination);
+        var decision969 = BloodGate.Levitation_permitsMove_decision1.observe(levitation == null);
+        if (decision969.probe == 2) decision969 = decision969.observe(levitation.flight == null);
+        if (decision969.probe == 3) decision969 = decision969.observe(levitation.permitted(destination));
+        return decision969.accept();
     }
 
     private boolean permitted(Location point) {
-        return point != null && point.getWorld() == origin.getWorld() && point.getWorld().getWorldBorder().isInside(point)
-                && point.getY() >= point.getWorld().getMinHeight() && point.getY() + player.getHeight() <= point.getWorld().getMaxHeight()
-                && point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
-                && !com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, point);
+        var policy = BloodGate.Levitation_permitted;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> point != null;
+                case 2 -> point.getWorld() == origin.getWorld();
+                case 3 -> point.getWorld().getWorldBorder().isInside(point);
+                case 4 -> point.getY() >= point.getWorld().getMinHeight();
+                case 5 -> point.getY() + player.getHeight() <= point.getWorld().getMaxHeight();
+                case 6 -> point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
+                case 7 -> com.projectsevenhavens.GeneralMethods.isRegionProtectedFromBuild(this, point);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     private boolean live() {
-        return !closing && !isRemoved() && player.isOnline() && !player.isDead() && permitted(player.getLocation())
-                && origin.distanceSquared(player.getLocation()) <= Math.pow(Math.clamp(range, 0, 32), 2)
-                && player.getHealth() >= initialHealth - allowedHealthLoss
-                && getRunningTicks() * 50L <= Math.min(duration, 60000L)
-                && bPlayer.canBendIgnoreBindsCooldowns(this) && !isRemoved();
+        var decision970 = BloodGate.Levitation_live_decision1.observe(closing);
+        if (decision970.probe == 2) decision970 = decision970.observe(isRemoved());
+        if (decision970.probe == 3) decision970 = decision970.observe(player.isOnline());
+        if (decision970.probe == 4) decision970 = decision970.observe(player.isDead());
+        if (decision970.probe == 5) decision970 = decision970.observe(permitted(player.getLocation()));
+        if (decision970.probe == 6) decision970 = decision970.observe(BloodRules.primal_levitate(getRunningTicks(), duration, origin.distanceSquared(player.getLocation()), range, player.getHealth(), initialHealth, allowedHealthLoss));
+        if (decision970.probe == 7) decision970 = decision970.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (decision970.probe == 8) decision970 = decision970.observe(isRemoved());
+        return decision970.accept();
     }
 
     private void setFields() {
@@ -98,14 +134,17 @@ public class Levitation extends SpiritAbility implements ComboAbility {
         this.doLevitationMultiplier = SpiritModule.getConfig().getBoolean("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Levitation.Enabled");
         this.levitationMultiplier = SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.AbilityCooldownMultipliers.Levitation.Multiplier");
 
-        this.flightSpeed = (float) Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.FlightSpeed", .1), 0, 1);
+        this.flightSpeed = (float) Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.Neutral.Combo.Levitation.FlightSpeed", BloodTuning.Read_Spirits_Neutral_Combo_Levitation_FlightSpeed), BloodTuning.Rule_Levitation_Bounds_Abilities_Spirits_Neutral_Combo_Levitation_FlightSpeed_Min, BloodTuning.Rule_Levitation_Bounds_Abilities_Spirits_Neutral_Combo_Levitation_FlightSpeed_Max);
         this.origin = player.getLocation();
         this.initialHealth = player.getHealth();
     }
 
     @Override
     public void progress() {
-        if (closing || isRemoved() || flight == null) return;
+        var gate2070 = BloodGate.Levitation_progress_gate1.observe(closing);
+        if (gate2070.probe == 2) gate2070 = gate2070.observe(isRemoved());
+        if (gate2070.probe == 3) gate2070 = gate2070.observe(flight == null);
+        if (gate2070.accept()) return;
         if (!live()) { remove(); return; }
         flight.refresh();
         player.setFallDistance(0);
@@ -120,21 +159,23 @@ public class Levitation extends SpiritAbility implements ComboAbility {
 
     @Override
     public void remove() {
-        if (closing || isRemoved()) return;
+        var gate2071 = BloodGate.Levitation_remove_gate1.observe(closing);
+        if (gate2071.probe == 2) gate2071 = gate2071.observe(isRemoved());
+        if (gate2071.accept()) return;
         closing = true;
         try {
             if (flight == null) return;
             flight.close();
             flight = null;
-            long elapsed = getRunningTicks() * 50L;
-            if (doAgilityMultiplier) {
-                long recovery = Math.max(0L, (long)(elapsed * agilityMultiplier));
-                bPlayer.addCooldown("Dash", recovery);
-                bPlayer.addCooldown("Soar", recovery);
+            long[] linked = new long[2];
+            long recovery = BloodRules.ghosts_levitation(getRunningTicks() * 50L, cooldown, doLevitationMultiplier,
+                    doAgilityMultiplier, doPhaseMultiplier, levitationMultiplier, agilityMultiplier, phaseMultiplier, linked);
+            if (linked[0] >= 0) {
+                bPlayer.addCooldown("Dash", linked[0]);
+                bPlayer.addCooldown("Soar", linked[0]);
             }
-            if (doPhaseMultiplier) bPlayer.addCooldown("Phase", Math.max(0L, (long)(elapsed * phaseMultiplier)));
-            long recovery = doLevitationMultiplier ? (long)(elapsed * levitationMultiplier + cooldown) : cooldown;
-            bPlayer.addCooldown(this, Math.max(0L, recovery));
+            if (linked[1] >= 0) bPlayer.addCooldown("Phase", linked[1]);
+            bPlayer.addCooldown(this, recovery);
         } finally {
             super.remove();
         }
@@ -147,11 +188,8 @@ public class Levitation extends SpiritAbility implements ComboAbility {
 
     @Override
     public ArrayList<ComboManager.AbilityInformation> getCombination() {
-        ArrayList<AbilityInformation> combo = new ArrayList<AbilityInformation>();
-        combo.add(new ComboManager.AbilityInformation("Agility", ClickType.LEFT_CLICK));
-        combo.add(new ComboManager.AbilityInformation("Agility", ClickType.SHIFT_DOWN));
-        combo.add(new ComboManager.AbilityInformation("Vanish", ClickType.LEFT_CLICK));
-        return combo;
+        return com.projectsevenhavens.ability.util.ComboUtil.spiritSequence(
+                com.projectsevenhavens.util.BloodRules.ASTRAL_OP_LEVITATION);
     }
 
     @Override
@@ -176,21 +214,21 @@ public class Levitation extends SpiritAbility implements ComboAbility {
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Levitation.isSneakAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Levitation.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Levitation.isIgniteAbility;
     }
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Levitation.isExplosiveAbility;
     }
 }

@@ -1,6 +1,10 @@
 package com.projectsevenhavens.spirit.ability.light.combo;
 
-import com.projectsevenhavens.interaction.EffectTravel;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -37,6 +41,7 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     @Attribute(Attribute.RADIUS)
     private double radius, fullRadius;
     private int effectInt;
+    private final double[] field = new double[5];
     @Attribute(Attribute.COOLDOWN)
     private long cooldown;
     @Attribute(Attribute.DURATION)
@@ -47,12 +52,17 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     public Rejuvenate(Player player) {
         super(player);
 
-        if (bPlayer == null || !bPlayer.canBendIgnoreBinds(this)
-                || GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation())) {
+        var gate1940 = BloodGate.Rejuvenate_Rejuvenate_gate1.observe(bPlayer == null);
+        if (gate1940.probe == 2) gate1940 = gate1940.observe(bPlayer.canBendIgnoreBinds(this));
+        if (gate1940.probe == 3) gate1940 = gate1940.observe(GeneralMethods.isRegionProtectedFromBuild(this, player.getLocation()));
+        if (gate1940.accept()) {
             return;
         }
         setFields();
-        if (!Double.isFinite(radius) || !SpiritFieldTargets.begin(this)) return;
+        if (!BloodRules.finalflarelight_field(radius, effectInt, false, field)) return;
+        radius = fullRadius = field[0];
+        effectInt = (int) field[1];
+        if (!SpiritFieldTargets.begin(this)) return;
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_SPAWN, .07F, 5);
         bPlayer.addCooldown(this);
     }
@@ -60,8 +70,7 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     private void setFields() {
         this.cooldown = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Cooldown");
         this.duration = SpiritModule.getConfig().getLong("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Duration");
-        this.radius = Math.clamp(SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Radius"), 0, 24);
-        fullRadius = radius;
+        this.radius = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Radius");
         this.effectInt = SpiritModule.getConfig().getInt("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.EffectInterval");
         this.damage = SpiritModule.getConfig().getDouble("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Damage");
         this.damageDarkSpirits = SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.HurtDarkSpirits");
@@ -73,47 +82,71 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
 
     @Override
     public void progress() {
-        if (!player.isOnline() || player.isDead() || !bPlayer.canBendIgnoreBindsCooldowns(this) || !player.getWorld().equals(circleCenter.getWorld()) || !SpiritFieldTargets.allowed(this, circleCenter)) {
+        var gate1941 = BloodGate.Rejuvenate_progress_gate1.observe(player.isOnline());
+        if (gate1941.probe == 2) gate1941 = gate1941.observe(player.isDead());
+        if (gate1941.probe == 3) gate1941 = gate1941.observe(bPlayer.canBendIgnoreBindsCooldowns(this));
+        if (gate1941.probe == 4) gate1941 = gate1941.observe(player.getWorld().equals(circleCenter.getWorld()));
+        if (gate1941.probe == 5) gate1941 = gate1941.observe(SpiritFieldTargets.allowed(this, circleCenter));
+        if (gate1941.accept()) {
             remove();
             return;
         }
-        if (getRunningTicks() > Math.clamp(duration / 50, 1, 1200)) {
-            remove();
-            return;
-        }
-        radius = EffectTravel.reach(getRunningTicks(), .8, fullRadius);
-        if (radius <= 0) return;
-        SpiritFieldTargets.lightRing(this, circleCenter, radius, false);
-        if (!isRemoved()) grabEntities();
+        double[] radii = new double[2];
+        int step = BloodRules.finalflarelight_ring(getRunningTicks(), duration, fullRadius, field[3] != 0, radii);
+        if (step < 0) { remove(); return; }
+        radius = radii[0];
+        if ((step & 1) == 0) return;
+        SpiritFieldTargets.lightRing(this, circleCenter, radius, (step & 2) != 0);
+        var effectGate360 = BloodGate.Rejuvenate_progress_effect1.observe(isRemoved());
+        if (effectGate360.probe == 2) effectGate360 = effectGate360.observe((step & 8) != 0);
+        if (effectGate360.accept()) grabEntities();
     }
 
     private void grabEntities() {
-        if (!Double.isFinite(radius) || radius <= 0) return;
-        if (SpiritFieldTargets.within(this, circleCenter, radius, player, true)) roll(player);
-        for (LivingEntity living : SpiritFieldTargets.candidates(circleCenter, radius, player)) {
-            if (isRemoved()) return;
-            if (SpiritFieldTargets.within(this, circleCenter, radius, living, false)) roll(living);
+        int[] passes = new int[2];
+        int count = BloodRules.garden_field(1, radius, passes);
+        for (int i = 0; i < count; i++) {
+            int pass = passes[i];
+            boolean self = (pass & 1) != 0;
+            var targets = self ? java.util.List.<LivingEntity>of(player)
+                    : SpiritFieldTargets.candidates(circleCenter, radius, player);
+            for (LivingEntity living : targets) {
+                var gate1942 = BloodGate.Rejuvenate_grabEntities_gate1.observe((pass & 2) != 0);
+                if (gate1942.probe == 2) gate1942 = gate1942.observe(isRemoved());
+                if (gate1942.accept()) return;
+                if (!SpiritFieldTargets.within(this, circleCenter, radius, living, self)) continue;
+                roll(self ? player : living);
+            }
         }
     }
 
     private void roll(LivingEntity target) {
-        if (ThreadLocalRandom.current().nextInt(Math.clamp(effectInt, 1, 1000)) == 0) applyField(target);
+        if (ThreadLocalRandom.current().nextInt(effectInt) == (int) field[2]) applyField(target);
     }
 
     private void applyField(LivingEntity target) {
-        boolean harmful = damageMonsters && SpiritFieldTargets.monster(target);
-        if (target instanceof Player recipient) {
-            BendingPlayer bender = BendingPlayer.getBendingPlayer(recipient);
-            harmful = damageDarkSpirits && bender != null && bender.hasElement(SpiritElement.DARK)
-                    && !bender.hasElement(SpiritElement.LIGHT);
-        }
-        if (harmful) {
-            if (Double.isFinite(damage) && damage > 0 && SpiritFieldTargets.hostile(this, target)) DamageHandler.damageEntity(target, damage, this);
+        var decision920 = BloodGate.Rejuvenate_applyField_decision1.observe(damageMonsters);
+        if (decision920.probe == 2) decision920 = decision920.observe(SpiritFieldTargets.monster(target));
+        boolean monster = decision920.accept();
+        var bender = target instanceof Player p ? BendingPlayer.getBendingPlayer(p) : null;
+        var decision921 = BloodGate.Rejuvenate_applyField_decision2.observe(damageDarkSpirits);
+        if (decision921.probe == 2) decision921 = decision921.observe(bender != null);
+        if (decision921.probe == 3) decision921 = decision921.observe(bender.hasElement(SpiritElement.DARK));
+        boolean dark = decision921.accept();
+        int[] potion = new int[2];
+        int action = BloodRules.halo_rejuvenate(target instanceof Player, monster, dark,
+                dark && bender.hasElement(SpiritElement.LIGHT), damageMonsters, damageDarkSpirits,
+                damage, regenduration, regenpower, potion);
+        if (action <= 0) {
+            var effectGate361 = BloodGate.Rejuvenate_applyField_effect1.observe(action < 0);
+            if (effectGate361.probe == 2) effectGate361 = effectGate361.observe(SpiritFieldTargets.hostile(this, target));
+            if (effectGate361.accept()) DamageHandler.damageEntity(target, damage, this);
             return;
         }
-        if (!target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
-                Math.clamp(regenduration, 1, 12000), Math.clamp(regenpower, 0, 10))) || isRemoved()) return;
-        Methods.spawnParticle(Particle.HEART, target.getLocation().add(0, 2, 0), 0, 0, 0, 0, 1);
+        var gate1943 = BloodGate.Rejuvenate_applyField_gate1.observe(target.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, potion[0], potion[1])));
+        if (gate1943.probe == 2) gate1943 = gate1943.observe(isRemoved());
+        if (gate1943.accept()) return;
+        Methods.spawnParticle(Particle.HEART, target.getLocation().add(0, field[4], 0), 0, 0, 0, 0, 1);
     }
     @Override
     public Object createNewComboInstance(Player player) {
@@ -122,12 +155,8 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
 
     @Override
     public ArrayList<AbilityInformation> getCombination() {
-        ArrayList<AbilityInformation> combo = new ArrayList<AbilityInformation>();
-        combo.add(new AbilityInformation("Alleviate", ClickType.LEFT_CLICK));
-        combo.add(new AbilityInformation("Alleviate", ClickType.LEFT_CLICK));
-        combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_DOWN));
-        combo.add(new AbilityInformation("Alleviate", ClickType.SHIFT_UP));
-        return combo;
+        return com.projectsevenhavens.ability.util.ComboUtil.spiritSequence(
+                com.projectsevenhavens.util.BloodRules.ASTRAL_OP_REJUVENATE);
     }
 
     @Override
@@ -146,7 +175,7 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
     }
 
     @Override
-    public boolean isEnabled() { return SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Enabled", true); }
+    public boolean isEnabled() { return SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Combo.Rejuvenate.Enabled", BloodTuning.Read_Spirits_LightSpirit_Combo_Rejuvenate_Enabled); }
 
     @Override
     public String getName() {
@@ -160,21 +189,21 @@ public class Rejuvenate extends LightAbility implements ComboAbility {
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Rejuvenate.isExplosiveAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Rejuvenate.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Rejuvenate.isIgniteAbility;
     }
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.Rejuvenate.isSneakAbility;
     }
 }

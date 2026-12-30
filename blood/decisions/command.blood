@@ -1,0 +1,569 @@
+
+// Decisions at the Spigot event, target and loop boundaries.
+priv fn gates_rule_AddCommand_execute_branch1(q_all: i32, q_requested_Absent: i32, q_requested_Is_Element_GLOBAL: i32) -> i32 {
+    gates_all(gates_not(q_all), gates_any(q_requested_Absent, q_requested_Is_Element_GLOBAL))
+}
+
+priv fn gates_rule_AddCommand_execute_branch2(q_other: i32, q_self: i32, q_sender_hasPermission_base: i32) -> i32 {
+    gates_any(gates_all(gates_not(q_other), gates_not(q_self)), gates_not(q_sender_hasPermission_base))
+}
+
+priv fn gates_rule_AddCommand_execute_branch3(q_currentProfile_sender_profile: i32, q_profile_isPermaRemoved: i32) -> i32 {
+    gates_any(gates_not(q_currentProfile_sender_profile), q_profile_isPermaRemoved)
+}
+
+priv fn gates_rule_AddCommand_getTabCompletion_branch1(q_args_isEmpty: i32, q_others: i32, q_sender_hasPermission_bending_command_add: i32) -> i32 {
+    gates_any(gates_not(q_args_isEmpty), gates_all(gates_not(q_others), gates_not(q_sender_hasPermission_bending_command_add)))
+}
+
+priv fn gates_rule_AddCommand_getTabCompletion_branch2(q_element_Differs_Element_GLOBAL: i32, q_mayAdd_sender_element: i32) -> i32 {
+    gates_all(q_element_Differs_Element_GLOBAL, q_mayAdd_sender_element)
+}
+
+priv fn gates_rule_BendingCommand_getElement_branch1(q_Arrays_asList_Commands_firealiases_contains_element: i32, q_Arrays_asList_Commands_firecomboaliases_contains_element: i32) -> i32 {
+    gates_any(q_Arrays_asList_Commands_firealiases_contains_element, q_Arrays_asList_Commands_firecomboaliases_contains_element)
+}
+
+priv fn gates_rule_BendingCommand_getElement_branch2(q_Arrays_asList_Commands_earthaliases_contains_element: i32, q_Arrays_asList_Commands_earthcomboaliases_contains_element: i32) -> i32 {
+    gates_any(q_Arrays_asList_Commands_earthaliases_contains_element, q_Arrays_asList_Commands_earthcomboaliases_contains_element)
+}
+
+priv fn gates_rule_BendingCommand_getElement_branch3(q_Arrays_asList_Commands_airaliases_contains_element: i32, q_Arrays_asList_Commands_aircomboaliases_contains_element: i32) -> i32 {
+    gates_any(q_Arrays_asList_Commands_airaliases_contains_element, q_Arrays_asList_Commands_aircomboaliases_contains_element)
+}
+
+priv fn gates_rule_BendingCommand_getElement_branch4(q_Arrays_asList_Commands_wateraliases_contains_element: i32, q_Arrays_asList_Commands_watercomboaliases_contains_element: i32) -> i32 {
+    gates_any(q_Arrays_asList_Commands_wateraliases_contains_element, q_Arrays_asList_Commands_watercomboaliases_contains_element)
+}
+
+priv fn gates_rule_BendingCommand_getElement_branch5(q_Arrays_asList_Commands_chialiases_contains_element: i32, q_Arrays_asList_Commands_chicomboaliases_contains_element: i32) -> i32 {
+    gates_any(q_Arrays_asList_Commands_chialiases_contains_element, q_Arrays_asList_Commands_chicomboaliases_contains_element)
+}
+
+priv fn gates_rule_BendingCommand_editProfile_branch1(q_count_Over_0: i32, q_steps_0_Is_BloodRules_REGISTERGATE_OP_HISTORY: i32, q_player_Present: i32, q_player_isOnline: i32, q_player_hasPlayedBefore: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_count_Over_0, q_steps_0_Is_BloodRules_REGISTERGATE_OP_HISTORY), q_player_Present), gates_any(q_player_isOnline, q_player_hasPlayedBefore))
+}
+
+priv fn gates_rule_BindCommand_execute_branch1(q_hasPermission_sender: i32, q_correctLength_sender_args_size_1_2: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_hasPermission_sender), gates_not(q_correctLength_sender_args_size_1_2)), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_BindCommand_bind_branch1(q_slot_Under_1: i32, q_slot_Over_9: i32) -> i32 {
+    gates_any(q_slot_Under_1, q_slot_Over_9)
+}
+
+priv fn gates_rule_BindCommand_getTabCompletion_branch1(q_args_size_AtLeast_2: i32, q_sender_hasPermission_bending_command_bind: i32, q_sender_instanceof_Player: i32) -> i32 {
+    gates_any(gates_any(q_args_size_AtLeast_2, gates_not(q_sender_hasPermission_bending_command_bind)), gates_not(q_sender_instanceof_Player))
+}
+
+priv fn gates_rule_BindCommand_getTabCompletion_branch2(q_coreAbil_isEnabled: i32, q_coreAbil_isHiddenAbility: i32, q_coreAbil_instanceof_PassiveAbility: i32, q_coreAbil_instanceof_ComboAbility: i32, q_ComboManager_canDebugBind_Player_sender_coreAbil: i32, q_bPlayer_canBindPreview_coreAbil: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_all(q_coreAbil_isEnabled, gates_not(q_coreAbil_isHiddenAbility)), gates_not(q_coreAbil_instanceof_PassiveAbility)), gates_any(gates_not(q_coreAbil_instanceof_ComboAbility), q_ComboManager_canDebugBind_Player_sender_coreAbil)), q_bPlayer_canBindPreview_coreAbil)
+}
+
+priv fn gates_rule_BoardCommand_execute_branch1(q_hasPermission_sender: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_ChooseCommand_execute_branch1(q_hasPermission_sender: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_ChooseCommand_execute_branch2(q_access_Is_1: i32, q_hasPermission_sender_element_getName_toLowerCase_Locale_ROOT: i32) -> i32 {
+    gates_all(q_access_Is_1, gates_not(q_hasPermission_sender_element_getName_toLowerCase_Locale_ROOT))
+}
+
+priv fn gates_rule_ChooseCommand_execute_branch3(q_admin: i32, q_sender_hasPermission_bending_admin_choose: i32, q_eligible_sender_profile_admin: i32) -> i32 {
+    gates_any(gates_all(q_admin, gates_not(q_sender_hasPermission_bending_admin_choose)), gates_not(q_eligible_sender_profile_admin))
+}
+
+priv fn gates_rule_ChooseCommand_showMenu_branch1(q_hasPermission_sender: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_ChooseCommand_showMenu_branch2(q_name_Present: i32, q_ElementMenu_selectable_element: i32) -> i32 {
+    gates_all(q_name_Present, gates_not(q_ElementMenu_selectable_element))
+}
+
+priv fn gates_rule_ChooseCommand_showMenu_branch3(q_element_Present: i32, q_hasPermission_sender_element_getName_toLowerCase_Locale_ROOT: i32) -> i32 {
+    gates_all(q_element_Present, gates_not(q_hasPermission_sender_element_getName_toLowerCase_Locale_ROOT))
+}
+
+priv fn gates_rule_ChooseCommand_showMenu_branch4(q_currentProfile_sender_profile: i32, q_profile_getPlayer_Differs_player: i32) -> i32 {
+    gates_any(gates_not(q_currentProfile_sender_profile), q_profile_getPlayer_Differs_player)
+}
+
+priv fn gates_rule_ChooseCommand_confirm_branch1(q_current_getAsBoolean: i32, q_hasPermission_player: i32, q_hasPermission_player_element_getName_toLowerCase_Locale_ROOT: i32) -> i32 {
+    gates_all(gates_all(q_current_getAsBoolean, q_hasPermission_player), q_hasPermission_player_element_getName_toLowerCase_Locale_ROOT)
+}
+
+priv fn gates_rule_ChooseCommand_choose_branch1(q_recovery_Is_3: i32, q_ProjectSevenHavens_isDatabaseCooldownsEnabled: i32) -> i32 {
+    gates_all(q_recovery_Is_3, q_ProjectSevenHavens_isDatabaseCooldownsEnabled)
+}
+
+priv fn gates_rule_ChooseCommand_getTabCompletion_branch1(q_args_size_AtLeast_2: i32, q_sender_hasPermission_bending_command_choose: i32, q_sender_hasPermission_bending_admin_choose: i32) -> i32 {
+    gates_any(q_args_size_AtLeast_2, gates_all(gates_not(q_sender_hasPermission_bending_command_choose), gates_not(q_sender_hasPermission_bending_admin_choose)))
+}
+
+priv fn gates_rule_ChooseCommand_getTabCompletion_branch2(q_e_Differs_Element_GLOBAL: i32, q_e_Differs_Element_AVATAR: i32, q_sender_hasPermission_bending_admin_choose: i32, q_sender_hasPermission_bending_command_choose_e_getName_toLowerCase: i32) -> i32 {
+    gates_all(gates_all(q_e_Differs_Element_GLOBAL, q_e_Differs_Element_AVATAR), gates_any(q_sender_hasPermission_bending_admin_choose, q_sender_hasPermission_bending_command_choose_e_getName_toLowerCase))
+}
+
+priv fn gates_rule_ClearCommand_execute_branch1(q_hasPermission_sender: i32, q_correctLength_sender_args_size_0_1: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_hasPermission_sender), gates_not(q_correctLength_sender_args_size_0_1)), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_CooldownCommand_open_branch1(q_ability_isHiddenAbility: i32, q_ability_instanceof_PassiveAbility: i32, q_ability_isEnabled: i32) -> i32 {
+    gates_any(gates_any(q_ability_isHiddenAbility, q_ability_instanceof_PassiveAbility), gates_not(q_ability_isEnabled))
+}
+
+priv fn gates_rule_CooldownCommand_execute_branch1(q_oPlayer_Absent: i32, q_oPlayer_isOnline: i32, q_oPlayer_hasPlayedBefore: i32) -> i32 {
+    gates_any(q_oPlayer_Absent, gates_all(gates_not(q_oPlayer_isOnline), gates_not(q_oPlayer_hasPlayedBefore)))
+}
+
+priv fn gates_rule_CooldownCommand__execute_branch1(q_currentProfile_sender_bPlayer: i32, q_hasPermission_sender: i32) -> i32 {
+    gates_any(gates_not(q_currentProfile_sender_bPlayer), gates_not(q_hasPermission_sender))
+}
+
+priv fn gates_rule_CooldownCommand__execute_branch2(q_plan_0_Differs_0: i32, q_hasPermission_sender_reset: i32) -> i32 {
+    gates_all(q_plan_0_Differs_0, gates_not(q_hasPermission_sender_reset))
+}
+
+priv fn gates_rule_CooldownCommand_setCooldown_branch1(q_event_isCancelled: i32, q_currentProfile_sender_bPlayer: i32, q_hasPermission_sender: i32, q_bPlayer_getCooldowns_get_fixedCooldown_Is_previous: i32) -> i32 {
+    gates_all(gates_all(gates_all(gates_not(q_event_isCancelled), q_currentProfile_sender_bPlayer), q_hasPermission_sender), q_bPlayer_getCooldowns_get_fixedCooldown_Is_previous)
+}
+
+priv fn gates_rule_CooldownCommand_setCooldown_branch2(q_time_Over_0: i32, q_hasPermission_sender_set: i32) -> i32 {
+    gates_all(q_time_Over_0, gates_not(q_hasPermission_sender_set))
+}
+
+priv fn gates_rule_CooldownCommand_setCooldown_branch3(q_online_getPlayer_isOnline: i32, q_BendingPlayer_getBendingPlayer_online_getPlayer_Is_online: i32) -> i32 {
+    gates_all(q_online_getPlayer_isOnline, q_BendingPlayer_getBendingPlayer_online_getPlayer_Is_online)
+}
+
+priv fn gates_rule_CooldownCommand_getTabCompletion_branch1(q_action_isEmpty: i32, q_sender_hasPermission_bending_command_cooldown_action: i32) -> i32 {
+    gates_any(q_action_isEmpty, gates_not(q_sender_hasPermission_bending_command_cooldown_action))
+}
+
+priv fn gates_rule_CopyCommand_copyResolved_branch1(q_target_Present: i32, q_Preset_editingMode_target: i32) -> i32 {
+    gates_all(q_target_Present, q_Preset_editingMode_target)
+}
+
+priv fn gates_rule_CopyCommand_assignAbilities_branch1(q_target_Absent: i32, q_target_getPlayer_Differs_player2: i32, q_currentProfile_sender_target: i32) -> i32 {
+    gates_any(gates_any(q_target_Absent, q_target_getPlayer_Differs_player2), gates_not(q_currentProfile_sender_target))
+}
+
+priv fn gates_rule_CopyCommand_assignAbilities_branch2(q_currentProfile_sender_target: i32, q_currentProfile_sender_orig: i32, q_sender_hasPermission_permission: i32, q_before_equals_target_savedBinds: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_currentProfile_sender_target), gates_not(q_currentProfile_sender_orig)), gates_not(q_sender_hasPermission_permission)), gates_not(q_before_equals_target_savedBinds))
+}
+
+priv fn gates_rule_CopyCommand_assignAbilities_branch3(q_orig_isPermaRemoved: i32, q_target_isPermaRemoved: i32) -> i32 {
+    gates_any(q_orig_isPermaRemoved, q_target_isPermaRemoved)
+}
+
+priv fn gates_rule_CopyCommand_assignAbilities_branch4(q_currentProfile_sender_target: i32, q_currentProfile_sender_orig: i32, q_target_isPermaRemoved: i32, q_orig_isPermaRemoved: i32, q_sender_hasPermission_permission: i32, q_Preset_editingMode_player2: i32, q_before_equals_target_savedBinds: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(gates_any(gates_any(gates_not(q_currentProfile_sender_target), gates_not(q_currentProfile_sender_orig)), q_target_isPermaRemoved), q_orig_isPermaRemoved), gates_not(q_sender_hasPermission_permission)), q_Preset_editingMode_player2), gates_not(q_before_equals_target_savedBinds))
+}
+
+priv fn gates_rule_CopyCommand_assignAbilities_branch5(q_currentProfile_sender_target: i32, q_abilities_equals_target_savedBinds: i32) -> i32 {
+    gates_any(gates_not(q_currentProfile_sender_target), gates_not(q_abilities_equals_target_savedBinds))
+}
+
+priv fn gates_rule_CopyCommand_getTabCompletion_branch1(q_visibleTo_sender: i32, q_args_size_AtLeast_2: i32, q_args_size_AtLeast_1: i32, q_sender_hasPermission_bending_command_copy_assign: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_visibleTo_sender), q_args_size_AtLeast_2), gates_all(q_args_size_AtLeast_1, gates_not(q_sender_hasPermission_bending_command_copy_assign)))
+}
+
+priv fn gates_rule_DisplayCommand_execute_branch1(q_sender_instanceof_Player: i32, q_args_size_Is_1: i32, q_args_getFirst_equalsIgnoreCase_binds: i32) -> i32 {
+    gates_all(gates_all(q_sender_instanceof_Player, q_args_size_Is_1), q_args_getFirst_equalsIgnoreCase_binds)
+}
+
+priv fn gates_rule_DisplayCommand_execute_branch2(q_e_instanceof_SubElement: i32, q_sender_instanceof_Player: i32, q_sender_hasPermission_bending_e_getName: i32) -> i32 {
+    gates_any(q_e_instanceof_SubElement, gates_all(q_sender_instanceof_Player, gates_not(q_sender_hasPermission_bending_e_getName)))
+}
+
+priv fn gates_rule_DisplayCommand_execute_branch3(q_sender_instanceof_Player: i32, q_BendingPlayer_hasSubElementPermission_sender_parent_branch: i32) -> i32 {
+    gates_all(q_sender_instanceof_Player, gates_not(q_BendingPlayer_hasSubElementPermission_sender_parent_branch))
+}
+
+priv fn gates_rule_DisplayCommand_displayElement_branch1(q_combos_isEmpty: i32, q_passives_isEmpty: i32, q_ChatColor_stripColor_comboPassiveHeader_length_Over_0: i32) -> i32 {
+    gates_all(gates_not(gates_any(q_combos_isEmpty, q_passives_isEmpty)), q_ChatColor_stripColor_comboPassiveHeader_length_Over_0)
+}
+
+priv fn gates_rule_DisplayCommand_displayElement_branch2(q_sender_instanceof_Player: i32, q_BendingPlayer_hasSubElementPermission_sender_parent_branch: i32, q_count_Over_0: i32) -> i32 {
+    gates_all(gates_any(gates_not(q_sender_instanceof_Player), q_BendingPlayer_hasSubElementPermission_sender_parent_branch), q_count_Over_0)
+}
+
+priv fn gates_rule_DisplayCommand_displayBinds_branch1(q_ability_Absent: i32, q_ability_isBlank: i32) -> i32 {
+    gates_any(q_ability_Absent, q_ability_isBlank)
+}
+
+priv fn gates_rule_DisplayCommand_displayBinds_branch2(q_coreAbil_Absent: i32, q_coreAbil_isEnabled: i32, q_coreAbil_isHiddenAbility: i32) -> i32 {
+    gates_any(gates_any(q_coreAbil_Absent, gates_not(q_coreAbil_isEnabled)), q_coreAbil_isHiddenAbility)
+}
+
+priv fn gates_rule_DisplayCommand_filterAbilities_branch1(q_coreAbil_Absent: i32, q_filteredAbilities_contains_coreAbil_getName: i32, q_coreAbil_isEnabled: i32, q_coreAbil_instanceof_PassiveAbility: i32, q_coreAbil_isHiddenAbility: i32, q_sender_instanceof_Player: i32, q_sender_hasPermission_bending_ability_coreAbil_getName: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(q_coreAbil_Absent, q_filteredAbilities_contains_coreAbil_getName), gates_not(q_coreAbil_isEnabled)), gates_all(gates_not(q_coreAbil_instanceof_PassiveAbility), q_coreAbil_isHiddenAbility)), gates_all(q_sender_instanceof_Player, gates_not(q_sender_hasPermission_bending_ability_coreAbil_getName)))
+}
+
+priv fn gates_rule_ElementEdits_change_branch1(q_element_Is_Element_GLOBAL: i32, q_permitted_getAsBoolean: i32) -> i32 {
+    gates_any(q_element_Is_Element_GLOBAL, gates_not(q_permitted_getAsBoolean))
+}
+
+priv fn gates_rule_ElementEdits_change_branch2(q_profile_isPermaRemoved: i32, q_remove: i32) -> i32 {
+    gates_all(q_profile_isPermaRemoved, gates_not(q_remove))
+}
+
+priv fn gates_rule_ElementEdits_change_branch3(q_remove: i32, q_childEdit: i32, q_element_Present: i32) -> i32 {
+    gates_all(gates_all(q_remove, gates_not(q_childEdit)), q_element_Present)
+}
+
+priv fn gates_rule_ElementEdits_change_branch4(q_children_contains_child: i32, q_online_hasSubElementPermission_child: i32) -> i32 {
+    gates_any(q_children_contains_child, gates_not(q_online_hasSubElementPermission_child))
+}
+
+priv fn gates_rule_ElementEdits_change_branch5(q_grant_isCancelled: i32, q_online_hasSubElementPermission_child: i32) -> i32 {
+    gates_all(gates_not(q_grant_isCancelled), q_online_hasSubElementPermission_child)
+}
+
+priv fn gates_rule_ElementEdits_change_branch6(q_permitted_getAsBoolean: i32, q_active_spiritSwitch_active: i32, q_profile_isPermaRemoved_Differs_removed: i32, q_previous_equals_profile_getElements: i32, q_previousSubs_equals_profile_getSubElements: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(gates_not(q_permitted_getAsBoolean), q_active_spiritSwitch_active), q_profile_isPermaRemoved_Differs_removed), gates_not(q_previous_equals_profile_getElements)), gates_not(q_previousSubs_equals_profile_getSubElements))
+}
+
+priv fn gates_rule_ElementEdits_change_branch7(q_remove: i32, q_action_Is_PlayerChangeElementEvent_Result_CHOOSE: i32) -> i32 {
+    gates_any(q_remove, q_action_Is_PlayerChangeElementEvent_Result_CHOOSE)
+}
+
+priv fn gates_rule_ElementMenu_choiceItem_branch1(q_branch_childOf_choice_element: i32, q_profile_hasSubElementPermission_branch: i32) -> i32 {
+    gates_any(gates_not(q_branch_childOf_choice_element), gates_not(q_profile_hasSubElementPermission_branch))
+}
+
+priv fn gates_rule_ElementMenu_open_branch1(q_busy_player: i32, q_player_getOpenInventory_getTopInventory_getType_Differs_Inventory: i32, q_player_getOpenInventory_getTopInventory_getHolder_instanceof_View: i32) -> i32 {
+    gates_any(q_busy_player, gates_all(q_player_getOpenInventory_getTopInventory_getType_Differs_Inventory, gates_not(q_player_getOpenInventory_getTopInventory_getHolder_instanceof_View)))
+}
+
+priv fn gates_rule_ElementMenu_handle_branch1(q_action_Under_0: i32, q_player_isOnline: i32, q_player_getOpenInventory_getTopInventory_getHolder_Differs_view: i32) -> i32 {
+    gates_any(gates_any(q_action_Under_0, gates_not(q_player_isOnline)), q_player_getOpenInventory_getTopInventory_getHolder_Differs_view)
+}
+
+priv fn gates_rule_ElementMenu_removing_branch1(q_event_isAsynchronous: i32, q_event_getResult_Is_PlayerChangeElementEvent_Result_REMOVE: i32) -> i32 {
+    gates_all(gates_not(q_event_isAsynchronous), q_event_getResult_Is_PlayerChangeElementEvent_Result_REMOVE)
+}
+
+priv fn gates_rule_ElementReminders_sweep_branch1(q_player_Absent: i32, q_player_isOnline: i32) -> i32 {
+    gates_any(q_player_Absent, gates_not(q_player_isOnline))
+}
+
+priv fn gates_rule_ElementReminders_sweep_branch2(q_profile_Absent: i32, q_profile_getPlayer_Differs_player: i32, q_profile_isPermaRemoved: i32) -> i32 {
+    gates_any(gates_any(q_profile_Absent, q_profile_getPlayer_Differs_player), q_profile_isPermaRemoved)
+}
+
+priv fn gates_rule_ElementReminders_sweep_branch3(q_profile_hasTempElements: i32, q_profile_canBendInWorld: i32, q_player_getOpenInventory_getTopInventory_getType_Differs_Inventory: i32, q_profile_isOnCooldown_ChooseElement: i32, q_ChooseCommand_exempt_player: i32, q_ElementMenu_available_player: i32, q_ElementMenu_busy_player: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_any(gates_any(q_profile_hasTempElements, gates_not(q_profile_canBendInWorld)), q_player_getOpenInventory_getTopInventory_getType_Differs_Inventory), gates_all(q_profile_isOnCooldown_ChooseElement, gates_not(q_ChooseCommand_exempt_player))), gates_not(q_ElementMenu_available_player)), q_ElementMenu_busy_player)
+}
+
+priv fn gates_rule_ExtractionCommand_execute_branch1(q_operation_Is_3: i32, q_hasPermission_sender_resolve: i32) -> i32 {
+    gates_all(q_operation_Is_3, gates_not(q_hasPermission_sender_resolve))
+}
+
+priv fn gates_rule_FireColorCommand_execute_branch1(q_hasPermission_sender: i32, q_isPlayer_sender: i32, q_correctLength_sender_args_size_0_1: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender)), gates_not(q_correctLength_sender_args_size_0_1))
+}
+
+priv fn gates_rule_HelpCommand_execute_branch1(q_arg_equals_teamcombos: i32, q_arg_equals_teamcombo: i32) -> i32 {
+    gates_any(q_arg_equals_teamcombos, q_arg_equals_teamcombo)
+}
+
+priv fn gates_rule_HelpCommand_execute_branch2(q_arg_equals_energy: i32, q_abilityTopic: i32) -> i32 {
+    gates_all(q_arg_equals_energy, gates_not(q_abilityTopic))
+}
+
+priv fn gates_rule_HelpCommand_execute_branch3(q_Arrays_asList_Commands_elementaliases_contains_arg: i32, q_instances_containsKey_arg: i32) -> i32 {
+    gates_all(q_Arrays_asList_Commands_elementaliases_contains_arg, gates_not(q_instances_containsKey_arg))
+}
+
+priv fn gates_rule_HelpCommand_execute_branch4(q_ability_getInstructions_Present: i32, q_ability_getInstructions_isBlank: i32) -> i32 {
+    gates_all(q_ability_getInstructions_Present, gates_not(q_ability_getInstructions_isBlank))
+}
+
+priv fn gates_rule_HelpCommand_execute_branch5(q_ability_Absent: i32, q_ability_isEnabled: i32) -> i32 {
+    gates_any(q_ability_Absent, gates_not(q_ability_isEnabled))
+}
+
+priv fn gates_rule_HelpCommand_execute_branch6(q_ability_getInstructions_Present: i32, q_ability_getInstructions_isBlank: i32) -> i32 {
+    gates_all(q_ability_getInstructions_Present, gates_not(q_ability_getInstructions_isBlank))
+}
+
+priv fn gates_rule_HelpCommand_execute_branch7(q_profile_Present: i32, q_profile_canBindPreview_ability: i32) -> i32 {
+    gates_all(q_profile_Present, q_profile_canBindPreview_ability)
+}
+
+priv fn gates_rule_HelpCommand_roleLink_branch1(q_ability_Absent: i32, q_ability_isEnabled: i32, q_ability_isHiddenAbility: i32) -> i32 {
+    gates_any(gates_any(q_ability_Absent, gates_not(q_ability_isEnabled)), q_ability_isHiddenAbility)
+}
+
+priv fn gates_rule_HelpCommand_roleLink_branch2(q_ability_instanceof_ComboAbility: i32, q_ability_instanceof_TeamComboAbility: i32) -> i32 {
+    gates_any(q_ability_instanceof_ComboAbility, q_ability_instanceof_TeamComboAbility)
+}
+
+priv fn gates_rule_HelpCommand_menuRow_branch1(q_name_equals_interactions: i32, q_name_equals_directory: i32, q_name_equals_teamcombos: i32) -> i32 {
+    gates_any(gates_any(q_name_equals_interactions, q_name_equals_directory), q_name_equals_teamcombos)
+}
+
+priv fn gates_rule_HelpCommand_menuRow_branch2(q_name_equals_toggle: i32, q_sender_isOp: i32) -> i32 {
+    gates_all(q_name_equals_toggle, q_sender_isOp)
+}
+
+priv fn gates_rule_HelpCommand_browse_branch1(q_sender_instanceof_Player: i32, q_catalog_Absent: i32) -> i32 {
+    gates_any(gates_not(q_sender_instanceof_Player), q_catalog_Absent)
+}
+
+priv fn gates_rule_HelpCommand_showBaseCosts_branch1(q_ability_instanceof_PassiveAbility: i32, q_ability_instanceof_AddonAbility: i32) -> i32 {
+    gates_any(q_ability_instanceof_PassiveAbility, q_ability_instanceof_AddonAbility)
+}
+
+priv fn gates_rule_HelpCommand_showBaseCosts_branch2(q_Stamina_enabled: i32, q_ConfigManager_staminaConfig_get_get_Abilities_ability_getName_Act: i32) -> i32 {
+    gates_all(q_Stamina_enabled, q_ConfigManager_staminaConfig_get_get_Abilities_ability_getName_Act)
+}
+
+priv fn gates_rule_HelpCommand_showCommands_branch1(q_sender_instanceof_Player: i32, q_page_Over_1: i32, q_page_Under_pages: i32) -> i32 {
+    gates_any(gates_any(q_sender_instanceof_Player, q_page_Over_1), q_page_Under_pages)
+}
+
+priv fn gates_rule_HelpCommand_getTabCompletion_branch1(q_args_size_Is_1: i32, q_interactions_equalsIgnoreCase_args_getFirst: i32, q_sender_hasPermission_bending_command_help: i32) -> i32 {
+    gates_all(gates_all(q_args_size_Is_1, q_interactions_equalsIgnoreCase_args_getFirst), q_sender_hasPermission_bending_command_help)
+}
+
+priv fn gates_rule_HelpCommand_getTabCompletion_branch2(q_args_isEmpty: i32, q_sender_hasPermission_bending_command_help: i32) -> i32 {
+    gates_any(gates_not(q_args_isEmpty), gates_not(q_sender_hasPermission_bending_command_help))
+}
+
+priv fn gates_rule_InvincibleCommand_execute_branch1(q_hasPermission_sender: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_ListCommand_refreshPassives_branch1(q_saved_Absent: i32, q_player_hasPermission_bending_command_list: i32) -> i32 {
+    gates_any(q_saved_Absent, gates_not(q_player_hasPermission_bending_command_list))
+}
+
+priv fn gates_rule_ListCommand_refreshPassives_branch2(q_parts_length_Is_4: i32, q_parts_1_equals_Passives: i32) -> i32 {
+    gates_all(q_parts_length_Is_4, q_parts_1_equals_Passives)
+}
+
+priv fn gates_rule_ListCommand_abilityLabel_branch1(q_ability_instanceof_ComboAbility: i32, q_ability_instanceof_TeamComboAbility: i32) -> i32 {
+    gates_any(q_ability_instanceof_ComboAbility, q_ability_instanceof_TeamComboAbility)
+}
+
+priv fn gates_rule_ListCommand_expand_branch1(q_size_Under_0: i32, q_Element_getElement_scope_Absent: i32) -> i32 {
+    gates_all(q_size_Under_0, q_Element_getElement_scope_Absent)
+}
+
+priv fn gates_rule_ListCommand_execute_branch1(q_words_isEmpty: i32, q_element_Absent: i32, q_all: i32, q_activeOnly: i32, q_page_Under_1: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_words_isEmpty), gates_all(gates_all(q_element_Absent, gates_not(q_all)), gates_not(q_activeOnly))), q_page_Under_1)
+}
+
+priv fn gates_rule_ListCommand_execute_branch2(q_player_Present: i32, q_bp_Absent: i32, q_catalog: i32) -> i32 {
+    gates_all(gates_all(q_player_Present, q_bp_Absent), gates_not(q_catalog))
+}
+
+priv fn gates_rule_ListCommand_execute_branch3(q_bp_Present: i32, q_selected_equals_Combos: i32) -> i32 {
+    gates_all(q_bp_Present, q_selected_equals_Combos)
+}
+
+priv fn gates_rule_ListCommand_execute_branch4(q_comboEnabled_test_move: i32, q_missingBinds_bp_move_filter_List_isEmpty_isPresent: i32) -> i32 {
+    gates_all(q_comboEnabled_test_move, q_missingBinds_bp_move_filter_List_isEmpty_isPresent)
+}
+
+priv fn gates_rule_ListCommand_execute_branch5(q_player_Present: i32, q_player_hasPermission_bending_command_display: i32) -> i32 {
+    gates_all(q_player_Present, q_player_hasPermission_bending_command_display)
+}
+
+priv fn gates_rule_ListCommand_execute_branch6(q_all: i32, q_element_Present: i32) -> i32 {
+    gates_any(q_all, q_element_Present)
+}
+
+priv fn gates_rule_ListCommand_execute_branch7(q_activeOnly: i32, q_t_equals_Combos: i32, q_t_equals_Passives: i32) -> i32 {
+    gates_all(q_activeOnly, gates_any(q_t_equals_Combos, q_t_equals_Passives))
+}
+
+priv fn gates_rule_ListCommand_execute_branch8(q_bp_Present: i32, q_a_instanceof_ComboAbility: i32) -> i32 {
+    gates_all(q_bp_Present, q_a_instanceof_ComboAbility)
+}
+
+priv fn gates_rule_ListCommand_execute_branch9(q_player_Present: i32, q_ComboManager_canDebugBind_player_a: i32, q_object_Preset_editingMode_player: i32) -> i32 {
+    gates_all(gates_all(q_player_Present, q_ComboManager_canDebugBind_player_a), gates_not(q_object_Preset_editingMode_player))
+}
+
+priv fn gates_rule_ListCommand_execute_branch10(q_bp_Present: i32, q_a_instanceof_PassiveAbility: i32) -> i32 {
+    gates_all(q_bp_Present, q_a_instanceof_PassiveAbility)
+}
+
+priv fn gates_rule_PassiveCommand_status_branch1(q_bp_passivesDisabledByToggle: i32, q_Commands_isToggledForAll: i32) -> i32 {
+    gates_all(q_bp_passivesDisabledByToggle, q_Commands_isToggledForAll)
+}
+
+priv fn gates_rule_PassiveCommand_execute_branch1(q_hasPermission_sender: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_PermaremoveCommand_getTabCompletion_branch1(q_BloodRules_admin_suggestion_1_args_size_sender_instanceof_Player: i32, q_sender_hasPermission_bending_admin_permaremove: i32) -> i32 {
+    gates_any(gates_not(q_BloodRules_admin_suggestion_1_args_size_sender_instanceof_Player), gates_not(q_sender_hasPermission_bending_admin_permaremove))
+}
+
+priv fn gates_rule_PresetCommand_execute_branch1(q_offsets_4_Differs_0: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_all(q_offsets_4_Differs_0, gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_PresetCommand_execute_branch2(q_BloodRules_bindsheet_assignment_named_exists_delegated_assignment: i32, q_hasPermission_sender_bind_assign: i32) -> i32 {
+    gates_all(q_BloodRules_bindsheet_assignment_named_exists_delegated_assignment, gates_not(q_hasPermission_sender_bind_assign))
+}
+
+priv fn gates_rule_PresetCommand_execute_branch3(q_source_Is_3: i32, q_hasPermission_sender_bind_external: i32) -> i32 {
+    gates_all(q_source_Is_3, gates_not(q_hasPermission_sender_bind_external))
+}
+
+priv fn gates_rule_PresetCommand_execute_branch4(q_bPlayer_Absent: i32, q_validName_name: i32) -> i32 {
+    gates_any(q_bPlayer_Absent, gates_not(q_validName_name))
+}
+
+priv fn gates_rule_PresetCommand_availableStarters_branch1(q_profile_Absent: i32, q_player_hasPermission_bending_command_preset_bind: i32) -> i32 {
+    gates_any(q_profile_Absent, gates_not(q_player_hasPermission_bending_command_preset_bind))
+}
+
+priv fn gates_rule_PresetCommand_getTabCompletion_branch1(q_args_size_AtLeast_3: i32, q_sender_instanceof_Player: i32) -> i32 {
+    gates_any(q_args_size_AtLeast_3, gates_not(q_sender_instanceof_Player))
+}
+
+priv fn gates_rule_PresetCommand_getTabCompletion_branch2(q_flags_0_Differs_0: i32, q_Preset_presetExists_player_Preset_OFFHAND_SWAP: i32) -> i32 {
+    gates_any(q_flags_0_Differs_0, gates_not(q_Preset_presetExists_player_Preset_OFFHAND_SWAP))
+}
+
+priv fn gates_rule_PresetCommand_getTabCompletion_branch3(q_ConfigManager_STARTER_PRESETS_containsKey_key: i32, q_Preset_presetExists_player_key: i32) -> i32 {
+    gates_all(gates_not(q_ConfigManager_STARTER_PRESETS_containsKey_key), gates_not(q_Preset_presetExists_player_key))
+}
+
+priv fn gates_rule_RemoveCommand_execute_branch1(q_hasPermission_sender: i32, q_correctLength_sender_args_size_1_2: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_correctLength_sender_args_size_1_2))
+}
+
+priv fn gates_rule_RemoveCommand_execute_branch2(q_own: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_all(q_own, gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_RemoveCommand_execute_branch3(q_all: i32, q_element_Absent: i32, q_element_Is_Element_GLOBAL: i32) -> i32 {
+    gates_all(gates_not(q_all), gates_any(q_element_Absent, q_element_Is_Element_GLOBAL))
+}
+
+priv fn gates_rule_RemoveCommand_getTabCompletion_branch1(q_args_size_AtLeast_2: i32, q_sender_hasPermission_bending_command_remove: i32) -> i32 {
+    gates_any(q_args_size_AtLeast_2, gates_not(q_sender_hasPermission_bending_command_remove))
+}
+
+priv fn gates_rule_SpiritCommand_execute_branch1(q_isPlayer_sender: i32, q_hasPermission_sender: i32) -> i32 {
+    gates_any(gates_not(q_isPlayer_sender), gates_not(q_hasPermission_sender))
+}
+
+priv fn gates_rule_SpiritCommand_execute_branch2(q_profile_Present: i32, q_profile_getPlayer_Is_player: i32, q_profile_spiritSwitch_keep: i32) -> i32 {
+    gates_all(gates_all(q_profile_Present, q_profile_getPlayer_Is_player), q_profile_spiritSwitch_keep)
+}
+
+priv fn gates_rule_StatsCommand_getTabCompletion_branch1(q_ability_isEnabled: i32, q_ability_isHiddenAbility: i32) -> i32 {
+    gates_all(q_ability_isEnabled, gates_not(q_ability_isHiddenAbility))
+}
+
+priv fn gates_rule_StatusCommand_execute_branch1(q_hasPermission_sender: i32, q_correctLength_sender_args_size_0_1: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_hasPermission_sender), gates_not(q_correctLength_sender_args_size_0_1)), gates_not(q_isPlayer_sender))
+}
+
+priv fn gates_rule_TeamComboCommand_execute_branch1(q_hasPermission_sender: i32, q_isPlayer_sender: i32, q_correctLength_sender_args_size_0_2: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender)), gates_not(q_correctLength_sender_args_size_0_2))
+}
+
+priv fn gates_rule_TeamComboCommand_invite_branch1(q_available_player_target: i32, q_current_target_getUniqueId_Present: i32) -> i32 {
+    gates_any(gates_not(q_available_player_target), q_current_target_getUniqueId_Present)
+}
+
+priv fn gates_rule_TeamComboCommand_respond_branch1(q_available_player_other: i32, q_TeamLinks_partner_id_Present: i32) -> i32 {
+    gates_any(gates_not(q_available_player_other), q_TeamLinks_partner_id_Present)
+}
+
+priv fn gates_rule_TeamComboCommand_getTabCompletion_branch1(q_args_isEmpty: i32, q_player_isOp: i32) -> i32 {
+    gates_all(q_args_isEmpty, q_player_isOp)
+}
+
+priv fn gates_rule_TeamComboCommand_getTabCompletion_branch2(q_id_equals_other_getUniqueId: i32, q_other_canSee_player: i32) -> i32 {
+    gates_any(q_id_equals_other_getUniqueId, gates_not(q_other_canSee_player))
+}
+
+priv fn gates_rule_TempCommand_execute_branch1(q_hasPermission_sender: i32, q_correctLength_sender_args_size_1_4: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_correctLength_sender_args_size_1_4))
+}
+
+priv fn gates_rule_TempCommand__execute_branch1(q_player_Absent: i32, q_player_hasPlayedBefore: i32, q_player_isOnline: i32) -> i32 {
+    gates_any(q_player_Absent, gates_all(gates_not(q_player_hasPlayedBefore), gates_not(q_player_isOnline)))
+}
+
+priv fn gates_rule_TempCommand__execute_branch2(q_element_Is_Element_GLOBAL: i32, q_all: i32, q_element_Absent: i32) -> i32 {
+    gates_any(q_element_Is_Element_GLOBAL, gates_all(gates_not(q_all), q_element_Absent))
+}
+
+priv fn gates_rule_TempCommand_withProfile_branch1(q_currentSender_sender: i32, q_failure_instanceof_java_util_concurrent_CancellationException: i32, q_hasPermission_sender: i32, q_hasPermission_sender_action: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_currentSender_sender), q_failure_instanceof_java_util_concurrent_CancellationException), gates_not(q_hasPermission_sender)), gates_not(q_hasPermission_sender_action))
+}
+
+priv fn gates_rule_TempCommand_withProfile_branch2(q_failure_Present: i32, q_profile_Absent: i32, q_BendingPlayer_getCachedOffline_target_Differs_profile: i32) -> i32 {
+    gates_any(gates_any(q_failure_Present, q_profile_Absent), q_BendingPlayer_getCachedOffline_target_Differs_profile)
+}
+
+priv fn gates_rule_TempCommand_withProfile_branch3(q_profile_isPermaRemoved: i32, q_action_equals_add: i32, q_action_equals_extend: i32) -> i32 {
+    gates_all(q_profile_isPermaRemoved, gates_any(q_action_equals_add, q_action_equals_extend))
+}
+
+priv fn gates_rule_TempCommand_addElement_branch1(q_candidate_Is_Element_AVATAR: i32, q_candidate_Is_Element_GLOBAL: i32) -> i32 {
+    gates_any(q_candidate_Is_Element_AVATAR, q_candidate_Is_Element_GLOBAL)
+}
+
+priv fn gates_rule_TempCommand_adjustElement_branch1(q_currentProfile_sender_bPlayer: i32, q_hasPermission_sender: i32, q_hasPermission_sender_delta_Over_0_extend_reduce: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_currentProfile_sender_bPlayer), gates_not(q_hasPermission_sender)), gates_not(q_hasPermission_sender_delta_Over_0_extend_reduce))
+}
+
+priv fn gates_rule_TempCommand_getTabCompletion_branch1(q_args_size_AtLeast_4: i32, q_sender_hasPermission_bending_command_temp: i32) -> i32 {
+    gates_any(q_args_size_AtLeast_4, gates_not(q_sender_hasPermission_bending_command_temp))
+}
+
+priv fn gates_rule_TempCommand_getTabCompletion_branch2(q_args_isEmpty: i32, q_action_isEmpty: i32, q_sender_hasPermission_bending_command_temp_action: i32) -> i32 {
+    gates_all(gates_not(q_args_isEmpty), gates_any(q_action_isEmpty, gates_not(q_sender_hasPermission_bending_command_temp_action)))
+}
+
+priv fn gates_rule_ToggleCommand_execute_branch1(q_args_isEmpty: i32, q_hasPermission_sender: i32, q_isPlayer_sender: i32) -> i32 {
+    gates_all(q_args_isEmpty, gates_any(gates_not(q_hasPermission_sender), gates_not(q_isPlayer_sender)))
+}
+
+priv fn gates_rule_ToggleCommand_execute_branch2(q_args_size_Is_1: i32, q_args_getFirst_equalsIgnoreCase_all: i32, q_hasPermission_sender: i32) -> i32 {
+    gates_all(gates_all(q_args_size_Is_1, gates_not(q_args_getFirst_equalsIgnoreCase_all)), gates_not(q_hasPermission_sender))
+}
+
+priv fn gates_rule_ToggleCommand_execute_branch3(q_target_Absent: i32, q_target_hasMetadata_NPC: i32, q_Player_sender_canSee_target: i32) -> i32 {
+    gates_any(gates_any(q_target_Absent, q_target_hasMetadata_NPC), gates_not(q_Player_sender_canSee_target))
+}
+
+priv fn gates_rule_ToggleCommand_getTabCompletion_branch1(q_args_size_AtLeast_2: i32, q_sender_hasPermission_bending_command_toggle: i32) -> i32 {
+    gates_any(q_args_size_AtLeast_2, gates_not(q_sender_hasPermission_bending_command_toggle))
+}
+
+priv fn gates_rule_WhoCommand_execute_branch1(q_hasPermission_sender: i32, q_correctLength_sender_args_size_0_1: i32) -> i32 {
+    gates_any(gates_not(q_hasPermission_sender), gates_not(q_correctLength_sender_args_size_0_1))
+}
+
+priv fn gates_rule_WhoCommand_whoPlayer_branch1(q_player_isOnline: i32, q_player_hasPlayedBefore: i32) -> i32 {
+    gates_all(gates_not(q_player_isOnline), gates_not(q_player_hasPlayedBefore))
+}
+
+priv fn gates_rule_WhoCommand_whoPlayer_branch2(q_canReply_sender: i32, q_currentProfile_sender_bPlayer: i32) -> i32 {
+    gates_any(gates_not(q_canReply_sender), gates_not(q_currentProfile_sender_bPlayer))
+}
+
+priv fn gates_rule_WhoCommand_whoPlayer_branch3(q_bPlayer_getElements_isEmpty: i32, q_bPlayer_hasElement_Element_ENERGY: i32, q_blockedSubs_isEmpty: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_bPlayer_getElements_isEmpty), q_bPlayer_hasElement_Element_ENERGY), gates_not(q_blockedSubs_isEmpty))
+}
+
+priv fn gates_rule_WhoCommand_getTabCompletion_branch1(q_args_size_AtLeast_1: i32, q_sender_hasPermission_bending_command_who: i32) -> i32 {
+    gates_any(q_args_size_AtLeast_1, gates_not(q_sender_hasPermission_bending_command_who))
+}

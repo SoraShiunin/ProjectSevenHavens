@@ -1,0 +1,246 @@
+// Metal control and restitution, travelling armor pairs and terrain sensing.
+// Emit a complete clearance sweep, inclusive of the caster and destination.
+// Border, collision and protection callbacks consume these points in order.
+pub fn iron_sweep(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, length: f64, mut points: [f64]) -> i32 {
+    if !std.f64.is_finite(length) || length < 0.00001 || length > 64.0 { return 0 }
+    let steps = rock_ceil(length / 0.2).to_u64()
+    if points.len() < (steps+1)*3 { return 0 }
+    for i in 0..=steps {
+        let t = i.to_f64() / steps.to_f64()
+        points[3*i] = x + dx*t
+        points[3*i+1] = y + dy*t
+        points[3*i+2] = z + dz*t
+    }
+    ((steps+1)*3).to_i32()
+}
+
+// A loose ingot counts toward the inspection cap before a protection veto.
+// The force may close the gap but never overshoots a nearby player.
+pub fn iron_attract(x: f64, y: f64, z: f64, radius: i32, speed: f64, checked_count: i32, mut motion: [f64]) -> i32 {
+    let square = x*x + y*y + z*z
+    if square > (radius*radius).to_f64() || square < 0.00000001 { return 0 }
+    if checked_count >= 128 || motion.len() < 4 { return -1 }
+    let factor = rock_min(speed / std.f64.sqrt(square), 1.0)
+    motion[0] = x*factor
+    motion[1] = y*factor
+    motion[2] = z*factor
+    motion[3] = speed*speed + 0.000001
+    checked_count + 1
+}
+
+// The entire path to the aim point must be clear even when the movement
+// permitted during this tick is only a fraction of that path.
+pub fn iron_control(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, cx: f64, cy: f64, cz: f64, reach: f64, configured: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 6 { return false }
+    let speed = rock_clamp(configured, 0.0, 2.0)
+    let extent = rock_min(reach, 6.0)
+    let vx = x + dx*extent - cx
+    let vy = y + dy*extent - cy
+    let vz = z + dz*extent - cz
+    let squared = vx*vx + vy*vy + vz*vz
+    if !(squared > 0.001) { return false }
+    frame[0] = vx
+    frame[1] = vy
+    frame[2] = vz
+    if squared > speed*speed {
+        let length = std.f64.sqrt(squared)
+        frame[3] = vx / length * speed
+        frame[4] = vy / length * speed
+        frame[5] = vz / length * speed
+    } else {
+        frame[3] = vx
+        frame[4] = vy
+        frame[5] = vz
+    }
+    true
+}
+
+// Control priority at the start of the selected slot's tick.
+// A changed slot or a missing band cancels acquisition before ray tracing.
+pub fn iron_lock(sneak: bool, deadline: i64, same_slot: bool, wrapped: bool) -> i32 {
+    if !sneak { return 1 }
+    if deadline < 0 { return 0 }
+    if !same_slot || !wrapped { return 2 }
+    3
+}
+
+// Check the live deadline again after sight checks. A callback can cancel
+// acquisition. A positive remainder also drives the contracting warning ring.
+@overflow(wrap)
+pub fn iron_windup(now: i64, deadline: i64, reachable: bool) -> i64 {
+    if !reachable || deadline < 0 { return -1 }
+    if now >= deadline { return 0 }
+    deadline - now
+}
+
+// Return the wrap lifetime and advance only empty, released casts toward expiry.
+@overflow(wrap)
+pub fn iron_lifetime(duration_ms: i32, empty: bool, idle: i32, mut clock: [i32]) -> i32 {
+    let duration = std.num.clamp(rock_ceil(duration_ms.to_f64()/50.0), 1, 1200)
+    if clock.len() > 0 {
+        let elapsed = if empty { idle + 1 } else { idle }
+        clock[0] = elapsed
+        if empty && elapsed > 20 && elapsed > duration { return -1 }
+    }
+    duration
+}
+
+// A full stack refreshes its lease but does not consume another ingot.
+// Build the corresponding equipment mask in Bukkit slot order.
+pub fn iron_bands(previous: i32, hit: bool, four: bool, mut slots: [i32]) -> i32 {
+    if slots.len() < 4 { return 0 }
+    let cap: i32 = if four { 4 } else { 3 }
+    let count = if !hit { previous } else if previous >= cap { cap } else { previous+1 }
+    for i in 0..4 {
+        slots[i] = if count >= 4 - i.to_i32() { 1 } else { 0 }
+    }
+    count
+}
+
+// Preserve the full balance across vetoed drops and partial inventory returns.
+pub fn iron_balance(due: i64, refund: i32, delivered: i32, max_stack: i32, mut attempt: [i32]) -> i64 {
+    let credit = refund.to_i64()
+    let maximum: i64 = 9223372036854775807
+    let balance: i64 = if due < 0 { 0 } else { due }
+    if credit > 0 { balance = if balance > maximum-credit { maximum } else { balance+credit } }
+    if delivered > 0 { balance -= delivered.to_i64() }
+    if attempt.len() > 0 { attempt[0] = if balance > max_stack.to_i64() { max_stack } else { balance.to_i32() } }
+    balance
+}
+
+// Split the formation speed into at most half-block steps. Clearance of
+// each sampled pair is checked before requesting the next advance.
+pub fn iron_formation(distance_sq: f64, reach: f64, configured: f64, mut position: [f64]) -> i32 {
+    if distance_sq > reach*reach || position.len() < 4 { return 0 }
+    let speed = rock_clamp(configured, 0.1, 2.0)
+    if !std.f64.is_finite(speed) { return 0 }
+    let samples = rock_ceil(speed / 0.5)
+    position[3] = speed / samples.to_f64()
+    samples
+}
+
+pub fn iron_pair(x: f64, y: f64, z: f64, eye_x: f64, eye_y: f64, eye_z: f64, vertical: i32, own_lower: bool, was_open: bool, clear: bool, mut point: [f64]) -> bool {
+    if point.len() < 4 { return false }
+    let step = point[3]
+    let climb = if own_lower { was_open } else { clear }
+    if vertical != 0 && climb {
+        point[0] = x + 0.0
+        point[1] = y + vertical.to_f64()*step
+        point[2] = z + 0.0
+    } else {
+        let dx = eye_x - x
+        let dy = eye_y - y
+        let dz = eye_z - z
+        let sq = dx*dx + dy*dy + dz*dz
+        if sq > step*step {
+            let norm = std.f64.sqrt(sq)
+            dx = dx / norm * step
+            dy = dy / norm * step
+            dz = dz / norm * step
+        }
+        point[0] = x + dx
+        point[1] = y + dy
+        point[2] = z + dz
+    }
+    true
+}
+
+// Expiry precedes absorption updates. A cancelled formation is free,
+// a completed or exhausted suit pays cooldown before the armor is removed.
+pub fn iron_armor(now: i64, duration: i64, formed: bool, refreshed: bool, active: bool, hearts: f64, visible: bool) -> i32 {
+    let ticks: i64 = if duration <= 0 { 0 } else { 1 + (duration - 1)/50 }
+    if now >= ticks { return if formed { 1 } else { 0 } }
+    if !formed { return 2 }
+    if !refreshed { return 3 }
+    if !active || hearts < 0.9 || !visible { return 1 }
+    4
+}
+
+// Validate every field of the absorption effect before spending its pool.
+// A replacement or stronger external shield belongs to the player.
+pub fn iron_shield(level: i32, expected: i32, ambient: bool, particles: bool, icon: bool, infinite: bool, remaining: i32, duration: i32, current: f64, hearts: f64) -> bool {
+    level == expected && !ambient && !particles && !icon && !infinite && remaining <= duration && current <= hearts + 0.00001
+}
+
+// The effective radius also sets the reach of earth-activity perception,
+// contact renewal and wave admission. Compute the staggered scan on the
+// ability clock, but always advance existing waves before scanning actors.
+@overflow(wrap)
+pub fn iron_perception(tick: i64, entity_id: i32, blind: bool, sand: bool, activity: bool, radius: f64, blind_factor: f64, sand_factor: f64, mut scan: [f64]) -> i32 {
+    if scan.len() < 2 { return -1 }
+    let reach = radius
+    if blind { reach *= blind_factor }
+    if sand { reach *= sand_factor }
+    reach = rock_clamp(reach, 1.0, 115.0)
+    if !std.f64.is_finite(reach) { return -1 }
+    scan[0] = reach
+    scan[1] = reach*reach
+    if (tick + entity_id.to_i64()) % 3 != 0 { return 0 }
+    if blind && activity { 2 } else { 1 }
+}
+
+// Filter and sort a single nearby-entity snapshot. Stable equal distances
+// preserve the host iteration order. NaN sorts last like Double.compare.
+pub fn iron_contacts(distances: [f64], size: i32, reach_sq: f64, mut order: [i32]) -> i32 {
+    if size < 0 || size.to_u64() > distances.len() || size.to_u64() > order.len() { return 0 }
+    let count: u64 = 0
+    for i in 0..size.to_u64() {
+        let d = distances[i]
+        if d > reach_sq { continue }
+        let pos = count
+        while pos > 0 {
+            let prev = order[pos-1]
+            let prior = distances[prev.to_u64()]
+            if d != d || prior <= d { break }
+            order[pos] = prev
+            pos -= 1
+        }
+        order[pos] = i.to_i32()
+        count += 1
+    }
+    count.to_i32()
+}
+
+// A contour tries the ledge above, the lip ahead and then up to 31 cells
+// below the new horizontal position. Never inspect beyond the first solid
+// or unavailable cell. A flat ray advances before reading its first cell.
+pub fn iron_contour(x: f64, y: f64, z: f64, dx: f64, dz: f64, follow: bool, mut points: [f64]) -> i32 {
+    if points.len() < 3 { return 0 }
+    let nx = x + dx
+    let nz = z + dz
+    if !follow {
+        points[0] = nx
+        points[1] = y + 0.0
+        points[2] = nz
+        return 3
+    }
+    if points.len() < 102 { return 0 }
+    points[0] = x
+    points[1] = y
+    points[2] = z
+    points[3] = x + 0.0
+    points[4] = y + 1.0
+    points[5] = z + 0.0
+    points[6] = nx + 0.0
+    points[7] = y + 0.0 + 1.0
+    points[8] = nz + 0.0
+    let level = y + 0.0
+    for i in 3..34 {
+        points[i*3] = nx
+        points[i*3+1] = level
+        points[i*3+2] = nz
+        level -= 1.0
+    }
+    102
+}
+
+// Screen sight lines against the maximum observation radius. The host checks
+// all chunks in the enclosing rectangle, including diagonal corner neighbors.
+pub fn iron_sight(distance: f64, ax: i32, az: i32, bx: i32, bz: i32, mut bounds: [i32]) -> bool {
+    if bounds.len() < 4 || distance < 0.01 || distance > 117.0 { return false }
+    bounds[0] = std.num.min(ax, bx)
+    bounds[1] = std.num.max(ax, bx)
+    bounds[2] = std.num.min(az, bz)
+    bounds[3] = std.num.max(az, bz)
+    true
+}

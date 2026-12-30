@@ -11,11 +11,18 @@ const crypto = require('node:crypto');
 const { Client, wait } = require('./protocol/client.cjs');
 const { offlineId } = require('./protocol/wire.cjs');
 
+// Use only the two known offline distributions, selected before creating any server.
+const releases = {
+  'dfe27886121b411bcb222d4fb5d2adf2b9adc85629db3d3db4474f79a64ee13d': { protocol: 777, banner: '4665-Spigot-bed90fc-227878d (MC: 26.3)' },
+  '0e63d4b974baeb30238d8db9aecba9249b0d5066e2917359b62575621cb5c8af': { protocol: 779, banner: '4682-Spigot-1e5f116-0b284fe (MC: 26.4.1)' },
+};
 const specs = {
   owner: { auto: true, ok: 'OWNER_SETTINGS GENERATION_AND_RELOAD_PASS', restart: 'OWNER_SETTINGS RESTART_AND_RELOAD_PASS' },
   recovery: { ok: 'RECOVERY_CHECK SEED_PASS', restart: 'RECOVERY_CHECK RESTART_PASS' },
   stamina: { auto: true, ok: 'STAMINA_REGRESSION PASS' },
   config: { noHarness: true },
+  badsettings: { noHarness: true, reject: 'Cannot load presets.yml (InvalidConfigurationException)' },
+  blockedlibrary: { noHarness: true, reject: 'Blood is required. Cannot enable ProjectSevenHavens.' },
   storage: { noHarness: true },
   profile: { ops: 1, ok: 'PROFILE_CHECK RECONNECT_PASS', helpers: ['FeedbackChecks'] },
   packet: { ops: 1 },
@@ -26,8 +33,14 @@ const specs = {
   water: { ops: 2, ok: 'WATERCHECK COMPLETE' },
   spirit: { ok: 'SPIRIT_CHECK PASS' },
   fields: { ok: 'FIELDS_CHECK PASS' },
-  elements: { ops: 2, ok: 'ELEMENTS_CHECK PASS' },
+  elements: { ops: 2, ok: 'ELEMENTS_CHECK PASS', helpers: ['RegistrySimulation','TeamSimulation'] },
+  extended: { ops: 2, ok: 'WILDS_CHECK PASS', timeout: 360, harness: 'wilds' },
   wilds: { ops: 2, ok: 'WILDS_CHECK PASS', timeout: 360, helpers: [
+    'TeamWaterChecks', 'TeamGuardChecks', 'TeamFlameChecks', 'TeamEarthChecks',
+    'UndertowChecks', 'AirExtraChecks', 'ChiExtraChecks', 'EarthExtraChecks',
+    'FireExtraChecks', 'WaterExtraChecks', 'DarkCastChecks', 'DarkStateChecks',
+    'LightCastChecks', 'LightStateChecks', 'PrimalChecks', 'SpiritMotionChecks',
+    'SpiritExtraChecks',
     'RosterChecks', 'AirChecks', 'TideChecks', 'IceChecks', 'BloodChecks', 'EarthChecks',
     'ShapeChecks', 'MetalChecks', 'FireChecks', 'HeatChecks', 'ChiChecks', 'AvatarChecks',
   ] },
@@ -45,7 +58,8 @@ function selectSuites(args) {
 const selected = selectSuites(process.argv.slice(2));
 const displayCoverage = process.env.PSH_TEST_DISPLAY_COVERAGE === '1';
 const target = path.resolve(__dirname, '../target');
-const pluginVersion = '1.2.0';
+const pluginVersion = '2.0.0';
+const bloodVersion = '0.5.1';
 const plugin = path.join(target, `ProjectSevenHavens-${pluginVersion}.jar`);
 const javaArgs = [
   '-Xms192M', '-Xmx1088M', '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=3', '-XX:TieredStopAtLevel=1',
@@ -135,13 +149,13 @@ function observeNativeFragment(client) {
   };
 }
 
-// The first Combustion launch is the stock straight shot. Its white forehead flash
+// The first Combustion launch is the stock straight shot. Its two launch sparks
 // and the next fixture teleport share the particle stream's ordering, unlike stdout.
 function observeCombustion(client) {
   const rays = [];
   let launch, finished = false;
-  client.on('dust', ({ rgb, size, point }) => {
-    if (rgb !== 0xffffff || Math.abs(size - .65) > .001 || Math.abs(point[0] - 7.5) > .001
+  client.on('firework', ({ count, spread, point }) => {
+    if (count !== 2 || spread.some(n => n !== 0) || Math.abs(point[0] - 7.5) > .001
         || Math.abs(point[2] - 4.85) > .001) return;
     if (launch) finished = true;
     else launch = point;
@@ -185,7 +199,8 @@ function observeWilds(clients, read) {
   const [a, b] = clients;
   const circles = clients.map(observeCombustion);
   const readings = new Map(clients.map(client => [client, new Set()]));
-  let floor, sounds = 0;
+  let floor, sounds = 0, sonicPhase = 'waiting';
+  const sonicSamples = [];
   for (const client of clients) {
     client.on('teleport', ({ x, y, z }) => {
       if (!client.ready || !client.loaded || client.closing) return;
@@ -204,11 +219,20 @@ function observeWilds(clients, read) {
       if (channel === 'actionbar' && text === 'Health: 12.0 / 20.0') readings.get(client).add('health');
     });
   }
+  // The console can flush both markers before the socket is drained, or after it.
+  // Use only AuditOne's ordered packets to decide which sounds belong to this pulse.
+  a.on('message', (message, channel) => {
+    if (channel !== 'chat') return;
+    const text = message.replace(/§./g, '');
+    if (text === 'WILDS_CHECK SONIC_BEGIN') sonicPhase = 'flying';
+    if (text === 'WILDS_CHECK SONIC_END' && sonicPhase === 'flying') sonicPhase = 'ended';
+  });
   a.on('sound', ({ point: [x, y, z], volume, pitch }) => {
+    if (sonicPhase !== 'flying') return;
+    if (sonicSamples.length < 8) sonicSamples.push([x, y, z, volume, pitch]);
     // The packet stores positions in eighths of a block.
     if (volume === 1 && pitch === 0 && Math.abs(x - 7.5) <= .15 && y > floor + 2 && y < floor + 3
-        && z >= 5.35 && z <= 8.65 && read().includes('WILDS_CHECK SONIC_BEGIN')
-        && !read().includes('WILDS_CHECK SONIC_END')) sounds++;
+        && z >= 5.35 && z <= 8.65) sounds++;
   });
   const steps = new Set(['SCOUT_STEP', 'PATH_STEP']);
   let offset = read().length;
@@ -235,7 +259,9 @@ function observeWilds(clients, read) {
     }
     if (!problems.length) console.log('Combustion on both clients: 2 circles of 20 cloud rays, 18 degrees apart');
     if (steps.size) problems.push('Missing client step ' + [...steps].join(', '));
-    if (!sounds || !read().includes('WILDS_CHECK SONIC_END')) problems.push('Missing SonicBlast pulse sound');
+    if (!/WILDS_CHECK SONIC_BEGIN[\s\S]*WILDS_CHECK SONIC_END/.test(read()) || sonicPhase !== 'ended')
+      problems.push('Incomplete SonicBlast markers, client phase ' + sonicPhase);
+    if (!sounds) problems.push('Missing SonicBlast pulse sound, samples ' + JSON.stringify(sonicSamples));
     if (!/WILDS_CHECK READ_BEGIN[\s\S]*WILDS_CHECK READ_END/.test(read())
         || readings.get(a).size !== 3 || readings.get(b).size) problems.push('Incorrect private ChiReading delivery');
     console.log('Wilds client steps', 2 - steps.size, 'SonicBlast pulse sounds', sounds,
@@ -245,23 +271,48 @@ function observeWilds(clients, read) {
   return { movement, verify };
 }
 
+// Inspect the two release resources independently of BloodGeometry. Only the
+// current platform's library should appear in each disposable plugin folder.
+function inspectLibraries(dir, tools) {
+  const windows = process.platform === 'win32';
+  check(process.arch === 'x64' && (windows || process.platform === 'linux'),
+    'Use an x64 Node.js and JDK on Windows or Linux');
+  tools('jar', ['xf', plugin, 'havens.dll', 'libhavens.so']);
+  const dll = fs.readFileSync(path.join(dir, 'havens.dll'));
+  const so = fs.readFileSync(path.join(dir, 'libhavens.so'));
+  const pe = dll.length >= 64 ? dll.readUInt32LE(60) : 0;
+  check(pe >= 64 && pe + 24 <= dll.length && dll.readUInt16LE(0) === 0x5a4d
+    && dll.readUInt32LE(pe) === 0x4550 && dll.readUInt16LE(pe + 4) === 0x8664
+    && (dll.readUInt16LE(pe + 22) & 0x2000), 'Expected a Windows x64 havens.dll');
+  check(so.length >= 64 && so.readUInt32BE(0) === 0x7f454c46 && so[4] === 2 && so[5] === 1
+    && so.readUInt16LE(16) === 3 && so.readUInt16LE(18) === 62, 'Expected a Linux x64 libhavens.so');
+  const digest = crypto.createHash('sha256').update(windows ? dll : so).digest('hex');
+  const stem = windows ? 'havens' : 'libhavens';
+  const suffix = windows ? '.dll' : '.so';
+  const file = stem + '-' + bloodVersion + '-' + digest + suffix;
+  return { file, digest, platform: windows ? 'Windows x64' : 'Linux x64' };
+}
+
 function prepare() {
   check(selected.every(name => Object.hasOwn(specs, name)), 'Choose from ' + Object.keys(specs).join(', '));
   check(process.env.JAVA_HOME && process.env.PSH_TEST_SPIGOT && process.env.PSH_TEST_EULA,
     'Set JAVA_HOME, PSH_TEST_SPIGOT and PSH_TEST_EULA as described in docs/spigot-validation.md');
-  check(fs.existsSync(plugin), 'Package the plugin with Maven first');
+  check(fs.existsSync(plugin), 'Run python build.py package first');
   const spigot = path.resolve(process.env.PSH_TEST_SPIGOT);
   const eula = fs.readFileSync(process.env.PSH_TEST_EULA, 'utf8');
   const properties = eula.split(/\r?\n/).map(line => line.trim()).filter(line => line && !/^[#!]/.test(line));
   check(properties.length === 1 && properties[0] === 'eula=true', 'Supply your own accepted eula.txt');
   const sha = hash(plugin);
   const serverHash = hash(spigot);
+  check(Object.hasOwn(releases, serverHash), 'Unexpected Spigot distribution');
   const dir = fs.mkdtempSync(path.join(target, 'spigot-checks-'));
   console.log('Disposable files', dir);
   console.log('Spigot SHA-256', serverHash, '\nPlugin SHA-256', sha);
   const tools = (app, args) => cp.execFileSync(bin(app), args, { cwd: dir, stdio: 'inherit', windowsHide: true });
   tools('java', ['-version']);
-  const suites = selected.filter(name => !specs[name].noHarness);
+  const library = inspectLibraries(dir, tools);
+  console.log('Blood', bloodVersion, library.platform, 'SHA-256', library.digest);
+  const suites = [...new Set(selected.filter(name => !specs[name].noHarness).map(name => specs[name].harness || name))];
   if (suites.length) {
     tools('jar', ['xf', spigot, 'META-INF/libraries']);
     if (displayCoverage) suites.push('display');
@@ -283,7 +334,7 @@ function prepare() {
       tools('jar', ['cf', name + '.jar', '-C', home, 'plugin.yml', ...classes.map(f => 'checks/' + f)]);
     }
   }
-  return { dir, eula, sha, serverHash, spigot };
+  return { dir, eula, sha, serverHash, spigot, library };
 }
 
 const assignedPorts = new Set();
@@ -308,7 +359,7 @@ async function copyVerified(from, to, digest) {
   check(h.digest('hex') === digest, 'Artifact changed during checks');
 }
 
-async function run(name, { dir, sha, spigot, serverHash, eula }) {
+async function run(name, { dir, sha, spigot, serverHash, eula, library }) {
   const spec = specs[name];
   const port = await freePort();
   const home = fs.mkdtempSync(path.join(dir, name + '-'));
@@ -317,9 +368,19 @@ async function run(name, { dir, sha, spigot, serverHash, eula }) {
   const dest = path.join(plugins, name === 'config' ? 'ProjectSevenHavens+audit.jar' : path.basename(plugin));
   await copyVerified(plugin, dest, sha);
   await copyVerified(spigot, path.join(home, 'spigot.jar'), serverHash);
-  if (!spec.noHarness) copy(path.join(dir, name + '.jar'), path.join(plugins, name + 'Check.jar'));
+  if (!spec.noHarness) copy(path.join(dir, (spec.harness || name) + '.jar'), path.join(plugins, name + 'Check.jar'));
   if (displayCoverage && !spec.noHarness) copy(path.join(dir, 'display.jar'), path.join(plugins, 'DisplayCoverage.jar'));
   if (name === 'storage') require('./protocol/storage.cjs').seed(home);
+  if (spec.reject) {
+    const data = path.join(plugins, 'ProjectSevenHavens');
+    fs.mkdirSync(data);
+    if (name === 'badsettings') {
+      put(data, 'presets.yml', 'Presets: [unclosed\n');
+    } else {
+      // A directory at the exact host library path must prevent startup.
+      fs.mkdirSync(path.join(data, library.file));
+    }
+  }
   if (name === 'stamina') {
     const data = path.join(plugins, 'ProjectSevenHavens');
     fs.mkdirSync(data);
@@ -342,7 +403,7 @@ async function run(name, { dir, sha, spigot, serverHash, eula }) {
   put(home, 'spigot.yml', 'settings:\n  bungeecord: false\nworld-settings:\n  default:\n    verbose: false\n');
   for (const phase of spec.restart ? [1, 2] : [1]) {
     check(!stopping, 'Interrupted');
-    await pass({ name, spec, phase, port, home, dir, sha });
+    await pass({ name, spec, phase, port, home, dir, sha, serverHash, library });
   }
 }
 
@@ -353,7 +414,7 @@ function fixtureReporter(name, tag, write = console.error) {
   const failure = marker && new RegExp('\\b' + marker + ' (FAIL(?:ED)?|PARTIAL|rejected|assertion)\\b');
   let reported = false, located = false;
   return line => {
-    if (name === 'wilds') {
+    if (name === 'wilds' || name === 'extended') {
       const progress = /\bWILDS_CHECK (?:MEASURE|PROGRESS) groups=\d+\/\d+ (?:stages=\d+ )?ticks=\d+ failures=\d+/.exec(line);
       if (progress) console.log(progress[0]);
       const group = /\bWILDS_CHECK assertion ([A-Za-z0-9 ._(),+'-]{1,100}) \/ ([A-Za-z0-9 ._(),+'/-]{1,180}) \|/.exec(line);
@@ -381,7 +442,8 @@ function fixtureReporter(name, tag, write = console.error) {
   };
 }
 
-async function pass({ name, spec, phase, port, home, dir, sha }) {
+async function pass({ name, spec, phase, port, home, dir, sha, serverHash, library }) {
+  const { protocol, banner } = releases[serverHash];
   const tag = phase === 1 ? name : name + '-restart';
   const expect = phase === 1 ? spec.ok : spec.restart;
   const props = fs.readFileSync(path.join(home, 'server.properties'), 'utf8').split(/\r?\n/);
@@ -430,14 +492,41 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
     }
   }
 
-  const report = { name: tag, sha, server: path.basename(home), started: new Date().toISOString() };
+  const report = { name: tag, sha, serverHash, server: path.basename(home), started: new Date().toISOString() };
   const botFile = path.join(home, 'client.jsonl');
   try {
     await until(/Done \(|OWNER_SETTINGS |STAMINA_REGRESSION /, 240);
     check(serverLog.includes('127.0.0.1:' + port), 'Server did not bind to the selected loopback port');
-    check(serverLog.includes('Spigot version 4665-Spigot-bed90fc-227878d (MC: 26.3)'), 'Unexpected Spigot build');
+    check(serverLog.includes('Spigot version ' + banner), 'Unexpected Spigot build');
     check(serverLog.includes(`Enabling ProjectSevenHavens v${pluginVersion}`), `PSH v${pluginVersion} did not enable`);
-    if (spec.auto) {
+    const data = path.join(home, 'plugins', 'ProjectSevenHavens');
+    if (!spec.reject) {
+      const active = /Blood (\S+) active \(([^,]+), [1-9]\d* gameplay functions\)\./.exec(serverLog);
+      check(active && active[1] === bloodVersion && active[2] === library.platform,
+        'Missing Blood activation for ' + library.platform);
+      const files = fs.readdirSync(data).filter(f => /\.(dll|so)$/i.test(f));
+      const extracted = path.join(data, library.file);
+      check(files.length === 1 && files[0] === library.file && fs.lstatSync(extracted).isFile()
+        && hash(extracted) === library.digest, 'Wrong or missing extracted Blood library');
+    }
+    if (spec.reject) {
+      const rejected = serverLog.indexOf(spec.reject);
+      check(rejected >= 0 && serverLog.indexOf('Disabling ProjectSevenHavens', rejected) > rejected
+        && !/Blood \S+ active \(/.test(serverLog) && !serverLog.includes('Unable to initialize ProjectSevenHavens'),
+        'Expected an explicit refusal before any gameplay started');
+      const files = fs.readdirSync(data);
+      check(files.length === 1, 'Startup created extra data after rejection');
+      if (name === 'badsettings') {
+        check(files[0] === 'presets.yml' && fs.readFileSync(path.join(data, files[0]), 'utf8') === 'Presets: [unclosed\n',
+          'Invalid presets file was replaced');
+      } else {
+        check(files[0] === library.file && fs.lstatSync(path.join(data, files[0])).isDirectory()
+          && fs.readdirSync(path.join(data, files[0])).length === 0
+          && serverLog.includes('Native file differs from the bundled library.'),
+          'Unexpected library contents or failure reason');
+      }
+      console.log('PSH_STARTUP_REFUSAL_PASS', name);
+    } else if (spec.auto) {
       await until(/_PASS|STAMINA_REGRESSION PASS|Stopping server|AssertionError|REGRESSION FAILED/, 55);
       for (let i = 0; i < 350 && !gone && !stopping; i++) await wait(100);
       check(gone && serverLog.includes(expect), 'Missing shutdown or marker ' + expect);
@@ -448,18 +537,23 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
       } else if (name === 'config') {
         await require('./protocol/config.cjs')({ home, cmd, until, read, wait, check });
       } else {
-        for (const name of clients) clientsHere.push(new Client({ name, port, timeout: 60000 }));
+        for (const name of clients) clientsHere.push(new Client({ name, port, timeout: 60000, protocol }));
         const [a, b] = clientsHere;
         const actionBars = new Map(clientsHere.map(client => [client, []]));
         const cards = [];
         const welcomes = new Set();
+        const listening = [];
         const activity = new Map(clientsHere.map(client => [client, []]));
         const wilds = name === 'wilds' ? observeWilds(clientsHere, read) : null;
         if (wilds) movement = wilds.movement;
         if (name === 'earth') {
           for (const client of clientsHere) {
-            client.on('dust', e => {
-              if (e.rgb === 0xf2873a && Math.abs(e.size - .8) < .001) activity.get(client).push(e.point);
+            // Tremorsense.activity sends a single private DUST_PLUME with a distinctive spread.
+            client.on('dustPlume', e => {
+              if (e.count === 1 && [.07, .06, .07].every((v, i) => Math.abs(e.spread[i] - v) < .001)) {
+                activity.get(client).push(e.point);
+                fs.appendFileSync(botFile, JSON.stringify({ name: client.name, type: 'tremorActivity', value: e }) + '\n');
+              }
             });
           }
           movement = setInterval(() => {
@@ -477,10 +571,22 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
           if (serverLog.includes('ELEMENTS_CHECK SURF_START') && !serverLog.includes('ELEMENTS_CHECK SURF_END')
               && Math.abs(e.volume - .28) < .001) surfSounds.push(e);
         });
+        const plantSounds = [];
+        let plantPhase = 0;
+        if (name === 'extended') {
+          a.on('message', (message, channel) => {
+            if (channel !== 'chat') return;
+            if (message === 'WILDS_CHECK PLANT_AUDIO_BEGIN') plantPhase = 1;
+            if (message === 'WILDS_CHECK PLANT_AUDIO_END' && plantPhase === 1) plantPhase = 2;
+          });
+          a.on('sound', e => {
+            if (plantPhase === 1 && e.point[0] === 9.125) plantSounds.push(e);
+          });
+        }
         const rapidSounds = [], rapidParticles = [];
         if (name === 'combat') {
           b.on('sound', e => {
-            if (e.holder === 1312 && e.category === 7 && Math.abs(e.volume - .58) < .001) rapidSounds.push(e);
+            if (e.holder === (protocol === 779 ? 933 : 1312) && e.category === 7 && Math.abs(e.volume - .58) < .001) rapidSounds.push(e);
           });
           b.on('crit', e => {
             if (e.count === 5 && Math.abs(e.spread[0] - .055) < .001) rapidParticles.push(e);
@@ -492,6 +598,9 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
               const event = { name: client.name, type, value, channel };
               if (name === 'profile' && type === 'message' && channel === 'chat'
                   && value.replace(/§./g, '') === 'Thanks for using ProjectSevenHavens for Bending') welcomes.add(client);
+              if (name === 'extended' && type === 'message' && channel === 'chat'
+                  && /^(?:No strong vibration\.|Strong vibration .+\.)$/.test(value.replace(/§./g, '')))
+                listening.push([client, value.replace(/§./g, '')]);
               if (channel === 'actionbar' && type === 'message') actionBars.get(client).push(value.replace(/§./g, ''));
               fs.appendFileSync(botFile, JSON.stringify(event) + '\n');
             });
@@ -531,6 +640,7 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
                 case 'HELP': if (abilities.has(arg)) a.command('b help ' + arg); break;
                 case 'SLOT': if (/^[1-9]$/.test(arg)) a.slot(Number(arg) - 1); break;
                 case 'PUNCH': a.punch(); break;
+                case 'BANK': a.tapBlock(7, Math.floor(a.position.y) - 1, 8, 2); break;
                 case 'GROUNDSTONE': a.tapBlock(7, Math.floor(a.position.y) - 1, 7, 1); break;
                 case 'WALL': a.tapBlock(7, Math.floor(a.position.y) + 1, 9, 2); break;
                 case 'LEAVES': a.tapBlock(5, Math.floor(a.position.y), 8, 2); break;
@@ -556,9 +666,9 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
           await require('./protocol/packet.cjs')({ cmd, until, read, wait, check, a, b });
         } else {
           let from = serverLog.length;
-          cmd(name + 'check start');
+          cmd(name === 'extended' ? 'wildscheck extended' : name + 'check start');
           if (name === 'elements') {
-            const ready = await until(/ELEMENTS_CHECK (?:DISCONNECT_READY|FAILED|rejected)/, 190, from);
+            const ready = await until(/ELEMENTS_CHECK (?:DISCONNECT_READY|FAILED|rejected)/, 230, from);
             check(ready === 'ELEMENTS_CHECK DISCONNECT_READY', ready);
             check(a.ready && b.ready, 'Missing clients before quit test');
             clearInterval(movement);
@@ -586,13 +696,24 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
           }
           // Combat logs individual assertions before it restores the fixtures and emits the final status.
           const failure = name === 'combat' ? 'COMBATCHECK FAILED\\b'
-            : name === 'wilds' ? 'WILDS_CHECK FAILED\\b'
+            : (name === 'wilds' || name === 'extended') ? 'WILDS_CHECK FAILED\\b'
             : '(?:PROFILE_CHECK|MOBILITY_CHECK|SPIRIT_CHECK|WATERCHECK|RECOVERY_CHECK|EARTH_CHECK|PROJECTILE_CHECK|FIELDS_CHECK|ELEMENTS_CHECK) (?:FAILED|PARTIAL|FAIL\\b|rejected)';
           const result = await until(new RegExp(expect + '|' + failure), spec.timeout ?? (name === 'earth' ? 245 : 180), from);
           await wait(850);
           const problems = wilds ? wilds.verify() : [];
           if (result !== expect) problems.unshift(result + ' (wanted ' + expect + ')');
           check(!problems.length, problems.join(', '));
+          if (name === 'extended') {
+            check(/WILDS_CHECK LISTEN_BEGIN[\s\S]*WILDS_CHECK LISTEN_END/.test(serverLog)
+              && listening.length === 1 && listening[0][0] === a && listening[0][1] === 'Strong vibration ahead.',
+              'Missing, duplicate or public Ground Listening direction');
+            console.log('Ground Listening delivered the correct bearing once and only to the caster');
+            check(plantPhase === 2 && plantSounds.length === 3 && plantSounds.every((event, i) =>
+              event.holder === plantSounds[0].holder && event.point[2] === 4.875 + i
+              && event.volume === (i === 2 ? .5 : 1) && event.pitch === (i === 2 ? .75 : 1)),
+              'Wrong default, adjusted or disabled plant sounds ' + JSON.stringify(plantSounds));
+            console.log('Plant sound matched grass at 1/1 and 0.5/0.75. No sound when disabled.');
+          }
           for (const verify of checkDebris) verify(serverLog);
           if (name === 'combat') {
             const hits = actionBars.get(b).flatMap(line => /^RapidPunch · (\d+)\/4 hits$/.exec(line)?.slice(1) || []);
@@ -618,10 +739,14 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
           if (name === 'elements') {
             for (const verify of checkBlocks) verify();
             check(cards.some(line => /Left-click to throw one arrow/i.test(line)), 'Missing RopeArrow instructions');
-            check(cards.some(line => /Sprint on earth and left-click once/i.test(line)), 'Missing EarthSurf instructions');
+            check(cards.some(line => /Sprint on earth and (?:punch|left-click) once/i.test(line)
+              && /climb ledges up to 1\.5 blocks high/i.test(line) && /tap sneak to dismount/i.test(line)),
+              'Missing EarthSurf activation, climb or dismount instructions');
             check(cards.some(line => /jump to climb or crouch to descend/i.test(line)), 'Missing IceBridge instructions');
             check(cards.some(line => /mark an earth block/i.test(line)), 'Missing EarthBlast instructions');
-            check(cards.some(line => /nearby water, plants, ice, snow/i.test(line)), 'Missing repeat draw instructions');
+            check(cards.some(line => /nearby water, plants, snow and other valid sources/i.test(line)
+              && /bent or placed ice block/i.test(line) && /natural ice is reusable/i.test(line)),
+              'Missing repeat draw or finite ice instructions');
             check(cards.some(line => /Hold sneak and left-click the ground/i.test(line)), 'Missing EarthFold instructions');
             check(cards.some(line => /left-click to start the stream/i.test(line)), 'Missing LightningStream instructions');
             check(cards.some(line => /left-click two points/i.test(line)), 'Missing Crosswind instructions');
@@ -630,7 +755,7 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
               'Unexpected EarthSurf sound cadence ' + JSON.stringify(surfSounds));
             console.log('EarthSurf rumble packets during 12 blocks plus 50 idle ticks', surfSounds.length,
               'volume', surfSounds[0].volume, 'pitch', surfSounds[0].pitch, 'distance', surfSounds[0].point[2] - 4.5);
-            const lost = 'IceBridge · No reusable water or ice within 16 blocks';
+            const lost = 'IceBridge · No reusable water or natural ice within 16 blocks';
             check(actionBars.get(a).some(line => line.includes(lost)), 'No bridge loss feedback');
             check(!actionBars.get(b).some(line => line.includes(lost)), 'Bridge feedback leaked to bystander');
             for (const msg of serverLog.matchAll(/ELEMENTS_CHECK MEASURE [^\n\r]+/g)) console.log(msg[0]);
@@ -674,11 +799,12 @@ async function pass({ name, spec, phase, port, home, dir, sha }) {
       if (serverLog.includes('PSH_DISPLAY_BAD_PERIOD')) report.failure ??= 'Unexpected display duration';
     }
     const errors = lines.filter(l => /ERROR\]|SEVERE|Could not (?:pass|enable|load)|AssertionError|Exception in thread/.test(l));
-    const expected = name === 'config' ? errors.filter(l => l.includes('Cannot load config.yml')) : [];
+    const expected = spec.reject ? errors.filter(l => l.includes(spec.reject))
+      : name === 'config' ? errors.filter(l => l.includes('Cannot load config.yml')) : [];
     report.unexpectedErrors = errors.filter(l => !expected.includes(l));
     report.warnings = lines.filter(l => l.includes('WARN]')).length;
     report.ok = !report.failure && !stopping && report.stopped && !report.unexpectedErrors.length
-      && expected.length === (name === 'config' ? 1 : 0);
+      && expected.length === (name === 'config' || spec.reject ? 1 : 0);
     put(home, 'console-' + phase + '.txt', serverLog);
     fs.appendFileSync(path.join(dir, 'results.jsonl'), JSON.stringify(report) + '\n');
     console.log('RESULT', tag, report.ok ? 'PASS' : 'FAIL', 'stopped', report.stopped,

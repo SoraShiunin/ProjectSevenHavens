@@ -1,0 +1,102 @@
+// BloodRip release and Siphon contact, drain and return transactions.
+// Consume commands from the lowest nibble, stopping at a failed live hook.
+priv const currentshift_op_remove: i32 = 1
+priv const currentshift_op_charge: i32 = 2
+priv const currentshift_op_flight: i32 = 3
+priv const currentshift_op_release: i32 = 4
+priv const currentshift_op_hud: i32 = 5
+
+// Once a release has been reserved, neither the slot change nor a
+// second sneak-up during a callback may interrupt or repeat the shot.
+pub fn currentshift_phase(released: i64, event: i32, slot: i32, next: i32, started: bool) -> i32 {
+    if event == 0 {
+        if released >= 0 { return currentshift_op_flight }
+        return currentshift_op_charge
+    }
+    if released >= 0 { return 0 }
+    if event == 1 { return currentshift_op_release }
+    if event == 2 && slot != next { return currentshift_op_remove }
+    if event == 3 && started { return currentshift_op_hud }
+    0
+}
+
+priv const currentshift_op_reserve: i32 = 2
+priv const currentshift_op_debit: i32 = 3
+priv const currentshift_op_launch: i32 = 4
+priv const currentshift_op_cooldown: i32 = 6
+
+// A spent charge closes its display even if the nonlethal health floor
+// has reduced damage to zero. Reserve before closing the display.
+pub fn currentshift_release(amount: f64, mut shot: [f64]) -> i32 {
+    if !(amount > 0.0) { return currentshift_op_reserve | (currentshift_op_remove << 4) }
+    shot[0] = 1.15
+    shot[1] = amount
+    shot[2] = 0.15
+    shot[3] = 24.0
+    shot[4] = 0.4
+    currentshift_op_reserve | (currentshift_op_debit << 4) | (currentshift_op_launch << 8) | (currentshift_op_hud << 12) | (currentshift_op_cooldown << 16)
+}
+
+// The visual is updated every tick. The hand pulse, target smoke and
+// percentage message are one cue and occur only on the indicated beat.
+priv const currentshift_op_pose: i32 = 2
+priv const currentshift_op_cue: i32 = 3
+pub fn currentshift_visual(smoke: i32, mut cue: [f64]) -> i32 {
+    if smoke < 0 { return currentshift_op_remove }
+    cue[5] = (-cue[1].to_f32() / 2.0).to_f64()
+    cue[6] = 0.7854
+    if smoke == 0 { return currentshift_op_pose }
+    cue[7] = 0.15
+    cue[8] = 0.01
+    currentshift_op_pose | (currentshift_op_cue << 4)
+}
+
+// Direct contact skips the outbound leg. A focused cast must acquire
+// the same body again after start hooks and before stamina is spent.
+priv const currentshift_op_start: i32 = 1
+priv const currentshift_op_refocus: i32 = 2
+priv const currentshift_op_pulse: i32 = 4
+priv const currentshift_op_drain: i32 = 5
+pub fn currentshift_siphon(contact: bool, damage: f64, mut settings: [f64]) -> i32 {
+    if !(damage > 0.0) { return 0 }
+    settings[4] = 1.0
+    settings[5] = 3.0
+    settings[6] = 0.035
+    settings[7] = 0.025
+    settings[8] = 0.7
+    settings[9] = 0.001
+    if contact {
+        return currentshift_op_start | (currentshift_op_debit << 4) | (currentshift_op_cooldown << 8) | (currentshift_op_drain << 12)
+    }
+    currentshift_op_start | (currentshift_op_refocus << 4) | (currentshift_op_debit << 8) | (currentshift_op_cooldown << 12) | (currentshift_op_pulse << 16)
+}
+
+// Confirm the drain before taking a timestamp for the return. The
+// returning stream is consumed before applying regeneration, even if a
+// potion event later rejects it. A BloodRip hit consumes its shot first.
+priv const currentshift_op_consume: i32 = 2
+priv const currentshift_op_hit: i32 = 3
+priv const currentshift_op_regen: i32 = 4
+priv const currentshift_op_damage: i32 = 5
+priv const currentshift_op_return: i32 = 6
+priv const currentshift_op_mark: i32 = 7
+pub fn currentshift_arrival(action: i32) -> i32 {
+    if action < 0 { return currentshift_op_remove }
+    if action == 1 { return currentshift_op_mark | (currentshift_op_damage << 4) | (currentshift_op_return << 8) }
+    if action == 2 { return currentshift_op_consume | (currentshift_op_regen << 4) | (currentshift_op_remove << 8) }
+    if action == 3 { return currentshift_op_consume | (currentshift_op_hit << 4) | (currentshift_op_remove << 8) }
+    0
+}
+
+// Generate candidate world points in order. The host still obtains
+// each random sample immediately before spawning that particle.
+pub fn currentshift_trail(x: f64, y: f64, z: f64, count: i32, mut points: [f64]) -> i32 {
+    if count < 0 || count.to_u64()*3 > points.len() { return -1 }
+    let n = count.to_u64()
+    for i in 0..n {
+        points[i*3] += x
+        points[i*3+1] += y
+        points[i*3+2] += z
+    }
+    count
+}

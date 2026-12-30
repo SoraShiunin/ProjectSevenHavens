@@ -1,0 +1,71 @@
+// EnergyBeam. Retain the veto ledger for this tick only. A second channel
+// can already have resolved our pair before this emitter takes its sample.
+pub fn finalkeeper_aim(allowed: bool, square: f64, tick: i64, mut marks: [i64], mut limits: [f64]) -> bool {
+    if !constellations_aim(allowed,square,mut limits) { return false }
+    for i in 0..marks.len() { marks[i] = if marks[i] == tick { 1 } else { 0 } }
+    true
+}
+
+// EnergyLockStore. Seed the expiry clock from every loaded deadline, including
+// past ones, so the first tick reports them. The background file writer gets
+// a fixed retry schedule and never needs to call the native bindings.
+pub fn finalkeeper_load(mut deadlines: [i64], mut backoff: [i64]) -> i64 {
+    if backoff.len() < 4 { return std.i64.MAX }
+    let delay: i64 = 10
+    for i in 0..3 {
+        backoff[i] = delay
+        delay *= 4
+    }
+    backoff[3] = 5000
+    cosmic_expiry(-std.i64.MAX-1,mut deadlines)
+}
+
+// AvatarState. Validate the incoming hit before any live lookup. Nibbles
+// from the low end require an online living owner, an assigned slot, ready
+// cooldown, no existing state and the low-health option, in that order.
+pub fn finalkeeper_guard(loss: f64) -> i32 {
+    if !std.f64.is_finite(loss) || loss <= 0.0 { return 0 }
+    1 + 16*(2 + 16*(3 + 16*(4 + 16*(5 + 16*6))))
+}
+
+// Preserve the full long for a fixed cooldown. Only a duration-scaled
+// cooldown goes through the floating-point factor and JVM narrowing cast.
+pub fn finalkeeper_recovery(enabled: bool, age: i64, duration: i64, cooldown: i64) -> i64 {
+    if !enabled || duration <= 0 { return cooldown }
+    let scaled = avatar_recovery(age,duration,cooldown)
+    if scaled >= 9223372036854775808.0 { return std.i64.MAX }
+    if scaled <= -9223372036854775808.0 { return -std.i64.MAX-1 }
+    scaled.to_i64()
+}
+
+// Return executable boost operations after the triggering hit settles.
+// Reviving precedes absorption. Each operation reads the live value again.
+pub fn finalkeeper_rescue(health: f64, damage: f64, threshold: f64, lethal: bool, prevent: bool, boost: bool, amount: i32, yellow: bool, mut schedule: [i32]) -> bool {
+    if schedule.len() < 4 || !elements_rescue(health,damage,threshold,lethal,prevent,boost,amount,yellow,mut schedule) { return false }
+    if schedule[1] == 0 { return true }
+    schedule[3] = if schedule[2] == 3 { 2 } else { 0 }
+    true
+}
+
+// SphereTerrain. Refuse an empty blast before touching the world. The
+// search allocation covers the whole cube, not just the accepted cells.
+pub fn finalkeeper_crater(used: i32, radius: i32, stream: bool, mut layout: [i32]) -> i32 {
+    if used >= force_budget() || radius <= 0 || layout.len() < 3 { return 0 }
+    layout[0] = if stream { 1 } else { 0 }
+    layout[1] = 2400
+    layout[2] = force_budget()
+    let side = radius.wrapping_mul(2).wrapping_add(1)
+    side.wrapping_mul(side).wrapping_mul(side)
+}
+
+// EnergyChannel. Sever is operator-only and has twice the default windup.
+// A zero result never begins a target search.
+pub fn finalkeeper_charge(sever: bool, operator_ok: bool, permitted: bool, npc: bool) -> i32 {
+    if (sever && !operator_ok) || !permitted || npc { return 0 }
+    if sever { 160 } else { 80 }
+}
+
+pub fn finalkeeper_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut direction: [f64]) -> f64 {
+    force_channel_ray(tx-x,ty-y,tz-z,mut direction)
+}
+

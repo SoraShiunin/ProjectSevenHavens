@@ -8,64 +8,78 @@ import org.joml.Vector3f;
 
 /** Shared display geometry. The curve has no influence on hit tests or player motion. */
 public final class TetherPath {
-    private final Vector lag = new Vector(), swing = new Vector();
-    private Vector previousBody, side = new Vector(1, 0, 0);
+    private final double[] state = {0, 0, 0, 0, 0, 0, 1, 0, 0};
+    private final double[] xyz = new double[3];
+    private Vector previousBody;
 
     public void reset() {
         previousBody = null;
-        lag.zero();
-        swing.zero();
+        BloodRules.flying_follow(true, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, state);
     }
 
     /** Keep the same lateral axis while looking straight up or down. */
     public void follow(Vector body, Vector delta) {
-        if (previousBody != null) {
-            Vector step = body.clone().subtract(previousBody);
-            if (step.lengthSquared() > 25) {
-                lag.zero();
-                swing.zero();
-            } else {
-                swing.multiply(.72).subtract(lag.clone().multiply(.16)).subtract(step.multiply(.55));
-                lag.add(swing);
-                if (lag.lengthSquared() > 1.21) lag.normalize().multiply(1.1);
-            }
-        }
+        Vector prior = previousBody;
+        BloodRules.flying_follow(false, prior != null,
+                prior == null ? 0 : body.getX(), prior == null ? 0 : body.getY(), prior == null ? 0 : body.getZ(),
+                prior == null ? 0 : prior.getX(), prior == null ? 0 : prior.getY(), prior == null ? 0 : prior.getZ(),
+                delta.getX(), delta.getY(), delta.getZ(), state);
         previousBody = body;
-        if (delta.lengthSquared() < 1e-8) return;
-        Vector axis = delta.clone().normalize();
-        side.subtract(axis.clone().multiply(axis.dot(side)));
-        if (side.lengthSquared() < .01)
-            side = axis.crossProduct(Math.abs(axis.getY()) > .9 ? new Vector(0,0,1) : new Vector(0,1,0));
-        side.normalize();
     }
 
     public Location point(Location from, Vector delta, double length, double fraction, long age,
                           double separation, double flex) {
-        double envelope = Math.sin(Math.PI * fraction), phase = fraction * 5 - age * .09;
-        double drift = (Math.sin(phase) * Math.min(.08, length * .025) * flex + separation) * envelope;
-        double drag = envelope * flex;
-        return from.clone().add(delta.getX() * fraction, delta.getY() * fraction, delta.getZ() * fraction)
-                .add(side.getX() * drift, side.getY() * drift, side.getZ() * drift)
-                .add(0, (Math.cos(phase) * .03 - Math.min(.8, length * .085)) * envelope * flex, 0)
-                .add(lag.getX() * drag, lag.getY() * drag, lag.getZ() * drag);
+        double phase = fraction * 5 - age * .09;
+        BloodRules.moving_point(from.getX(), from.getY(), from.getZ(), delta.getX(), delta.getY(), delta.getZ(),
+                length, fraction, separation, flex, Math.sin(Math.PI * fraction), Math.sin(phase), Math.cos(phase), state, xyz);
+        Location at = from.clone();
+        at.setX(xyz[0]);
+        at.setY(xyz[1]);
+        at.setZ(xyz[2]);
+        return at;
     }
 
-    Vector side() { return side.clone(); }
+    /** One batch for a complete rope or vine, including its endpoint.
+     * Keep Java's exact trig samples for the loaded-chunk boundary. */
+    void knots(Location from, Vector delta, double length, int count, double[] layout, double[] points) {
+        for (int i = 0; i < count; ++i) {
+            points[3*i] = Math.sin(Math.PI * layout[2*i]);
+            points[3*i+1] = Math.sin(layout[48+i]);
+            points[3*i+2] = Math.cos(layout[48+i]);
+        }
+        for (int i = 0; i < count; i += 2)
+            if (layout[72+i] != 0) layout[140+i/2] = Math.sin(layout[96+i/2]);
+        BloodRules.visual_curve(from.getX(), from.getY(), from.getZ(), delta.getX(), delta.getY(), delta.getZ(),
+                length, count, layout, state, xyz, points);
+    }
+
+    Vector side() { return new Vector(state[6], state[7], state[8]); }
 
     public static Transformation rod(Vector delta, float width, float overlap) {
-        return rod(delta.getX(), delta.getY(), delta.getZ(), width, overlap);
+        double[] shape = new double[7];
+        BloodRules.visual_rod(delta.getX(), delta.getY(), delta.getZ(), width, overlap, shape);
+        return rod(shape, 0);
     }
 
     public static Transformation rod(Location from, Location to, float width, float overlap) {
-        return rod(to.getX() - from.getX(), to.getY() - from.getY(), to.getZ() - from.getZ(), width, overlap);
+        double[] shape = new double[7];
+        BloodRules.flying_rod(from.getX(), from.getY(), from.getZ(), to.getX(), to.getY(), to.getZ(), width, overlap, shape);
+        return rod(shape, 0);
     }
 
-    private static Transformation rod(double x, double y, double z, float width, float overlap) {
-        double length = Math.sqrt(x * x + y * y + z * z);
-        if (length < 1e-6) return new Transformation(new Vector3f(), new Quaternionf(), new Vector3f(.001f), new Quaternionf());
-        var direction = new Vector3f((float) x, (float) y, (float) z).normalize();
+    /** Read one packed rod from a single sample or a complete native path. */
+    static Transformation rod(double[] shape, int p) {
+        float width = (float)shape[p+5];
+        var scale = new Vector3f(width, width, (float)shape[p+6]);
+        var effectGate460 = BloodGate.TetherPath_rod_effect1.observe(shape[p] == 0);
+        if (effectGate460.probe == 2) effectGate460 = effectGate460.observe(shape[p+1] == 0);
+        if (effectGate460.probe == 3) effectGate460 = effectGate460.observe(shape[p+2] == 0);
+        if (effectGate460.accept())
+            return new Transformation(new Vector3f(), new Quaternionf(), scale, new Quaternionf());
+        var direction = new Vector3f((float)shape[p], (float)shape[p+1], (float)shape[p+2]).normalize();
         var rotation = new Quaternionf().rotateTo(0, 0, 1, direction.x, direction.y, direction.z);
-        return new Transformation(new Vector3f(-width / 2, -width / 2, -overlap / 2).rotate(rotation),
-                rotation, new Vector3f(width, width, (float) length + overlap), new Quaternionf());
+        float lateral = (float)shape[p+3];
+        return new Transformation(new Vector3f(lateral, lateral, (float)shape[p+4]).rotate(rotation),
+                rotation, scale, new Quaternionf());
     }
 }

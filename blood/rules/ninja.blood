@@ -1,0 +1,356 @@
+// Martial contact plans. Read the low nibble first and stop at any veto.
+// Hooks can change the target, counters or ownership, so no state is
+// committed across a callback without returning to the appropriate gate.
+priv const ninja_op_reach: i32 = 1
+priv const ninja_op_swing: i32 = 2
+priv const ninja_op_owns: i32 = 3
+priv const ninja_op_hit: i32 = 4
+priv const ninja_op_feedback: i32 = 5
+priv const ninja_op_limit: i32 = 7
+priv const ninja_op_remove: i32 = 8
+priv const ninja_op_roll: i32 = 9
+
+// Waiting ticks still verify reach. The deadline must be published before
+// swinging, since the swing itself may synchronously invalidate contact.
+pub fn ninja_barrage(limit: i32, hits: i32, tick: i64, due: i64, interval: i64, mut clock: [i64]) -> i64 {
+    let phase = knife_barrage_advance(limit,hits,tick,due,interval,mut clock)
+    if phase < 0 { return ninja_op_remove.to_i64() }
+    if phase == 0 { return ninja_op_reach.to_i64() }
+    let plan = players_first(ninja_op_reach,ninja_op_hit.to_i64())
+    plan = players_first(ninja_op_owns,plan)
+    plan = players_first(ninja_op_swing,plan)
+    players_first(ninja_op_reach,plan)
+}
+
+// Count committed hits even when lethal. Re-read the counter after a chi
+// callback. The cap shown to the player is the one captured at damage time.
+pub fn ninja_accepted(limit: i32, hits: i32, player: bool, mut state: [i32], mut cue: [f64]) -> i64 {
+    cue[0] = knife_barrage_commit(limit,hits,mut state).to_f64()
+    let plan = ninja_op_limit.to_i64()
+    if player { plan = players_first(ninja_op_roll,plan) }
+    plan = players_first(ninja_op_owns,plan)
+    players_first(ninja_op_feedback,plan)
+}
+
+pub fn ninja_finish(hits: i32, limit: i32, removed: bool) -> bool {
+    !removed && hits >= limit
+}
+
+// A contact cannot be opened until both the raw damage and the configured
+// reach have been read. Invalid reach is preserved for the actual ray gate.
+pub fn ninja_ready(damage: f64) -> bool {
+    std.f64.is_finite(damage) && damage > 0.0
+}
+
+pub fn ninja_attack(damage: f64, reach: f64, mut profile: [f64]) -> bool {
+    profile[0] = if std.f64.is_nan(reach) { reach } else { chi_limit(reach,0.0,8.0) }
+    ninja_ready(damage)
+}
+
+priv const ninja_op_weapon: i32 = 1
+priv const ninja_op_input: i32 = 2
+priv const ninja_op_spirit: i32 = 3
+priv const ninja_op_bend: i32 = 4
+priv const ninja_op_aim: i32 = 5
+priv const ninja_op_region: i32 = 6
+priv const ninja_op_ridge: i32 = 7
+priv const ninja_op_cooldown: i32 = 8
+
+// Only the upward face of the aimed launch patch owns a ridge strike.
+// TeamContact performs the live team consent check before cooldown.
+pub fn ninja_ridge(enabled: bool) -> i64 {
+    if !enabled { return 0 }
+    let plan = players_first(ninja_op_ridge,ninja_op_cooldown.to_i64())
+    plan = players_first(ninja_op_region,plan)
+    plan = players_first(ninja_op_aim,plan)
+    plan = players_first(ninja_op_bend,plan)
+    plan = players_first(ninja_op_spirit,plan)
+    plan = players_first(ninja_op_input,plan)
+    players_first(ninja_op_weapon,plan)
+}
+
+pub fn ninja_reach(configured: f64) -> f64 {
+    if std.f64.is_nan(configured) { return configured }
+    chi_limit(configured,0.0,8.0)
+}
+
+// SwiftKick's requested velocity is scaled once. A velocity listener
+// can redirect it, so compute the endpoint from the returned vector.
+priv const ninja_op_motion: i32 = 1
+priv const ninja_op_current: i32 = 2
+priv const ninja_op_destination: i32 = 3
+priv const ninja_op_loaded: i32 = 4
+priv const ninja_op_border: i32 = 5
+priv const ninja_op_protected: i32 = 6
+
+pub fn ninja_push(x: f64, y: f64, z: f64, mut motion: [f64]) -> i64 {
+    if motion.len() < 3 { return 0 }
+    motion[0] = x*0.7
+    motion[1] = y*0.7
+    motion[2] = z*0.7
+    let plan = players_first(ninja_op_protected,ninja_op_current.to_i64())
+    plan = players_first(ninja_op_border,plan)
+    plan = players_first(ninja_op_loaded,plan)
+    plan = players_first(ninja_op_destination,plan)
+    plan = players_first(ninja_op_current,plan)
+    players_first(ninja_op_motion,plan)
+}
+
+priv const ninja_op_pay: i32 = 1
+priv const ninja_op_impact: i32 = 2
+priv const ninja_op_damage: i32 = 3
+priv const ninja_op_count: i32 = 4
+priv const ninja_op_cue: i32 = 5
+priv const ninja_op_end: i32 = 6
+
+// A jab made through the use input owns its own damage. A normal punch
+// already has vanilla damage. The first accepted contact pays for the chain.
+pub fn ninja_jab(contacts: i32, use_input: bool) -> i64 {
+    let plan = ninja_op_count.to_i64()
+    if use_input { plan = players_first(ninja_op_damage,plan) }
+    plan = players_first(ninja_op_impact,plan)
+    if contacts == 0 { plan = players_first(ninja_op_pay,plan) }
+    plan
+}
+
+pub fn ninja_count(count: i32, maximum: i32, now: i64, interval: i64, mut state: [i64]) -> i64 {
+    if fists_jab(count,std.num.clamp(maximum,1,64),now,interval,mut state) {
+        return players_first(ninja_op_cue,ninja_op_end.to_i64())
+    }
+    ninja_op_cue.to_i64()
+}
+
+pub fn ninja_jab_ready(strikes: i32, limit: i32, tick: i64, due: i64, age: i64) -> bool {
+    chi_jab_ready(strikes,std.num.clamp(limit,1,64),tick,due,age)
+}
+
+// Mark ownership is checked on both sides of start and again just before
+// payment. Region and ability listeners are free to acquire competing marks.
+priv const ninja_op_free: i32 = 1
+priv const ninja_op_access: i32 = 2
+priv const ninja_op_eligible: i32 = 3
+priv const ninja_op_contact: i32 = 4
+priv const ninja_op_active: i32 = 5
+priv const ninja_op_reserve: i32 = 6
+priv const ninja_op_start: i32 = 7
+priv const ninja_op_commit: i32 = 8
+
+pub fn ninja_mark_profile(duration: i64, factor: f64, mut tuning: [f64]) -> i64 {
+    tuning[0] = martial_factor(factor,false)
+    std.num.clamp(duration,1,1200)
+}
+
+priv fn ninja_can_mark(tail: i64) -> i64 {
+    let plan = players_first(ninja_op_contact,tail)
+    plan = players_first(ninja_op_eligible,plan)
+    plan = players_first(ninja_op_access,plan)
+    players_first(ninja_op_free,plan)
+}
+
+pub fn ninja_mark(has_profile: bool, target: bool) -> i64 {
+    if !has_profile || !target { return 0 }
+    let plan = players_first(ninja_op_reserve,ninja_op_commit.to_i64())
+    plan = players_first(ninja_op_free,plan)
+    plan = players_first(ninja_op_active,plan)
+    plan = ninja_can_mark(plan)
+    plan = players_first(ninja_op_start,plan)
+    ninja_can_mark(plan)
+}
+
+priv const ninja_op_acquire: i32 = 1
+priv const ninja_op_lock: i32 = 2
+priv const ninja_op_sound: i32 = 3
+priv const ninja_op_recovery: i32 = 4
+priv const ninja_op_validate: i32 = 5
+priv const ninja_op_progress: i32 = 6
+
+// The foot restraint owns the chi lease. Acquisition can fail before
+// either lock is attached, or after a listener has closed the first one.
+pub fn ninja_paralyze(held: bool, tick: i64, start: i64, limit: i64, duration: i64, player: bool, mut lease: [i64]) -> i64 {
+    let phase = martial_hold_phase(held,true,tick,start,limit)
+    if phase == 0 { return ninja_op_remove.to_i64() }
+    if phase == 2 { return ninja_op_progress.to_i64() }
+    lease[0] = martial_hold_ticks(duration)
+    lease[1] = lease[0]*50
+    let plan = players_first(ninja_op_recovery,ninja_op_validate.to_i64())
+    plan = players_first(if player { ninja_op_lock } else { ninja_op_sound },plan)
+    players_first(ninja_op_acquire,plan)
+}
+
+// Jump selectors encode the chosen maneuver and its cooldown policy. A
+// chained aerial jump still checks live cooldown hooks, even when exempt.
+priv const ninja_op_path: i32 = 1
+priv const ninja_op_permission: i32 = 2
+priv const ninja_op_ground: i32 = 3
+priv const ninja_op_recover: i32 = 4
+priv const ninja_op_spend: i32 = 5
+priv const ninja_op_follow: i32 = 6
+
+pub fn ninja_jump(tick: i64, first: i64, last: i64, ground: bool, sneak: bool, sprint: bool, used: bool, shared_timer: bool, mut options: [i32]) -> i64 {
+    let choice = chi_jump(tick,first,last,ground,sneak,sprint,used)
+    if choice < 0 { return 0 }
+    let kind = choice % 4
+    options[0] = choice
+    options[1] = kind
+    options[2] = if shared_timer && choice == 7 { 1 } else { 0 }
+    options[3] = if kind == 1 || kind == 2 { 1 } else { 0 }
+    let payment = if choice >= 4 { ninja_op_follow } else { ninja_op_spend }
+    let plan = players_first(ninja_op_recover,payment.to_i64())
+    plan = players_first(ninja_op_ground,plan)
+    plan = players_first(ninja_op_permission,plan)
+    players_first(ninja_op_path,plan)
+}
+
+priv const ninja_op_chunk: i32 = 1
+priv const ninja_op_height: i32 = 2
+priv const ninja_op_inside: i32 = 3
+priv const ninja_op_from: i32 = 4
+priv const ninja_op_to: i32 = 5
+priv const ninja_op_still: i32 = 6
+priv const ninja_op_eye: i32 = 7
+priv const ninja_op_feet: i32 = 8
+
+// Validate the real movement corridor after every cancellable listener.
+// A listener that displaced the caster also invalidates the second path.
+pub fn ninja_jump_path(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, drift: f64, mut point: [f64]) -> i64 {
+    if !fists_jump_target(x,y,z,vx,vy,vz,drift,mut point) { return 0 }
+    let plan = players_first(ninja_op_feet,ninja_op_still.to_i64())
+    plan = players_first(ninja_op_eye,plan)
+    plan = players_first(ninja_op_still,plan)
+    plan = players_first(ninja_op_to,plan)
+    plan = players_first(ninja_op_from,plan)
+    plan = players_first(ninja_op_inside,plan)
+    plan = players_first(ninja_op_height,plan)
+    players_first(ninja_op_chunk,plan)
+}
+
+priv const ninja_op_extend: i32 = 1
+priv const ninja_op_player: i32 = 2
+priv const ninja_op_started: i32 = 3
+priv const ninja_op_particles: i32 = 4
+priv const ninja_op_release: i32 = 5
+
+@overflow(wrap)
+pub fn ninja_jump_result(delay: i64, cooldown_end: i64, now: i64, opening: bool) -> i64 {
+    let plan = players_first(ninja_op_particles,ninja_op_release.to_i64())
+    if opening { plan = players_first(ninja_op_started,plan) }
+    plan = players_first(ninja_op_player,plan)
+    if delay > cooldown_end - now { plan = players_first(ninja_op_extend,plan) }
+    plan
+}
+
+// The actual foot travels between two sampled player positions, including
+// the landing segment. Successive additions match the Bukkit particle path.
+pub fn ninja_kick_live(launched: bool, damage: f64, same_world: bool, tick: i64) -> bool {
+    launched && ninja_ready(damage) && same_world && tick <= 2400
+}
+
+pub fn ninja_kick_phase(tick: i64, ground: bool, airborne: bool, support: bool) -> i32 {
+    let lifted = airborne || !ground
+    let phase: i32 = if lifted { 1 } else { 0 }
+    if chi_kick_land(tick,ground,lifted,support) { phase += 2 }
+    phase
+}
+
+priv const ninja_op_owner: i32 = 1
+priv const ninja_op_new_body: i32 = 2
+priv const ninja_op_hostile: i32 = 3
+priv const ninja_op_worlds: i32 = 4
+priv const ninja_op_touches: i32 = 5
+priv const ninja_op_strike: i32 = 6
+
+pub fn ninja_kick_path(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, radius: f64, airborne: bool, mut path: [f64], mut contacts: [i64]) -> i32 {
+    if path.len() < 69 || contacts.len() < 2 { return -1 }
+    let height = ty + (radius + 0.01)
+    let dx = tx-x
+    let dy = height-y
+    let dz = tz-z
+    let count = fists_kick_path(dx,dy,dz,airborne,mut path)
+    if count < 0 { return -1 }
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count.to_u64() {
+        let p = 9+3*i
+        px += path[0]
+        py += path[1]
+        pz += path[2]
+        path[p] = px
+        path[p+1] = py
+        path[p+2] = pz
+    }
+    path[3] = tx
+    path[4] = height
+    path[5] = tz
+    path[6] = dx
+    path[7] = dy
+    path[8] = dz
+    // Losing the attacker aborts the sweep. Failing any subsequent
+    // check skips this body only. Reserve the contact before damage.
+    let plan = players_first(ninja_op_touches,ninja_op_strike.to_i64())
+    plan = players_first(ninja_op_worlds,plan)
+    plan = players_first(ninja_op_hostile,plan)
+    plan = players_first(ninja_op_new_body,plan)
+    contacts[0] = players_first(ninja_op_owner,plan)
+    contacts[1] = 128
+    count
+}
+
+// The launch listener may change damage and trajectory. Stamina is the
+// last operation, after all live movement and location vetoes.
+priv const ninja_op_nonzero: i32 = 1
+priv const ninja_op_grounded: i32 = 2
+priv const ninja_op_mobile: i32 = 3
+priv const ninja_op_cost: i32 = 4
+priv const ninja_op_kick_access: i32 = 7
+
+pub fn ninja_launch_kick(damage: f64) -> i64 {
+    if !ninja_ready(damage) { return 0 }
+    let plan = players_first(ninja_op_still,ninja_op_cost.to_i64())
+    plan = players_first(ninja_op_active,plan)
+    plan = players_first(ninja_op_mobile,plan)
+    plan = players_first(ninja_op_kick_access,plan)
+    plan = players_first(ninja_op_grounded,plan)
+    players_first(ninja_op_nonzero,plan)
+}
+
+// Paralyze verifies the captured identity again after the bend and
+// target hooks. A restraint lost during either hook must not be renewed.
+priv const ninja_op_authorized: i32 = 1
+priv const ninja_op_affect: i32 = 2
+priv const ninja_op_identity: i32 = 3
+priv const ninja_op_restrain: i32 = 4
+priv const ninja_op_proximity: i32 = 5
+
+pub fn ninja_maintain(valid_source: bool, captured: bool) -> i64 {
+    if !valid_source || !captured { return 0 }
+    let plan = players_first(ninja_op_restrain,ninja_op_proximity.to_i64())
+    plan = players_first(ninja_op_identity,plan)
+    plan = players_first(ninja_op_affect,plan)
+    players_first(ninja_op_authorized,plan)
+}
+
+// The final contact is specified as a one-based recipe step. Existing
+// entity-specific and non-attack steps retain their input type.
+pub fn ninja_recipe(step: i32, size: i32) -> i32 {
+    if step <= 0 || step > size { return -1 }
+    step-1
+}
+
+// Mark validity is also queried from damage hooks. Do not trigger a
+// maintenance hook on an already expired mark, or show particles during
+// an incoming damage lookup.
+priv const ninja_op_sustain: i32 = 1
+priv const ninja_op_check_mark: i32 = 2
+priv const ninja_op_mine: i32 = 3
+priv const ninja_op_quiet: i32 = 4
+priv const ninja_op_flash: i32 = 5
+
+pub fn ninja_mark_tick(age: i64, duration: i64) -> i64 {
+    let phase = martial_mark(age,duration)
+    if phase == 0 { return 0 }
+    let effect = if phase == 2 { ninja_op_flash } else { ninja_op_quiet }
+    let plan = players_first(ninja_op_mine,effect.to_i64())
+    plan = players_first(ninja_op_check_mark,plan)
+    players_first(ninja_op_sustain,plan)
+}

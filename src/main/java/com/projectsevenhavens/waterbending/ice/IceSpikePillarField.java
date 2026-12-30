@@ -1,10 +1,18 @@
 package com.projectsevenhavens.waterbending.ice;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import com.projectsevenhavens.attribute.markers.DayNightFactor;
 import org.bukkit.Location;
@@ -21,6 +29,7 @@ import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.ability.IceAbility;
 import com.projectsevenhavens.ability.WaterAbility;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.interaction.SurfaceMark;
 import com.projectsevenhavens.waterbending.util.WaterSourceVolume.Selection;
 
 public class IceSpikePillarField extends IceAbility {
@@ -36,8 +45,12 @@ public class IceSpikePillarField extends IceAbility {
 	@Attribute(Attribute.KNOCKUP) @DayNightFactor
 	private double knockup;
 
-	private static final java.util.Set<java.util.UUID> OPENING = new java.util.HashSet<>();
+	private static final Set<UUID> OPENING = new HashSet<>();
 	private final World castWorld;
+	private final Location center;
+	private final Location eye;
+	// A body spanning adjacent pillars can take only one confirmed hit from this field.
+	final Set<UUID> damaged = new HashSet<>();
 	private boolean selecting;
 	private boolean paid;
 	private boolean failed;
@@ -45,9 +58,14 @@ public class IceSpikePillarField extends IceAbility {
 	public IceSpikePillarField(final Player player) {
 		super(player);
 
-		this.castWorld = player == null ? null : player.getWorld();
-		if (this.bPlayer == null || this.bPlayer.isOnCooldown("IceSpikePillarField")
-				|| hasAbility(player, IceSpikePillarField.class) || OPENING.contains(player.getUniqueId())) {
+		this.center = player == null ? null : player.getLocation();
+		this.castWorld = center == null ? null : center.getWorld();
+		this.eye = center == null ? null : center.clone().add(0, player.getEyeHeight(), 0);
+		var gate2860 = BloodGate.IceSpikePillarField_IceSpikePillarField_gate1.observe(this.bPlayer == null);
+		if (gate2860.probe == 2) gate2860 = gate2860.observe(this.bPlayer.isOnCooldown("IceSpikePillarField"));
+		if (gate2860.probe == 3) gate2860 = gate2860.observe(hasAbility(player, IceSpikePillarField.class));
+		if (gate2860.probe == 4) gate2860 = gate2860.observe(OPENING.contains(player.getUniqueId()));
+		if (gate2860.accept()) {
 			return;
 		}
 
@@ -56,7 +74,7 @@ public class IceSpikePillarField extends IceAbility {
 		this.cooldown = getConfig().getLong("Abilities.Water.IceSpike.Field.Cooldown");
 		this.knockup = getConfig().getDouble("Abilities.Water.IceSpike.Field.Knockup");
 
-		this.numberOfSpikes = (int) (((this.radius) * (this.radius)) / 4);
+		this.numberOfSpikes = BloodRules.sleet_capacity(radius);
 
 		if (!OPENING.add(player.getUniqueId())) return;
 		try {
@@ -64,8 +82,10 @@ public class IceSpikePillarField extends IceAbility {
 		} finally {
 			OPENING.remove(player.getUniqueId());
 		}
-		if (!this.isStarted() || this.isRemoved()) return;
-		this.numberOfSpikes = (int) (this.radius * this.radius / 4);
+		var gate2861 = BloodGate.IceSpikePillarField_IceSpikePillarField_gate2.observe(this.isStarted());
+		if (gate2861.probe == 2) gate2861 = gate2861.observe(this.isRemoved());
+		if (gate2861.accept()) return;
+		this.numberOfSpikes = BloodRules.sleet_capacity(radius);
 	}
 
 	@Override
@@ -74,22 +94,43 @@ public class IceSpikePillarField extends IceAbility {
 	}
 
 	@Override
-	public boolean consumesSustainedStamina() { return false; }
+	public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.IceSpikePillarField.consumesSustainedStamina; }
 
 	private boolean valid() {
-		return !failed && isStarted() && !isRemoved() && player.isOnline() && !player.isDead()
-				&& player.getWorld() == castWorld && !bPlayer.isOnCooldown("IceSpikePillarField")
-				&& bPlayer.canBend(this) && !isRemoved();
+		var policy = BloodGate.IceSpikePillarField_valid;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> failed;
+		        case 2 -> isStarted();
+		        case 3 -> isRemoved();
+		        case 4 -> player.isOnline();
+		        case 5 -> player.isDead();
+		        case 6 -> player.getWorld() == castWorld;
+		        case 7 -> bPlayer.isOnCooldown("IceSpikePillarField");
+		        case 8 -> bPlayer.canBend(this);
+		        case 9 -> isRemoved();
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	/** Each pillar draws its own base. Only the first accepted child pays the field's stamina. */
 	boolean commitPillar(IceSpikePillar pillar, Selection selected) {
-		if (!selecting || !valid() || pillar.isRemoved() || !pillar.isStarted() || pillar.getPlayer() != player
-				|| !selected.matches(pillar.getBlock())) return false;
-		if (paid) return true;
+		var decision1361 = BloodGate.IceSpikePillarField_commitPillar_decision1.observe(selecting);
+		if (decision1361.probe == 2) decision1361 = decision1361.observe(valid());
+		if (decision1361.probe == 3) decision1361 = decision1361.observe(pillar.isRemoved());
+		if (decision1361.probe == 4) decision1361 = decision1361.observe(pillar.isStarted());
+		if (decision1361.probe == 5) decision1361 = decision1361.observe(pillar.getPlayer() == player);
+		if (decision1361.probe == 6) decision1361 = decision1361.observe(selected.matches(pillar.getBlock()));
+		boolean accepted = decision1361.accept();
+		int lease = BloodRules.sleet_lease(false, paid, accepted);
+		if (lease != 1) return lease == 2;
 		paid = Stamina.spend(this, false);
 		failed = !paid;
-		return paid && !isRemoved();
+		var decision1362 = BloodGate.IceSpikePillarField_commitPillar_decision2.observe(paid);
+		if (decision1362.probe == 2) decision1362 = decision1362.observe(isRemoved());
+		return decision1362.accept();
 	}
 
 	@Override
@@ -97,7 +138,7 @@ public class IceSpikePillarField extends IceAbility {
 		if (selecting) return;
 		selecting = true;
 		try {
-			if (!valid() || !Double.isFinite(radius) || radius < 1 || numberOfSpikes <= 0) return;
+			if (!valid()) return;
 			placeField();
 		} finally {
 			try {
@@ -113,48 +154,83 @@ public class IceSpikePillarField extends IceAbility {
 	}
 
 	private void placeField() {
-		final Location center = player.getLocation();
-		final int extent = (int) Math.min(radius - 1, 63);
+		int[] levels = new int[5];
+		int extent = BloodRules.sleet_field(radius, numberOfSpikes, center.getBlockY(), castWorld.getMinHeight(),
+				castWorld.getMaxHeight(), levels);
+		if (extent == 0) return;
 		final Map<Long, Block> ice = new LinkedHashMap<>();
-		for (int x = center.getBlockX() - extent; x <= center.getBlockX() + extent; x++) {
-			for (int z = center.getBlockZ() - extent; z <= center.getBlockZ() + extent; z++) {
-				if (!castWorld.isChunkLoaded(x >> 4, z >> 4)) continue;
-				for (int y = -1; y <= 1; y++) {
-					int level = center.getBlockY() + y;
-					if (level < castWorld.getMinHeight() || level + 1 >= castWorld.getMaxHeight()) continue;
-					Block base = castWorld.getBlockAt(x, level, z);
-					if (!WaterAbility.isIcebendable(player, base.getType(), false)
-							|| !ElementalAbility.isAir(base.getRelative(BlockFace.UP).getType())
-							|| center.clone().add(0, y, 0).distanceSquared(base.getLocation()) <= 2.25) continue;
-					if (!WaterAbility.isSource(player, base)) continue;
-					ice.put(column(x, z), base);
-					break;
-				}
+		int[] columns = new int[levels[4]];
+		int end = BloodRules.frost_field(center.getX(), center.getZ(), center.getBlockX(), center.getBlockZ(),
+				extent, radius, columns);
+		for (int i = 0; i < end; i += 2) {
+			int x = columns[i], z = columns[i + 1];
+			if (!castWorld.isChunkLoaded(x >> 4, z >> 4)) continue;
+			for (int j = 0; j < levels[3]; j++) {
+				int level = levels[j];
+				Block base = castWorld.getBlockAt(x, level, z);
+				var gate2862 = BloodGate.IceSpikePillarField_placeField_gate1.observe(WaterAbility.isIcebendable(player, base.getType(), false));
+				if (gate2862.probe == 2) gate2862 = gate2862.observe(ElementalAbility.isAir(base.getRelative(BlockFace.UP).getType()));
+				if (gate2862.accept()) continue;
+				if (!WaterAbility.isSource(player, base)) continue;
+				ice.put(column(x, z), base);
+				break;
 			}
 		}
 		if (ice.isEmpty()) return;
-		// Prefer a column under a living target, then try the rest once each in random order.
+		// Claim a column only for an eligible body standing on it. Forget the target after selection.
+		final Map<Long, Block> standing = new LinkedHashMap<>();
+		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, center, Math.min(radius + .5, 64))) {
+			if (!(entity instanceof LivingEntity target)) continue;
+			Location feet = target.getLocation();
+			long key = column(feet.getBlockX(), feet.getBlockZ());
+			Block base = ice.get(key);
+			var gate2863 = BloodGate.IceSpikePillarField_placeField_gate2.observe(base == null);
+			if (gate2863.probe == 2) gate2863 = gate2863.observe(!castWorld.isChunkLoaded(base.getX() >> 4, base.getZ() >> 4));
+			if (gate2863.probe == 3) gate2863 = gate2863.observe(Math.abs(feet.getY() - GeneralMethods.collisionTop(base, feet)) > .05);
+			if (gate2863.probe == 4) gate2863 = gate2863.observe(target.isInvulnerable());
+			if (gate2863.probe == 5) gate2863 = gate2863.observe(IceSpikePillar.canAimAt(this, target));
+			if (gate2863.probe == 6) gate2863 = gate2863.observe(SurfaceMark.clear(this, eye, target.getBoundingBox().getCenter().toLocation(castWorld)));
+			if (gate2863.accept()) continue;
+			standing.put(key, ice.remove(key));
+		}
+		// Use the original x/z order for distance ties, independent of server entity enumeration.
 		final List<Block> candidates = new ArrayList<>();
-		for (Entity entity : GeneralMethods.getEntitiesAroundPoint(this, center, Math.min(radius, 64))) {
-			if (!(entity instanceof LivingEntity) || entity == player) continue;
-			var at = entity.getLocation();
-			Block base = ice.remove(column(at.getBlockX(), at.getBlockZ()));
-			if (base != null) candidates.add(base);
+		if (!standing.isEmpty()) {
+			List<Block> occupied = new ArrayList<>(standing.size());
+			double[] coordinates = new double[standing.size() * 3];
+			int[] order = new int[standing.size() * 2];
+			int p = 0;
+			for (int i = 0; i < end; i += 2) {
+				Block base = standing.get(column(columns[i], columns[i + 1]));
+				if (base == null) continue;
+				occupied.add(base);
+				coordinates[p++] = base.getX();
+				coordinates[p++] = 0;
+				coordinates[p++] = base.getZ();
+			}
+			int count = BloodRules.winter_order(center.getX(), .5, center.getZ(), occupied.size(), coordinates, order);
+			for (int i = 0; i < count; i++) candidates.add(occupied.get(order[i]));
 		}
 		final List<Block> other = new ArrayList<>(ice.values());
 		Collections.shuffle(other);
 		candidates.addAll(other);
 		int placed = 0;
 		for (Block candidate : candidates) {
-			if (placed >= numberOfSpikes || !valid() || getAbilities(IceSpikePillar.class).size() >= 128) break;
+			var decision1363 = BloodGate.IceSpikePillarField_placeField_decision1.observe(placed >= numberOfSpikes);
+			if (decision1363.probe == 2) decision1363 = decision1363.observe(valid());
+			if (decision1363.probe == 3) decision1363 = decision1363.observe(BloodTuning.Quota_IceSpikePillarCasts.admit(getAbilities(IceSpikePillar.class).size()));
+			if (decision1363.accept()) break;
+			if (!SurfaceMark.clear(this, eye, candidate.getLocation().add(.5, 1.05, .5))) continue;
 			var pillar = new IceSpikePillar(this, candidate.getLocation(), damage, knockup, cooldown);
-			if (pillar.isStarted() && !pillar.isRemoved()) placed++;
+			var liveBranch735 = BloodGate.IceSpikePillarField_placeField_branch1.observe(pillar.isStarted());
+			if (liveBranch735.probe == 2) liveBranch735 = liveBranch735.observe(pillar.isRemoved());
+			if (liveBranch735.accept()) placed++;
 		}
 	}
 
 	@Override
 	public Location getLocation() {
-		return this.player != null ? this.player.getLocation() : null;
+		return center == null ? null : center.clone();
 	}
 
 	@Override
@@ -164,12 +240,12 @@ public class IceSpikePillarField extends IceAbility {
 
 	@Override
 	public boolean isSneakAbility() {
-		return true;
+		return com.projectsevenhavens.util.BloodCatalog.IceSpikePillarField.isSneakAbility;
 	}
 
 	@Override
 	public boolean isHarmlessAbility() {
-		return false;
+		return com.projectsevenhavens.util.BloodCatalog.IceSpikePillarField.isHarmlessAbility;
 	}
 
 	public double getDamage() {

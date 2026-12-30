@@ -1,5 +1,8 @@
 package com.projectsevenhavens.spirit.ability.dark;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
@@ -21,14 +24,20 @@ public final class DarkInputs {
     /** Reserve capacity before the cancellable start event can attempt another cast. */
     public static boolean begin(CoreAbility cast, int limit) {
         Player player = cast.getPlayer();
-        if ((cast instanceof Corruption || cast instanceof Nightmare) && !canHoldField(player)) return false;
+        var gate1684 = BloodGate.DarkInputs_begin_gate1.observe(cast instanceof Corruption);
+        if (gate1684.probe == 2) gate1684 = gate1684.observe(cast instanceof Nightmare);
+        if (gate1684.probe == 3) gate1684 = gate1684.observe(canHoldField(player));
+        if (gate1684.accept()) return false;
         Class<? extends CoreAbility> type = cast.getClass();
         Opening pending = new Opening(type, player.getUniqueId());
-        if (CoreAbility.getAbilities(type).size() + OPENING.stream().filter(key -> key.type() == type).count() >= limit
+        if (!BloodRules.malice_capacity(CoreAbility.getAbilities(type).size(),
+                OPENING.stream().filter(key -> key.type() == type).count(), limit)
                 || !OPENING.add(pending)) return false;
         try {
             cast.start();
-            return cast.isStarted() && !cast.isRemoved();
+            var decision848 = BloodGate.DarkInputs_begin_decision1.observe(cast.isStarted());
+            if (decision848.probe == 2) decision848 = decision848.observe(cast.isRemoved());
+            return decision848.accept();
         } finally {
             OPENING.remove(pending);
         }
@@ -51,10 +60,10 @@ public final class DarkInputs {
 
     /** A released field no longer owns input, even while its effects are still running. */
     public static boolean canHoldField(Player player) {
-        return !OPENING.contains(new Opening(Corruption.class, player.getUniqueId()))
-                && !OPENING.contains(new Opening(Nightmare.class, player.getUniqueId()))
-                && heldField(player) == null && heldNightmare(player) == null
-                && CoreAbility.getAbilities(player, Corruption.class).size() + CoreAbility.getAbilities(player, Nightmare.class).size() < 32;
+        return BloodRules.malice_field_slot(OPENING.contains(new Opening(Corruption.class, player.getUniqueId())),
+                OPENING.contains(new Opening(Nightmare.class, player.getUniqueId())),
+                heldField(player) != null, heldNightmare(player) != null,
+                CoreAbility.getAbilities(player, Corruption.class).size(), CoreAbility.getAbilities(player, Nightmare.class).size());
     }
 
     record Binding(World world, int slot) {
@@ -64,7 +73,9 @@ public final class DarkInputs {
 
         boolean valid(CoreAbility cast) {
             Player player = cast.getPlayer();
-            return world == player.getWorld() && cast.getName().equalsIgnoreCase(bound(player, slot));
+            var decision849 = BloodGate.DarkInputs_valid_decision1.observe(world == player.getWorld());
+            if (decision849.probe == 2) decision849 = decision849.observe(cast.getName().equalsIgnoreCase(bound(player, slot)));
+            return decision849.accept();
         }
     }
 
@@ -85,23 +96,37 @@ public final class DarkInputs {
     }
 
     public static boolean visibleOpponent(CoreAbility cast, LivingEntity target, org.bukkit.Location origin) {
-        return origin.getWorld() == target.getWorld() && opponent(cast, target)
-                && com.projectsevenhavens.airbending.AirMovementRoute.clear(cast, origin,
-                        target.getBoundingBox().getCenter().subtract(origin.toVector()), .05)
-                && !cast.isRemoved();
+        var policy = BloodGate.DarkInputs_visibleOpponent;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> origin.getWorld() == target.getWorld();
+                case 2 -> opponent(cast, target);
+                case 3 -> com.projectsevenhavens.airbending.AirMovementRoute.clear(cast, origin, target.getBoundingBox().getCenter().subtract(origin.toVector()), .05);
+                case 4 -> cast.isRemoved();
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static boolean reservesRelease(Player player, String boundName) {
-        return player != null && CoreAbility.hasAbility(player, Strike.class);
+        var policy = BloodGate.DarkInputs_reservesRelease;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> player != null;
+                case 2 -> CoreAbility.hasAbility(player, Strike.class);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     public static boolean reserves(Player player, String boundName) {
         if (player == null) return false;
-        if (reservesRelease(player, boundName) || CoreAbility.hasAbility(player, Shadow.class)
-                || CoreAbility.hasAbility(player, Onslaught.class)
-                || CoreAbility.hasAbility(player, Intoxicate.class)
-                || (!"Sap".equalsIgnoreCase(boundName) && CoreAbility.hasAbility(player, Sap.class))) return true;
-        return heldField(player) != null || heldNightmare(player) != null || heldEchoes(player) != null;
+        return BloodRules.malice_claim(reservesRelease(player, boundName), CoreAbility.hasAbility(player, Shadow.class),
+                CoreAbility.hasAbility(player, Onslaught.class), CoreAbility.hasAbility(player, Intoxicate.class),
+                "Sap".equalsIgnoreCase(boundName), CoreAbility.hasAbility(player, Sap.class),
+                heldField(player) != null, heldNightmare(player) != null, heldEchoes(player) != null);
     }
 
     public static void release(Player player) {
@@ -109,13 +134,19 @@ public final class DarkInputs {
         var nightmare = heldNightmare(player);
         var echoes = heldEchoes(player);
         var shadow = CoreAbility.getAbility(player, Shadow.class);
-        end(CoreAbility.getAbility(player, Intoxicate.class));
-        end(CoreAbility.getAbility(player, Onslaught.class));
-        end(CoreAbility.getAbility(player, Sap.class));
-        if (field != null) field.release();
-        if (nightmare != null) nightmare.release();
-        if (echoes != null) echoes.release();
-        if (shadow != null) shadow.release();
+        long plan = BloodRules.darkdrive_release(field != null, nightmare != null, echoes != null, shadow != null);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.DARKDRIVE_OP_INTOXICATE -> end(CoreAbility.getAbility(player, Intoxicate.class));
+                case BloodRules.DARKDRIVE_OP_ONSLAUGHT -> end(CoreAbility.getAbility(player, Onslaught.class));
+                case BloodRules.DARKDRIVE_OP_SAP -> end(CoreAbility.getAbility(player, Sap.class));
+                case BloodRules.DARKDRIVE_OP_FIELD -> field.release();
+                case BloodRules.DARKDRIVE_OP_NIGHTMARE -> nightmare.release();
+                case BloodRules.DARKDRIVE_OP_ECHOES -> echoes.release();
+                case BloodRules.DARKDRIVE_OP_SHADOW -> shadow.release();
+                default -> throw new IllegalStateException("Unknown dark release");
+            }
+        }
     }
 
     public static void slotChanged(Player player, int newSlot) {
@@ -130,7 +161,9 @@ public final class DarkInputs {
 	}
 
 	public static void bindingChanged(Player player, int slot, String old, String replacement) {
-        if (slot < 1 || slot > 9) return;
+        long tail = BloodRules.darkdrive_binding(slot, old != null && !old.equalsIgnoreCase(replacement),
+                "Berserker".equalsIgnoreCase(old), "Overtake".equalsIgnoreCase(old));
+        if (tail < 0) return;
         var strike = CoreAbility.getAbility(player, Strike.class);
         var sap = CoreAbility.getAbility(player, Sap.class);
         var shadow = CoreAbility.getAbility(player, Shadow.class);
@@ -140,27 +173,45 @@ public final class DarkInputs {
         var echoes = heldEchoes(player);
         if (echoes != null) check(echoes, echoes.castSlot(), slot, replacement);
         var field = heldField(player);
-        if (strike != null) check(strike, strike.binding.slot(), slot, replacement);
-        if (sap != null) check(sap, sap.castSlot, slot, replacement);
-        if (shadow != null) check(shadow, shadow.binding.slot(), slot, replacement);
-        if (shackle != null) check(shackle, shackle.binding.slot(), slot, replacement);
-        if (rush != null) check(rush, rush.binding.slot(), slot, replacement);
-        if (pulse != null) check(pulse, pulse.binding.slot(), slot, replacement);
-        if (field != null && field.holding()) check(field, field.binding.slot(), slot, replacement);
-        if (old == null || old.equalsIgnoreCase(replacement)) return;
-        var profile = BendingPlayer.getBendingPlayer(player);
-        if (profile != null && profile.getStance() instanceof CoreAbility stance
-                && (stance instanceof WildsSpiritStance || stance instanceof MaliceStance)
-                && old.equalsIgnoreCase(stance.getName())) end(stance);
-        if ("Berserker".equalsIgnoreCase(old)) end(CoreAbility.getAbility(player, Berserker.class));
-        if ("Overtake".equalsIgnoreCase(old)) end(CoreAbility.getAbility(player, Overtake.class));
+        long plan = BloodRules.darkdrive_slots(slot, strike == null ? 0 : strike.binding.slot(),
+                sap == null ? 0 : sap.castSlot, shadow == null ? 0 : shadow.binding.slot(),
+                shackle == null ? 0 : shackle.binding.slot(), rush == null ? 0 : rush.binding.slot(),
+                pulse == null ? 0 : pulse.binding.slot(), field != null, tail);
+        for (; plan != 0; plan >>>= 4) {
+            switch ((int) (plan & 15)) {
+                case BloodRules.DARKDRIVE_OP_STRIKE -> check(strike, replacement);
+                case BloodRules.DARKDRIVE_OP_SAP -> check(sap, replacement);
+                case BloodRules.DARKDRIVE_OP_SHADOW -> check(shadow, replacement);
+                case BloodRules.DARKDRIVE_OP_SHACKLE -> check(shackle, replacement);
+                case BloodRules.DARKDRIVE_OP_ONSLAUGHT -> check(rush, replacement);
+                case BloodRules.DARKDRIVE_OP_INTOXICATE -> check(pulse, replacement);
+                case BloodRules.DARKDRIVE_OP_FIELD -> {
+                    if (field.holding()) check(field, field.binding.slot(), slot, replacement);
+                }
+                case BloodRules.DARKDRIVE_OP_STANCE -> {
+                    var profile = BendingPlayer.getBendingPlayer(player);
+                    if (profile != null && profile.getStance() instanceof CoreAbility stance
+                            && (stance instanceof WildsSpiritStance || stance instanceof MaliceStance)
+                            && old.equalsIgnoreCase(stance.getName())) end(stance);
+                }
+                case BloodRules.DARKDRIVE_OP_BERSERKER -> end(CoreAbility.getAbility(player, Berserker.class));
+                case BloodRules.DARKDRIVE_OP_OVERTAKE -> end(CoreAbility.getAbility(player, Overtake.class));
+                default -> throw new IllegalStateException("Unknown dark binding change");
+            }
+        }
     }
 
     private static void check(CoreAbility cast, int original, int slot, String replacement) {
-        if (original == slot && !cast.getName().equalsIgnoreCase(replacement)) end(cast);
+        if (original == slot) check(cast, replacement);
+    }
+
+    private static void check(CoreAbility cast, String replacement) {
+        if (!cast.getName().equalsIgnoreCase(replacement)) end(cast);
     }
 
     private static void end(CoreAbility cast) {
-        if (cast != null && !cast.isRemoved()) cast.remove();
+        var effectGate293 = BloodGate.DarkInputs_end_effect1.observe(cast != null);
+        if (effectGate293.probe == 2) effectGate293 = effectGate293.observe(cast.isRemoved());
+        if (effectGate293.accept()) cast.remove();
     }
 }

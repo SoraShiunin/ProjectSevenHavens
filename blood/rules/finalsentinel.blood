@@ -1,0 +1,134 @@
+// Skyrocket takes one immutable launch profile. Victim and terrain budgets
+// are independent, so a failed hit never consumes a crater slot.
+pub fn finalsentinel_launch(recovery: i64, regen: i64, speed: f64, damage: f64, radius: f64, mut timing: [i64], mut shape: [f64]) -> bool {
+    if timing.len() < 4 || shape.len() < 10 { return false }
+    timing[0] = std.num.clamp(recovery, 0, 60000)
+    timing[1] = combo_ticks(std.num.clamp(regen, 50, 600000))*50
+    timing[2] = 100
+    timing[3] = 1
+    shape[0] = halo_finite(speed, 0.0, 2.0, 1.5)
+    shape[1] = halo_finite(damage, 0.0, 200.0, 5.0)
+    shape[2] = halo_finite(radius, 0.0, 8.0, 3.0)
+    shape[3] = shape[2]*shape[2]
+    shape[4] = 1.0
+    shape[5] = 0.2
+    shape[6] = 0.05
+    shape[7] = 64.0
+    shape[8] = 64.0
+    shape[9] = 0.000001
+    shape[0] > 0.0
+}
+
+// Motion is checked before invoking the velocity hook and once more for the
+// actual requested vector. Both endpoints take part in the protection scan.
+pub fn finalsentinel_sweep(x: f64, y: f64, z: f64, mut path: [f64]) -> i32 {
+    let squared = x*x+y*y+z*z
+    if !squared.is_finite() || squared > 49.0 { return 0 }
+    let steps = std.num.max(1, std.f64.ceil(std.f64.sqrt(squared)/0.2).to_i32())
+    let n = steps.to_u64()+1
+    if n > path.len()/3 { return 0 }
+    for i in 0..n {
+        let t = i.to_f64()/steps.to_f64()
+        path[3*i] = x*t
+        path[3*i+1] = y*t
+        path[3*i+2] = z*t
+    }
+    n.to_i32()
+}
+
+pub fn finalsentinel_rocket(age: i64, airborne: bool, grounded: bool, diving: bool) -> i32 {
+    let state = primal_skyrocket(age, airborne, grounded, diving)
+    if state == 3 || age%2 != 0 { state } else { state+4 }
+}
+
+pub fn finalsentinel_push(dive: bool, speed: f64, x: f64, z: f64, mut velocity: [f64]) -> bool {
+    if velocity.len() < 3 { return false }
+    let thrust = if dive { 0.3 } else { 0.6 }
+    if !primal_flat(x, z, mut velocity) {
+        velocity[0] = 0.0
+        velocity[1] = 0.0
+    }
+    velocity[2] = velocity[1]*thrust
+    velocity[0] *= thrust
+    velocity[1] = if dive { -speed } else { 0.6 }
+    true
+}
+
+pub fn finalsentinel_crater(radius: f64, y: i32, bottom: i32, top: i32, mut offsets: [i32], mut levels: [i32]) -> i32 {
+    if levels.len() < 2 || offsets.len() < 578 { return 0 }
+    levels[0] = std.num.min(y, top.wrapping_sub(1))
+    levels[1] = std.num.max(y.wrapping_sub(2), bottom)
+    primal_crater(radius, std.f64.ceil(radius).to_i32(), mut offsets)
+}
+
+// Phase uses a fixed-size 1/8 block sweep of the full bounding box. Keep
+// NaN reach as an empty scan and use the lease's usual speed fallback.
+pub fn finalsentinel_phase(wall: f64, speed: f64, range: i32, hp: f64, minimum: i32, mut profile: [f64]) -> bool {
+    if profile.len() < 7 { return false }
+    let radius = std.num.clamp(range, 0, 24).to_f64()
+    profile[0] = radius*radius
+    profile[1] = if speed == speed { primal_bound(speed, 0.0, 1.0) } else { 0.1 }
+    profile[2] = if wall == wall { primal_bound(wall, 0.0, 6.0) } else { -1.0 }
+    profile[3] = -0.01
+    profile[4] = 0.000001
+    profile[5] = 3.0
+    profile[6] = 20.0
+    !(hp < minimum.to_f64())
+}
+
+pub fn finalsentinel_path(x: f64, y: f64, z: f64, reach: f64, mut path: [f64]) -> i32 {
+    let n: u64 = 0
+    while n < path.len()/3 && n.to_f64()*0.125 <= reach {
+        let distance = n.to_f64()*0.125
+        path[3*n] = x*distance
+        path[3*n+1] = y*distance
+        path[3*n+2] = z*distance
+        n += 1
+    }
+    n.to_i32()
+}
+
+pub fn finalsentinel_vanish(age: i64, multiplier: f64, linked: bool, rate: f64, mut recovery: [i64]) -> i64 {
+    ghosts_phase(age.wrapping_mul(50), multiplier, linked, rate, mut recovery)
+}
+
+// CallingRift's first hunt occurs immediately, then once per second.
+// Advance after the spawn callbacks and only when a mob survives.
+pub fn finalsentinel_hunt(radius: i32, mut limits: [i32]) -> bool {
+    if limits.len() < 4 { return false }
+    let cycle = limits[3]
+    limits[3] = cycle.wrapping_add(1)
+    ghosts_hunt(cycle, radius, mut limits)
+}
+
+// Both rifts need a full body column with additional overhead at the portal.
+pub fn finalsentinel_space(y: i32, low: i32, high: i32) -> bool {
+    y > low && y < high.wrapping_sub(4)
+}
+
+pub fn finalsentinel_rift(recovery: i64, mut ticks: [i32], mut reach: [f64]) -> i64 {
+    if ticks.len() < 2 || reach.len() < 5 { return -1 }
+    let cooldown = statechange_rift_settings(recovery, mut ticks, mut reach)
+    reach[4] = if reach[0].is_finite() { 1.0 } else { 0.0 }
+    reach[1] = reach[0]*reach[0]
+    reach[2] = 0.3
+    reach[3] = 0.08
+    cooldown
+}
+
+// Group charges cannot open on another cast's initial tick. The check
+// applies only to portal reservations, never a later unreserved spawn.
+pub fn finalsentinel_admission(amount: i32, started: bool, removed: bool, mut blocked_age: [i64]) -> i32 {
+    if blocked_age.len() == 0 { return 0 }
+    blocked_age[0] = 0
+    summon_open(0, amount, started, removed, true, true)
+}
+
+// Shared properties of portal attackers, applied before the spawn event.
+pub fn finalsentinel_attacker(duration: i32, strength: i32, mut effects: [i32]) -> i32 {
+    if effects.len() < 2 { return 0 }
+    effects[0] = duration
+    effects[1] = std.num.clamp(strength, 0, 255)
+    // Enable pursuit, disable invulnerability and physical collisions.
+    1
+}

@@ -1,0 +1,102 @@
+// MetalClips, slot ownership, drop transactions and control lifecycle.
+// The equipment tail always follows storage. A player's held item is
+// already represented in storage. A mob's hand must be captured separately.
+pub fn bent_slots(human: bool, storage: i32, mut order: [i32]) -> i32 {
+    let count: i32 = if human { storage } else { 0 }
+    let tail: u64 = if human { 4 } else { 5 }
+    if count < 0 || count.to_u64()+tail > order.len() { return 0 }
+    for i in 0..count.to_u64() { order[i] = i.to_i32() }
+    for slot in 0..tail { order[count.to_u64()+slot] = -1 - slot.to_i32() }
+    (count.to_u64()+tail).to_i32()
+}
+
+// A projectile is launched before its payment check. Loot skips launch.
+// 1 propel, 2 recheck and charge, 3 write, 4 verify. The host can reject
+// any step and must close the original drop before undoing a slot write.
+pub fn bent_transfer(shot: bool, spawned: bool, debit: [i32]) -> i64 {
+    if !spawned || debit.len() < 3 || debit[0] <= 0 || debit[1] < 0 { return 0 }
+    if shot { return intent_four(1, 2, 3, 4) }
+    intent_four(2, 3, 4, 0)
+}
+
+// Magnet transfers use the configured equipment radius, not the smaller
+// loose-item search radius. Source and drop movement have distinct bounds.
+pub fn bent_position(stage: i32, squared: f64, radius: i32) -> bool {
+    if stage == 1 { return squared <= radius.to_f64()*radius.to_f64() }
+    if stage == 2 { return squared < 0.000001 }
+    !(squared > 0.000001)
+}
+
+// A failed new lease must be reverted. A replacement must restore only
+// the same prior lease, never an intervening caster's equipment layer.
+pub fn bent_lease(accepted: bool, existing: bool, visible: bool) -> i32 {
+    if accepted { return clips_op_acquire }
+    if !existing { return clips_op_release }
+    if visible { clips_op_replace } else { clips_op_stop }
+}
+
+// Control operations are deliberately distinct. Losing a binding during
+// windup keeps paid armor alive, releasing sneak clears the deadline and
+// may launch, and losing the selected lease clears the whole selection.
+pub fn bent_control(action: i32, deadline: i64, active: bool, removed: bool, selected: bool, amount: i32) -> i32 {
+    if action == clips_op_sight {
+        if active || deadline >= 0 || removed { return clips_op_stop }
+        return clips_op_sight
+    }
+    if action == clips_op_cancel {
+        if selected && deadline >= 0 { return clips_op_cancel }
+        return clips_op_stop
+    }
+    if action == clips_op_release {
+        if !removed && active { return clips_op_throw }
+        return clips_op_release
+    }
+    if action == clips_op_retire {
+        let flags: i32 = if selected { 1 } else { 0 }
+        if amount > 0 { return flags + 2 }
+        return flags
+    }
+    if action == clips_op_magnet && selected && amount > 0 { return clips_op_magnet }
+    clips_op_stop
+}
+
+// A leased band remains valid only until the original tick, regardless of
+// lag, reinstalls, or the real-time age used for UI.
+pub fn bent_live(expiry: i64, now: i64, owner: bool) -> bool {
+    owner && expiry > now
+}
+
+pub fn bent_range(shot: bool, value: f64) -> f64 {
+    let floor: f64 = if shot { 1.0 } else { 0.0 }
+    rock_clamp(value, floor, 48.0)
+}
+
+// The wave rotates in Java's exact trig basis. Produce the entire ring of
+// world-space points before handing each point to the protection hooks.
+pub fn bent_warning(x: f64, y: f64, z: f64, radius: f64, normals: [f64], mut points: [f64]) -> i32 {
+    if normals.len() < 16 || points.len() < 24 { return 0 }
+    for i in 0..8 {
+        points[i*3] = x + radius * normals[i*2]
+        points[i*3+1] = y + 0.0
+        points[i*3+2] = z + radius * normals[i*2+1]
+    }
+    8
+}
+
+// Deliver world refunds only in the original loaded column. An invalid
+// location goes straight to the persisted balance without probing terrain.
+pub fn bent_refund(amount: i32, loaded: bool, y: f64, bottom: i32, top: i32) -> i32 {
+    if amount <= 0 { return -1 }
+    if loaded && y >= bottom.to_f64() && y < top.to_f64() { 61 } else { 0 }
+}
+
+// 0 leaves the balance unchanged, 1 clears the key, 2 writes the unpaid
+// balance. Count the acknowledged items only after Bukkit has returned.
+pub fn bent_delivery(due: i64, attempt: i32, leftovers: [i32], mut result: [i32]) -> i32 {
+    if result.len() < 1 { return 0 }
+    let delivered = attempt
+    for i in 0..leftovers.len() { delivered = delivered.wrapping_sub(leftovers[i]) }
+    if delivered <= 0 { return 0 }
+    result[0] = delivered
+    if due == delivered.to_i64() { 1 } else { 2 }
+}

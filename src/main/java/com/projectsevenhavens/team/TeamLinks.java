@@ -1,5 +1,9 @@
 package com.projectsevenhavens.team;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,13 +34,15 @@ public final class TeamLinks {
                 try (var reader = Files.newBufferedReader(path)) {
                     if (!HEADER.equals(reader.readLine())) throw new IOException("Unexpected team link format");
                     for (String line; (line = reader.readLine()) != null;) {
-                        String[] pair = line.split("\\t", -1);
-                        if (pair.length != 2) throw new IOException("Incomplete team link");
-                        UUID first = UUID.fromString(pair[0]);
-                        UUID second = UUID.fromString(pair[1]);
-                        if (!first.toString().equalsIgnoreCase(pair[0]) || !second.toString().equalsIgnoreCase(pair[1])
-                                || loaded.containsKey(first) || loaded.containsKey(second))
-                            throw new IOException("Invalid or conflicting team link");
+                        long[] bits = new long[4];
+                        var effectGate435 = BloodGate.TeamLinks_load_effect1.observe(line.length() != 73);
+                        if (effectGate435.probe == 2) effectGate435 = effectGate435.observe(BloodRules.linked_pair(line.chars().toArray(), bits));
+                        if (effectGate435.accept())
+                            throw new IOException("Invalid team link");
+                        UUID first = new UUID(bits[0], bits[1]);
+                        UUID second = new UUID(bits[2], bits[3]);
+                        if (loaded.containsKey(first) || loaded.containsKey(second))
+                            throw new IOException("Conflicting team link");
                         loaded.put(first, second);
                         loaded.put(second, first);
                     }
@@ -64,25 +70,42 @@ public final class TeamLinks {
     public static boolean linked(Player a, Player b) {
         if (a == null || b == null) return false;
         UUID first = a.getUniqueId(), second = b.getUniqueId();
-        return second.equals(partner(first)) && (!first.equals(second) || a.isOp() && b.isOp());
+        boolean saved = second.equals(partner(first)), same = first.equals(second);
+        return BloodRules.joint_link(false, false, same, saved && same && a.isOp() && b.isOp(), saved, false);
     }
 
     public static boolean solo(Player player) {
-        return player != null && player.isOp() && player.getUniqueId().equals(partner(player.getUniqueId()));
+        var policy = BloodGate.TeamLinks_solo;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> player != null;
+                case 2 -> player.isOp();
+                case 3 -> player.getUniqueId().equals(partner(player.getUniqueId()));
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
     /** Called after both players consent. Neither existing link may be displaced. */
     public static boolean pair(Player a, Player b) {
-        return a != null && b != null && !a.getUniqueId().equals(b.getUniqueId())
-                && add(a.getUniqueId(), b.getUniqueId());
+        if (a == null || b == null) return false;
+        return connect(a.getUniqueId(), b.getUniqueId(), false, false);
     }
 
     public static boolean enableSolo(Player player) {
-        return player != null && player.isOp() && add(player.getUniqueId(), player.getUniqueId());
+        if (player == null) return false;
+        UUID id = player.getUniqueId();
+        return connect(id, id, true, player.isOp());
+    }
+
+    private static boolean connect(UUID first, UUID second, boolean solo, boolean operator) {
+        boolean free = file != null && !partners.containsKey(first) && !partners.containsKey(second);
+        if (!BloodRules.joint_link(true, solo, first.equals(second), operator, false, free)) return false;
+        return add(first, second);
     }
 
     private static boolean add(UUID first, UUID second) {
-        if (file == null || partners.containsKey(first) || partners.containsKey(second)) return false;
         var next = new HashMap<>(partners);
         next.put(first, second);
         next.put(second, first);
@@ -103,9 +126,19 @@ public final class TeamLinks {
     /** Persist one row per link before exposing either side of the change to casts. */
     private static boolean save(Map<UUID, UUID> next) {
         var data = new StringBuilder(HEADER).append('\n');
-        next.forEach((first, second) -> {
-            if (first.compareTo(second) <= 0) data.append(first).append('\t').append(second).append('\n');
-        });
+        long[] bits = new long[next.size() * 4];
+        int cursor = 0;
+        for (var entry : next.entrySet()) {
+            bits[cursor++] = entry.getKey().getMostSignificantBits();
+            bits[cursor++] = entry.getKey().getLeastSignificantBits();
+            bits[cursor++] = entry.getValue().getMostSignificantBits();
+            bits[cursor++] = entry.getValue().getLeastSignificantBits();
+        }
+        int end = bits.length == 0 ? 0 : BloodRules.linked_rows(bits);
+        for (int i = 0; i < end; i += 4) {
+            data.append(new UUID(bits[i], bits[i + 1])).append('\t')
+                    .append(new UUID(bits[i + 2], bits[i + 3])).append('\n');
+        }
         Path temp = null;
         try {
             temp = Files.createTempFile(file.getParent(), "team-links-", ".tmp");

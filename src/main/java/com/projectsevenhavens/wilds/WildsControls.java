@@ -1,5 +1,9 @@
 package com.projectsevenhavens.wilds;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import com.projectsevenhavens.BendingPlayer;
 import com.projectsevenhavens.ProjectSevenHavens;
 import com.projectsevenhavens.ability.CoreAbility;
@@ -46,12 +50,39 @@ public final class WildsControls {
 
     public static void register(ProjectSevenHavens plugin) {
         // A held river or a tunnel exit can own the next input even on a different slot.
-        controls = List.of(new RiverInputs(), new FrostInputs(), new TunnelInputs(),
-                new LandInputs(), new TideInputs(), new BloodInputs(), new PlantInputs(),
-                new ScoutInputs(), new GustInputs(), new WindInputs(),
-                new ShellInputs(), new StoneInputs(), new ShapeInputs(), new MetalInputs(), new LavaInputs(),
-                new FlameInputs(), new HeatInputs(), new JetInputs(), new TrainingInputs(),
-                new MartialInputs(), new ToolsInputs(), new AvatarInputs(), new EnergyInputs(), new TechniqueInputs());
+        int[] order = new int[24];
+        if (!BloodRules.hostile_controls(order)) throw new IllegalStateException("Invalid control order");
+        var listeners = new java.util.ArrayList<WildsInput>(order.length);
+        for (int id : order) {
+            listeners.add(switch (id) {
+                case 0 -> new AvatarInputs();
+                case 1 -> new BloodInputs();
+                case 2 -> new EnergyInputs();
+                case 3 -> new FlameInputs();
+                case 4 -> new FrostInputs();
+                case 5 -> new GustInputs();
+                case 6 -> new HeatInputs();
+                case 7 -> new JetInputs();
+                case 8 -> new LandInputs();
+                case 9 -> new LavaInputs();
+                case 10 -> new MetalInputs();
+                case 11 -> new PlantInputs();
+                case 12 -> new RiverInputs();
+                case 13 -> new ScoutInputs();
+                case 14 -> new ShapeInputs();
+                case 15 -> new ShellInputs();
+                case 16 -> new StoneInputs();
+                case 17 -> new MartialInputs();
+                case 18 -> new TechniqueInputs();
+                case 19 -> new TideInputs();
+                case 20 -> new ToolsInputs();
+                case 21 -> new TrainingInputs();
+                case 22 -> new TunnelInputs();
+                case 23 -> new WindInputs();
+                default -> throw new IllegalStateException("Unknown control");
+            });
+        }
+        controls = List.copyOf(listeners);
         for (WildsInput input : controls) plugin.getServer().getPluginManager().registerEvents(input, plugin);
     }
 
@@ -69,36 +100,66 @@ public final class WildsControls {
     }
 
     public static void bindingChanged(Player player, int slot, String previous) {
-        if (previous != null && slot == player.getInventory().getHeldItemSlot() + 1)
+        var effectGate582 = BloodGate.WildsControls_bindingChanged_effect1.observe(previous != null);
+        if (effectGate582.probe == 2) effectGate582 = effectGate582.observe(BloodRules.hostile_slot(slot, player.getInventory().getHeldItemSlot(), true) != 0);
+        if (effectGate582.accept())
             TechniqueInputs.interrupt(player, previous);
     }
 
+    private static final class ReservationChecks {
+        static final int ORDER = BloodRules.hostile_reservations();
+    }
+
     public static boolean reserves(Player player) {
-        return Meditate.charging(player) || ScoutInputs.charging(player) || TunnelInputs.reserves(player)
-                || FlameInputs.reserves(player) || RiverInputs.reserves(player)
-                || CoreAbility.hasAbility(player, LandCorruption.class)
-                || CoreAbility.hasAbility(player, LandPurity.class);
+        for (int plan = ReservationChecks.ORDER; plan != 0; plan >>>= 4) {
+            boolean reserved = switch (plan & 15) {
+                case BloodRules.HOSTILE_OP_MEDITATE -> Meditate.charging(player);
+                case BloodRules.HOSTILE_OP_SCOUT -> ScoutInputs.charging(player);
+                case BloodRules.HOSTILE_OP_TUNNEL -> TunnelInputs.reserves(player);
+                case BloodRules.HOSTILE_OP_FLAME -> FlameInputs.reserves(player);
+                case BloodRules.HOSTILE_OP_RIVER -> RiverInputs.reserves(player);
+                case BloodRules.HOSTILE_OP_CORRUPTION -> CoreAbility.hasAbility(player, LandCorruption.class);
+                case BloodRules.HOSTILE_OP_PURITY -> CoreAbility.hasAbility(player, LandPurity.class);
+                default -> throw new IllegalStateException("Unknown reservation");
+            };
+            if (reserved) return true;
+        }
+        return false;
     }
 
     public static boolean handle(BendingPlayer profile, Action action, Entity target, Block block) {
         if (profile == null) return false;
         Player player = profile.getPlayer();
-        boolean release = action == Action.SNEAK_UP;
-        if (!release && (!profile.canBendInWorld() || player.isDead() || profile.isPermaRemoved()
-                || Commands.isToggledForAll || !profile.isToggled() || profile.isChiBlocked()
-                || BloodInputs.held(player))) return false;
-        String overlay = MultiAbilityManager.getBoundMultiAbility(player);
-        String selected = overlay == null ? profile.getBoundAbilityName() : overlay;
-        String name = selected == null ? "" : selected;
-        if (!release && !name.isEmpty() && !profile.canCurrentlyBendWithWeapons()) return false;
-        boolean handled = false;
-        for (WildsInput input : controls) {
-            if (input.handle(player, name, action, target, block)) {
-                if (!release) return true;
-                // Notify all owners of an accepted release, including holds from an earlier slot.
-                handled = true;
+        int plan = action == Action.SNEAK_UP
+                ? BloodRules.hostile_input(action.ordinal(), false, false, false, false, false, false)
+                : BloodRules.hostile_input(action.ordinal(), profile.canBendInWorld(), player.isDead(),
+                        profile.isPermaRemoved(), Commands.isToggledForAll, profile.isToggled(), profile.isChiBlocked());
+        String name = "";
+        for (; plan != 0; plan >>>= 4) {
+            switch (plan & 15) {
+                case BloodRules.HOSTILE_OP_HELD -> { if (BloodInputs.held(player)) return false; }
+                case BloodRules.HOSTILE_OP_SELECT -> {
+                    String overlay = MultiAbilityManager.getBoundMultiAbility(player);
+                    String selected = overlay == null ? profile.getBoundAbilityName() : overlay;
+                    name = selected == null ? "" : selected;
+                }
+                case BloodRules.HOSTILE_OP_WEAPON -> {
+                    var gate3098 = BloodGate.WildsControls_handle_gate1.observe(name.isEmpty());
+                    if (gate3098.probe == 2) gate3098 = gate3098.observe(profile.canCurrentlyBendWithWeapons());
+                    if (gate3098.accept()) return false;
+                }
+                case BloodRules.HOSTILE_OP_OFFER -> {
+                    for (WildsInput input : controls)
+                        if (input.handle(player, name, action, target, block)) return true;
+                }
+                case BloodRules.HOSTILE_OP_BROADCAST -> {
+                    boolean handled = false;
+                    for (WildsInput input : controls) handled |= input.handle(player, name, action, target, block);
+                    return handled;
+                }
+                default -> throw new IllegalStateException("Unknown input operation");
             }
         }
-        return handled;
+        return false;
     }
 }

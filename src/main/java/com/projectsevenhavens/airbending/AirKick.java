@@ -1,6 +1,11 @@
 package com.projectsevenhavens.airbending;
 
-import com.projectsevenhavens.interaction.EffectTravel;
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import org.bukkit.Location;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -34,54 +39,86 @@ public final class AirKick extends AirAbility {
         eye = GeneralMethods.getBendingEye(player);
         Vector forward = CastChecks.horizontal(player);
         right = new Vector(-forward.getZ(), 0, forward.getX());
-        radius = Wilds.number(this, "range", 4);
-        power = Wilds.number(this, "push", 3.6);
-        cooldown = Wilds.cooldown(this, 1500);
-        if (radius <= 0 || power <= 0 || !CastChecks.permitted(this, eye)) return;
+        radius = Wilds.number(this, "range", BloodTuning.Wilds_AirKick_Range);
+        power = Wilds.number(this, "push", BloodTuning.Wilds_AirKick_Push);
+        cooldown = Wilds.cooldown(this, BloodTuning.Wilds_AirKick_Cooldown);
+        double[] limits = new double[2];
+        var decision109 = BloodGate.AirKick_kick_decision1.observe(BloodRules.glide_kick_open(radius, power, limits));
+        if (decision109.probe == 2) decision109 = decision109.observe(CastChecks.permitted(this, eye));
+        if (decision109.accept()) return;
         start(false);
         if (!CastChecks.active(this)) return;
-        radius = Math.clamp(radius, 0, 10);
-        power = Math.clamp(power, 0, 6);
+        if (!BloodRules.glide_kick_open(radius, power, limits)) { remove(); return; }
+        radius = limits[0];
+        power = limits[1];
+    }
+
+    private boolean payForHit() {
+        if ((BloodRules.glide_kick_state(paid, hit.size(), previous, radius) & 1) != 0) paid = CastChecks.pay(this);
+        return paid;
+    }
+
+    private static final double[] RING_TRIG = new double[24];
+    static {
+        for (int i = 0; i < 12; i++) {
+            double angle = i * Math.PI / 6;
+            RING_TRIG[2*i] = Math.sin(angle);
+            RING_TRIG[2*i+1] = Math.cos(angle);
+        }
     }
 
     @Override public void progress() {
-        if (!CastChecks.maintain(this, !paid) || !CastChecks.permitted(this, origin)) { remove(); return; }
-        double front = EffectTravel.reach(getRunningTicks(), 1, radius);
-        if (front <= previous) return;
-        Location waist = origin.clone().add(0, .7, 0);
-        for (int i = 0; i < 12; i++) {
-            double angle = i * Math.PI / 6;
-            Location point = waist.clone().add(Math.sin(angle) * front, 0, Math.cos(angle) * front);
-            if (GustContact.visible(this, waist, point)) GustContact.cloud(point, 1, .055);
+        var decision110 = BloodGate.AirKick_progress_decision1.observe(CastChecks.maintain(this, !paid));
+        if (decision110.probe == 2) decision110 = decision110.observe(CastChecks.permitted(this, origin));
+        boolean active = decision110.accept();
+        double[] ring = new double[33];
+        int points = BloodRules.glide_kick_wave(active, active ? getRunningTicks() : 0, radius, previous, RING_TRIG, ring);
+        if (points < 0) { remove(); return; }
+        if (points == 0) return;
+        double front = ring[26];
+        Location waist = origin.clone().add(0, ring[27], 0);
+        for (int i = 0; i < points; i++) {
+            Location point = waist.clone().add(ring[2+2*i], 0, ring[3+2*i]);
+            if (GustContact.visible(this, waist, point)) GustContact.cloud(point, 1, ring[28]);
         }
         for (var entity : origin.getWorld().getNearbyEntities(origin, front, front, front)) {
-            if (isRemoved() || hit.size() >= 32) break;
-            if (!(entity instanceof LivingEntity target) || target == player || hit.contains(target.getUniqueId())) continue;
+            var gate165 = BloodGate.AirKick_progress_gate1.observe(isRemoved());
+            if (gate165.probe == 2) gate165 = gate165.observe(hit.size() >= ring[32]);
+            if (gate165.accept()) break;
+            if (!(entity instanceof LivingEntity target)) continue;
+            var liveBranch28 = BloodGate.AirKick_progress_branch1.observe(target == player);
+            if (liveBranch28.probe == 2) liveBranch28 = liveBranch28.observe(hit.contains(target.getUniqueId()));
+            if (liveBranch28.accept()) continue;
+            if (target.getWorld() != origin.getWorld()) continue;
             double d2 = target.getLocation().distanceSquared(origin);
-            if (d2 > front * front || d2 < previous * previous || !GustContact.movable(this, target)
-                    || !GustContact.clear(this, eye, GustContact.center(target), .1)) continue;
-            double offset = target.getLocation().toVector().subtract(origin.toVector()).dot(right);
-            double y = target.getVelocity().getY();
-            Vector push = right.clone().multiply(offset < 0 ? -power : power)
-                    .setY(target.isOnGround() ? Math.max(.4, y) : y);
-            if (!WindImpulse.push(this, target, push, () -> CastChecks.maintain(this, !paid),
-                    () -> paid || (paid = CastChecks.pay(this)))) continue;
+            var decision111 = BloodGate.AirKick_progress_decision2.observe(BloodRules.glide_kick_contact(d2, ring[0], ring[1]));
+            if (decision111.probe == 2) decision111 = decision111.observe(GustContact.movable(this, target));
+            if (decision111.probe == 3) decision111 = decision111.observe(GustContact.clear(this, eye, GustContact.center(target), ring[29]));
+            if (decision111.accept()) continue;
+            Vector offset = target.getLocation().toVector().subtract(origin.toVector());
+            double[] impulse = {right.getX(), right.getY(), right.getZ()};
+            BloodRules.glide_kick_push(offset.getX(), offset.getY(), offset.getZ(), power,
+                    target.isOnGround(), target.getVelocity().getY(), impulse);
+            Vector push = new Vector(impulse[0], impulse[1], impulse[2]);
+            if (!WindImpulse.push(this, target, push, () -> CastChecks.maintain(this, !paid), this::payForHit)) continue;
             hit.add(target.getUniqueId());
-            if (hit.size() == 1) bPlayer.addCooldown(this);
+            if ((BloodRules.glide_kick_state(paid, hit.size(), front, radius) & 2) != 0) bPlayer.addCooldown(this);
             if (isRemoved()) break;
-            Location at = target.getLocation().add(0, .6, 0);
-            if (CastChecks.permitted(this, at) && !reactAt(at, push)) GustContact.cloud(at, 5, .15);
+            Location at = target.getLocation().add(0, ring[30], 0);
+            var effectGate20 = BloodGate.AirKick_progress_effect1.observe(CastChecks.permitted(this, at));
+            if (effectGate20.probe == 2) effectGate20 = effectGate20.observe(reactAt(at, push));
+            if (effectGate20.accept()) GustContact.cloud(at, 5, ring[31]);
         }
         previous = front;
-        if (front >= radius || hit.size() >= 32) remove();
+        if ((BloodRules.glide_kick_state(paid, hit.size(), front, radius) & 4) != 0) remove();
     }
 
-    @Override public boolean consumesSustainedStamina() { return false; }
+    @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.AirKick.consumesSustainedStamina; }
     @Override public String getName() { return "AirKick"; }
-    @Override public long getCooldown() { return isStarted() ? cooldown : Wilds.cooldown(this, 1500); }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return false; }
-    @Override public boolean isCollidable() { return false; }
+    @Override public long getCooldown() { return isStarted() ? cooldown : Wilds.cooldown(this, BloodTuning.Wilds_AirKick_Cooldown); }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.AirKick.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.AirKick.isHarmlessAbility; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.AirKick.isCollidable; }
     @Override public Location getLocation() { return origin; }
     @Override public ElementalPart elementAt(Location at) { return ElementalPart.WIND; }
 }

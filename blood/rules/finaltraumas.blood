@@ -1,0 +1,190 @@
+// Chi punch targeting. Only ordinary punch reach is scaled by Avatar.
+// A direct contact permits zero range when the eye touches the box.
+// An air swing always needs a finite, positive ray to select a victim.
+pub fn finaltraumas_style(quick: bool, rapid: bool, kick: bool, rear: bool, grounded: bool, mut options: [f64]) -> i32 {
+    let style = stance_punch(quick,rapid,kick,rear,grounded)
+    options[0] = if style == 5 { 5.0 } else { 3.0 }
+    options[1] = if style == 1 { 1.0 } else { 0.0 }
+    style
+}
+
+pub fn finaltraumas_search(reach: f64, ray: bool) -> f64 {
+    if !std.f64.is_finite(reach) || reach < 0.0 || (ray && reach == 0.0) { return -1.0 }
+    reach*reach
+}
+
+pub fn finaltraumas_aim(x: f64, y: f64, z: f64, ex: f64, ey: f64, ez: f64, ax: f64, ay: f64, az: f64, reach: f64, width: f64, best: f64) -> f64 {
+    chi_aim(x-ex,y-ey,z-ez,ax,ay,az,reach,width,best)
+}
+
+// A zero-length ray still requires all of its narrow clearance checks.
+// Reserve a negative distance marker to suppress only the final block ray.
+pub fn finaltraumas_path(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut path: [f64]) -> i32 {
+    let steps = fists_probes(x,y,z,tx,ty,tz,mut path)
+    if steps >= 0 && path[0] < 1e-7 { path[0] = -1.0 }
+    steps
+}
+
+// Backstab reads the rear cone and reach before any start hooks. Those
+// hooks can change damage. Confirm both the new value and the rear arc
+// before payment, then suppress vanilla damage even on a damage veto.
+pub fn finaltraumas_rear(reach: f64, degrees: f64, mut profile: [f64]) -> f64 {
+    profile[0] = ninja_reach(reach)
+    if std.f64.is_nan(degrees) { return degrees }
+    chi_limit(degrees,0.0,180.0)
+}
+
+pub fn finaltraumas_cone(tx: f64, ty: f64, tz: f64, x: f64, y: f64, z: f64, fx: f64, fz: f64, reach: f64, threshold: f64) -> bool {
+    fists_rear(tx-x,ty-y,tz-z,fx,fz,reach,threshold)
+}
+
+priv const finaltraumas_op_position: i32 = 1
+priv const finaltraumas_op_pay: i32 = 2
+priv const finaltraumas_op_commit: i32 = 3
+priv const finaltraumas_op_damage: i32 = 4
+priv const finaltraumas_op_player: i32 = 5
+priv const finaltraumas_op_active: i32 = 6
+priv const finaltraumas_op_hostile: i32 = 7
+priv const finaltraumas_op_reach: i32 = 8
+priv const finaltraumas_op_chi: i32 = 9
+priv const finaltraumas_op_block: i32 = 10
+priv const finaltraumas_op_start: i32 = 11
+
+pub fn finaltraumas_strike(damage: f64, started: bool) -> i64 {
+    if !(damage > 0.0) { return 0 }
+    if !started {
+        let start = players_first(finaltraumas_op_start,finaltraumas_op_active.to_i64())
+        return players_first(finaltraumas_op_position,start)
+    }
+    if !std.f64.is_finite(damage) { return 0 }
+    let order = players_first(finaltraumas_op_chi,finaltraumas_op_block.to_i64())
+    order = players_first(finaltraumas_op_reach,order)
+    order = players_first(finaltraumas_op_hostile,order)
+    order = players_first(finaltraumas_op_active,order)
+    order = players_first(finaltraumas_op_player,order)
+    order = players_first(finaltraumas_op_damage,order)
+    order = players_first(finaltraumas_op_commit,order)
+    order = players_first(finaltraumas_op_pay,order)
+    players_first(finaltraumas_op_position,order)
+}
+
+pub fn finaltraumas_block_time(ticks: i32) -> i64 {
+    std.num.clamp(ticks,1,1200).to_i64()*50
+}
+
+// Radius is mutable between snowball launch and impact. Reject a bad
+// duration on launch only. A successful launch must still own its live
+// projectile before registration, then cooldown.
+priv const finaltraumas_op_launch: i32 = 1
+priv const finaltraumas_op_check: i32 = 2
+priv const finaltraumas_op_track: i32 = 3
+priv const finaltraumas_op_cooldown: i32 = 4
+priv const finaltraumas_op_smoke: i32 = 5
+priv const finaltraumas_op_debris: i32 = 6
+priv const finaltraumas_op_blind: i32 = 7
+
+pub fn finaltraumas_smoke(radius: f64, seconds: i32, impact: bool) -> i64 {
+    if !std.f64.is_finite(radius) || radius <= 0.0 { return 0 }
+    if impact {
+        let burst = players_first(finaltraumas_op_debris,finaltraumas_op_blind.to_i64())
+        return players_first(finaltraumas_op_smoke,burst)
+    }
+    if seconds <= 0 { return 0 }
+    let order = players_first(finaltraumas_op_track,finaltraumas_op_cooldown.to_i64())
+    order = players_first(finaltraumas_op_check,order)
+    players_first(finaltraumas_op_launch,order)
+}
+
+@overflow(wrap)
+pub fn finaltraumas_blindness(seconds: i32, tick: i64, impact: i64, level: i32, observed: i32, alive: bool) -> bool {
+    martial_blindness(seconds,tick-impact,level,observed,alive)
+}
+
+// Flight and field trails use the same age, sampled before the first
+// validity check. A poison cloud has its own independent impact clock.
+@overflow(wrap)
+pub fn finaltraumas_flight(tick: i64, born: i64, embedded: bool, mode: i32, duration: i32, mut clock: [i64]) -> i32 {
+    let age = tick-born
+    clock[0] = age
+    dagger_flight(age,embedded,mode,duration)
+}
+
+@overflow(wrap)
+pub fn finaltraumas_cloud(tick: i64, born: i64, limit: f64, trig: [f64], x: f64, y: f64, z: f64, mut shell: [f64]) -> i64 {
+    if shell.len() != 97 { return 0 }
+    let radius = knife_cloud(tick-born,limit,trig,mut shell)
+    shell[96] = radius
+    daggers_cloud(radius,x,y,z,mut shell)
+}
+
+pub fn finaltraumas_paid(used: i32, tick: i64, delay: i32, mut clocks: [i64]) -> i32 {
+    let count = knife_paid(used,tick,delay,mut clocks)
+    clocks[2] = if count == 1 { 1 } else { 0 }
+    count
+}
+
+// The reel compares squared reach only while sneaking. Store both
+// displacement tolerances with the launch vector, so a later listener
+// can only shorten an impulse or keep it at zero behind a solid block.
+pub fn finaltraumas_grapple(recovery: i64, ttl: i32, speed: f64, x: f64, y: f64, z: f64, reach: f64, mut launch: [f64]) -> i64 {
+    launch[4] = reach*reach
+    launch[5] = 0.0001
+    launch[6] = 0.35
+    launch[7] = 1e-8
+    dagger_rope_profile(recovery,ttl,speed,x,y,z,mut launch)
+}
+
+priv const finaltraumas_op_speed: i32 = 1
+priv const finaltraumas_op_owner: i32 = 2
+priv const finaltraumas_op_arrow: i32 = 3
+priv const finaltraumas_op_sneak: i32 = 4
+priv const finaltraumas_op_origin: i32 = 5
+priv const finaltraumas_op_clear: i32 = 6
+
+pub fn finaltraumas_reel(x: f64, y: f64, z: f64, bx: f64, by: f64, bz: f64, speed: f64, mut pull: [f64]) -> i64 {
+    if !dagger_reel(x,y,z,bx,by,bz,speed,mut pull) { return 0 }
+    let order = players_first(finaltraumas_op_origin,finaltraumas_op_clear.to_i64())
+    order = players_first(finaltraumas_op_sneak,order)
+    order = players_first(finaltraumas_op_arrow,order)
+    order = players_first(finaltraumas_op_owner,order)
+    players_first(finaltraumas_op_speed,order)
+}
+
+// Jab maintenance checks age before the world lookup. A live strike
+// additionally tests contact count and the real session deadline.
+priv const finaltraumas_op_world: i32 = 1
+priv const finaltraumas_op_sustain: i32 = 2
+priv const finaltraumas_op_bend: i32 = 3
+priv const finaltraumas_op_weapons: i32 = 4
+
+pub fn finaltraumas_jab(strike: bool, contacts: i32, maximum: i32, tick: i64, due: i64, age: i64) -> i64 {
+    if !strike {
+        if age >= 2400 { return 0 }
+        return players_first(finaltraumas_op_world,finaltraumas_op_sustain.to_i64())
+    }
+    if !ninja_jab_ready(contacts,maximum,tick,due,age) { return 0 }
+    let order = players_first(finaltraumas_op_bend,finaltraumas_op_weapons.to_i64())
+    players_first(finaltraumas_op_active,order)
+}
+
+pub fn finaltraumas_count(contacts: i32, maximum: i32, tick: i64, delay: f64, mut state: [i64]) -> i64 {
+    ninja_count(contacts,maximum,tick,pummel_recovery(delay),mut state)
+}
+
+// Both kick launch and contact recheck the original feet. The support
+// cell can only decide a landing after the initial eight ticks.
+pub fn finaltraumas_kick(damage: f64, radius: f64, mut limits: [f64]) -> i64 {
+    limits[0] = 1e-8
+    limits[1] = 1e-6
+    limits[2] = radius + 0.01
+    limits[3] = 0.1
+    ninja_launch_kick(damage)
+}
+
+// Capture launch and support timing alongside the initial kick motion.
+// These limits are held for the life of the cast.
+pub fn finaltraumas_motion(x: f64, y: f64, z: f64, power: f64, damage: f64, mut impulse: [f64], mut timing: [i64]) -> bool {
+    timing[0] = 0
+    timing[1] = 8
+    chi_kick_motion(x,y,z,power,damage,mut impulse)
+}

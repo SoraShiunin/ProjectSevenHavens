@@ -1,5 +1,8 @@
 package com.projectsevenhavens.earthbending.metal;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.io.IOException;
@@ -51,7 +54,15 @@ final class ExtractionJournal implements Listener {
 		PREPARED, DEBITED, COMMITTED, FORFEITED;
 
 		boolean isPending() {
-			return this == PREPARED || this == DEBITED;
+			var policy = BloodGate.ExtractionJournal_isPending;
+			while (policy.probe > 0) {
+			    policy = policy.observe(switch (policy.probe) {
+			        case 1 -> this == PREPARED;
+			        case 2 -> this == DEBITED;
+			        default -> throw new IllegalStateException("Unknown cast observation");
+			    });
+			}
+			return policy.accept();
 		}
 	}
 
@@ -100,12 +111,12 @@ final class ExtractionJournal implements Listener {
 		try (var files = Files.list(directory)) {
 			for (Path path : files.filter(file -> file.getFileName().toString().endsWith(".yml")).toList()) {
 				Receipt receipt = read(path);
-				sources.merge(receipt.cell(), receipt, (first, second) -> {
-					if (first.before().equals(second.id().toString())) return first;
-					if (second.before().equals(first.id().toString())) return second;
-					return first.time() >= second.time() ? first : second;
-				});
-				if (receipt.phase().isPending() && pending.putIfAbsent(receipt.player(), receipt) != null)
+				sources.merge(receipt.cell(), receipt, (first, second) -> BloodRules.mining_successor(
+						first.before().equals(second.id().toString()), second.before().equals(first.id().toString()),
+						first.time(), second.time()) ? first : second);
+				var effectGate187 = BloodGate.ExtractionJournal_matches_effect1.observe(receipt.phase().isPending());
+				if (effectGate187.probe == 2) effectGate187 = effectGate187.observe(pending.putIfAbsent(receipt.player(), receipt) != null);
+				if (effectGate187.accept())
 					throw new IOException("Multiple unresolved extraction receipts for " + receipt.player());
 			}
 		}
@@ -138,7 +149,15 @@ final class ExtractionJournal implements Listener {
 
 	/** Inventory users must not attempt a reconciliation from inside a debit callback. */
 	boolean hasPending(UUID player) {
-		return pending.containsKey(player) || inFlight.contains(player);
+		var policy = BloodGate.ExtractionJournal_hasPending;
+		while (policy.probe > 0) {
+		    policy = policy.observe(switch (policy.probe) {
+		        case 1 -> pending.containsKey(player);
+		        case 2 -> inFlight.contains(player);
+		        default -> throw new IllegalStateException("Unknown cast observation");
+		    });
+		}
+		return policy.accept();
 	}
 
 	boolean ready(Player player) {
@@ -170,13 +189,16 @@ final class ExtractionJournal implements Listener {
 		Cell cell = Cell.at(golem);
 		Receipt previous = sources.get(cell);
 		String before = marker(golem);
-		if (previous == null ? !before.isEmpty() : previous.phase() != Phase.COMMITTED
-				|| !before.equals(previous.id().toString())) return false;
+		if (!BloodRules.mining_donor(previous == null ? -1 : previous.phase().ordinal(), before.isEmpty(),
+				previous != null && before.equals(previous.id().toString()))) return false;
 		UUID id = UUID.randomUUID();
 		Receipt receipt = prepare(player, id, cell, before, id.toString(), vitality(golem), after);
 		return perform(player, receipt, previous, pay, () -> {
-			if (!golem.isValid() || golem.isDead() || vitality(golem) != receipt.vitality()
-					|| !marker(golem).equals(before)) return false;
+			var gate1090 = BloodGate.ExtractionJournal_perform_gate1.observe(golem.isValid());
+			if (gate1090.probe == 2) gate1090 = gate1090.observe(golem.isDead());
+			if (gate1090.probe == 3) gate1090 = gate1090.observe(vitality(golem) != receipt.vitality());
+			if (gate1090.probe == 4) gate1090 = gate1090.observe(marker(golem).equals(before));
+			if (gate1090.accept()) return false;
 			striking.add(golem.getUniqueId());
 			try {
 				strike.run();
@@ -203,29 +225,39 @@ final class ExtractionJournal implements Listener {
 
 	private boolean perform(Player player, Receipt receipt, Receipt previous, BooleanSupplier pay,
 			BooleanSupplier debit, BooleanSupplier untouched) {
-		if (pending.containsKey(receipt.player()) || receipt.slots().isEmpty() || !inFlight.add(receipt.player())) return false;
+		int step = BloodRules.mining_step(0, !pending.containsKey(receipt.player()), !receipt.slots().isEmpty());
+		var gate1091 = BloodGate.ExtractionJournal_perform_gate2.observe(step == 0);
+		if (gate1091.probe == 2) gate1091 = gate1091.observe(inFlight.add(receipt.player()));
+		if (gate1091.accept()) return false;
 		try {
-			persist(receipt);
-			if (!pay.getAsBoolean() || !receipt.matches(player, false)) {
-				abort(receipt, previous);
-				return false;
-			}
-			if (!debit.getAsBoolean()) {
-				if (untouched.getAsBoolean() && receipt.matches(player, false)) abort(receipt, previous);
-				else retain(receipt);
-				return false;
-			}
-			receipt = receipt.update(Phase.DEBITED);
-			persist(receipt);
-			if (!player.isOnline() || player.isDead() || !player.getWorld().getUID().equals(receipt.cell().world())
-					|| !receipt.matches(player, false)) {
-				retain(receipt);
-				return false;
-			}
-			for (Slot slot : receipt.slots()) player.getInventory().setItem(slot.index(), slot.after().clone());
-			if (!receipt.matches(player, true)) {
-				retain(receipt);
-				return false;
+			while (step != 5) {
+				switch (step) {
+					case 1 -> {
+						persist(receipt);
+						boolean paid = pay.getAsBoolean();
+						step = BloodRules.mining_step(step, paid, paid && receipt.matches(player, false));
+					}
+					case 2 -> {
+						boolean debited = debit.getAsBoolean();
+						step = BloodRules.mining_step(step, debited,
+								!debited && untouched.getAsBoolean() && receipt.matches(player, false));
+					}
+					case 3 -> {
+						receipt = receipt.update(Phase.DEBITED);
+						persist(receipt);
+						var decision607 = BloodGate.ExtractionJournal_perform_decision1.observe(player.isOnline());
+						if (decision607.probe == 2) decision607 = decision607.observe(player.isDead());
+						if (decision607.probe == 3) decision607 = decision607.observe(player.getWorld().getUID().equals(receipt.cell().world()));
+						boolean present = decision607.accept();
+						step = BloodRules.mining_step(step, present, present && receipt.matches(player, false));
+					}
+					case 4 -> {
+						for (Slot slot : receipt.slots()) player.getInventory().setItem(slot.index(), slot.after().clone());
+						step = BloodRules.mining_step(step, true, receipt.matches(player, true));
+					}
+					case 6 -> { abort(receipt, previous); return false; }
+					default -> { retain(receipt); return false; }
+				}
 			}
 			player.saveData();
 			persist(receipt.update(Phase.COMMITTED));
@@ -238,7 +270,9 @@ final class ExtractionJournal implements Listener {
 			}
 			return true;
 		} catch (IOException | RuntimeException failure) {
-			if (Files.exists(path(receipt)) || pending.containsKey(receipt.player())) retain(receipt);
+			var effectGate188 = BloodGate.ExtractionJournal_perform_effect1.observe(Files.exists(path(receipt)));
+			if (effectGate188.probe == 2) effectGate188 = effectGate188.observe(pending.containsKey(receipt.player()));
+			if (effectGate188.accept()) retain(receipt);
 			plugin.getLogger().warning("Extraction journal operation failed: " + receipt.id() + " (" + failure.getMessage() + ")");
 			return false;
 		} finally {
@@ -254,7 +288,10 @@ final class ExtractionJournal implements Listener {
 
 	private void recover(Player player) {
 		Receipt receipt = pending.get(player.getUniqueId());
-		if (receipt == null || !player.isOnline() || inFlight.contains(receipt.player())) return;
+		var gate1092 = BloodGate.ExtractionJournal_recover_gate1.observe(receipt == null);
+		if (gate1092.probe == 2) gate1092 = gate1092.observe(player.isOnline());
+		if (gate1092.probe == 3) gate1092 = gate1092.observe(inFlight.contains(receipt.player()));
+		if (gate1092.accept()) return;
 		var world = Bukkit.getWorld(receipt.cell().world());
 		if (world == null) return;
 		Supplier<String> source;
@@ -269,8 +306,12 @@ final class ExtractionJournal implements Listener {
 		} else {
 			if (!(Bukkit.getEntity(receipt.cell().golem()) instanceof IronGolem golem) || golem.getWorld() != world) return;
 			source = () -> marker(golem);
-			untouched = source.get().equals(receipt.before()) && vitality(golem) == receipt.vitality();
-			if (untouched && !receipt.before().isEmpty()) {
+			var decision608 = BloodGate.ExtractionJournal_recover_decision1.observe(source.get().equals(receipt.before()));
+			if (decision608.probe == 2) decision608 = decision608.observe(vitality(golem) == receipt.vitality());
+			untouched = decision608.accept();
+			var gate1093 = BloodGate.ExtractionJournal_recover_gate2.observe(untouched);
+			if (gate1093.probe == 2) gate1093 = gate1093.observe(receipt.before().isEmpty());
+			if (gate1093.accept()) {
 				try {
 					previous = read(directory.resolve(receipt.before() + ".yml"));
 				} catch (IOException failure) {
@@ -279,10 +320,18 @@ final class ExtractionJournal implements Listener {
 			}
 		}
 		try {
-			if (untouched && receipt.matches(player, false)) abort(receipt, previous);
-			else if (source.get().equals(receipt.after()) && receipt.matches(player, true)) {
-				player.saveData();
-				persist(receipt.update(Phase.COMMITTED));
+			var decision609 = BloodGate.ExtractionJournal_recover_decision2.observe(untouched);
+			if (decision609.probe == 2) decision609 = decision609.observe(receipt.matches(player, false));
+			boolean before = decision609.accept();
+			var decision610 = BloodGate.ExtractionJournal_recover_decision3.observe(before);
+			if (decision610.probe == 2) decision610 = decision610.observe(source.get().equals(receipt.after()));
+			boolean after = decision610.accept();
+			switch (BloodRules.mining_reconcile(untouched, before, after, after && receipt.matches(player, true))) {
+				case 1 -> abort(receipt, previous);
+				case 2 -> {
+					player.saveData();
+					persist(receipt.update(Phase.COMMITTED));
+				}
 			}
 		} catch (IOException | RuntimeException failure) {
 			plugin.getLogger().warning("Extraction receipt remains pending: " + receipt.id() + " (" + failure.getMessage() + ")");
@@ -342,20 +391,27 @@ final class ExtractionJournal implements Listener {
 			var slots = new ArrayList<Slot>();
 			for (String key : storedSlots.getKeys(false)) {
 				int index = Integer.parseInt(key);
-				if (index < 0 || index >= 36) throw new IllegalArgumentException("Invalid storage slot");
+				var liveBranch343 = BloodGate.ExtractionJournal_read_branch1.observe(index < 0);
+				if (liveBranch343.probe == 2) liveBranch343 = liveBranch343.observe(index >= 36);
+				if (liveBranch343.accept()) throw new IllegalArgumentException("Invalid storage slot");
 				slots.add(new Slot(index, storedSlots.getItemStack(key + ".before"),
 						Objects.requireNonNull(storedSlots.getItemStack(key + ".after"))));
 			}
 			UUID id = UUID.fromString(data.getString("id"));
-			if (slots.isEmpty() || !path.getFileName().toString().equals(id + ".yml"))
+			var effectGate189 = BloodGate.ExtractionJournal_read_effect1.observe(slots.isEmpty());
+			if (effectGate189.probe == 2) effectGate189 = effectGate189.observe(path.getFileName().toString().equals(id + ".yml"));
+			if (effectGate189.accept())
 				throw new IllegalArgumentException("Invalid receipt identity or slots");
 			String golem = data.getString("golem");
 			Cell cell = new Cell(UUID.fromString(data.getString("world")), data.getInt("x"), data.getInt("y"),
 					data.getInt("z"), golem == null ? null : UUID.fromString(golem));
 			String before = Objects.requireNonNull(data.getString("before"));
 			String after = Objects.requireNonNull(data.getString("after"));
-			if (golem != null && (!after.equals(id.toString()) || !before.isEmpty()
-					&& !UUID.fromString(before).toString().equals(before))) throw new IllegalArgumentException("Invalid golem marker");
+			var liveBranch344 = BloodGate.ExtractionJournal_read_branch2.observe(golem != null);
+			if (liveBranch344.probe == 2) liveBranch344 = liveBranch344.observe(after.equals(id.toString()));
+			if (liveBranch344.probe == 3) liveBranch344 = liveBranch344.observe(before.isEmpty());
+			if (liveBranch344.probe == 4) liveBranch344 = liveBranch344.observe(UUID.fromString(before).toString().equals(before));
+			if (liveBranch344.accept()) throw new IllegalArgumentException("Invalid golem marker");
 			return new Receipt(id, UUID.fromString(data.getString("player")), cell, before, after,
 					data.getDouble("vitality"), data.getLong("time"), Phase.valueOf(data.getString("phase")), List.copyOf(slots));
 		} catch (org.bukkit.configuration.InvalidConfigurationException | RuntimeException failure) {
@@ -365,7 +421,9 @@ final class ExtractionJournal implements Listener {
 
 	List<String> review(org.bukkit.command.CommandSender sender, List<String> arguments) throws IOException {
 		String action = arguments.isEmpty() ? "list" : arguments.getFirst().toLowerCase(java.util.Locale.ROOT);
-		if (action.equals("list") && arguments.size() <= 1) {
+		var gate1094 = BloodGate.ExtractionJournal_review_gate1.observe(action.equals("list"));
+		if (gate1094.probe == 2) gate1094 = gate1094.observe(arguments.size() <= 1);
+		if (gate1094.accept()) {
 			var rows = sources.values().stream().sorted(java.util.Comparator
 					.comparing((Receipt receipt) -> !receipt.phase().isPending())
 					.thenComparing(java.util.Comparator.comparingLong(Receipt::time).reversed()))
@@ -376,14 +434,18 @@ final class ExtractionJournal implements Listener {
 		UUID id = UUID.fromString(arguments.get(1));
 		Receipt receipt = sources.values().stream().filter(entry -> entry.id().equals(id)).findFirst()
 				.orElseThrow(() -> new IllegalArgumentException("Unknown active extraction receipt."));
-		if (action.equals("inspect") && arguments.size() == 2) {
+		var gate1095 = BloodGate.ExtractionJournal_review_gate2.observe(action.equals("inspect"));
+		if (gate1095.probe == 2) gate1095 = gate1095.observe(arguments.size() == 2);
+		if (gate1095.accept()) {
 			return List.of("Extraction receipt " + id + " | " + receipt.phase() + " | Player " + receipt.player(),
 					"Source " + sourceDescription(receipt) + " | " + observedSource(receipt),
 					"Recovery can confirm saved items or release a lock without awarding items.",
 					"Review token " + revision(sender, receipt));
 		}
-		if (!List.of("reconcile", "forfeit", "retire").contains(action) || arguments.size() != 4
-				|| !arguments.get(3).equalsIgnoreCase("confirm"))
+		var effectGate190 = BloodGate.ExtractionJournal_review_effect1.observe(List.of("reconcile", "forfeit", "retire").contains(action));
+		if (effectGate190.probe == 2) effectGate190 = effectGate190.observe(arguments.size() != 4);
+		if (effectGate190.probe == 3) effectGate190 = effectGate190.observe(arguments.get(3).equalsIgnoreCase("confirm"));
+		if (effectGate190.accept())
 			throw new IllegalArgumentException("Use inspect, reconcile, forfeit, or retire. Changes require the receipt ID, review token, and confirm.");
 		String token = arguments.get(2);
 		if (inFlight.contains(receipt.player())) throw new IllegalArgumentException("The extraction operation is still in progress.");
@@ -394,41 +456,58 @@ final class ExtractionJournal implements Listener {
 		IronGolem golem = golemSource(receipt);
 		if (block != null) requireProtectionAccess(sender, block.getLocation());
 		if (golem != null) requireProtectionAccess(sender, golem.getLocation());
-		if (sources.get(receipt.cell()) != receipt || !revision(sender, receipt).equals(token))
+		var effectGate191 = BloodGate.ExtractionJournal_review_effect2.observe(sources.get(receipt.cell()) != receipt);
+		if (effectGate191.probe == 2) effectGate191 = effectGate191.observe(revision(sender, receipt).equals(token));
+		if (effectGate191.accept())
 			throw new IllegalArgumentException("The receipt or native state changed during review. Inspect it again.");
-		if (action.equals("forfeit")) {
-			if (!receipt.phase().isPending() || player == null || !player.isOnline())
-				throw new IllegalArgumentException("Forfeit requires an unresolved receipt and a connected recipient.");
+		int operation = action.equals("forfeit") ? 1 : action.equals("retire") ? 2 : 0;
+		var decision611 = BloodGate.ExtractionJournal_review_decision1.observe(operation != 2);
+		if (decision611.probe == 2) decision611 = decision611.observe(receipt.phase().isPending());
+		if (decision611.probe == 3) decision611 = decision611.observe(player != null);
+		if (decision611.probe == 4) decision611 = decision611.observe(player.isOnline());
+		boolean connected = decision611.accept();
+		var decision612 = BloodGate.ExtractionJournal_review_decision2.observe(operation == 2);
+		if (decision612.probe == 2) decision612 = decision612.observe(receipt.phase() == Phase.COMMITTED);
+		if (decision612.probe == 3) decision612 = decision612.observe(golem != null);
+		if (decision612.probe == 4) decision612 = decision612.observe(marker(golem).equals(receipt.after()));
+		boolean current = decision612.accept();
+		int outcome = BloodRules.mining_review(operation, receipt.phase().ordinal(), receipt.cell().golem() != null,
+				connected, block != null, golem != null, current);
+		switch (outcome) {
+			case -1 -> throw new IllegalArgumentException("Forfeit requires an unresolved receipt and a connected recipient.");
+			case -2 -> throw new IllegalArgumentException("Retire requires a loaded, forfeited or stale restored golem.");
+			case -3 -> throw new IllegalArgumentException("The golem is absent. Its receipt remains fenced.");
+			case -4 -> throw new IllegalArgumentException("Load the source and connect the recipient before reconciliation.");
+			case -5 -> throw new IllegalArgumentException("Load the source ore chunk. Committed golem receipts remain on disk.");
+		}
+		if (outcome == 1) {
 			player.saveData();
 			if (!revision(sender, receipt).equals(token)) throw new IllegalArgumentException("Native state changed during saving. Inspect it again.");
 			persist(receipt.update(Phase.FORFEITED));
 			return List.of("Released the recipient's inventory lock. The source remains fenced.");
 		}
 
-		if (action.equals("retire")) {
-			if (receipt.cell().golem() == null || receipt.phase().isPending()
-					|| receipt.phase() == Phase.COMMITTED && (golem == null || marker(golem).equals(receipt.after())))
-				throw new IllegalArgumentException("Retire requires a loaded, forfeited or stale restored golem.");
-			if (golem == null) throw new IllegalArgumentException("The golem is absent. Its receipt remains fenced.");
+		if (outcome == 2) {
 			var world = golem.getWorld();
 			golem.remove();
 			world.save();
 			return List.of("Removed the fenced golem without drops. Its receipt remains on disk.");
 		}
 
-		if (receipt.phase().isPending()) {
-			if (player == null || !player.isOnline() || block == null && golem == null)
-				throw new IllegalArgumentException("Load the source and connect the recipient before reconciliation.");
-			boolean untouched = receipt.matches(player, false) && (block != null
+		if (outcome == 3) {
+			boolean slotsBefore = receipt.matches(player, false);
+			boolean untouched = slotsBefore && (block != null
 					? block.getBlockData().getAsString().equals(receipt.before())
 					: marker(golem).equals(receipt.before()) && vitality(golem) == receipt.vitality());
-			boolean delivered = receipt.matches(player, true) && (block != null
+			boolean slotsAfter = receipt.matches(player, true);
+			boolean delivered = slotsAfter && (block != null
 					? block.getBlockData().getAsString().equals(receipt.after()) : marker(golem).equals(receipt.after()));
-			if (!untouched && !delivered)
+			int resolution = BloodRules.mining_reconcile(untouched, slotsBefore, delivered, slotsAfter);
+			if (resolution == 0)
 				throw new IllegalArgumentException("The source and inventory disagree. Investigate or forfeit this receipt.");
 			player.saveData();
 			if (!revision(sender, receipt).equals(token)) throw new IllegalArgumentException("Native state changed during saving. Inspect it again.");
-			if (untouched) {
+			if (resolution == 1) {
 				Receipt previous = receipt.cell().golem() == null || receipt.before().isEmpty()
 						? null : read(directory.resolve(receipt.before() + ".yml"));
 				abort(receipt, previous);
@@ -438,7 +517,9 @@ final class ExtractionJournal implements Listener {
 			return List.of("Confirmed the items already in the recipient's inventory.");
 		}
 
-		if (block == null) throw new IllegalArgumentException("Load the source ore chunk. Committed golem receipts remain on disk.");
+		var liveBranch345 = BloodGate.ExtractionJournal_review_branch1.observe(outcome != 4);
+		if (liveBranch345.probe == 2) liveBranch345 = liveBranch345.observe(block == null);
+		if (liveBranch345.accept()) throw new IllegalArgumentException("Load the source ore chunk. Committed golem receipts remain on disk.");
 		String installed = block.getBlockData().getAsString();
 		if (installed.equals(receipt.before())) {
 			block.setBlockData(Bukkit.createBlockData(receipt.after()), false);
@@ -455,7 +536,10 @@ final class ExtractionJournal implements Listener {
 	private Block blockSource(Receipt receipt) {
 		Cell cell = receipt.cell();
 		var world = Bukkit.getWorld(cell.world());
-		if (cell.golem() != null || world == null || !world.isChunkLoaded(cell.x() >> 4, cell.z() >> 4)) return null;
+		var gate1096 = BloodGate.ExtractionJournal_blockSource_gate1.observe(cell.golem() != null);
+		if (gate1096.probe == 2) gate1096 = gate1096.observe(world == null);
+		if (gate1096.probe == 3) gate1096 = gate1096.observe(!world.isChunkLoaded(cell.x() >> 4, cell.z() >> 4));
+		if (gate1096.accept()) return null;
 		return world.getBlockAt(cell.x(), cell.y(), cell.z());
 	}
 
@@ -512,18 +596,23 @@ final class ExtractionJournal implements Listener {
 	boolean fenced(Block block) {
 		if (sources.isEmpty()) return false;
 		Receipt receipt = sources.get(Cell.at(block));
-		return receipt != null && (receipt.phase() != Phase.COMMITTED
-				|| block.getBlockData().getAsString().equals(receipt.before()));
+		var decision613 = BloodGate.ExtractionJournal_fenced_decision1.observe(receipt != null);
+		if (decision613.probe == 2) decision613 = decision613.observe(BloodRules.mining_fenced(receipt.phase().ordinal(), false, receipt.phase() == Phase.COMMITTED && block.getBlockData().getAsString().equals(receipt.before())));
+		return decision613.accept();
 	}
 
 	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
 	public void onBreak(BlockBreakEvent event) {
-		if (fenced(event.getBlock()) || pending.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+		var effectGate192 = BloodGate.ExtractionJournal_onBreak_effect1.observe(fenced(event.getBlock()));
+		if (effectGate192.probe == 2) effectGate192 = effectGate192.observe(pending.containsKey(event.getPlayer().getUniqueId()));
+		if (effectGate192.accept()) event.setCancelled(true);
 	}
 
 	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
 	public void onPlace(BlockPlaceEvent event) {
-		if (fenced(event.getBlockPlaced()) || pending.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
+		var effectGate193 = BloodGate.ExtractionJournal_onPlace_effect1.observe(fenced(event.getBlockPlaced()));
+		if (effectGate193.probe == 2) effectGate193 = effectGate193.observe(pending.containsKey(event.getPlayer().getUniqueId()));
+		if (effectGate193.accept()) event.setCancelled(true);
 	}
 
 	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -577,7 +666,10 @@ final class ExtractionJournal implements Listener {
 	public void onDamage(org.bukkit.event.entity.EntityDamageEvent event) {
 		if (event.getEntity() instanceof IronGolem golem && !striking.contains(golem.getUniqueId())) {
 			Receipt receipt = sources.get(Cell.at(golem));
-			if (receipt != null && (receipt.phase() != Phase.COMMITTED || !marker(golem).equals(receipt.after())))
+			var liveBranch346 = BloodGate.ExtractionJournal_onDamage_branch1.observe(receipt != null);
+			if (liveBranch346.probe == 2) liveBranch346 = liveBranch346.observe(BloodRules.mining_fenced(receipt.phase().ordinal(), true,
+					receipt.phase() == Phase.COMMITTED && marker(golem).equals(receipt.after())));
+			if (liveBranch346.accept())
 				event.setCancelled(true);
 		}
 	}
@@ -600,7 +692,9 @@ final class ExtractionJournal implements Listener {
 
 	@EventHandler(priority = EventPriority.HIGHEST)
 	public void clearRetainedDrops(org.bukkit.event.entity.PlayerDeathEvent event) {
-		if (event.getKeepInventory() && hasPending(event.getEntity().getUniqueId())) event.getDrops().clear();
+		var effectGate194 = BloodGate.ExtractionJournal_clearRetainedDrops_effect1.observe(event.getKeepInventory());
+		if (effectGate194.probe == 2) effectGate194 = effectGate194.observe(hasPending(event.getEntity().getUniqueId()));
+		if (effectGate194.accept()) event.getDrops().clear();
 	}
 
 	@EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)

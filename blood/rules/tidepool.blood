@@ -1,0 +1,295 @@
+// CurrentSkiff. A single heading defines both the bow probes and the
+// horizontal velocity. The host samples vertical drift after all callbacks.
+pub fn tidepool_heading(x: f64, z: f64, hull_x: f64, hull_z: f64, speed: f64, mut plan: [f64]) -> bool {
+    if plan.len() < 4 || !tide_heading(x, z, hull_x, hull_z, mut plan) { return false }
+    plan[2] = plan[0]*speed
+    plan[3] = plan[1]*speed
+    true
+}
+
+// Expand a sweep backwards in place. Each passenger keeps their own box.
+pub fn tidepool_clear(volume: f64, width: f64, depth: f64, height: f64, offset: f64, distance: f64, dx: f64, dz: f64, mut route: [f64]) -> i32 {
+    let count = tide_sweep(volume, width, depth, height, offset, distance, mut route)
+    if count < 0 || count.to_u64() > route.len()/2 { return -1 }
+    let i = count.to_u64()
+    while i > 0 {
+        i -= 1
+        let travel = route[i]
+        route[2*i] = dx*travel
+        route[2*i+1] = dz*travel
+    }
+    count
+}
+
+// Fishing. Distinguish paying for the first maintained tick, drawing a
+// school and lifting a live target. The reward roll remains lazy.
+pub fn tidepool_fishing(punch: bool, busy: bool, lifted: bool, paid: bool, tick: i64, last: i64, sneak: bool, age: i64, duration: i32) -> i32 {
+    if !tide_fishing(punch, busy, lifted, paid, tick, last, sneak, age, duration) { return -1 }
+    if punch { return 2 }
+    if paid { 0 } else { 1 }
+}
+
+// Low bits encode the number of live candidates to test. Only a school
+// pull moves fish. Only a successful roll on an empty pool grants loot.
+pub fn tidepool_school(action: i32, won: bool) -> i32 {
+    let pull = action == 1 || action == 3
+    if pull {
+        if won { return 7 }
+        return 3
+    }
+    if won { 5 } else { 0 }
+}
+
+pub fn tidepool_reward(x: f64, y: f64, z: f64, mut motion: [f64]) -> i32 {
+    if motion.len() < 3 { return -1 }
+    let speed = wave_pace(0.15, 17, false)
+    motion[0] = x*speed
+    motion[1] = y*speed
+    motion[2] = z*speed
+    10
+}
+
+// Land conversion. Paid release is a single transaction across recipients.
+// An ineligible target does not spend the activation or consume a shard.
+pub fn tidepool_charge(age: i64, cost: i64, light: bool, mut orbit: [f64]) -> i32 {
+    if orbit.len() < 5 { return -1 }
+    orbit[4] = if age >= cost { 1.0 } else { 0.0 }
+    wave_conversion(age, cost, light, mut orbit)
+}
+
+pub fn tidepool_release(owns: bool, reachable: bool, paid: bool) -> i32 {
+    if !owns { return -1 }
+    if !reachable { return 0 }
+    if paid { 2 } else { 1 }
+}
+
+// For players, the special effect is reserved for attempted conversions.
+// Mobs always try conversion and always use the ordinary fallback.
+pub fn tidepool_effect(player: bool, change: bool, light: bool) -> i32 {
+    let flags: i32 = 0
+    if !player || change { flags += 1 }
+    if player && change { flags += 2 }
+    if !player { flags += 4 }
+    if light { flags += 8 }
+    flags
+}
+
+// WaterControl and TideParcel enumerate in X, Z, Y order. Generate a whole
+// column list first, leaving each individual chunk check in its original spot.
+pub fn tidepool_columns(x: i32, y: i32, z: i32, reach: i32, down: i32, up: i32, low: i32, high: i32, mut columns: [i32]) -> i32 {
+    if reach < 0 || reach > 5 || low >= high { return 0 }
+    let side = reach.to_u64()*2 + 1
+    if columns.len()/4 < side*side { return 0 }
+    let bottom = std.num.max(y.wrapping_sub(down), low)
+    let top = std.num.min(y.wrapping_add(up), high-1)
+    let n: u64 = 0
+    for i in 0..side {
+        for j in 0..side {
+            columns[n] = x.wrapping_add(i.to_i32()-reach)
+            columns[n+1] = z.wrapping_add(j.to_i32()-reach)
+            columns[n+2] = bottom
+            columns[n+3] = top
+            n += 4
+        }
+    }
+    n.to_i32()
+}
+
+// A held current uses the prior health sample. With interruption enabled,
+// healing raises the threshold only after all guards have succeeded.
+pub fn tidepool_health(health: f64, prior: f64, stay: bool, distance: f64, tether: f64, interrupt: bool) -> i32 {
+    if health < prior || (stay && distance >= tether*tether) { return -1 }
+    if interrupt { 1 } else { 0 }
+}
+
+pub fn tidepool_steer(x: f64, y: f64, z: f64, hx: f64, hy: f64, hz: f64, dx: f64, dy: f64, dz: f64, reach: f64, speed: f64, age: i64, mut plan: [f64]) -> i32 {
+    let a = (x + dx*reach) - hx
+    let b = (y + dy*reach) - hy
+    let c = (z + dz*reach) - hz
+    sea_steer(a, b, c, speed, age, mut plan)
+}
+
+// Obstructions shorten the tether and end a current that could no longer
+// keep any cells. A successful step resets the consecutive obstruction count.
+pub fn tidepool_obstruction(distance: f64, empty: bool, blocked: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 1 { return -1 }
+    plan[0] = std.f64.maximum(0.0, distance - 2.0)
+    if empty || blocked >= 19 { return -1 }
+    blocked + 1
+}
+
+// Skip the middle cell here. The host refreshes it last to keep the head
+// in the trail even when the channel has a very small configured capacity.
+pub fn tidepool_channel(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, radius: f64, mut spans: [i32], mut cells: [i32], mut goal: [f64]) -> i32 {
+    if goal.len() < 3 { return 0 }
+    goal[0] += x
+    goal[1] += y
+    goal[2] += z
+    let n = wave_columns(x, y, z, bx, by, bz, radius, mut spans)
+    if n < 1 { return 0 }
+    let used: u64 = 0
+    for i in 0..(n.to_u64()/4) {
+        let j = 4*i
+        let cx = spans[j]
+        let cz = spans[j+1]
+        let cy = spans[j+2]
+        while cy <= spans[j+3] {
+            if cx != bx || cy != by || cz != bz {
+                if used + 3 > cells.len() { return -1 }
+                cells[used] = cx
+                cells[used+1] = cy
+                cells[used+2] = cz
+                used += 3
+            }
+            cy += 1
+        }
+    }
+    used.to_i32()
+}
+
+// The thaw timer belongs to each successful placement. Randomness is
+// consumed only after a real exposed cell has transitioned to ice.
+pub fn tidepool_melt(age: i64, delay: i32, jitter: i32) -> i64 {
+    age.wrapping_add(std.num.max(1, delay.wrapping_add(jitter)).to_i64())
+}
+
+// Release decisions are made against the snapshot, in its insertion order.
+// Exposure and permissions remain live after each release callback.
+pub fn tidepool_retire(age: i64, frozen: bool, mut deadlines: [i64]) -> i32 {
+    let count: i32 = 0
+    for i in 0..deadlines.len() {
+        let at = deadlines[i]
+        if (frozen && at == 0) || (!frozen && at > 0 && age >= at) {
+            deadlines[i] = 1
+            count += 1
+        } else { deadlines[i] = 0 }
+    }
+    count
+}
+
+// A finite terrain tap is eligible only inside either search cube. Ordinary
+// nearby sources are ranked first, then a live tap, then a dynamic source.
+pub fn tidepool_near(x: i32, y: i32, z: i32, px: i32, py: i32, pz: i32, reach: i32) -> bool {
+    let a = x.wrapping_sub(px)
+    let b = y.wrapping_sub(py)
+    let c = z.wrapping_sub(pz)
+    a >= -reach && a <= reach && b >= -reach && b <= reach && c >= -reach && c <= reach
+}
+
+// The controller steers toward the eye ray at the configured hold distance.
+// A punch uses the same ray but sends the item directly along it.
+pub fn tidepool_drop(launch: bool, ex: f64, ey: f64, ez: f64, dx: f64, dy: f64, dz: f64, reach: f64, x: f64, y: f64, z: f64, speed: f64, mut step: [f64]) -> bool {
+    if step.len() < 6 { return false }
+    if launch {
+        step[0] = dx*speed
+        step[1] = dy*speed
+        step[2] = dz*speed
+        return true
+    }
+    let gx = ex + dx*reach
+    let gy = ey + dy*reach
+    let gz = ez + dz*reach
+    step[3] = gx
+    step[4] = gy
+    step[5] = gz
+    wave_motion(gx-x, gy-y, gz-z, speed, false, false, mut step) == 1
+}
+
+// Supply the host's exact sine samples for both collision checks and the
+// visible thread. A low ceiling changes only the rise of the returned arc.
+pub fn tidepool_curve(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, rise: f64, mut samples: [f64]) -> i32 {
+    let size = samples.len()/3
+    for i in 0..size {
+        let j = 3*i
+        let ratio = samples[j]
+        let top = samples[j+1] * rise
+        samples[j] = x + dx*ratio
+        samples[j+1] = (y + dy*ratio) + top
+        samples[j+2] = z + dz*ratio
+    }
+    size.to_i32()
+}
+
+// A resisted or redirected launch must not impose a pickup delay.
+// Drying intakes cannot accept a launch yet and remain registered.
+pub fn tidepool_launch(paid: bool, busy: bool, removed: bool, drying: bool, sneak: bool) -> i32 {
+    if !paid || busy || removed || drying { return 0 }
+    if !sneak { return -1 }
+    1
+}
+
+// River opening stages. A combo prefers a terrain reservoir. Stream and
+// Whip take carried water first. After start hooks the terrain is checked
+// again, and only Stream defers its payment until arrival at the hand.
+pub fn tidepool_begin(combo: bool, carried: bool, control: bool) -> i32 {
+    if !combo && carried { return 1 }
+    if control { 5 } else { 4 }
+}
+
+pub fn tidepool_draw(mode: i32, active: bool, ready: bool) -> i32 {
+    if !active || !ready { return -1 }
+    if mode == 1 { return 1 }
+    if mode == 2 { return 2 }
+    if mode == 3 { return 3 }
+    -1
+}
+
+// The first exposed layer bridges a tall lift. A one-block exit can use
+// the moving head itself, without a second lease or extra travel.
+pub fn tidepool_bridge(head_y: i32, x: i32, y: i32, z: i32, mut point: [f64]) -> bool {
+    if head_y <= y.wrapping_add(1) || point.len() < 3 { return false }
+    point[0] = x.to_f64() + 0.5
+    point[1] = y.to_f64() + 1.5
+    point[2] = z.to_f64() + 0.5
+    true
+}
+
+// Delivery controls contact. The travelling intake has no active hitbox.
+// A returning stream can still move loose objects but cannot damage bodies.
+pub fn tidepool_lash(drawing: bool, tick: i64, vine: bool, ice: bool, stream: bool, whip: bool, mut contact: [i32]) -> i32 {
+    if drawing || contact.len() < 5 { return -1 }
+    contact[0] = 64
+    contact[1] = if stream { 1 } else { 0 }
+    contact[2] = if whip { 1 } else { 0 }
+    contact[3] = 60
+    contact[4] = 2
+    if tick % 4 != 0 { return 0 }
+    if vine { return 1 }
+    if ice { return 2 }
+    3
+}
+
+// A contact can turn a falling stream into a solid head or melt it back.
+// Occupancy is checked again by the host just before the new lease.
+pub fn tidepool_change(burn: bool, cold: bool, whip: bool) -> i32 {
+    if burn { return -1 }
+    if cold { return 1 }
+    if whip { 2 } else { 3 }
+}
+
+// Keep the dispatch state independent from arrival. This lets a recalled
+// head use the utility pace on its way in, with reversed distant impulse.
+pub fn tidepool_stream(held: bool, launched: bool, arrived: bool, distance: f64, x: f64, y: f64, z: f64, gx: f64, gy: f64, gz: f64, dx: f64, dy: f64, dz: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 6 { return 0 }
+    let ready = wave_stream(held, launched, arrived, distance, x, y, z, gx, gy, gz, mut plan)
+    let push = plan[3]
+    let dispatched = plan[4] != 0.0
+    plan[3] = dx*push
+    plan[4] = dy*push
+    plan[5] = dz*push
+    let flags: i32 = 0
+    if ready { flags += 1 }
+    if dispatched { flags += 2 }
+    if held && dispatched { flags += 4 }
+    flags
+}
+
+pub fn tidepool_recall(tick: i64, tau: f64, mut splash: [f64]) -> i32 {
+    if splash.len() < 8 { return 0 }
+    splash[0] = 0.62 - 0.08*(tick % 5).to_f64()
+    splash[1] = 0.43
+    for i in 0..6 {
+        splash[i+2] = i.to_f64()*tau/6.0 + tick.to_f64()*0.15
+    }
+    6
+}

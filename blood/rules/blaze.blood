@@ -1,0 +1,200 @@
+// FireBlast flight and heat control. Each step may synchronously hit a shield,
+// move another entity, change a block, redirect a shot or remove its caster.
+
+// Invalid attributes leave state intact. An expired ray publishes its final tick
+// and attributes. An opening sweep must check the muzzle before normal motion.
+pub fn blaze_direct(speed: f64, reach: f64, radius: f64, tick: i32, maximum: i32, burst: bool, age: i64, visible: i64, squared: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 5 || !speed.is_finite() || !reach.is_finite() || !radius.is_finite() { return -1 }
+    let next = tick.wrapping_add(1)
+    let scan = fire_blast(speed, reach, radius, next, maximum, burst, age, visible, mut plan)
+    plan[4] = scan
+    if scan < 0.0 || squared > plan[0] * plan[0] { return 0 }
+    if burst { return 1 }
+    if next == 1 { 2 } else { 3 }
+}
+
+// The turn limit is shared by direct casts and charged shots. The host supplies
+// the same Math.sin and Math.cos samples as the original view correction.
+pub fn blaze_steer(x: f64, y: f64, z: f64, aim_x: f64, aim_y: f64, aim_z: f64, alignment: f64, budget: f64, turn: f64, sine: f64, cosine: f64, mut next: [f64]) -> f64 {
+    if next.len() < 3 { return budget }
+    let sx = aim_x - x * alignment
+    let sy = aim_y - y * alignment
+    let sz = aim_z - z * alignment
+    let side = std.f64.sqrt(sx*sx + sy*sy + sz*sz)
+    let a = x * cosine + sx / side * sine
+    let b = y * cosine + sy / side * sine
+    let c = z * cosine + sz / side * sine
+    let length = std.f64.sqrt(a*a + b*b + c*c)
+    next[0] = a / length
+    next[1] = b / length
+    next[2] = c / length
+    budget - turn
+}
+
+// Snapshot the stride for a whole sweep. Apply that stride to the live location
+// after each callback instead of caching absolute points before the first hit.
+pub fn blaze_stride(speed: f64, charged: bool, dx: f64, dy: f64, dz: f64, mut step: [f64]) -> i32 {
+    if step.len() < 4 { return 0 }
+    let distance = if charged { fire_bound(speed, 0.1, 6.0) } else { speed }
+    if charged && distance != distance { return 0 }
+    let ratio = -std.f64.floor(-(distance / 0.2))
+    let count: i32 = 1
+    if ratio >= 2147483647.0 { count = 2147483647 }
+    else if ratio > 1.0 { count = ratio.to_i32() }
+    let scale = distance / count.to_f64()
+    let x = dx * scale
+    let y = dy * scale
+    let z = dz * scale
+    step[0] = x
+    step[1] = y
+    step[2] = z
+    step[3] = std.f64.sqrt(x*x + y*y + z*z)
+    count
+}
+
+// A movable object may take one shove per tick without consuming the ray.
+// A living body takes the configured impulse only after damage was confirmed.
+pub fn blaze_impulse(living: bool, pushed: i64, tick: i64, force: f64, x: f64, y: f64, z: f64, mut velocity: [f64]) -> bool {
+    if velocity.len() < 3 || (!living && (force <= 0.0 || pushed == tick)) { return false }
+    let scale = if force > 5.0 { 5.0 } else { force }
+    velocity[0] = x * scale
+    velocity[1] = y * scale
+    velocity[2] = z * scale
+    true
+}
+
+// Capture the first accepted release during a kick reservation. A repeat edge
+// leaves its readiness snapshot untouched. An expired reservation resolves first.
+pub fn blaze_release(tick: i64, until_tick: i64, deferred: bool) -> i32 {
+    if until_tick >= tick { return if deferred { 0 } else { 1 } }
+    if until_tick >= 0 && deferred { return 2 }
+    3
+}
+
+// Low bits encode a deferred hold, gathering, ready, or flight. Bit 2 marks a
+// movement/light update. Losing sneak without an accepted release never launches.
+pub fn blaze_charge(launched: bool, eligible: bool, sneaking: bool, deferred: bool, charged: bool, age: i64, duration: i64, previous: i64, interval: i64, mut clock: [i64]) -> i32 {
+    if !eligible || clock.len() < 1 { return -1 }
+    let phase: i32 = 3
+    if !launched {
+        if !sneaking { return if deferred { 0 } else { -1 } }
+        clock[0] = fire_charge_tick(duration)
+        phase = if charged || age >= clock[0] { 2 } else { 1 }
+    }
+    if age.wrapping_sub(previous) > std.num.max(0, interval) / 50 { phase += 4 }
+    phase
+}
+
+// Reject an oversized or non-finite shock front before querying any neighboring chunk.
+pub fn blaze_bounds(damage: f64, collision: f64, explosion: f64, mut radii: [f64]) -> bool {
+    if radii.len() < 2 || damage != damage || collision != collision || explosion != explosion { return false }
+    radii[0] = std.f64.maximum(3.0, damage)
+    radii[1] = std.f64.maximum(radii[0], std.f64.maximum(collision + 1.0, explosion))
+    radii[1] <= 128.0
+}
+
+// A real primed detonation has a protected inner plateau. Only outer-ring
+// victims release their breathbending hold. Virtual damage uses fire_splash directly.
+pub fn blaze_detonation(distance: f64, inner: f64, radius: f64, high: f64, low: f64, mut damage: [f64]) -> i32 {
+    if damage.len() < 1 || distance > radius { return 0 }
+    damage[0] = fire_splash(distance, true, true, inner, radius, high, low)
+    if distance < inner { 1 } else { 2 }
+}
+
+// HeatControl modes use the Java COOK, EXTINGUISH, MELT, SOLIDIFY ordinals.
+// Negative retires the cast, 1 waits for cooking, 2 cooks, 3 delivers heat,
+// 4 extinguishes and 5 follows the selected lava cell.
+pub fn blaze_heat(mode: i32, paid: bool, age: i64, sneaking: bool, valid_stack: bool, last_cook: i64, cook_ticks: i64, pulse: bool, radius: i32, limit: f64, cooled: i32) -> i32 {
+    if !paid && age > 2400 { return -1 }
+    if mode == 0 {
+        if !sneaking || !valid_stack { return -1 }
+        if age.wrapping_sub(last_cook) > std.num.max(1, cook_ticks) { return 2 }
+        return 1
+    }
+    if mode == 1 { return 4 }
+    if mode == 2 { return if pulse { 3 } else { -1 } }
+    if mode == 3 {
+        if radius.to_f64() >= limit || cooled >= 128 || !sneaking { return -1 }
+        return 5
+    }
+    0
+}
+
+// Closed spheres measure the integer corner against the exact fractional center.
+// Stream x,y,z in the original order. Header 0..2 stores the next unvisited
+// coordinate. Header 3 marks completion. Stop at a batch boundary before a hook.
+pub fn blaze_cells(cx: f64, cy: f64, cz: f64, radius: f64, min_y: i32, min_z: i32, max_x: i32, max_y: i32, max_z: i32, mut cells: [i32]) -> i32 {
+    if cells.len() < 7 { return 0 }
+    let i: u64 = 4
+    let x = cells[0]
+    let y = cells[1]
+    let z = cells[2]
+    let limit = radius * radius
+    while x <= max_x {
+        let dx = x.to_f64() - cx
+        while y <= max_y {
+            let dy = y.to_f64() - cy
+            let xy = dx*dx + dy*dy
+            while z <= max_z {
+                let dz = z.to_f64() - cz
+                if xy + dz*dz <= limit {
+                    if i + 3 > cells.len() {
+                        cells[0] = x
+                        cells[1] = y
+                        cells[2] = z
+                        return i.to_i32()
+                    }
+                    cells[i] = x
+                    cells[i+1] = y
+                    cells[i+2] = z
+                    i += 3
+                }
+                if z == max_z { break }
+                z += 1
+            }
+            z = min_z
+            if y == max_y { break }
+            y += 1
+        }
+        y = min_y
+        if x == max_x { break }
+        x += 1
+    }
+    cells[3] = 1
+    i.to_i32()
+}
+
+// Sample each quarter-block, including the precise final endpoint. Retain all
+// samples even within the same chunk to catch height and diagonal boundaries.
+pub fn blaze_aim(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, reach: f64, mut ray: [f64]) -> i32 {
+    let i: u64 = 0
+    let d: f64 = 0.0
+    while d < reach && i + 4 <= ray.len() {
+        d = std.f64.minimum(reach, d + 0.25)
+        ray[i] = d
+        ray[i+1] = x + dx * d
+        ray[i+2] = y + dy * d
+        ray[i+3] = z + dz * d
+        i += 4
+    }
+    i.to_i32()
+}
+
+// A held technique or flight extinguishes the player immediately. Passive
+// protection alone limits remaining burn time but permits the new damage.
+pub fn blaze_immunity(selected: bool, flying: bool, burning: i32) -> i32 {
+    if selected || flying { return -1 }
+    if burning > 80 { return 80 }
+    0
+}
+
+// Cook one item from the selected slot. Every recipe changes the material, so
+// the input slot becomes a possible output only when the last raw item is used.
+// Prefer an existing stack over a vacant slot, including the newly vacated hand.
+pub fn blaze_cook(held: i32, amount: i32, capacity: i32, mut slots: [i32], mut additions: [i32]) -> i32 {
+    if held < 0 || held.to_u64() >= slots.len() || amount < 1 { return -1 }
+    let remaining = amount - 1
+    slots[held.to_u64()] = if remaining == 0 { 0 } else { -1 }
+    if !fire_smelt(slots, 1, capacity, mut additions) { return -1 }
+    remaining
+}

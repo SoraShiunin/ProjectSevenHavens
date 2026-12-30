@@ -1,5 +1,7 @@
 package com.projectsevenhavens.spirit.ability.lightspirit.passive;
 
+import com.projectsevenhavens.util.BloodTuning;
+
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
@@ -24,27 +26,27 @@ public class EphemeralBody extends LightAbility implements PassiveAbility {
 
     @Override
     public boolean isSneakAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EphemeralBody.isSneakAbility;
     }
 
     @Override
     public boolean isHarmlessAbility() {
-        return true;
+        return com.projectsevenhavens.util.BloodCatalog.EphemeralBody.isHarmlessAbility;
     }
 
     @Override
     public boolean isIgniteAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EphemeralBody.isIgniteAbility;
     }
 
     @Override
     public boolean isExplosiveAbility() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EphemeralBody.isExplosiveAbility;
     }
 
     @Override
     public long getCooldown() {
-        return 0;
+        return com.projectsevenhavens.util.BloodCatalog.EphemeralBody.getCooldown;
     }
 
     @Override
@@ -59,17 +61,17 @@ public class EphemeralBody extends LightAbility implements PassiveAbility {
 
     @Override
     public boolean isInstantiable() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EphemeralBody.isInstantiable;
     }
 
     @Override
     public boolean isProgressable() {
-        return false;
+        return com.projectsevenhavens.util.BloodCatalog.EphemeralBody.isProgressable;
     }
 
     @Override
     public boolean isEnabled() {
-        return SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Passive.EphemeralBody.Enabled", true);
+        return SpiritModule.getConfig().getBoolean("Abilities.Spirits.LightSpirit.Passive.EphemeralBody.Enabled", BloodTuning.Read_Spirits_LightSpirit_Passive_EphemeralBody_Enabled);
     }
 
     public static double getFallDamageModifier3() {

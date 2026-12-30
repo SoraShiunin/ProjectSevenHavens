@@ -1,5 +1,9 @@
 package com.projectsevenhavens.ability.util;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -41,28 +45,29 @@ final class CollisionEffects {
 	void show(CoreAbility first, CoreAbility second, Location at) {
 		try {
 			// Handlers may have retired the world. Never fetch terrain to draw debris.
-			if (!at.isWorldLoaded() || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)) return;
+			var liveBranch9 = BloodGate.CollisionEffects_show_branch1.observe(at.isWorldLoaded());
+			if (liveBranch9.probe == 2) liveBranch9 = liveBranch9.observe(at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4));
+			if (liveBranch9.accept()) return;
 			int a = first.getId(), b = second.getId();
 			Pair pair = new Pair(Math.min(a, b), Math.max(a, b));
-			if (!current.add(pair) || previous.contains(pair)) return;
+			var gate85 = BloodGate.CollisionEffects_show_gate1.observe(current.add(pair));
+			if (gate85.probe == 2) gate85 = gate85.observe(previous.contains(pair));
+			if (gate85.accept()) return;
 			// Many children of one burst can strike the same block in a single sweep.
 			if (!occupied.add(new Cell(at.getWorld().getUID(), at.getBlockX(), at.getBlockY(), at.getBlockZ()))) return;
 
 			Element left = material(first.getElement()), right = material(second.getElement());
-			if (steams(left, right) || steams(right, left)) {
-				at.getWorld().spawnParticle(Particle.CLOUD, at, 5, .15, .12, .15, .045);
-				at.getWorld().spawnParticle(Particle.SPLASH, at, 4, .18, .08, .18, .06);
-				return;
-			}
-			scatter(first, left, at);
-			if (right != left) scatter(second, right, at);
+			double[] plan = new double[10];
+			int rows = BloodRules.clashes_burst(kind(first, left), kind(second, right), right == left, plan);
+			scatter(first, left, at, plan, 0);
+			if (rows != 1) scatter(second, right, at, plan, 4);
+			if (rows == 0) return;
 			// Only a confirmed clash of two single blasts. Fields, shields, steam and
 			// the child rays of a volley have their own effects.
 			Material chips = blastMaterial(first), other = blastMaterial(second);
-			if (chips != null && other != null) {
-				if (second instanceof EarthBlast && !(first instanceof EarthBlast)) chips = other;
-				ExplosionDebris.burst(first, at, chips);
-			}
+			int debris = BloodRules.damage_debris(chips != null, other != null,
+					first instanceof EarthBlast, second instanceof EarthBlast);
+			if (debris != 0) ExplosionDebris.burst(first, at, debris == 2 ? other : chips);
 		} catch (RuntimeException failure) {
 			// A broken addon palette must not abort the rest of collision detection.
 			if (!warned) {
@@ -86,34 +91,41 @@ final class CollisionEffects {
 	}
 
 	private static Element material(Element element) {
-		if (element == Element.ICE || element == Element.LIGHTNING) return element;
+		var gate86 = BloodGate.CollisionEffects_material_gate1.observe(element == Element.ICE);
+		if (gate86.probe == 2) gate86 = gate86.observe(element == Element.LIGHTNING);
+		if (gate86.accept()) return element;
 		return element instanceof Element.SubElement sub ? sub.getParentElement() : element;
 	}
 
-	private static boolean steams(Element first, Element second) {
-		return first == Element.FIRE && (second == Element.WATER || second == Element.ICE);
+	private static int kind(CoreAbility source, Element element) {
+		return (element == Element.AIR ? 1 : 0) | (element == Element.EARTH ? 2 : 0)
+				| (element == Element.ICE ? 4 : 0) | (element == Element.WATER ? 8 : 0)
+				| (element == Element.LIGHTNING ? 16 : 0) | (element == Element.FIRE ? 32 : 0)
+				| (source instanceof FireAbility ? 64 : 0) | (element instanceof SpiritElement ? 128 : 0);
 	}
 
-	private static void scatter(CoreAbility source, Element element, Location at) {
-		var world = at.getWorld();
-		if (element == Element.AIR) {
-			world.spawnParticle(Particle.CLOUD, at, 5, .12, .06, .12, .1);
-		} else if (element == Element.EARTH) {
+	private static void emit(Location at, Particle particle, double[] plan, int i) {
+		at.getWorld().spawnParticle(particle, at, (int) plan[i], plan[i+1], plan[i+2], plan[i+1], plan[i+3]);
+	}
+
+	private static void scatter(CoreAbility source, Element element, Location at, double[] plan, int i) {
+		int renderer = (int) plan[8 + i / 4];
+		if (renderer == 2) {
 			Material type = source instanceof EarthBlast blast ? earthMaterial(blast) : Material.STONE;
-			world.spawnParticle(Particle.BLOCK, at, 6, .16, .12, .16, .08, type.createBlockData());
-		} else if (element == Element.ICE) {
-			world.spawnParticle(Particle.SNOWFLAKE, at, 6, .16, .12, .16, .07);
-		} else if (element == Element.WATER) {
-			world.spawnParticle(Particle.SPLASH, at, 6, .16, .12, .16, .08);
-		} else if (element == Element.LIGHTNING) {
-			world.spawnParticle(Particle.ELECTRIC_SPARK, at, 5, .1, .1, .1, .12);
-		} else if (element == Element.FIRE) {
-			if (source instanceof FireAbility fire) fire.playFirebendingParticles(at, 5, .18, .15, .18);
-			else world.spawnParticle(Particle.FLAME, at, 5, .15, .12, .15, .05);
-		} else if (element instanceof SpiritElement spirit) {
-			world.spawnParticle(SpiritPalette.particleFor(spirit), at, 6, .18, .18, .18, 0);
+			at.getWorld().spawnParticle(Particle.BLOCK, at, (int) plan[i], plan[i+1], plan[i+2], plan[i+1], plan[i+3], type.createBlockData());
+		} else if (renderer == 8) {
+			((FireAbility) source).playFirebendingParticles(at, (int) plan[i], plan[i+1], plan[i+2], plan[i+1]);
 		} else {
-			world.spawnParticle(Particle.CRIT, at, 4, .12, .12, .12, .08);
+			Particle particle = switch (renderer) {
+				case 1 -> Particle.CLOUD;
+				case 3 -> Particle.SNOWFLAKE;
+				case 4 -> Particle.SPLASH;
+				case 5 -> Particle.ELECTRIC_SPARK;
+				case 6 -> Particle.FLAME;
+				case 7 -> SpiritPalette.particleFor((SpiritElement) element);
+				default -> Particle.CRIT;
+			};
+			emit(at, particle, plan, i);
 		}
 	}
 }

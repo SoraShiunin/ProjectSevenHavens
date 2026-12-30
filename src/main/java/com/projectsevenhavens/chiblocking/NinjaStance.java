@@ -1,5 +1,10 @@
 package com.projectsevenhavens.chiblocking;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodTuning;
+
+import com.projectsevenhavens.util.BloodRules;
 import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -29,9 +34,11 @@ public final class NinjaStance extends ChiAbility implements StanceAbility {
     public NinjaStance(Player player) {
         super(player);
         world = player.getWorld();
-        speed = Math.min(15, Wilds.ticks(this, "speed", 5));
-        jump = Math.min(15, Wilds.ticks(this, "jump", 2));
-        outgoing = Math.clamp(Wilds.number(this, "outgoing", .5), 0, 4);
+        int[] boosts = new int[2];
+        outgoing = BloodRules.martial_ninja_profile(Wilds.ticks(this, "speed", BloodTuning.Wilds_NinjaStance_Speed), Wilds.ticks(this, "jump", BloodTuning.Wilds_NinjaStance_Jump),
+                Wilds.number(this, "outgoing", BloodTuning.Wilds_NinjaStance_Outgoing), boosts);
+        speed = boosts[0];
+        jump = boosts[1];
         if (bPlayer == null) return;
         StanceAbility stance = bPlayer.getStance();
         if (stance instanceof NinjaStance active) {
@@ -40,41 +47,61 @@ public final class NinjaStance extends ChiAbility implements StanceAbility {
         }
         CastChecks.open(this, () -> {
             start(false);
-            if (!CastChecks.active(this)) return;
-            if (player.getWorld() != world || !bPlayer.enterStance(stance, this)) {
-                remove();
-                return;
+            boolean startedHere = CastChecks.active(this);
+            long actions = BloodRules.stance_entry(startedHere, startedHere && player.getWorld() == world, stance instanceof CoreAbility);
+            while (actions != 0) {
+                switch ((int) (actions & 15)) {
+                    case BloodRules.STANCE_OP_ABORT -> { remove(); return; }
+                    case BloodRules.STANCE_OP_ENTER -> {
+                        if (!bPlayer.enterStance(stance, this)) { remove(); return; }
+                        selected = true;
+                    }
+                    case BloodRules.STANCE_OP_RELEASE -> ((CoreAbility) stance).remove();
+                    case BloodRules.STANCE_OP_CHECK -> { if (!live()) { remove(); return; } }
+                    case BloodRules.STANCE_OP_SOUND -> world.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, .2f, 2);
+                }
+                actions >>>= 4;
             }
-            selected = true;
-            if (stance instanceof CoreAbility previous) previous.remove();
-            if (!live()) {
-                remove();
-                return;
-            }
-            world.playSound(player.getLocation(), Sound.ENTITY_ENDER_DRAGON_HURT, .2f, 2);
         });
     }
 
     private boolean live() {
-        return !ending && selected && bPlayer.getStance() == this && player.getWorld() == world
-                && CastChecks.maintain(this, false);
+        var policy = BloodGate.NinjaStance_live;
+        while (policy.probe > 0) {
+            policy = policy.observe(switch (policy.probe) {
+                case 1 -> ending;
+                case 2 -> selected;
+                case 3 -> bPlayer.getStance() == this;
+                case 4 -> player.getWorld() == world;
+                case 5 -> CastChecks.maintain(this, false);
+                default -> throw new IllegalStateException("Unknown cast observation");
+            });
+        }
+        return policy.accept();
     }
 
-    double unarmedMultiplier() { return live() ? outgoing : 1; }
+    double unarmedMultiplier() { return BloodRules.stance_combat(true, live(), false, true, outgoing, 0); }
+
+    private long chargeTime() {
+        return Math.round(AvatarState.referenceValue(bPlayer, "ChargeTime", Wilds.ticks(this, "charge", BloodTuning.Wilds_NinjaStance_Charge)));
+    }
 
     private boolean charged() {
-        long required = Math.round(AvatarState.referenceValue(bPlayer, "ChargeTime", Wilds.ticks(this, "charge", 24)));
-        return began >= 0 && getCurrentTick() - began >= required;
+        return BloodRules.martial_sneak(false, getCurrentTick(), began, cloak != null, chargeTime()) == 3;
     }
 
     void sneak(boolean down) {
         if (!live()) return;
-        if (down) {
-            if (began < 0 && cloak == null && !bPlayer.isOnCooldown(STEALTH)) began = getCurrentTick();
-        } else if (began >= 0) {
-            if (charged() && !bPlayer.isOnCooldown(STEALTH)) {
-                expires = getCurrentTick() + Math.clamp(Math.round(AvatarState.referenceValue(bPlayer,
-                        "Power", Wilds.ticks(this, "stealth", 120))), 1L, 1200L);
+        long required = !down && began >= 0 ? chargeTime() : 0;
+        int action = BloodRules.martial_sneak(down, getCurrentTick(), began, cloak != null, required);
+        if (action == 1) {
+            if (!bPlayer.isOnCooldown(STEALTH)) began = getCurrentTick();
+        } else if (action != 0) {
+            var gate484 = BloodGate.NinjaStance_sneak_gate1.observe(action == 3);
+            if (gate484.probe == 2) gate484 = gate484.observe(bPlayer.isOnCooldown(STEALTH));
+            if (gate484.accept()) {
+                expires = BloodRules.stance_cloak(getCurrentTick(), Math.round(AvatarState.referenceValue(bPlayer,
+                        "Power", Wilds.ticks(this, "stealth", BloodTuning.Wilds_NinjaStance_Stealth))));
                 cloak = new StanceEffects();
                 cloak.maintain(player, PotionEffectType.INVISIBILITY, 2);
             }
@@ -97,25 +124,36 @@ public final class NinjaStance extends ChiAbility implements StanceAbility {
         }
         movement.maintain(player, PotionEffectType.SPEED, speed);
         movement.maintain(player, PotionEffectType.JUMP_BOOST, jump);
-        if (ending || isRemoved()) return;
-        if (began >= 0) {
-            if (!player.isSneaking()) interrupt();
-            else {
-                Location cue = GeneralMethods.pointAhead(player, 1);
-                if (CastChecks.permitted(this, cue))
-                    world.spawnParticle(charged() ? Particle.HAPPY_VILLAGER : Particle.SMOKE, cue, 1, 0, 0, 0, 0);
+        var gate485 = BloodGate.NinjaStance_progress_gate1.observe(ending);
+        if (gate485.probe == 2) gate485 = gate485.observe(isRemoved());
+        if (gate485.accept()) return;
+        long actions = BloodRules.stance_stealth(getCurrentTick(), began, began >= 0 && player.isSneaking(),
+                cloak != null, expires);
+        while (actions != 0) {
+            int operation = (int) (actions & 15);
+            actions >>>= 4;
+            switch (operation) {
+                case BloodRules.STANCE_OP_INTERRUPT -> interrupt();
+                case BloodRules.STANCE_OP_CUE -> {
+                    Location cue = GeneralMethods.pointAhead(player, 1);
+                    if (CastChecks.permitted(this, cue))
+                        world.spawnParticle(charged() ? Particle.HAPPY_VILLAGER : Particle.SMOKE, cue, 1, 0, 0, 0, 0);
+                }
+                case BloodRules.STANCE_OP_REFRESH -> {
+                    if (cloak == null) return;
+                    actions = BloodRules.stance_stealth(getCurrentTick(), -1, false, true, expires);
+                }
+                case BloodRules.STANCE_OP_RECOVERY -> bPlayer.addCooldown(STEALTH, Math.round(AvatarState.referenceValue(bPlayer,
+                        "Cooldown", Wilds.ticks(this, "stealth-cooldown", BloodTuning.Wilds_NinjaStance_StealthCooldown) * 50L)));
+                case BloodRules.STANCE_OP_RENEW -> cloak.maintain(player, PotionEffectType.INVISIBILITY, 2);
             }
         }
-        if (cloak == null) return;
-        if (getCurrentTick() >= expires) {
-            interrupt();
-            bPlayer.addCooldown(STEALTH, Math.round(AvatarState.referenceValue(bPlayer, "Cooldown",
-                    Wilds.ticks(this, "stealth-cooldown", 380) * 50L)));
-        } else cloak.maintain(player, PotionEffectType.INVISIBILITY, 2);
     }
 
     @Override public void remove() {
-        if (ending || isRemoved()) return;
+        var gate486 = BloodGate.NinjaStance_remove_gate1.observe(ending);
+        if (gate486.probe == 2) gate486 = gate486.observe(isRemoved());
+        if (gate486.accept()) return;
         ending = true;
         try {
             interrupt();
@@ -133,7 +171,7 @@ public final class NinjaStance extends ChiAbility implements StanceAbility {
     @Override public String getStanceName() { return getName(); }
     @Override public Location getLocation() { return player == null ? null : player.getLocation(); }
     @Override public long getCooldown() { return MartialInputs.recovery(this, 0); }
-    @Override public boolean isCollidable() { return false; }
-    @Override public boolean isSneakAbility() { return true; }
-    @Override public boolean isHarmlessAbility() { return true; }
+    @Override public boolean isCollidable() { return com.projectsevenhavens.util.BloodCatalog.NinjaStance.isCollidable; }
+    @Override public boolean isSneakAbility() { return com.projectsevenhavens.util.BloodCatalog.NinjaStance.isSneakAbility; }
+    @Override public boolean isHarmlessAbility() { return com.projectsevenhavens.util.BloodCatalog.NinjaStance.isHarmlessAbility; }
 }

@@ -1,0 +1,214 @@
+// AirStream and AirSweep contact paths, Twister travel and SwiftStream and Tailwind commits.
+// Carry and sweep include the launch point. The Twister base starts one sample ahead.
+// Sweep also consumes the original length and unit vector for the final block ray.
+pub fn vortexes_route(kind: i32, samples: i32, first: i32, x: f64, y: f64, z: f64, mut points: [f64]) -> i32 {
+    let square = wind_size(x,y,z)
+    let steps = if kind == 0 { currents_samples(square, kind) } else { samples }
+    if steps < 0 { return -1 }
+    let distance = std.f64.sqrt(square)
+    points[0] = distance
+    if kind == 1 && !(distance < 0.001) {
+        points[1] = x / distance
+        points[2] = y / distance
+        points[3] = z / distance
+    }
+    let k: u64 = 4
+    for i in first.to_u64()..=steps.to_u64() {
+        if k+3 > points.len() { break }
+        let scale = i.to_f64() / steps.to_f64()
+        points[k] = x * scale
+        points[k+1] = y * scale
+        points[k+2] = z * scale
+        k += 3
+    }
+    k.to_i32()
+}
+
+// A distant body wins the lock. Near the body, aim follows the first
+// obstruction on the eye ray, or the exact fractional endpoint in clear air.
+pub fn vortexes_seek(has_target: bool, distance: f64, x: f64, y: f64, z: f64, reach: f64, mut points: [f64]) -> i32 {
+    if has_target && distance > 49.0 { return -1 }
+    points[0] = x * reach
+    points[1] = y * reach
+    points[2] = z * reach
+    let d = 0.5
+    let k: u64 = 3
+    while d <= reach {
+        points[k] = x * d
+        points[k+1] = y * d
+        points[k+2] = z * d
+        d += 0.5
+        k += 3
+    }
+    k.to_i32()
+}
+
+pub fn vortexes_stream(age: i64, closed: bool, range: f64, speed: f64, capture: f64, visual: f64, mut plan: [f64]) -> i32 {
+    if !currents_channel(age, closed, range, speed, mut plan) { return 0 }
+    plan[8] = damage_radius(gust_limit(capture, 0.0, 4.0), visual)
+    64
+}
+
+pub fn vortexes_vector(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut plan: [f64]) -> bool {
+    plan[2] = tx - x
+    plan[3] = ty - y
+    plan[4] = tz - z
+    let dx = plan[2]
+    let dy = plan[3]
+    let dz = plan[4]
+    currents_steer(dx,dy,dz,mut plan)
+}
+
+// 0 ignore, 1 append, 2 append and start the carry timeout.
+pub fn vortexes_capture(valid: bool, duplicate: bool, first: i64) -> i32 {
+    if !valid || duplicate { return 0 }
+    if first < 0 { 2 } else { 1 }
+}
+
+pub fn vortexes_collision_radius(primary: f64, secondary: f64) -> f64 {
+    let width = primary + secondary
+    width * width
+}
+
+pub fn vortexes_launched(tick: i32, scheduled: i32, cancelled: bool) -> bool {
+    tick >= scheduled && !cancelled
+}
+
+// A cancelled scheduler entry can leave a stale stream alive. Its last segment
+// may never be replayed. A scheduled stream that has not fired is retained.
+pub fn vortexes_task(cancelled: bool, launched: bool, queued: bool) -> i32 {
+    if cancelled { return 1 }
+    if launched && !queued { return 2 }
+    0
+}
+
+pub fn vortexes_fan(tick: i32, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, hx: f64, hy: f64, hz: f64, same_world: bool, mut schedule: [i32], mut vectors: [f64]) -> i32 {
+    let count = currents_fan(x,y,z,tx,ty,tz,hx,hy,hz,same_world,mut schedule,mut vectors)
+    vortexes_reschedule(tick, 0, count, mut schedule)
+}
+
+pub fn vortexes_reschedule(tick: i32, first: i32, count: i32, mut schedule: [i32]) -> i32 {
+    for i in first.to_u64()..count.to_u64() {
+        schedule[60+i] = tick.wrapping_add(schedule[2*i]).wrapping_add(1)
+    }
+    count
+}
+
+pub fn vortexes_sweep_radius(radius: f64) -> f64 {
+    damage_radius(gust_limit(radius, 0.05, 4.0), 0.5)
+}
+
+pub fn vortexes_force(power: f64, drift: f64) -> bool {
+    power > 0.000001 && drift < 0.000001
+}
+
+// Render the swept span by successive addition, matching the rounded point
+// used by the original contact path even at the world border.
+pub fn vortexes_clouds(x: f64, y: f64, z: f64, endpoint: bool, mut travel: [f64], mut path: [f64]) -> i32 {
+    let count = currents_trace(false, endpoint, mut travel)
+    let px = x
+    let py = y
+    let pz = z
+    for i in 0..count.to_u64() {
+        px += travel[0]
+        py += travel[1]
+        pz += travel[2]
+        path[3*i] = px
+        path[3*i+1] = py
+        path[3*i+2] = pz
+    }
+    count*3
+}
+
+// The launch check reads duration before direction hooks, while the actual
+// impulse uses the live speed. Impacts can remain after the wake has expired.
+pub fn vortexes_wake_owner(removed: bool, launched: bool, age: i64, duration: i32, mode: i32) -> bool {
+    if mode == 0 { return !removed && age <= duration.to_i64() }
+    if mode == 1 { return launched && !removed && age == 0 }
+    launched && age <= duration.to_i64()
+}
+
+pub fn vortexes_wake_tick(initial: bool, active: bool, age: i64, duration: i32, clear: bool) -> i32 {
+    if initial { return if active { 1 } else { 0 } }
+    if !active { return -1 }
+    currents_wake(age, duration, clear)
+}
+
+pub fn vortexes_wake_query(radius: f64, swept: i32, mut limits: [i32]) -> bool {
+    if radius <= 0.0 || swept >= 128 { return false }
+    limits[0] = 128
+    limits[1] = 128
+    limits[2] = 4
+    true
+}
+
+// Tailwind requests a payment once on entry, then maintains the same level
+// until it expires. Submersion cancels before either live action runs.
+pub fn vortexes_tail_request(opening: bool, current: bool, age: i64, duration: i32, level: i32, wet: bool, submerged: bool, mut effect: [i32]) -> i32 {
+    if !current { return 0 }
+    let speed = wind_tailwind(age, duration, level, wet, submerged)
+    if speed == 0 { return 0 }
+    effect[0] = speed
+    effect[1] = speed - 1
+    if opening { 1 } else { 2 }
+}
+
+// A blocked center never commits its pending stride or stationary timer.
+// 0 linger now, 1 continue travelling, 2 linger on arrival.
+pub fn vortexes_stride(dx: f64, dz: f64, distance: f64, speed: f64, mut delta: [f64]) -> i32 {
+    if !std.f64.is_finite(speed) { return -1 }
+    let stride = wind_twister(dx, dz, distance, speed, mut delta)
+    delta[4] = stride
+    if stride <= 0.0001 { return 0 }
+    if delta[3] <= 0.0001 { 2 } else { 1 }
+}
+
+pub fn vortexes_support(y: f64, mut scan: [f64]) -> i32 {
+    for i in 0..7 {
+        let feet = y + (3.0 - i.to_f64())
+        scan[2*i] = feet
+        scan[2*i+1] = feet + 1.0
+    }
+    14
+}
+
+pub fn vortexes_column(height: f64, radius: f64, rise: f64, table: [f64], end: i32, mut column: [f64], mut slices: [i32]) -> i32 {
+    let count = currents_column(height, radius, rise, table, end, mut column)
+    slices[0] = 128
+    slices[1] = 64
+    let i: u64 = 3
+    let y: i32 = 0
+    while y.to_f64() < column[0] {
+        slices[i] = y
+        y += 3
+        i += 1
+    }
+    slices[2] = i.to_i32()
+    count
+}
+
+pub fn vortexes_lift_target(self_target: bool, mounted: bool, same_world: bool, distance: f64) -> bool {
+    !self_target && same_world && currents_body(distance, mounted, false, false, false)
+}
+
+// A single pass draws all surviving AirStream rings. Each ring keeps its own
+// frame and its own pulse parity, even when the stream turns sharply.
+pub fn vortexes_mist(age: i64, radius: f64, born: [i64], frames: [f64], table: [f64], mut ends: [i32], mut points: [f64]) -> i32 {
+    let count: u64 = 0
+    for ring in 0..born.len() {
+        if age.wrapping_sub(born[ring]) % 2 == 0 {
+            let frame = ring * 9
+            for i in 0..9 {
+                let side = radius * table[2*i]
+                let rise = radius * table[2*i+1]
+                for axis in 0..3 {
+                    let j = frame + axis
+                    points[count] = frames[j] + frames[j+3]*side + frames[j+6]*rise
+                    count += 1
+                }
+            }
+        }
+        ends[ring] = count.to_i32()
+    }
+    count.to_i32()
+}

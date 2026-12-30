@@ -1,0 +1,286 @@
+// ElementSphere. Read live targeting and protection on the host. A movement
+// frame covers every sweep up to the first veto. Gravity commits only on survival.
+pub fn cosmic_sweep(earth: bool, reach: f64, traveled: f64, speed: f64, drag: f64, dx: f64, dy: f64, dz: f64, cx: f64, cy: f64, cz: f64, mut frame: [f64]) -> i32 {
+    if frame.len() < 10 { return 0 }
+    let square = cx*cx + cy*cy + cz*cz
+    let norm = std.f64.sqrt(square)
+    let len = std.f64.minimum(reach - traveled, if earth { norm } else { speed })
+    if !std.f64.is_finite(len) || len < 0.0 || len > 128.0 { return 0 }
+    let pieces = std.num.max(1, std.f64.ceil(len / 0.16).to_i32())
+    let stride = len / pieces.to_f64()
+    if square > 0.000001 {
+        frame[0] = cx / norm
+        frame[1] = cy / norm
+        frame[2] = cz / norm
+    } else {
+        frame[0] = dx
+        frame[1] = dy
+        frame[2] = dz
+    }
+    for k in 0..3 { frame[3+k] = frame[k] * stride }
+    frame[6] = stride
+    if earth {
+        frame[7] = cx * drag
+        frame[8] = (cy - 0.04 * 0.75 * 0.75) * drag
+        frame[9] = cz * drag
+    }
+    pieces
+}
+
+// The host supplies the exact JVM trigonometric samples between these passes.
+pub fn cosmic_braid_angles(age: i32, traveled: f64, mut turns: [f64]) -> i32 {
+    if turns.len() < 72 { return 0 }
+    let extent = std.f64.minimum(4.0, traveled)
+    for i in 0..24 {
+        let d = extent * ((i % 6) + 1).to_f64() / 6.0
+        turns[i*3] = d
+        turns[i*3+1] = age.to_f64() * 0.35 + (i / 6).to_f64() * std.f64.PI / 2.0 - d * 1.2
+    }
+    24
+}
+
+priv fn cosmic_strand_axis(axis: f64, right: f64, up: f64, depth: f64, side: f64, rise: f64, rooted: bool, delta: f64, ratio: f64) -> f64 {
+    let v = axis * (-depth) + right * side + up * rise
+    if !rooted { return v }
+    v * (1.0 - ratio * ratio) + delta * (ratio * ratio * ratio)
+}
+
+pub fn cosmic_braid(x: f64, y: f64, z: f64, traveled: f64, ax: f64, ay: f64, az: f64, mut turns: [f64]) -> bool {
+    if turns.len() < 72 { return false }
+    let rx = -z
+    let rz = x
+    if rx*rx + rz*rz < 0.0001 {
+        rx = 1.0
+        rz = 0.0
+    }
+    let right_len = std.f64.sqrt(rx*rx + rz*rz)
+    rx = rx / right_len
+    rz = rz / right_len
+    let ux = 0.0 - rz*y
+    let uy = rz*x - rx*z
+    let uz = rx*y
+    let up_len = std.f64.sqrt(ux*ux + uy*uy + uz*uz)
+    let rooted = traveled <= 4.0
+    for i in 0..24 {
+        let k = 3*i
+        let ratio = ((i % 6)+1).to_f64() / 6.0
+        let depth = turns[k]
+        let radius = std.f64.minimum(0.75, 0.19 * depth)
+        let side = turns[k+1] * radius
+        let rise = turns[k+2] * radius
+        turns[k] = cosmic_strand_axis(x, rx, ux/up_len, depth, side, rise, rooted, ax, ratio)
+        turns[k+1] = cosmic_strand_axis(y, 0.0, uy/up_len, depth, side, rise, rooted, ay, ratio)
+        turns[k+2] = cosmic_strand_axis(z, rz, uz/up_len, depth, side, rise, rooted, az, ratio)
+    }
+    true
+}
+
+pub fn cosmic_orbit(duration: i64, mut limits: [f64]) -> i32 {
+    if limits.len() < 2 { return 0 }
+    limits[0] = std.num.clamp(limits[0], 0.0, 32.0)
+    limits[1] = std.num.clamp(limits[1], 0.0, 1.5)
+    std.num.clamp(duration, 1, 1800).to_i32()
+}
+
+pub fn cosmic_commit(mut uses: [i32], mode: i32, needed: i32, tick: i64, delay: i64, mut ready: [i64]) -> i32 {
+    if ready.len() < 5 || mode < 0 || mode > 4 || uses.len() < 4 || needed <= 0 { return -1 }
+    let left = avatar_sphere_spend(mut uses, mode, needed)
+    ready[mode.to_u64()] = tick.wrapping_add(std.num.clamp(delay, 0, 12000))
+    left
+}
+
+pub fn cosmic_flight(y: f64, ground: f64, height: f64, speed: f64, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 || speed == 0.0 { return false }
+    impulse[0] *= speed
+    impulse[1] = avatar_flight(y, ground, height, impulse[1] * speed)
+    impulse[2] *= speed
+    true
+}
+
+// EnergyBeam. Each row has the bend fraction, exact travel and up to seven
+// absolute distances. The companion plan stores hue, contact action, wall
+// response, sweep count, and spark cadence. Row zero is always a new hue.
+pub fn cosmic_pulses(reach: f64, age: i64, selected: i32, effects: bool, prior: i32, hues: [i32], mut plan: [i32], mut path: [f64]) -> i32 {
+    if !std.f64.is_finite(reach) || reach <= 0.0 || reach > 64.0 { return 0 }
+    if prior < 0 || prior.to_u64() > hues.len() { return 0 }
+    let count = std.num.min(prior + 1, std.f64.ceil(reach).to_i32()).to_u64()
+    if path.len() < count*9 || plan.len() < count*5 { return 0 }
+    let denominator = std.num.max(1, count.to_i32() - 1).to_f64()
+    for i in 0..count {
+        let travel = std.f64.minimum(1.0, reach - i.to_f64())
+        if travel < 0.000001 { return i.to_i32() }
+        let hue = if i == 0 { selected } else { hues[i-1] }
+        let pieces = std.f64.ceil(travel / 0.15).to_u64()
+        let p = i*5
+        plan[p] = hue
+        plan[p+1] = avatar_beam(effects, hue)
+        plan[p+2] = if !effects { 0 } else if hue == 2 || hue == 13 { 1 } else if hue == 9 { 2 } else { 0 }
+        plan[p+3] = pieces.to_i32()
+        plan[p+4] = if age.wrapping_add(i.to_i64()) % 5 == 0 { 1 } else { 0 }
+        let j = i*9
+        path[j] = i.to_f64() / denominator
+        path[j+1] = travel
+        for k in 0..pieces { path[j+2+k] = travel * (k+1).to_f64() / pieces.to_f64() }
+    }
+    count.to_i32()
+}
+
+pub fn cosmic_beam_limits(duration: i64, cap: i32, mut values: [f64]) -> i32 {
+    if values.len() < 2 { return 0 }
+    values[0] = std.num.clamp(values[0], 0.1, cap.to_f64())
+    values[1] = std.num.clamp(values[1], 0.0, 100.0)
+    std.num.clamp(duration, 1, 1200).to_i32()
+}
+
+priv fn cosmic_dot(x: f64, y: f64, z: f64, a: f64, b: f64, c: f64) -> f64 {
+    x*a + y*b + z*c
+}
+
+// Feed the original segment endpoints to the finite-span test, then apply
+// collision thickness and return the shared burst center, including near misses.
+pub fn cosmic_intersection(ax: f64, ay: f64, az: f64, ex: f64, ey: f64, ez: f64, bx: f64, by: f64, bz: f64, fx: f64, fy: f64, fz: f64, radius: f64, mut point: [f64]) -> bool {
+    if point.len() < 3 { return false }
+    let ux = ex-ax
+    let uy = ey-ay
+    let uz = ez-az
+    let vx = fx-bx
+    let vy = fy-by
+    let vz = fz-bz
+    let uu = cosmic_dot(ux,uy,uz,ux,uy,uz)
+    let vv = cosmic_dot(vx,vy,vz,vx,vy,vz)
+    let uv = cosmic_dot(ux,uy,uz,vx,vy,vz)
+    let uw = cosmic_dot(ux,uy,uz,ax-bx,ay-by,az-bz)
+    let vw = cosmic_dot(vx,vy,vz,ax-bx,ay-by,az-bz)
+    if !avatar_clash(uu,vv,uv,uw,vw,mut point) { return false }
+    let x = ax + ux * point[0]
+    let y = ay + uy * point[0]
+    let z = az + uz * point[0]
+    let a = bx + vx * point[1]
+    let b = by + vy * point[1]
+    let c = bz + vz * point[1]
+    if cosmic_dot(x-a,y-b,z-c,x-a,y-b,z-c) > 4.0 * radius * radius { return false }
+    point[0] = (x+a) / 2.0
+    point[1] = (y+b) / 2.0
+    point[2] = (z+c) / 2.0
+    true
+}
+
+// Keep the contact order stable for equally distant blocks. A veto or an
+// unbreakable nearer cell can shield a later one, even when both were solid.
+pub fn cosmic_crater(radius: i32, duration: i32, cx: f64, cy: f64, cz: f64, x: f64, y: f64, z: f64, mut cells: [i32], mut ranges: [f64], mut order: [i32]) -> i64 {
+    let count = (avatar_crater(radius, mut cells) / 3).to_u64()
+    if ranges.len() < count || order.len() < count * 2 + 1 { return 0 }
+    order[0] = count.to_i32()
+    for i in 0..count {
+        let dx = x - (cx + cells[i*3].to_f64())
+        let dy = y - (cy + cells[i*3+1].to_f64())
+        let dz = z - (cz + cells[i*3+2].to_f64())
+        ranges[i] = dx*dx + dy*dy + dz*dz
+        order[i+1] = (i*3).to_i32()
+    }
+    let width: u64 = 1
+    while width < count {
+        let start: u64 = 1
+        while start <= count {
+            let mid = std.num.min(start + width, count + 1)
+            let end = std.num.min(mid + width, count + 1)
+            let left = start
+            let right = mid
+            for i in start..end {
+                if right == end || (left < mid && ranges[order[left].to_u64()/3] <= ranges[order[right].to_u64()/3]) {
+                    order[count+i] = order[left]
+                    left += 1
+                } else {
+                    order[count+i] = order[right]
+                    right += 1
+                }
+            }
+            start = end
+        }
+        for i in 0..count { order[i+1] = order[count+i+1] }
+        width *= 2
+    }
+    std.num.clamp(duration, 1, 12000).to_i64() * 50
+}
+
+// Wilds exact-name permission contracts. Only these immutable requirements
+// are cached, never a player's current operator or permission state.
+pub fn cosmic_permits(name: [i32]) -> i32 {
+    if tools_name(name, "LandPurity") || tools_name(name, "LandCorruption") { return 1 }
+    if tools_name(name, "EnergySever") { return 3 }
+    if tools_name(name, "EnergySeal") || tools_name(name, "EnergyBeam") ||
+        tools_name(name, "ElementSphere") || tools_name(name, "SpiritAvatar") { return 2 }
+    0
+}
+
+// Gesture identity is fixed by the constructor registry. EchoCast, LandingDraft,
+// SlipstreamStep, TwinCrescents and LightningSpan start on punch. The other
+// techniques start on sneak, and all held preparations can consume release.
+pub fn cosmic_gesture(id: i32, action: i32, active: bool, held: bool, sneaking: bool) -> i32 {
+    if id < 0 || id >= 10 || action < 0 || action > 2 { return 0 }
+    let first: i32 = if id <= 2 || id == 4 || id == 5 { 0 } else { 1 }
+    avatar_technique(action, first, active, held, id == 1, sneaking)
+}
+
+// The original beam start consumes another sneak even if already channeling.
+// Unowned punches and releases must still pass to later input families.
+pub fn cosmic_route(route: i32, present: bool) -> i32 {
+    match route {
+        11 => if present { 2 } else { 1 },
+        12 => if present { 3 } else { 0 },
+        13 => if present { 4 } else { 0 },
+        14 => if present { 5 } else { 6 },
+        15 => if present { 7 } else { 0 },
+        _ => 0,
+    }
+}
+
+// Twelve equidistant points per reserve, with a rotating air plane and
+// opposed rock and water planes. Sample each distinct angle only once.
+pub fn cosmic_phase(age: i64, mut angles: [f64]) -> f64 {
+    let phase = age.to_f64() * 0.055
+    if angles.len() < 17 { return phase }
+    for i in 0..12 { angles[i] = phase + 2.0 * std.f64.PI * i.to_f64() / 12.0 }
+    angles[12] = phase * 0.5
+    angles[13] = -1.1
+    angles[14] = std.f64.PI / 2.0
+    angles[15] = 1.1
+    angles[16] = 0.4
+    phase
+}
+
+pub fn cosmic_rings(trig: [f64], mut positions: [f64]) -> bool {
+    if trig.len() < 34 || positions.len() < 144 { return false }
+    for i in 0..4 {
+        let c = trig[24+2*i]
+        let s = trig[25+2*i]
+        for n in 0..12 {
+            let k = (12*i+n)*3
+            let x = 2.0 * trig[2*n]
+            let y = 2.0 * trig[2*n+1]
+            if i == 2 {
+                positions[k] = x
+                positions[k+1] = y*c
+                positions[k+2] = y*s
+            } else {
+                let z = -s*x
+                positions[k] = c*x
+                positions[k+1] = if i == 0 { y } else { trig[32]*y - trig[33]*z }
+                positions[k+2] = if i == 0 { z } else { trig[33]*y + trig[32]*z }
+            }
+        }
+    }
+    true
+}
+
+// Expired rows become zero, preserving snapshot order for passive restarts.
+// Use a minimum timestamp to schedule newly published positive deadlines.
+pub fn cosmic_expiry(now: i64, mut deadlines: [i64]) -> i64 {
+    let earliest = std.i64.MAX
+    for i in 0..deadlines.len() {
+        let until = deadlines[i]
+        if until <= now { deadlines[i] = 0 }
+        else if until < earliest { earliest = until }
+    }
+    earliest
+}

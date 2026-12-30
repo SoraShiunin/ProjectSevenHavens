@@ -1,0 +1,244 @@
+// Finite draw budgets describe physical cells after translation from catalog units.
+pub fn vine_units(base: i32) -> i32 {
+    if base < 1 || base > 64 { return -1 }
+    if base <= 3 { base } else { base * 2 }
+}
+
+// Artificial ice costs a cell even when temporary or used by an icebender.
+pub fn vine_finite(ice: bool, natural: bool, temporary: bool, reusable: bool, preserve: bool, frozen: bool, organic: bool, ice_cast: bool, plant_cast: bool) -> bool {
+    if ice { return !natural }
+    if temporary || reusable { return false }
+    !preserve || !(ice_cast && frozen || plant_cast && organic)
+}
+
+priv fn vine_abs(x: i32) -> i32 {
+    if x < 0 { -x } else { x }
+}
+
+// Stable counting sort. A patch uses Manhattan distance with x,y,z ties.
+// Reconnection uses squared radius with x,z,y ties and one block of padding.
+// Each row has x,y,z,metric. Keep the origin first for the pre-paid ice cell.
+pub fn vine_offsets(reconnect: bool, mut rows: [i32]) -> i32 {
+    let edge: i32 = if reconnect { 24 } else { 3 }
+    let depth: i32 = if reconnect { 24 } else { 2 }
+    let width = (edge * 2 + 1).to_u64()
+    let height = (depth * 2 + 1).to_u64()
+    let buckets: Vec<u64> = Vec.filled(626, 0)
+    let total: u64 = 0
+    for pass in 0..2 {
+        if pass == 1 {
+            for i in 0..626 {
+                let hits = buckets[i]
+                buckets[i] = total
+                total += hits
+            }
+            if total > rows.len() / 4 { return -1 }
+        }
+        let middle = if reconnect { width } else { height }
+        let inner = if reconnect { height } else { width }
+        for a in 0..width {
+            let x = a.to_i32() - edge
+            for b in 0..middle {
+                for c in 0..inner {
+                    let y = (if reconnect { c } else { b }).to_i32() - depth
+                    let z = (if reconnect { b } else { c }).to_i32() - edge
+                    let metric = if reconnect { x*x + y*y + z*z } else { vine_abs(x) + vine_abs(y) + vine_abs(z) }
+                    if metric > 625 { continue }
+                    let key = metric.to_u64()
+                    if pass == 1 {
+                        let j = buckets[key] * 4
+                        rows[j] = x
+                        rows[j+1] = y
+                        rows[j+2] = z
+                        rows[j+3] = metric
+                    }
+                    buckets[key] += 1
+                }
+            }
+        }
+    }
+    total.to_i32()
+}
+
+// An intake rises over a shallow lip before spending the rest of the half-block
+// budget. The host checks both segments separately, including the corner between.
+pub fn vine_intake(in_source: bool, source_y: i32, y: f64, target_y: f64, dx: f64, dz: f64, mut step: [f64]) -> i32 {
+    if step.len() < 4 { return -1 }
+    let lip = source_y.to_f64() + 1.06
+    let rise = if in_source && y < lip && target_y >= lip { std.num.min(0.5, lip-y) } else { 0.0 }
+    step[0] = rise
+    let budget = 0.5 - rise
+    let dy = target_y - (y + rise)
+    let d = std.f64.sqrt(dx*dx + dy*dy + dz*dz)
+    if !(d <= 128.0) { return -1 }
+    let arrived = d <= budget + 0.00000001
+    let travel = d > 0.00000001 && budget > 0.00000001
+    if travel {
+        let scale = if arrived { 1.0 } else { budget / d }
+        step[1] = dx * scale
+        step[2] = dy * scale
+        step[3] = dz * scale
+    }
+    // Low bit indicates arrival, second bit requests a checked move.
+    let flag: i32 = if arrived { 1 } else { 0 }
+    if travel { flag + 2 } else { flag }
+}
+
+// The initial contact uses the catch impulse. Later ticks damp horizontal
+// momentum, apply gravity and constrain the predicted endpoint to the vine.
+priv fn vine_limit(mut v: [f64], limit: f64) -> bool {
+    let d2 = v[0]*v[0] + v[1]*v[1] + v[2]*v[2]
+    if !(d2 > limit*limit) { return false }
+    let d = std.f64.sqrt(d2)
+    for i in 0..3 {
+        v[i] = (v[i] / d) * limit
+    }
+    true
+}
+
+pub fn vine_swing(x: f64, y: f64, z: f64, reach: f64, speed: f64, length: f64, clearance: f64, opening: bool, mut v: [f64]) -> bool {
+    if v.len() < 3 { return false }
+    let d = std.f64.sqrt(x*x + y*y + z*z)
+    if d < 0.1 || d > reach + 3.0 { return false }
+    if !opening {
+        v[0] *= 0.99
+        v[1] -= 0.08
+        v[2] *= 0.99
+    }
+    let _ = vine_limit(mut v, speed)
+    let vx = v[0]
+    let vy = v[1]
+    let vz = v[2]
+    v[0] = x + vx
+    v[1] = y + vy
+    v[2] = z + vz
+    let radius = std.num.max(length, d - speed*0.55)
+    if vine_limit(mut v, radius) {
+        v[0] -= x
+        v[1] -= y
+        v[2] -= z
+    } else {
+        // A slack vine must preserve the impulse without rounding it.
+        v[0] = vx
+        v[1] = vy
+        v[2] = vz
+    }
+    v[1] = std.num.min(v[1], std.num.max(0.0, clearance - 0.06))
+    let _ = vine_limit(mut v, speed)
+    true
+}
+
+// Reshape modes in hotbar order. The host checks support, terrain leases
+// and that the captured site is still the one approved by the region hook.
+pub fn vine_site(mode: i32, anchor: bool, air: bool, soft: bool, crop: bool, saturated: bool, path: bool, grass: bool, short_grass: bool, overhead: bool, flower: bool, prunable: bool, template: bool, tall: bool) -> bool {
+    match mode {
+        0 => (air || soft || crop) && (anchor || !saturated),
+        1 => !path && (air || soft),
+        2 => air || short_grass && overhead || anchor && soft,
+        3 => (anchor || !grass) && (air || soft || flower),
+        4 => prunable,
+        5 => if anchor { flower } else { template && air && (!tall || overhead) },
+        _ => false
+    }
+}
+
+pub fn vine_ring(radius: i32, mut offsets: [i32]) -> i32 {
+    if radius < 1 || radius > 10 { return -1 }
+    let inner = (radius-1)*(radius-1)
+    let size = (radius*2 + 1).to_u64()
+    let n: u64 = 0
+    for i in 0..size {
+        let x = i.to_i32() - radius
+        for j in 0..size {
+            let z = j.to_i32() - radius
+            let d = x*x + z*z
+            if d <= inner || d > radius*radius { continue }
+            if n+2 > offsets.len() { return -1 }
+            offsets[n] = x
+            offsets[n+1] = z
+            n += 2
+        }
+    }
+    n.to_i32()
+}
+
+// Source units pay for trail length. Fractional levels round towards less water.
+pub fn vine_irrigation(units: i32, maximum: i32, mut levels: [i32]) -> i32 {
+    if levels.len() < 13 { return -1 }
+    let amount = std.num.clamp(units, 1, 64)
+    let tail = std.num.min(amount / 2, std.num.clamp(maximum, 0, 12))
+    let head = std.num.clamp(7 - (amount + 1) / 2, 0, 6)
+    let divisor = std.num.max(1, tail)
+    for i in 0..(tail+1).to_u64() {
+        levels[i] = head + ((7-head)*i.to_i32() + divisor - 1) / divisor
+    }
+    tail
+}
+
+// BloodControl collects food approvals in Bukkit after reserving the punch
+// interval, even if a veto subsequently prevents it from counting.
+pub fn vine_resist(now: i64, deadline: i64, next_punch: i64, food: i32, punch: bool, count: i32, food_every: i32) -> i32 {
+    if food <= 3 { return -2 }
+    if now >= deadline { return -1 }
+    if !punch {
+        return if (deadline - now) % 4 == 0 { 1 } else { 0 }
+    }
+    if now < next_punch { return 0 }
+    if (count + 1) % food_every == 0 { 3 } else { 2 }
+}
+
+// Both Bloodbending and BloodControl compensate gravity after applying the
+// attack movement rate, including stationary bodies inside the dead zone.
+pub fn vine_steer(x: f64, y: f64, z: f64, gravity: bool, mut impulse: [f64]) -> bool {
+    if impulse.len() < 3 { return false }
+    let d = std.f64.sqrt(x*x + y*y + z*z)
+    if d > 0.12 {
+        let rate = std.num.min(0.5, d*0.35) * 16.0 / 20.0 / d
+        impulse[0] = x * rate
+        impulse[1] = y * rate
+        impulse[2] = z * rate
+    } else {
+        impulse[0] = 0.0
+        impulse[1] = 0.0
+        impulse[2] = 0.0
+    }
+    if gravity { impulse[1] += 0.0784 }
+    true
+}
+
+// Incomplete final rows shift the centroid. BloodControl historically centers
+// in world space, Bloodbending in grid space. Preserve both rounding orders.
+pub fn vine_formation(count: i32, spacing: f64, fx: f64, fz: f64, world_space: bool, mut pairs: [f64]) -> bool {
+    if count <= 0 || count > 32768 || count.to_u64() > pairs.len()/2 { return false }
+    let n = count.to_u64()
+    let width: i32 = 1
+    while width * width < count { width += 1 }
+    let rows = count / width
+    let extra = count % width
+    let center_x = if world_space { 0.0 } else {
+        ((rows*width*(width-1)).to_f64()/2.0 + (extra*(extra-1)).to_f64()/2.0) / count.to_f64()
+    }
+    let center_z = if world_space { 0.0 } else {
+        ((width*rows*(rows-1)).to_f64()/2.0 + (rows*extra).to_f64()) / count.to_f64()
+    }
+    let total_x: f64 = 0.0
+    let total_z: f64 = 0.0
+    for i in 0..n {
+        let side = ((i.to_i32()%width).to_f64() - center_x) * spacing
+        let ahead = ((i.to_i32()/width).to_f64() - center_z) * spacing
+        let x = fz*side + fx*ahead
+        let z = -fx*side + fz*ahead
+        pairs[i*2] = x
+        pairs[i*2+1] = z
+        total_x += x
+        total_z += z
+    }
+    if world_space {
+        let inverse = 1.0 / count.to_f64()
+        for i in 0..n {
+            pairs[i*2] -= total_x * inverse
+            pairs[i*2+1] -= total_z * inverse
+        }
+    }
+    true
+}

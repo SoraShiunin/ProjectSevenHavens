@@ -73,6 +73,9 @@ final class AvatarChecks {
         q.bind(q.one, "ElementSphere", 4);
         q.bp(q.one).getAbilities().put(7, "AirBlast");
         originalBar = q.bp(q.one).savedBinds();
+        // The orbit, earth shot and stream copy the exposed floor at activation.
+        // Use a distinct bendable block so the generic stone fallback cannot pass.
+        q.put(q.b(7, 0, 4), Material.DIRT);
         q.require(!q.one.getAllowFlight() && q.displays() == 0, "dirty flight or display baseline");
     }
 
@@ -84,10 +87,20 @@ final class AvatarChecks {
     }
 
     private boolean shown(Material type) {
+        return shown(type, 0);
+    }
+
+    private boolean shown(Material type, float minimumWidth) {
         return q.world.getEntitiesByClass(BlockDisplay.class).stream().anyMatch(part ->
                 part.isValid() && !part.isPersistent() && !part.getScoreboardTags().contains("psh.debris")
                         && part.getBlock().getMaterial() == type
+                        && part.getTransformation().getScale().x() >= minimumWidth
                         && part.getBrightness() != null && part.getBrightness().getBlockLight() == 15);
+    }
+
+    private boolean fourElementsShown() {
+        return shown(Material.GLASS) && shown(Material.DIRT) && shown(Material.BLUE_ICE)
+                && shown(q.bp(q.one).canUseSubElement(Element.BLUE_FIRE) ? Material.SOUL_FIRE : Material.FIRE);
     }
 
     private void sphere() {
@@ -117,9 +130,7 @@ final class AvatarChecks {
             resources(3, 20, 20, 20);
         });
         q.until("four distinct lit orbits and flight", 4, () -> q.one.getAllowFlight() && q.one.isFlying()
-                && shown(Material.WHITE_STAINED_GLASS) && shown(Material.ANDESITE)
-                && (shown(Material.LIGHT_BLUE_STAINED_GLASS) || shown(Material.ORANGE_STAINED_GLASS))
-                && shown(Material.BLUE_STAINED_GLASS));
+                && fourElementsShown());
         q.once("air spends one use and a single shot cost", () -> {
             double stamina = Stamina.remaining(q.one);
             q.punch(q.one);
@@ -145,10 +156,7 @@ final class AvatarChecks {
             q.require(Stamina.remaining(q.one) == stamina - 25 && sphere.shots() > 0, "stream missing or wrong price");
             sphereRestored();
         });
-        q.until("four-strand stream remains after the overlay closes", 4,
-                () -> shown(Material.BLUE_CONCRETE) && shown(Material.WHITE_STAINED_GLASS)
-                        && shown(Material.COARSE_DIRT)
-                        && (shown(Material.LIGHT_BLUE_CONCRETE) || shown(Material.ORANGE_CONCRETE)));
+        q.until("four-strand stream remains after the overlay closes", 4, this::fourElementsShown);
         q.once("stream strands share a root inside the caster", () -> {
             long attached = q.world.getEntitiesByClass(BlockDisplay.class).stream()
                     .filter(d -> d.isValid() && q.one.getBoundingBox().contains(end(d, 1))).count();
@@ -196,13 +204,13 @@ final class AvatarChecks {
             q.edit("Abilities.Avatar.ElementSphere.EarthRange", 7);
             q.punch(q.one);
             sphere = q.active(ElementSphere.class);
-            q.require(shown(Material.BLUE_STAINED_GLASS), "water ring absent before draw");
+            q.require(shown(Material.BLUE_ICE), "water ring absent before draw");
         });
         q.once("water draw retires only its own orbit", () -> {
             q.slot(q.one, 4);
             q.punch(q.one);
             resources(20, 20, 20, 0);
-            q.require(!shown(Material.BLUE_STAINED_GLASS) && shown(Material.ANDESITE) && sphere.shots() == 1,
+            q.require(!shown(Material.BLUE_ICE) && shown(Material.DIRT) && sphere.shots() == 1,
                     "depleted ring or water shot");
         });
         q.once("empty ring cannot fire even with zero recovery", () -> {
@@ -218,7 +226,8 @@ final class AvatarChecks {
             q.punch(q.one);
             resources(20, 19, 20, 0);
         });
-        q.until("moving earth model", 3, () -> shown(Material.DIRT));
+        // The orbit is only .25 wide and the launch preview .45. Require the full flying block.
+        q.until("moving earth model", 3, () -> shown(Material.DIRT, 1));
         q.once("choose Ending while earth is airborne", () -> q.slot(q.one, 6));
         q.once("ending restores saved controls", this::sphereRestored);
         sphereDrain("last earth shot retires", 6);
@@ -270,7 +279,7 @@ final class AvatarChecks {
     private void crater(boolean stream, boolean excavate) {
         String mode = stream ? "Stream" : "Earth";
         Material original = stream ? Material.PRISMARINE : Material.ANDESITE;
-        Material dust = stream ? Material.BLUE_CONCRETE : Material.DIRT;
+        Material dust = stream ? Material.BLUE_ICE : Material.DIRT;
         q.group("ElementSphere " + mode + (excavate ? " crater" : " zero-radius impact"));
         q.once("one removable block beside protected stone", () -> {
             sphereBar();
@@ -391,11 +400,15 @@ final class AvatarChecks {
             q.permission(q.two, "bending.ability." + name, true);
             q.bind(q.two, name, slot);
             q.sneak(q.two, true);
+            q.active(q.two, name);
+            q.require(TetherAbility.sourceOf(name, q.one) == null, "premature " + name);
         });
-        q.until("charge " + name, 8, () -> {
+        // The 100 ms charge precedes the cord's four-block flight at .45 blocks per tick.
+        q.until("charge and connect " + name, 12, () -> {
             var source = TetherAbility.sourceOf(name, q.one);
             // The five-tick automatic pulse may already have consumed the final charged cord.
             if (source == null && !(slot == 3 && PrimalConnectionLease.received(q.one))) return false;
+            q.require(q.elapsed + 1 >= 11, name + " connected before its tip could arrive");
             q.require(source == null || source.getPlayer() == q.two, "wrong tether owner");
             if (q.two.isSneaking()) q.sneak(q.two, false);
             return true;
@@ -435,7 +448,7 @@ final class AvatarChecks {
         var path = beam.getLocations();
         var cores = beamParts(Material.SEA_LANTERN).stream()
                 .sorted(Comparator.comparingDouble(c -> renderedCenter(c).dot(new Vector(1, 0, 1)))).toList();
-        var ribbons = beamParts(Material.BLUE_CONCRETE);
+        var ribbons = beamParts(Material.LAPIS_BLOCK);
         q.require(cores.size() == beam.pulseCount() && cores.size() >= 2 && ribbons.size() == 2 * cores.size()
                         && q.displays() == 3 * cores.size() + chips().size(),
                 "beam heads/cores/ribbons " + beam.pulseCount() + "/" + cores.size() + "/" + ribbons.size());
@@ -571,7 +584,7 @@ final class AvatarChecks {
             if (beam.pulseCount() < 4) return false;
             q.require(beam.pulseCount() == 4 && witness.getHealth() == before, "premature beam contact");
             firstKnot = braid(new Vector(0, 0, 1), true);
-            q.require(beamParts(Material.BLUE_CONCRETE).stream().anyMatch(p ->
+            q.require(beamParts(Material.LAPIS_BLOCK).stream().anyMatch(p ->
                             renderedCenter(p).distance(p.getLocation().toVector()) > .01),
                     "the winding braid never carried motion in a transform");
             lastTip = beam.getLocations().getLast().toVector();
@@ -688,7 +701,7 @@ final class AvatarChecks {
             q.require(q.active(EnergyBeam.class) == beam && "GREEN".equals(beam.color()), "cycle replaced the beam");
         });
         q.until("new green pulses follow earlier blue ones on the next display frame", 3,
-                () -> beamParts(Material.GREEN_CONCRETE).size() >= 2 && !beamParts(Material.BLUE_CONCRETE).isEmpty());
+                () -> beamParts(Material.EMERALD_BLOCK).size() >= 2 && !beamParts(Material.LAPIS_BLOCK).isEmpty());
         q.until("green restores the injured target", 12, () -> witness.getHealth() > 8);
         q.once("release stops emission", () -> q.sneak(q.one, false));
         q.until("release retires every display and charges recovery", 4, () -> beam.isRemoved()

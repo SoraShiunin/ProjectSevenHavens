@@ -54,7 +54,8 @@ final class HeatChecks {
         q.group("ChiReading");
         q.once("acquire and charge", () -> {
             q.bind("ChiReading");
-            q.edit("Abilities.Fire.ChiReading.Charge", 5);
+            // The one-block-per-tick spark must reach the target before the charge ember can orbit.
+            q.edit("Abilities.Fire.ChiReading.Charge", 10);
             q.face(q.two, q.at(7.5, 1, 9.5), null);
             q.two.setHealth(12);
             q.two.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, 200, 1));
@@ -62,11 +63,19 @@ final class HeatChecks {
             q.sneak(q.one, true);
             q.active("ChiReading");
         });
-        q.once("occlude the selected target", () -> {
-            q.require(q.displays() == 1, "missing charge ember");
+        q.once("spark travels before the charge ember appears", () -> {
+            q.active("ChiReading");
+            q.require(q.displays() == 0, "charge ember arrived ahead of the spark");
             cost(q, 0);
+        });
+        q.until("occlude the selected target during the charge", 7, () -> {
+            q.active("ChiReading");
+            cost(q, 0);
+            if (q.displays() == 0) return false;
+            q.require(q.displays() == 1, "duplicate charge ember");
             q.put(q.b(7, 1, 7), Material.STONE);
             q.put(q.b(7, 2, 7), Material.STONE);
+            return true;
         });
         q.once("sight lost before payment", () -> {
             free(q, "ChiReading");
@@ -80,7 +89,7 @@ final class HeatChecks {
             q.sneak(q.one, true);
             q.active("ChiReading");
         });
-        q.until("read health and effects without modifying either", 9, () -> {
+        q.until("read health and effects without modifying either", 13, () -> {
             q.active("ChiReading");
             if (Stamina.remaining(q.one) == Stamina.maximum()) return false;
             cost(q, 6);
@@ -148,15 +157,27 @@ final class HeatChecks {
             q.sneak(q.one, false);
             q.active("Evaporate");
         });
-        q.until("only permitted water becomes temporary air", 6, () -> {
+        q.once("the spark travels before the field opens", () -> {
+            q.active("Evaporate");
+            q.require(q.b(7, 0, 9).getType() == Material.WATER, "pool dried before arrival");
+            cost(q, 15);
+        });
+        q.until("the steam front reaches the selected surface first", 6, () -> {
+            q.active("Evaporate");
             Block wet = q.b(7, 0, 9);
             if (!wet.getType().isAir()) return false;
+            q.require(TempBlock.isTempBlock(wet) && q.b(5, 0, 9).getType() == Material.WATER
+                    && q.b(9, 0, 9).getType() == Material.WATER && q.two.getHealth() == 20,
+                    "steam skipped the first ring");
+            return true;
+        });
+        q.once("only permitted water becomes temporary air on the second ring", () -> {
+            Block wet = q.b(7, 0, 9);
             q.require(TempBlock.isTempBlock(wet) && q.b(5, 0, 9).getType().isAir()
                     && TempBlock.isTempBlock(q.b(5, 0, 9)) && q.b(9, 0, 9).getType() == Material.WATER
                     && !TempBlock.isTempBlock(q.b(9, 0, 9)) && q.two.getHealth() == 20, "unsafe evaporation");
             cost(q, 15);
             q.active("Evaporate").remove();
-            return true;
         });
         q.once("cancel restores original pool", () -> {
             q.require(!q.live("Evaporate") && q.bp(q.one).isOnCooldown("Evaporate"), "field cooldown");

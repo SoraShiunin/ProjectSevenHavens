@@ -1,5 +1,9 @@
 package com.projectsevenhavens;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -16,7 +20,6 @@ import org.bukkit.entity.Player;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.Stamina;
 import com.projectsevenhavens.board.BendingBoardManager;
-import com.projectsevenhavens.ability.ElementalAbility;
 import com.projectsevenhavens.configuration.ConfigManager;
 import com.projectsevenhavens.object.HorizontalVelocityTracker;
 import com.projectsevenhavens.util.RevertChecker;
@@ -26,6 +29,7 @@ import com.projectsevenhavens.util.TempPotionEffect;
 public class BendingManager implements Runnable {
 
 	private static BendingManager instance;
+	private static final WorldTimeEvent.Time[] PHASES = WorldTimeEvent.Time.values();
 	@Deprecated(since = "1.13.0", forRemoval = true)
 	public static HashMap<World, String> events = new HashMap<>(); // holds any current event.
 
@@ -57,20 +61,18 @@ public class BendingManager implements Runnable {
 	public void handleDayNight() {
 		for (final World world : Bukkit.getServer().getWorlds()) {
 			WorldTimeEvent.Time from = this.times.get(world);
-
-			WorldTimeEvent.Time to = ElementalAbility.isDay(world) ? WorldTimeEvent.Time.DAY :
-					(ElementalAbility.isNight(world) ? WorldTimeEvent.Time.NIGHT :
-							(ElementalAbility.isDusk(world) ? WorldTimeEvent.Time.DUSK : WorldTimeEvent.Time.DAWN));
-
-			// Only a transition can publish an event. Keep disabled worlds at their last observed phase.
-			if (from == to || ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds").contains(world.getName())) {
+			long time = world.getTime();
+			World.Environment environment = world.getEnvironment();
+			int transition = BloodRules.input_world_phase(time, environment == World.Environment.NETHER || environment == World.Environment.THE_END,
+					from == null ? -1 : from.ordinal());
+			// Disabled worlds retain their last observed phase. No event or player checks on stable ticks.
+			var liveBranch101 = BloodGate.BendingManager_handleDayNight_branch1.observe(transition == 0);
+			if (liveBranch101.probe == 2) liveBranch101 = liveBranch101.observe(ConfigManager.ownerSettings().getStringList("Properties.DisabledWorlds").contains(world.getName()));
+			if (liveBranch101.accept()) {
 				continue;
 			}
-			if (from == null) { //If the time is null, the server/plugin probably just started, so set the previous time to the previous one
-				int ord = to.ordinal() - 1;
-				if (ord < 0) ord = WorldTimeEvent.Time.values().length - 1;
-				from = WorldTimeEvent.Time.values()[ord];
-			}
+			from = PHASES[transition & 3];
+			WorldTimeEvent.Time to = PHASES[(transition >> 2) & 3];
 
 			if (from != to) {
 				WorldTimeEvent event = new WorldTimeEvent(world, from, to);
@@ -82,16 +84,32 @@ public class BendingManager implements Runnable {
 					final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
 					if (bPlayer == null) continue;
 
-					if (bPlayer.hasElement(Element.WATER) && player.hasPermission("bending.message.daymessage") && to != WorldTimeEvent.Time.NIGHT && from == WorldTimeEvent.Time.NIGHT) {
+					var gate36 = BloodGate.BendingManager_handleDayNight_gate1.observe(bPlayer.hasElement(Element.WATER));
+					if (gate36.probe == 2) gate36 = gate36.observe(player.hasPermission("bending.message.daymessage"));
+					if (gate36.probe == 3) gate36 = gate36.observe((transition & 16) != 0);
+					if (gate36.accept()) {
 						player.sendMessage(Element.WATER.getColor() + getMoonsetMessage());
-					} else if (bPlayer.hasElement(Element.WATER) && player.hasPermission("bending.message.nightmessage") && to == WorldTimeEvent.Time.NIGHT) {
+					} else {
+						var liveBranch102 = BloodGate.BendingManager_handleDayNight_branch2.observe(bPlayer.hasElement(Element.WATER));
+						if (liveBranch102.probe == 2) liveBranch102 = liveBranch102.observe(player.hasPermission("bending.message.nightmessage"));
+						if (liveBranch102.probe == 3) liveBranch102 = liveBranch102.observe((transition & 32) != 0);
+						if (liveBranch102.accept()) {
 						player.sendMessage(Element.WATER.getColor() + getMoonriseMessage());
 					}
+					}
 
-					if (bPlayer.hasElement(Element.FIRE) && player.hasPermission("bending.message.nightmessage") && to != WorldTimeEvent.Time.DAY && from == WorldTimeEvent.Time.DAY) {
+					var gate37 = BloodGate.BendingManager_handleDayNight_gate2.observe(bPlayer.hasElement(Element.FIRE));
+					if (gate37.probe == 2) gate37 = gate37.observe(player.hasPermission("bending.message.nightmessage"));
+					if (gate37.probe == 3) gate37 = gate37.observe((transition & 64) != 0);
+					if (gate37.accept()) {
 						player.sendMessage(Element.FIRE.getColor() + getSunsetMessage());
-					} else if (bPlayer.hasElement(Element.FIRE) && player.hasPermission("bending.message.daymessage") && to == WorldTimeEvent.Time.DAY) {
+					} else {
+						var liveBranch103 = BloodGate.BendingManager_handleDayNight_branch3.observe(bPlayer.hasElement(Element.FIRE));
+						if (liveBranch103.probe == 2) liveBranch103 = liveBranch103.observe(player.hasPermission("bending.message.daymessage"));
+						if (liveBranch103.probe == 3) liveBranch103 = liveBranch103.observe((transition & 128) != 0);
+						if (liveBranch103.accept()) {
 						player.sendMessage(Element.FIRE.getColor() + getSunriseMessage());
+					}
 					}
 				}
 			}
@@ -104,30 +122,37 @@ public class BendingManager implements Runnable {
 		this.time = System.currentTimeMillis();
 		ProjectSevenHavens.time_step = this.interval;
 
-		com.projectsevenhavens.interaction.ExplosionDebris.tick();
-		try {
-			CoreAbility.progressAll();
-			com.projectsevenhavens.wilds.WildsControls.tick();
-		} finally {
-			BendingListener.clearTurns();
+		for (long tasks = BloodRules.clock_open(); tasks != 0; tasks >>>= 4) {
+			switch ((int) (tasks & 15)) {
+				case BloodRules.CLOCK_OP_DEBRIS -> com.projectsevenhavens.interaction.ExplosionDebris.tick();
+				case BloodRules.CLOCK_OP_ACTIONS -> {
+					try {
+						CoreAbility.progressAll();
+						com.projectsevenhavens.wilds.WildsControls.tick();
+					} finally {
+						BendingListener.clearTurns();
+					}
+				}
+				case BloodRules.CLOCK_OP_STAMINA -> Stamina.tick();
+				case BloodRules.CLOCK_OP_LANDINGS -> com.projectsevenhavens.airbending.AirStep.landings();
+				case BloodRules.CLOCK_OP_DETONATIONS -> com.projectsevenhavens.firebending.FireBlastCharged.cleanupExplosions();
+				case BloodRules.CLOCK_OP_LIGHT -> com.projectsevenhavens.util.LightManager.get().tick();
+				default -> throw new IllegalStateException("Invalid Blood frame operation");
+			}
 		}
-		Stamina.tick();
-		com.projectsevenhavens.airbending.AirStep.landings();
-		com.projectsevenhavens.firebending.FireBlastCharged.cleanupExplosions();
-		com.projectsevenhavens.util.LightManager.get().tick();
-		if (CoreAbility.getCurrentTick() % 10 == 0) {
-			BendingBoardManager.refreshStatus();
+		for (long tasks = BloodRules.intent_tick(CoreAbility.getCurrentTick()); tasks != 0; tasks >>>= 4) {
+			switch ((int) (tasks & 15)) {
+				case 1 -> BendingBoardManager.refreshStatus();
+				case 2 -> TempPotionEffect.progressAll();
+				case 3 -> this.handleDayNight();
+				case 4 -> RevertChecker.revertAirBlocks();
+				case 5 -> HorizontalVelocityTracker.updateAll();
+				case 6 -> this.handleCooldowns();
+				case 7 -> TempArmor.cleanup();
+				case 8 -> TempFallingBlock.manage();
+				case 9 -> tempBlockRevertTask.run();
+			}
 		}
-		TempPotionEffect.progressAll();
-		this.handleDayNight();
-		RevertChecker.revertAirBlocks();
-		HorizontalVelocityTracker.updateAll();
-		this.handleCooldowns();
-		TempArmor.cleanup();
-
-		TempFallingBlock.manage();
-
-		tempBlockRevertTask.run();
 	}
 
 	public static String getSunriseMessage() {
@@ -158,17 +183,14 @@ public class BendingManager implements Runnable {
 				com.projectsevenhavens.earthbending.metal.MetalClips.returnPendingIron(owner);
 				com.projectsevenhavens.spirit.listeners.SpiritBendingListener.refresh(owner);
 			}
-			//Manage Temp elements
-			while (!BendingPlayer.TEMP_ELEMENTS.isEmpty()) { //We use a while loop so if multiple expire in the same tick, all are done together
+			while (!BendingPlayer.TEMP_ELEMENTS.isEmpty()) {
 				Pair<Player, Long> pair = BendingPlayer.TEMP_ELEMENTS.peek();
-
-				if (System.currentTimeMillis() > pair.getRight()) { //Check if the top temp element has expired
-					BendingPlayer.TEMP_ELEMENTS.poll(); //And if it has, remove from the queue, and recalculate temp elements for that player
-					BendingPlayer current = BendingPlayer.getBendingPlayer(pair.getLeft());
-					if (current != null && current.getPlayer() == pair.getLeft()) current.recalculateTempElements(false);
-				} else {
-					break; //Break the loop if the top element hasn't expired, as all elements below it won't have either
-				}
+				if (!BloodRules.intent_temp_expiry(System.currentTimeMillis(), pair.getRight())) break;
+				BendingPlayer.TEMP_ELEMENTS.poll();
+				BendingPlayer current = BendingPlayer.getBendingPlayer(pair.getLeft());
+				var effectGate3 = BloodGate.BendingManager_run_effect1.observe(current != null);
+				if (effectGate3.probe == 2) effectGate3 = effectGate3.observe(current.getPlayer() == pair.getLeft());
+				if (effectGate3.accept()) current.recalculateTempElements(false);
 			}
 		}
 	}

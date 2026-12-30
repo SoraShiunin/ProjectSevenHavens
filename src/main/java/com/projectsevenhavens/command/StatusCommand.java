@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.List;
@@ -25,7 +28,10 @@ public class StatusCommand extends BendingCommand {
 
     @Override
     public void execute(CommandSender sender, List<String> args) {
-        if (!hasPermission(sender) || !correctLength(sender, args.size(), 0, 1) || !isPlayer(sender)) {
+        var liveBranch248 = BloodGate.StatusCommand_execute_branch1.observe(hasPermission(sender));
+        if (liveBranch248.probe == 2) liveBranch248 = liveBranch248.observe(correctLength(sender, args.size(), 0, 1));
+        if (liveBranch248.probe == 3) liveBranch248 = liveBranch248.observe(isPlayer(sender));
+        if (liveBranch248.accept()) {
             return;
         }
         Player player = (Player) sender;
@@ -61,15 +67,21 @@ public class StatusCommand extends BendingCommand {
         sender.sendMessage(ChatUtil.coloredStatus(player, bending));
         long now = System.currentTimeMillis();
         // Keep subactions beside their owner and show the longest timer for duplicate display labels.
-        var timers = new TreeMap<String, Long>(String.CASE_INSENSITIVE_ORDER);
-        bending.getCooldowns().forEach((key, cooldown) -> {
-            long end = cooldown.getCooldown();
-            if (end > now) timers.merge(BendingBoard.cooldownLabel(key), end, Math::max);
-        });
-        if (!timers.isEmpty()) ChatUtil.sectionBreak(sender);
+        var timers = new TreeMap<String, Integer>(String.CASE_INSENSITIVE_ORDER);
+        var entries = new java.util.ArrayList<>(bending.getCooldowns().entrySet());
+        int[] labels = new int[entries.size()];
+        long[] deadlines = new long[entries.size()];
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
+            deadlines[i] = entry.getValue().getCooldown();
+            labels[i] = deadlines[i] > now
+                    ? timers.computeIfAbsent(BendingBoard.cooldownLabel(entry.getKey()), ignored -> timers.size()) : -1;
+        }
+        long[] remaining = new long[timers.size()];
+        if (BloodRules.commands_status(now, labels, deadlines, remaining) > 0) ChatUtil.sectionBreak(sender);
         String format = language.getString("Commands.Status.Cooldown", "{ability}: {seconds}s");
-        timers.forEach((label, end) -> sender.sendMessage(format.replace("{ability}", UiColors.TEXT + label + UiColors.DIVIDER)
-                .replace("{seconds}", UiColors.WARNING + ChatUtil.cooldownSeconds(end - now))));
+        timers.forEach((label, group) -> sender.sendMessage(format.replace("{ability}", UiColors.TEXT + label + UiColors.DIVIDER)
+                .replace("{seconds}", UiColors.WARNING + ChatUtil.cooldownSeconds(remaining[group]))));
     }
 
     @Override

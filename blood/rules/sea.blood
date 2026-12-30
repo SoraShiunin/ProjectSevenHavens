@@ -1,0 +1,277 @@
+// WaterControl. The live pool is counted by the host in protection order.
+// The moon's radius boost applies to water only, not the original trail width.
+pub fn sea_channel(moon: bool, pool: i32, cooldown: i64, mut stats: [f64]) -> f64 {
+    if stats.len() < 13 { return 0.0 }
+    let factor = torrent_limit(stats[0], 1.0, 1.9)
+    let size = torrent_limit(stats[1], 0.5, 5.0)
+    let radius = size
+    let reach = std.f64.floor(torrent_limit(stats[2], 2.0, 64.0)*factor)
+    let recovery = 2.0-factor
+    if pool >= 0 {
+        if pool > 9 { radius = std.f64.maximum(radius, stats[3]) }
+        if pool > 36 { radius = std.f64.maximum(radius, stats[4]) }
+        radius = torrent_limit(radius, 0.5, 5.0)
+        reach -= std.f64.floor(reach/3.0)
+        recovery *= stats[5]
+    }
+    let multiplier: f64 = if moon && factor >= 1.5 { 2.0 } else { 1.0 }
+    let duration = stats[8]*stats[9]
+    let length = stats[10]*size*multiplier
+    stats[0] = radius
+    stats[1] = torrent_limit(reach, 2.0, 64.0)
+    stats[2] = torrent_limit(stats[6], 0.0, stats[1])
+    stats[3] = torrent_limit(stats[7], 0.1, 4.0)
+    stats[4] = torrent_limit(duration, 0.0, 2400.0)
+    stats[5] = torrent_limit(length, 1.0, 512.0)
+    stats[6] = torrent_limit(stats[11], 1.0, 2400.0)
+    stats[7] = torrent_limit(stats[12], 1.0, 4096.0)
+    cooldown.to_f64()*torrent_limit(recovery, 0.0, 10.0)
+}
+
+// Decide after retired leases have been released. Only live currents update
+// the tether, and a frozen one waits for the last ice cell to melt.
+pub fn sea_current(frozen: bool, empty: bool, ticks: i64, duration: i32, crouch: bool, distance: f64, low: f64, high: f64, mut plan: [f64]) -> i32 {
+    if frozen {
+        if empty { return -1 }
+        return 0
+    }
+    if duration > 0 && ticks >= duration.to_i64() { return 1 }
+    if plan.len() < 1 { return -1 }
+    plan[0] = wave_tether(crouch, distance, low, high)
+    2
+}
+
+// Current cells point beyond the head. Compute a single stride and carry
+// offset for this tick and suppress stationary redraws between refreshes.
+pub fn sea_steer(x: f64, y: f64, z: f64, speed: f64, ticks: i64, mut plan: [f64]) -> i32 {
+    if plan.len() < 7 { return 0 }
+    let count = wave_motion(x, y, z, speed, false, true, mut plan)
+    let square = wave_norm2(plan[0],plan[1],plan[2])
+    plan[3] = if square < 1e-8 && ticks%5 != 0 { 1.0 } else { 0.0 }
+    let length = std.f64.sqrt(square)
+    for i in 0..3 {
+        plan[4+i] = if square > 0.000001 { plan[i]/length*1.5 } else { 0.0 }
+    }
+    count
+}
+
+// Preserve insertion order on ties. The selected cell controls the impulse,
+// even when another overlapping part of the current has a stronger flow.
+pub fn sea_carry(x: f64, y: f64, z: f64, speed: f64, count: i32, cells: [f64], mut motion: [f64]) -> i32 {
+    if count <= 0 || count.to_u64() > cells.len()/6 || motion.len() < 3 { return -1 }
+    let best: f64 = 1.7976931348623157e308
+    let index: i32 = -1
+    for i in 0..count.to_u64() {
+        let d = wave_norm2(x-cells[6*i], y-cells[6*i+1], z-cells[6*i+2])
+        if d < best {
+            index = i.to_i32()
+            best = d
+        }
+    }
+    if index < 0 { return -1 }
+    let base = index.to_u64()*6
+    let dx = cells[base+3]-x
+    let dy = cells[base+4]-y
+    let dz = cells[base+5]-z
+    let d2 = wave_norm2(dx,dy,dz)
+    if d2 < 0.000001 { return -1 }
+    let length = std.f64.sqrt(d2)
+    let power = std.f64.minimum(1.0, speed)
+    motion[0] = dx/length*power
+    motion[1] = dy/length*power
+    motion[2] = dz/length*power
+    index
+}
+
+// WaterRing missile interception. Return -2 when the projectile is too
+// close or receding, -1 for no crossing, otherwise the predicted hit time.
+// The host applies the move and ownership checks before redirecting it.
+pub fn sea_guard(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, guard: f64, mut motion: [f64]) -> f64 {
+    let square = wave_norm2(x,y,z)
+    if motion.len() < 10 || square < 0.001 || !(-(x*vx+y*vy+z*vz) > 0.0) { return -2.0 }
+    let crossing = torrent_intercept(x,y,z,vx,vy,vz,guard)
+    if crossing < 0.0 { return -1.0 }
+    let len = std.f64.sqrt(square)
+    motion[0] = vx*crossing
+    motion[1] = vy*crossing
+    motion[2] = vz*crossing
+    motion[3] = x/len
+    motion[4] = y/len
+    motion[5] = z/len
+    motion[6] = len
+    motion[7] = motion[3]*0.34
+    motion[8] = 0.2
+    motion[9] = motion[5]*0.34
+    crossing
+}
+
+// IceWave conducts through open neighbors even if a body prevents placing ice.
+// Each row stores a block and its N E S W up down neighbors. The host traverses
+// the graph breadth-first so each newly discovered cell gets a live veto.
+priv fn sea_neighbor(dx: i32, dy: i32, dz: i32, side: i32, extent: i32, square: f64) -> i32 {
+    if (dx*dx + dy*dy + dz*dz).to_f64() > square { return -1 }
+    ((dx+extent)*side + dy+extent)*side + dz+extent
+}
+
+pub fn sea_footprint(x: i32, y: i32, z: i32, radius: f64, target_square: f64, mut graph: [i32]) -> i32 {
+    if !radius.is_finite() || radius < 1.0 || radius > 4.0 { return -1 }
+    let square = radius*radius
+    if target_square > square { return -1 }
+    let extent = std.f64.floor(radius).to_i32()
+    let side = 2*extent+1
+    let size = (side*side*side).to_u64()
+    if graph.len() < size*9 { return -1 }
+    for i in 0..size {
+        let dx = i.to_i32()/(side*side)-extent
+        let dy = i.to_i32()/side%side-extent
+        let dz = i.to_i32()%side-extent
+        if (dx*dx + dy*dy + dz*dz).to_f64() > square { continue }
+        let row = i*9
+        graph[row] = x.wrapping_add(dx)
+        graph[row+1] = y.wrapping_add(dy)
+        graph[row+2] = z.wrapping_add(dz)
+        graph[row+3] = sea_neighbor(dx,dy,dz-1,side,extent,square)
+        graph[row+4] = sea_neighbor(dx+1,dy,dz,side,extent,square)
+        graph[row+5] = sea_neighbor(dx,dy,dz+1,side,extent,square)
+        graph[row+6] = sea_neighbor(dx-1,dy,dz,side,extent,square)
+        graph[row+7] = sea_neighbor(dx,dy+1,dz,side,extent,square)
+        graph[row+8] = sea_neighbor(dx,dy-1,dz,side,extent,square)
+    }
+    (size/2).to_i32()
+}
+
+// Charge transitions remain separate from mutable payment and block events.
+// Click selection, held pull, charged circle, contraction and riding can only
+// advance once per tick, including the click constructor's immediate frame.
+pub fn sea_wave(gesture: i32, animation: i32, charging: bool, sneaking: bool) -> i32 {
+    if gesture == 0 { return 1 }
+    if gesture == 1 {
+        if !sneaking { return -1 }
+        if charging { return 3 }
+        return 2
+    }
+    if gesture == 2 {
+        if animation == 3 { return 4 }
+        return 5
+    }
+    0
+}
+
+// Decide which ice footprints close now and which need another warning tick.
+// Compute deadlines together without taking a snapshot of live permissions.
+pub fn sea_deadlines(tick: i64, window: i32, mut deadlines: [i64]) -> i32 {
+    for i in 0..deadlines.len() {
+        let remaining = deadlines[i].wrapping_sub(tick)
+        if remaining <= 0 {
+            deadlines[i] = 2
+        } else if remaining < window.to_i64() && remaining%2 == 0 {
+            deadlines[i] = 1
+        } else {
+            deadlines[i] = 0
+        }
+    }
+    deadlines.len().to_i32()
+}
+
+// Permanent bind edits use one-based slot numbers. Keep the replacement's
+// session and tear down every other kind in host event order. Removing a
+// WaterSpout binding clears both the ordinary column and the charging wave.
+pub fn sea_binding(slot: i32, previous: i32, replacement: i32, mut cancel: [i32]) -> bool {
+    if slot < 1 || slot > 9 || cancel.len() < 17 { return false }
+    for i in 1..17 {
+        cancel[i] = if replacement == i.to_i32() { 0 } else { slot }
+    }
+    if previous == 14 && replacement != 14 { cancel[14] = -1 }
+    true
+}
+
+// Ice and water reactions apply to both guards and lashes. Solid lashes
+// additionally need an unoccupied cell, checked live before committing.
+pub fn sea_reaction(guard: bool, vine: bool, ice: bool, water: bool, burn: bool, thaw: bool, chill: bool, intercept: bool) -> i32 {
+    if !guard && vine && burn { return 1 }
+    if ice && thaw { return 2 }
+    if water && chill { return 3 }
+    if guard && intercept { return 4 }
+    0
+}
+
+// A lease can be refreshed, or a head can be shown as a display when a
+// body prevents placing a solid block. Only real cells leave a trailing wake.
+pub fn sea_head(existing: bool, available: bool, occupied: bool, stream: bool, ice: bool, mut lifetime: [i64]) -> i32 {
+    if !available || lifetime.len() < 1 { return -1 }
+    if !existing && occupied { return 0 }
+    let duration: i64 = if stream { 12 } else if ice { 24 } else { 16 }
+    lifetime[0] = duration
+    if existing { 1 } else { 2 }
+}
+
+// Bubble removal is immediate on an unpaid or empty pocket. Paid pockets
+// detach at release, shrink in place, and stop querying new terrain.
+pub fn sea_pocket(shrinking: bool, held: bool, crouching: bool, committed: bool, empty: bool, tick: i64, last: i64, timeout: i64, radius: f64, limit: f64, speed: f64, mut next: [f64]) -> i32 {
+    if !limit.is_finite() || !speed.is_finite() || next.len() < 2 { return -2 }
+    let phase = wave_pocket(shrinking, held, crouching, tick.wrapping_sub(last), timeout, radius, limit, speed, mut next)
+    if !shrinking && phase != 0 && (!committed || empty) { return -2 }
+    next[1] = next[0]*next[0]
+    phase
+}
+
+// Strip world-height overflow from bubble columns without changing the order
+// of chunk and protection checks for the surviving spans.
+pub fn sea_pocket_spans(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, radius: f64, bottom: i32, top: i32, mut spans: [i32]) -> i32 {
+    let count = wave_columns(x,y,z,bx,by,bz,radius,mut spans)
+    if count <= 0 { return 0 }
+    let n: u64 = 0
+    for i in 0..(count.to_u64()/4) {
+        let low = std.num.max(bottom, spans[4*i+2])
+        let high = std.num.min(top-1, spans[4*i+3])
+        if low > high { continue }
+        spans[n] = spans[4*i]
+        spans[n+1] = spans[4*i+1]
+        spans[n+2] = low
+        spans[n+3] = high
+        n += 4
+    }
+    n.to_i32()
+}
+
+// Both contact APIs query the physical column from its base upward. Legacy
+// projectile removal uses the half-block lattice and an inclusive radius.
+// The active collision engine uses every other block up to the exact feet.
+pub fn sea_column(base: f64, top: f64, probe: bool, dx: f64, y: f64, dz: f64, radius: f64, mut heights: [f64]) -> i32 {
+    if probe {
+        let d: f64 = 0.0
+        while d <= top-base {
+            let square = wave_norm2(dx,y-(base+d),dz)
+            if std.f64.sqrt(square) <= radius { return 1 }
+            d += 0.5
+        }
+        return 0
+    }
+    let h = base
+    let i: u64 = 0
+    while h <= top && i < heights.len() {
+        heights[i] = h
+        h += 2.0
+        i += 1
+    }
+    i.to_i32()
+}
+
+// Prepared shots expire on the first tick strictly beyond the preparation
+// window. A carried portion needs a clear air cell instead of a source ray.
+pub fn sea_prepare(tick: i64, window: i64, owner_slot: i32, held_slot: i32, bound: bool, portable: bool) -> i32 {
+    if tick > window || owner_slot != held_slot || !bound { return 0 }
+    if portable { 1 } else { 2 }
+}
+
+// Candidate visibility and deflection permissions are sampled in sequence
+// by the host. A tie belongs to the first stream seen on this gesture.
+pub fn sea_deflect(distances: [f64], count: i32) -> i32 {
+    if count < 1 || count.to_u64() > distances.len() { return -1 }
+    let index: i32 = -1
+    for i in 0..count.to_u64() {
+        let d = distances[i]
+        if d.is_finite() && (index < 0 || d < distances[index.to_u64()]) { index = i.to_i32() }
+    }
+    index
+}

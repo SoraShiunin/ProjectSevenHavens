@@ -1,0 +1,76 @@
+// Lightning contact rules. Plan invariant ranges and follow-up schedules once.
+// Live permission, damage and pulse callbacks still run at their original sites.
+priv const finalthunderhead_op_area: i32 = 1
+priv const finalthunderhead_op_opponent: i32 = 2
+priv const finalthunderhead_op_shield: i32 = 3
+priv const finalthunderhead_op_reserve: i32 = 4
+priv const finalthunderhead_op_self: i32 = 5
+priv const finalthunderhead_op_enemy: i32 = 6
+
+pub fn finalthunderhead_circuit(mut ranges: [f64], mut schedule: [i32]) -> bool {
+    if ranges.len() < 8 || schedule.len() < 7 { return false }
+    ranges[0] = 2.5
+    ranges[1] = 0.7
+    ranges[2] = 12.0
+    ranges[3] = 0.0000000001
+    ranges[4] = 0.001
+    ranges[5] = 0.6
+    ranges[6] = 0.01
+    ranges[7] = 1.0
+    // Rod pulse lifetime. A material hop has one tick of latency and
+    // suppresses forks. Body chains wait two ticks and can fork again.
+    schedule[0] = 8
+    schedule[1] = 1
+    schedule[2] = 3
+    schedule[3] = 2
+    schedule[4] = 0
+    // Both branches reserve once per pulse. Self damage bypasses the
+    // opponent and shield gates, but never bypasses area protection.
+    schedule[5] = finalthunderhead_op_area | (finalthunderhead_op_reserve << 4) | (finalthunderhead_op_self << 8)
+    let gates = finalthunderhead_op_area | (finalthunderhead_op_opponent << 4) | (finalthunderhead_op_shield << 8)
+    schedule[6] = gates | (finalthunderhead_op_reserve << 12) | (finalthunderhead_op_enemy << 16)
+    true
+}
+
+// Expiration is inclusive for all three ledgers. Reuse the deadline buffer
+// as an expiry mask so a busy field or rod column needs just one crossing.
+pub fn finalthunderhead_expire(now: i64, mut deadlines: [i64]) -> i32 {
+    let count: i32 = 0
+    for i in 0..deadlines.len() {
+        if deadlines[i] <= now {
+            deadlines[i] = 1
+            count += 1
+        } else {
+            deadlines[i] = 0
+        }
+    }
+    count
+}
+
+// A span is unpaid until a second intact mark is within both limits and
+// the line between them is clear. Supply the speed for the initial lead.
+pub fn finalthunderhead_span(squared: f64, length: f64) -> f64 {
+    if squared < 1.0 || squared > length * length { return -1.0 }
+    2.5
+}
+
+// Distinguish the exact ready frame from later charged frames. A spent
+// volley keeps its flying heads, but never draws another charging spark.
+pub fn finalthunderhead_volley(age: i64, charge: i32, remaining: i32, active: bool) -> i32 {
+    if remaining <= 0 { return -1 }
+    if !active || age < charge.to_i64() { return 0 }
+    if age == charge.to_i64() { 2 } else { 1 }
+}
+
+// Sample the same asymmetric rod endpoints used when the arc is queued.
+pub fn finalthunderhead_path(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut ends: [f64], mut samples: [f64]) -> i32 {
+    if !thunderbolts_link(x, y, z, tx, ty, tz, mut ends) { return -1 }
+    storm_line(ends[3] - ends[0], ends[4] - ends[1], ends[5] - ends[2], 0.2, 0.0, mut samples)
+}
+
+// Fold the surface response into the front sequence. In particular, rod
+// power and grounding run before any live contact with a team cast.
+pub fn finalthunderhead_front(passable: bool, copper: bool, rod: bool, near: f64, backlash: bool, hand: bool, advancing: bool, primary: bool, linked: bool, at_link: bool) -> i32 {
+    let surface = flash_surface(passable, copper, rod, near, backlash, hand, advancing, primary, linked, at_link)
+    thunderbolts_front(surface)
+}

@@ -91,7 +91,7 @@ public final class WildsCheck extends JavaPlugin implements Listener {
 
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (sender != Bukkit.getConsoleSender() || !cmd.getName().equalsIgnoreCase("wildscheck")
-                || args.length != 1 || !"start".equals(args[0]) || started) return false;
+                || args.length != 1 || !("start".equals(args[0]) || "extended".equals(args[0])) || started) return false;
         started = true;
         try {
             one = Bukkit.getPlayerExact("AuditOne");
@@ -120,7 +120,7 @@ public final class WildsCheck extends JavaPlugin implements Listener {
             Bukkit.getPluginManager().registerEvents(this, this);
             RegionProtection.registerRegionProtection(this, (p, at, ability) -> protectedCell != null
                     && p == one && protectedCell.equals(at.getBlock()));
-            plan();
+            plan("extended".equals(args[0]));
             planned = groups.size();
             require(planned > 0 && groups.stream().noneMatch(g -> g.stages.isEmpty()), "empty test plan");
             log("ARENA floor=" + floor + " groups=" + planned);
@@ -132,7 +132,27 @@ public final class WildsCheck extends JavaPlugin implements Listener {
         return true;
     }
 
-    private void plan() {
+    private void plan(boolean extended) {
+        if (extended) {
+            TeamWaterChecks.plan(this);
+            TeamGuardChecks.plan(this);
+            TeamFlameChecks.plan(this);
+            TeamEarthChecks.plan(this);
+            UndertowChecks.plan(this);
+            AirExtraChecks.plan(this);
+            ChiExtraChecks.plan(this);
+            EarthExtraChecks.plan(this);
+            FireExtraChecks.plan(this);
+            WaterExtraChecks.plan(this);
+            DarkCastChecks.plan(this);
+            DarkStateChecks.plan(this);
+            LightCastChecks.plan(this);
+            LightStateChecks.plan(this);
+            PrimalChecks.plan(this);
+            SpiritMotionChecks.plan(this);
+            SpiritExtraChecks.plan(this);
+            return;
+        }
         RosterChecks.plan(this);
         AirChecks.plan(this);
         TideChecks.plan(this);
@@ -369,6 +389,8 @@ public final class WildsCheck extends JavaPlugin implements Listener {
                 require(EnergyLocks.restore(Bukkit.getConsoleSender(), p.getUniqueId()), "energy restore");
             }
             BendingListener.endBoundInputs(p);
+            com.projectsevenhavens.ability.util.TeamComboManager.leave(p);
+            com.projectsevenhavens.team.TeamLinks.leave(p);
             PrimalConnectionLease.cancelFor(p);
             if (bp(p) != null) bp(p).spiritSwitch().restore();
         }

@@ -1,0 +1,103 @@
+// Punch reservations and live callback boundaries. Install the contact
+// plans before start, which can run listeners synchronously. All gates
+// consume the low nibble first and stop at the first rejection.
+priv const pummel_op_access: i32 = 1
+priv const pummel_op_quick_free: i32 = 2
+priv const pummel_op_rapid_free: i32 = 3
+priv const pummel_op_configure: i32 = 4
+priv const pummel_op_eligible: i32 = 5
+priv const pummel_op_reach: i32 = 6
+priv const pummel_op_reserve: i32 = 7
+priv const pummel_op_start: i32 = 8
+priv const pummel_op_recover: i32 = 9
+priv const pummel_op_commit: i32 = 10
+priv const pummel_op_link: i32 = 11
+priv const pummel_op_alive: i32 = 12
+
+priv const pummel_op_present: i32 = 1
+priv const pummel_op_actor: i32 = 2
+priv const pummel_op_world: i32 = 3
+priv const pummel_op_locked: i32 = 4
+priv const pummel_op_victim: i32 = 6
+priv const pummel_op_roll: i32 = 7
+priv const pummel_op_block: i32 = 8
+priv const pummel_op_power: i32 = 10
+priv const pummel_op_maintain: i32 = 11
+priv const pummel_op_online: i32 = 12
+priv const pummel_op_feet: i32 = 13
+
+// QuickStrike uses a short identity check for the team sample. Chi
+// additionally requires the victim to remain in the launch world.
+// RapidPunch revalidates the full contact even after the chance roll.
+priv fn pummel_identity(tail: i64) -> i64 {
+    let order = players_first(pummel_op_world,tail)
+    order = players_first(pummel_op_locked,order)
+    players_first(pummel_op_present,order)
+}
+
+priv fn pummel_contact(tail: i64) -> i64 {
+    let order = pummel_identity(players_first(pummel_op_victim,tail))
+    order = players_first(pummel_op_eligible,order)
+    order = players_first(pummel_op_locked,order)
+    order = players_first(pummel_op_world,order)
+    order = players_first(pummel_op_actor,order)
+    players_first(pummel_op_present,order)
+}
+
+// Slots hold the identity, optional chi, feedback or team sample, and
+// maintenance plans. A failed roll never suppresses the other effects.
+pub fn pummel_open(rapid: bool, profile: bool, mut gates: [i64]) -> i64 {
+    if !profile || gates.len() < 4 { return 0 }
+    let finish = pummel_op_commit
+    if rapid {
+        finish = pummel_op_recover
+        gates[0] = pummel_contact(0)
+        gates[1] = players_first(pummel_op_roll,pummel_contact(pummel_op_block.to_i64()))
+        let feedback = players_first(pummel_op_online,pummel_op_world.to_i64())
+        gates[2] = players_first(pummel_op_present,feedback)
+        let sustain = players_first(pummel_op_power,pummel_op_maintain.to_i64())
+        gates[3] = pummel_contact(sustain)
+    } else {
+        gates[0] = pummel_identity(0)
+        let block = pummel_identity(players_first(pummel_op_victim,pummel_op_block.to_i64()))
+        gates[1] = players_first(pummel_op_eligible,players_first(pummel_op_roll,block))
+        gates[2] = players_first(pummel_op_feet,gates[0])
+        gates[3] = 0
+    }
+    let order = players_first(pummel_op_start,finish.to_i64())
+    order = players_first(pummel_op_reserve,order)
+    order = players_first(pummel_op_reach,order)
+    order = players_first(pummel_op_eligible,order)
+    order = players_first(pummel_op_configure,order)
+    order = players_first(pummel_op_rapid_free,order)
+    if !rapid { order = players_first(pummel_op_quick_free,order) }
+    players_first(pummel_op_access,order)
+}
+
+// Team ridge strikes require a linked, living actor before querying
+// the binding. The ordinary QuickStrike and RapidPunch exclusions apply.
+pub fn pummel_ridge(same_world: bool) -> i64 {
+    if !same_world { return 0 }
+    let order = players_first(pummel_op_quick_free,pummel_op_rapid_free.to_i64())
+    order = players_first(pummel_op_link,order)
+    players_first(pummel_op_alive,order)
+}
+
+// Preserve signed reference values and Java's ties toward positive infinity.
+pub fn pummel_recovery(value: f64) -> i64 {
+    if !(value < 0.0) { return tuning_cooldown(value) }
+    let ceiling: i64 = 9223372036854775807
+    if value <= -9223372036854775808.0 { return -ceiling - 1 }
+    let whole = value.to_i64()
+    if whole.to_f64() - value > 0.5 { return whole-1 }
+    whole
+}
+
+// Detach the reservation before a cooldown hook can attempt removal.
+priv const pummel_op_disarm: i32 = 1
+pub fn pummel_close(closing: bool, removed: bool, committed: bool) -> i64 {
+    if closing || removed { return 0 }
+    let tail: i64 = 0
+    if committed { tail = pummel_op_recover.to_i64() }
+    players_first(pummel_op_disarm,tail)
+}

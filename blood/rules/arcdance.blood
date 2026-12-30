@@ -1,0 +1,89 @@
+// DragonDance. Only the fire opener flies before the air partner can steer.
+// Publish the moving head after tracing the anchored body, then sweep for
+// targets. Even the last tick may land a hit before retirement.
+pub fn arcdance_flight(tick: i32, total: i32, mut actions: [i32]) -> i32 {
+    if actions.len() < 12 { return 0 }
+    if tick > total {
+        actions[0] = 11
+        return 1
+    }
+    actions[0] = 0
+    actions[1] = 1
+    let at: u64 = 2
+    if tick > 1 {
+        actions[at] = 2
+        at += 1
+    }
+    for i in 3..11 {
+        actions[at] = i.to_i32()
+        at += 1
+    }
+    at.to_i32()
+}
+
+// Keep the fire opener's velocity and the shifted destination independent.
+// The displacement used for obstruction must use the rounded world endpoint.
+pub fn arcdance_launch(x: f64, y: f64, z: f64, speed: f64, mut step: [f64]) -> bool {
+    if step.len() < 3 { return false }
+    step[0] = x*speed
+    step[1] = y*speed
+    step[2] = z*speed
+    true
+}
+
+// united_turn picks the axis and advances the travelling turn flare.
+// Apply the same unit-axis rotation as Bukkit without dropping its axial term.
+pub fn arcdance_bank(x: f64, y: f64, z: f64, cosine: f64, sine: f64, mut axis: [f64]) -> bool {
+    if axis.len() < 3 { return false }
+    let ax = axis[0]
+    let ay = axis[1]
+    let az = axis[2]
+    let dot = x*ax+y*ay+z*az
+    let tx = x*cosine+(ay*z-az*y)*sine+ax*dot*(1.0-cosine)
+    let ty = y*cosine+(az*x-ax*z)*sine+ay*dot*(1.0-cosine)
+    let tz = z*cosine+(ax*y-ay*x)*sine+az*dot*(1.0-cosine)
+    let length = std.f64.sqrt(team_square(tx,ty,tz))
+    axis[0] = tx/length
+    axis[1] = ty/length
+    axis[2] = tz/length
+    true
+}
+
+// Flight uses the fixed fire search range. A strike is instead bounded by
+// the target center, and a coincident body still needs region clearance.
+pub fn arcdance_ray(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, movement: bool, speed: f64, mut ray: [f64]) -> f64 {
+    if ray.len() < 6 { return 0.0 }
+    let dx = tx-x
+    let dy = ty-y
+    let dz = tz-z
+    ray[0] = dx
+    ray[1] = dy
+    ray[2] = dz
+    let square = team_square(dx,dy,dz)
+    if !movement && !(square > 0.000001) { return 0.0 }
+    let length = std.f64.sqrt(square)
+    ray[3] = dx/length
+    ray[4] = dy/length
+    ray[5] = dz/length
+    if movement { speed } else { length }
+}
+
+// Reserve before damage, including a vetoed hit. Only confirmed damage
+// produces critical particles, sound, and a revalidated knockback attempt.
+pub fn arcdance_attack(tick: i32, due: i32, stand: bool, mut actions: [i32]) -> i32 {
+    if stand || due > tick || actions.len() < 7 { return 0 }
+    for i in 0..7 { actions[i] = i.to_i32() }
+    7
+}
+
+pub fn arcdance_push(delta: f64, solo: bool) -> i32 {
+    if !(delta < 0.000001) { return 0 }
+    if solo { 1 } else { 2 }
+}
+
+// Handle the three head reactions by enum identity without relying on the
+// declaration order of the rest of the interaction table.
+pub fn arcdance_collision(head: bool, removed: bool, samples: i32, probe: bool, absorb: bool, water: bool, air: bool) -> bool {
+    if !head || removed || samples <= 1 { return false }
+    probe || absorb || water || air
+}

@@ -1,5 +1,7 @@
 package com.projectsevenhavens.ability.util;
 
+import com.projectsevenhavens.util.BloodRules;
+
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
@@ -27,75 +29,70 @@ public class PassiveManager {
 			return;
 		}
 		for (final CoreAbility ability : PASSIVES.values()) {
-			if (ability instanceof PassiveAbility) {
-				if (!hasPassive(player, ability)) {
-					continue;
-				} else if (CoreAbility.hasAbility(player, ability.getClass())) {
-					continue;
-					/*
-					 * Passive's such as not taking fall damage are managed in
-					 * BendingListener, so we do not want to create instances of them
-					 * here. This just enables the passive to be displayed in /b
-					 * d [element]passive
-					 */
-				}
-
-				if (!((PassiveAbility) ability).isInstantiable()) {
-					continue;
-				}
-
-				try {
-					final Class<? extends CoreAbility> clazz = PASSIVE_CLASSES.get(ability);
-					final Constructor<?> constructor = clazz.getConstructor(Player.class);
-					final Object object = constructor.newInstance(player);
-					((CoreAbility) object).start();
-				} catch (InstantiationException | IllegalAccessException | IllegalArgumentException | InvocationTargetException | NoSuchMethodException | SecurityException e) {
-					e.printStackTrace();
-				}
-			}
+			dispatch(player, ability, true);
 		}
 	}
 
 	public static boolean hasPassive(final Player player, final CoreAbility passive) {
-		if (player == null) {
-			return false;
-		} else if (passive == null) {
-			return false;
-		}
-		final BendingPlayer bPlayer = BendingPlayer.getBendingPlayer(player);
-		Element element = passive.getElement();
-		if (passive.getElement() instanceof SubElement) {
-			element = ((SubElement) passive.getElement()).getParentElement();
-		}
-		if (bPlayer == null) {
-			return false;
-		} else if (!(passive instanceof PassiveAbility)) {
-			return false;
-		} else if (!passive.isEnabled()) {
-			return false;
-		} else if (!bPlayer.canBendPassive(passive)) {
-			return false;
-		} else if (!bPlayer.isToggled() && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending")) {
-			return false;
-		} else if (!bPlayer.isElementToggled(element)) {
-			return false;
-		} else if (!bPlayer.isPassiveToggled(element)) {
-			return false;
-		} else if (!bPlayer.isToggledPassives()) {
-			return false;
+		return dispatch(player, passive, false);
+	}
+
+	private static boolean dispatch(final Player player, final CoreAbility passive, final boolean registration) {
+		long plan = BloodRules.state_dispatch(player != null && passive != null, passive instanceof PassiveAbility, registration);
+		if (plan == 0) return false;
+		BendingPlayer bp = null;
+		Element element = null;
+		for (; plan != 0; plan >>>= 4) {
+			switch ((int) (plan & 15)) {
+				case BloodRules.STATE_OP_LOOKUP -> bp = BendingPlayer.getBendingPlayer(player);
+				case BloodRules.STATE_OP_ELEMENT -> {
+					element = passive.getElement();
+					if (passive.getElement() instanceof SubElement) {
+						element = ((SubElement) passive.getElement()).getParentElement();
+					}
+				}
+				case BloodRules.STATE_OP_DECLINE -> { return false; }
+				case BloodRules.STATE_OP_ELIGIBLE -> { if (bp == null) return false; }
+				case BloodRules.FATIGUE_OP_AVAILABLE -> { if (!passive.isEnabled()) return false; }
+				case BloodRules.FATIGUE_OP_ALLOWED -> { if (!bp.canBendPassive(passive)) return false; }
+				case BloodRules.FATIGUE_OP_TOGGLES -> {
+					boolean toggled = bp.isToggled();
+					if (!BloodRules.combo_passive(toggled,
+							!toggled && ConfigManager.defaultConfig.get().getBoolean("Properties.TogglePassivesWithAllBending"),
+							bp.isElementToggled(element), bp.isPassiveToggled(element), bp.isToggledPassives())) return false;
+				}
+				case BloodRules.FATIGUE_OP_UNIQUE -> { if (CoreAbility.hasAbility(player, passive.getClass())) return false; }
+				case BloodRules.FATIGUE_OP_INSTANCE -> { if (!((PassiveAbility) passive).isInstantiable()) return false; }
+				case BloodRules.FATIGUE_OP_START -> {
+					try {
+						final Class<? extends CoreAbility> clazz = PASSIVE_CLASSES.get(passive);
+						final Constructor<?> constructor = clazz.getConstructor(Player.class);
+						((CoreAbility) constructor.newInstance(player)).start();
+					} catch (InstantiationException | IllegalAccessException | IllegalArgumentException | InvocationTargetException | NoSuchMethodException | SecurityException e) {
+						e.printStackTrace();
+						return false;
+					}
+				}
+				default -> throw new IllegalStateException("Unknown passive operation");
+			}
 		}
 		return true;
 	}
 
 	public static Set<String> getPassivesForElement(final Element element) {
 		final Set<String> passives = new HashSet<>();
+		final int policy = BloodRules.state_element();
 		for (final CoreAbility passive : PASSIVES.values()) {
-			if (passive.getElement() == element) {
-				passives.add(passive.getName());
-			} else if (passive.getElement() instanceof SubElement) {
-				final Element check = ((SubElement) passive.getElement()).getParentElement();
-				if (check == element) {
+			for (int plan = policy; plan != 0; plan >>>= 4) {
+				boolean matches = switch (plan & 15) {
+					case BloodRules.STATE_OP_DIRECT -> passive.getElement() == element;
+					case BloodRules.STATE_OP_PARENT -> passive.getElement() instanceof SubElement
+							&& ((SubElement) passive.getElement()).getParentElement() == element;
+					default -> throw new IllegalStateException("Unknown passive element operation");
+				};
+				if (matches) {
 					passives.add(passive.getName());
+					break;
 				}
 			}
 		}

@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import com.projectsevenhavens.BendingPlayer;
@@ -72,36 +75,48 @@ public class HelpCommand extends BendingCommand {
         }
 
         final String arg = Wilds.canonical(args.getFirst()).toLowerCase(java.util.Locale.ROOT);
-        if (arg.equals("teamcombos") || arg.equals("teamcombo")) {
+        var liveBranch198 = BloodGate.HelpCommand_execute_branch1.observe(arg.equals("teamcombos"));
+        if (liveBranch198.probe == 2) liveBranch198 = liveBranch198.observe(arg.equals("teamcombo"));
+        if (liveBranch198.accept()) {
             showTeamCombos(sender);
             return;
         }
         CoreAbility topic = CoreAbility.getAbility(arg);
         boolean abilityTopic = isHelpTopic(sender, topic);
         // The public Energy branch shares its name with the operator restore command.
-        if (arg.equals("energy") && !abilityTopic) {
+        var liveBranch199 = BloodGate.HelpCommand_execute_branch2.observe(arg.equals("energy"));
+        if (liveBranch199.probe == 2) liveBranch199 = liveBranch199.observe(abilityTopic);
+        if (liveBranch199.accept()) {
             BendingCommand restore = instances.get(arg);
             if (restore != null && restore.visibleTo(sender)) restore.help(sender, true);
             showElement(sender, Element.ENERGY);
             return;
         }
         // A short command can also be the player's element shortcut (a, c, w).
-        if (Arrays.asList(Commands.elementaliases).contains(arg) && !instances.containsKey(arg)) {
+        var liveBranch200 = BloodGate.HelpCommand_execute_branch3.observe(Arrays.asList(Commands.elementaliases).contains(arg));
+        if (liveBranch200.probe == 2) liveBranch200 = liveBranch200.observe(instances.containsKey(arg));
+        if (liveBranch200.accept()) {
             for (BendingCommand command : instances.values()) {
                 if (Arrays.asList(command.getAliases()).contains(arg) && command.visibleTo(sender)) command.help(sender, true);
             }
         }
-        if (arg.matches("[0-9]+")) {
+        String[][] groups = {Commands.comboaliases, Commands.passivealiases, Commands.airaliases,
+                Commands.wateraliases, Commands.earthaliases, Commands.firealiases, Commands.chialiases, Commands.avataraliases};
+        int[] matches = new int[groups.length];
+        for (int i = 0; i < groups.length; i++) matches[i] = Arrays.asList(groups[i]).contains(arg) ? 1 : 0;
+        int route = BloodRules.chat_topic(arg.chars().toArray(), instances.containsKey(arg), abilityTopic,
+                topic instanceof ComboAbility, matches);
+        if (route == 1) {
             try { showCommands(sender, Integer.parseInt(arg)); }
             catch (NumberFormatException badPage) { help(sender, false); }
-		} else if (instances.containsKey(arg) && !abilityTopic) {// bending help command.
+		} else if (route == 2) {// bending help command.
 			if (instances.get(arg).visibleTo(sender)) instances.get(arg).help(sender, true);
             else ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + this.noPermissionMessage);
-		} else if (Arrays.asList(Commands.comboaliases).contains(arg)) { // bending help elementcombo.
+		} else if (route == 3) { // bending help elementcombo.
 			sender.sendMessage(UiColors.TEXT + this.properUsage.replace("{command1}", UiColors.LINK + "/b display " + arg + UiColors.TEXT).replace("{command2}", UiColors.LINK + "/b help <Combo Name>" + UiColors.TEXT));
-		} else if (Arrays.asList(Commands.passivealiases).contains(arg)) { // bending help elementpassive.
+		} else if (route == 4) { // bending help elementpassive.
 			sender.sendMessage(UiColors.TEXT + this.properUsage.replace("{command1}", UiColors.LINK + "/b display " + arg + UiColors.TEXT).replace("{command2}", UiColors.LINK + "/b help <Passive Name>" + UiColors.TEXT));
-		} else if (abilityTopic && !(topic instanceof ComboAbility)) { // bending help ability.
+		} else if (route == 5) { // bending help ability.
             // Extraction, for example, has both an ability and a privileged command.
             if (instances.containsKey(arg) && instances.get(arg).visibleTo(sender)) instances.get(arg).help(sender, true);
 			final CoreAbility ability = topic;
@@ -117,7 +132,9 @@ public class HelpCommand extends BendingCommand {
 			String description = ability.getDescription();
 			if (description != null && !description.isBlank()) sender.sendMessage(UiColors.TEXT + description);
 			
-			if (ability.getInstructions() != null && !ability.getInstructions().isBlank()) {
+			var liveBranch201 = BloodGate.HelpCommand_execute_branch4.observe(ability.getInstructions() != null);
+			if (liveBranch201.probe == 2) liveBranch201 = liveBranch201.observe(ability.getInstructions().isBlank());
+			if (liveBranch201.accept()) {
 				sender.sendMessage(UiColors.TITLE + this.usage + UiColors.TEXT + ability.getInstructions());
 			}
             showSoloSequence(sender, ability);
@@ -164,20 +181,9 @@ public class HelpCommand extends BendingCommand {
 				sender.sendMessage(color + "- Version: " + UiColors.TEXT + addonAbility.getVersion());
 			}
             browse(sender, ability.getElement());
-		} else if (Arrays.asList(Commands.airaliases).contains(arg)) {
-			showElement(sender, Element.AIR);
-		} else if (Arrays.asList(Commands.wateraliases).contains(arg)) {
-			showElement(sender, Element.WATER);
-		} else if (Arrays.asList(Commands.earthaliases).contains(arg)) {
-			showElement(sender, Element.EARTH);
-		} else if (Arrays.asList(Commands.firealiases).contains(arg)) {
-			showElement(sender, Element.FIRE);
-		} else if (Arrays.asList(Commands.chialiases).contains(arg)) {
-			showElement(sender, Element.CHI);
-		} else if (Arrays.asList(Commands.avataraliases).contains(arg)) {
-			showElement(sender, Element.AVATAR);
-        } else if (arg.equals("global")) {
-            showElement(sender, Element.GLOBAL);
+        } else if (route >= 6) {
+            Element[] pages = {Element.AIR, Element.WATER, Element.EARTH, Element.FIRE, Element.CHI, Element.AVATAR, Element.GLOBAL};
+            showElement(sender, pages[route - 6]);
 		} else if (Element.getElement(arg) != null) {
 			showElement(sender, Element.getElement(arg));
 		} else {
@@ -185,7 +191,9 @@ public class HelpCommand extends BendingCommand {
 			for (final String combo : ComboManager.getDescriptions().keySet()) {
 				if (combo.equalsIgnoreCase(arg)) {
 					final CoreAbility ability = CoreAbility.getAbility(combo);
-					if (ability == null || !ability.isEnabled()) continue;
+					var liveBranch202 = BloodGate.HelpCommand_execute_branch5.observe(ability == null);
+					if (liveBranch202.probe == 2) liveBranch202 = liveBranch202.observe(ability.isEnabled());
+					if (liveBranch202.accept()) continue;
                     final ChatColor color = ability.getElement().getColor();
 
 					if (externalAddon(ability)) {
@@ -193,7 +201,9 @@ public class HelpCommand extends BendingCommand {
 						ChatUtil.sectionBreak(sender);
 						sender.sendMessage(UiColors.TEXT + ability.getDescription());
 
-						if (ability.getInstructions() != null && !ability.getInstructions().isBlank()) {
+						var liveBranch203 = BloodGate.HelpCommand_execute_branch6.observe(ability.getInstructions() != null);
+						if (liveBranch203.probe == 2) liveBranch203 = liveBranch203.observe(ability.getInstructions().isBlank());
+						if (liveBranch203.accept()) {
 							sender.sendMessage(UiColors.TITLE + this.usage + UiColors.TEXT + ability.getInstructions());
 						}
 
@@ -213,7 +223,9 @@ public class HelpCommand extends BendingCommand {
                     if (this.enableQuickBind && sender instanceof Player player && ComboManager.canDebugBind(player, ability)
                             && !Preset.editingMode(player)) {
                         BendingPlayer profile = ChatUtil.viewerProfile(player);
-                        if (profile != null && profile.canBindPreview(ability)) player.spigot().sendMessage(debugBind(ability));
+                        var liveBranch204 = BloodGate.HelpCommand_execute_branch7.observe(profile != null);
+                        if (liveBranch204.probe == 2) liveBranch204 = liveBranch204.observe(profile.canBindPreview(ability));
+                        if (liveBranch204.accept()) player.spigot().sendMessage(debugBind(ability));
                     }
                     browse(sender, ability.getElement());
                     return;
@@ -264,13 +276,18 @@ public class HelpCommand extends BendingCommand {
 
     private static TextComponent roleLink(String role, String name) {
         CoreAbility ability = CoreAbility.getAbility(name);
-        if (ability == null || !ability.isEnabled() || ability.isHiddenAbility()) {
+        var liveBranch205 = BloodGate.HelpCommand_roleLink_branch1.observe(ability == null);
+        if (liveBranch205.probe == 2) liveBranch205 = liveBranch205.observe(ability.isEnabled());
+        if (liveBranch205.probe == 3) liveBranch205 = liveBranch205.observe(ability.isHiddenAbility());
+        if (liveBranch205.accept()) {
             return UiColors.text(name + " (off)", UiColors.MUTED);
         }
         var link = action(ability.getElement().withIcon(name), role + " · " + ability.getElement().getDisplayName()
                 + "\nOpen ability help", "/b help " + name, false);
         link.setColor(ability.getElement().getColor());
-        if (ability instanceof ComboAbility || ability instanceof TeamComboAbility) link.setUnderlined(true);
+        var liveBranch206 = BloodGate.HelpCommand_roleLink_branch2.observe(ability instanceof ComboAbility);
+        if (liveBranch206.probe == 2) liveBranch206 = liveBranch206.observe(ability instanceof TeamComboAbility);
+        if (liveBranch206.accept()) link.setUnderlined(true);
         return link;
     }
 
@@ -365,22 +382,23 @@ public class HelpCommand extends BendingCommand {
     private static final int REACTIONS_PER_PAGE = 5;
 
     private static int reactionPages() {
-        return Math.ceilDiv(Reaction.values().length, REACTIONS_PER_PAGE);
+        return menuPage(Reaction.values().length, REACTIONS_PER_PAGE, 1).pages();
     }
 
     private static void showInteractions(CommandSender sender, String input) {
-        int pages = reactionPages();
+        Reaction[] rules = Reaction.values();
         int page;
         try { page = Integer.parseInt(input); }
         catch (NumberFormatException ignored) { page = 0; }
-        if (page < 1 || page > pages) {
+        MenuPage window = menuPage(rules.length, REACTIONS_PER_PAGE, page);
+        int pages = window.pages();
+        if (!window.valid()) {
             sender.sendMessage(UiColors.WARNING + "Use /b help interactions <1-" + pages + ">.");
             return;
         }
         sender.sendMessage(UiColors.TITLE + "Element interactions" + UiColors.DOT + UiColors.MUTED + page + "/" + pages);
         ChatUtil.sectionBreak(sender);
-        Reaction[] rules = Reaction.values();
-        for (int i = (page - 1) * REACTIONS_PER_PAGE; i < Math.min(rules.length, page * REACTIONS_PER_PAGE); i++) {
+        for (int i = window.first(); i < window.end(); i++) {
             Reaction rule = rules[i];
             sender.sendMessage((rule.enabled() ? UiColors.POSITIVE.toString() : UiColors.NEGATIVE + "[Off] " + UiColors.MUTED)
                     + rule.title() + UiColors.DOT + UiColors.TEXT + rule.description());
@@ -421,7 +439,10 @@ public class HelpCommand extends BendingCommand {
         for (int i = 0; i < items.length; i += 2) {
             String name = items[i];
             String label = items[i + 1];
-            if (name.equals("interactions") || name.equals("directory") || name.equals("teamcombos")) {
+            var liveBranch207 = BloodGate.HelpCommand_menuRow_branch1.observe(name.equals("interactions"));
+            if (liveBranch207.probe == 2) liveBranch207 = liveBranch207.observe(name.equals("directory"));
+            if (liveBranch207.probe == 3) liveBranch207 = liveBranch207.observe(name.equals("teamcombos"));
+            if (liveBranch207.accept()) {
                 if (populated) row.addExtra(UiColors.text("  ·  ", UiColors.DIVIDER));
                 row.addExtra(switch (name) {
                     case "directory" -> pageLink(label, 1);
@@ -444,7 +465,9 @@ public class HelpCommand extends BendingCommand {
             String hint = UiColors.LINK + command.getProperUse() + (shortcut.equals(name) ? "" : "\n" + UiColors.MUTED + "Shortcut /b " + shortcut);
             if (name.equals("clear")) hint += "\n" + UiColors.WARNING + "No slot clears the entire hotbar.";
             if (name.equals("remove")) hint += "\n" + UiColors.WARNING + "A player name alone removes all their permanent elements.";
-            if (name.equals("toggle") && sender.isOp()) hint += "\n" + UiColors.WARNING + "/b toggle all affects everyone on the server.";
+            var liveBranch208 = BloodGate.HelpCommand_menuRow_branch2.observe(name.equals("toggle"));
+            if (liveBranch208.probe == 2) liveBranch208 = liveBranch208.observe(sender.isOp());
+            if (liveBranch208.accept()) hint += "\n" + UiColors.WARNING + "/b toggle all affects everyone on the server.";
             if (populated) row.addExtra(UiColors.text("  ·  ", UiColors.DIVIDER));
             var button = action(label, hint, "/b " + name + (suggest ? " " : ""), suggest);
             button.setColor(UiColors.command(name));
@@ -462,7 +485,9 @@ public class HelpCommand extends BendingCommand {
 
     private static void browse(CommandSender sender, Element element) {
         String catalog = browser(sender);
-        if (!(sender instanceof Player) || catalog == null) return;
+        var liveBranch209 = BloodGate.HelpCommand_browse_branch1.observe(sender instanceof Player);
+        if (liveBranch209.probe == 2) liveBranch209 = liveBranch209.observe(catalog == null);
+        if (liveBranch209.accept()) return;
         String command = "/b " + catalog;
         var row = new TextComponent();
         row.addExtra(action("‹ Browse", "Return to the last ability page", command, false));
@@ -530,7 +555,9 @@ public class HelpCommand extends BendingCommand {
 
     // Prototypes have no player or initialized cast fields. Only show explicitly priced abilities.
     private static void showBaseCosts(CommandSender sender, CoreAbility ability) {
-        if (ability instanceof PassiveAbility || ability instanceof AddonAbility) return;
+        var liveBranch210 = BloodGate.HelpCommand_showBaseCosts_branch1.observe(ability instanceof PassiveAbility);
+        if (liveBranch210.probe == 2) liveBranch210 = liveBranch210.observe(ability instanceof AddonAbility);
+        if (liveBranch210.accept()) return;
         var stats = new ArrayList<String>(2);
         if (ability instanceof CooperativeMove recipe) {
             if (Stamina.enabled()) stats.add(UiColors.SETTING + "Team stamina " + UiColors.TEXT
@@ -540,7 +567,9 @@ public class HelpCommand extends BendingCommand {
             showTeamCost(sender);
             return;
         }
-        if (Stamina.enabled() && ConfigManager.staminaConfig.get().get("Abilities." + ability.getName() + ".Activation") instanceof Number) {
+        var liveBranch211 = BloodGate.HelpCommand_showBaseCosts_branch2.observe(Stamina.enabled());
+        if (liveBranch211.probe == 2) liveBranch211 = liveBranch211.observe(ConfigManager.staminaConfig.get().get("Abilities." + ability.getName() + ".Activation") instanceof Number);
+        if (liveBranch211.accept()) {
             double rate = Stamina.sustainCost(ability);
             stats.add(UiColors.SETTING + "Stamina " + UiColors.TEXT + decimal(Stamina.activationCost(ability))
                     + (rate > 0 ? " + " + decimal(rate) + "/s" : ""));
@@ -602,14 +631,15 @@ public class HelpCommand extends BendingCommand {
         var visible = instances.values().stream()
                 .filter(command -> command.visibleTo(sender))
                 .sorted(java.util.Comparator.comparing(BendingCommand::getName)).toList();
-        int pages = Math.max(1, (visible.size() + 7) / 8);
-        if (page < 1 || page > pages) {
+        MenuPage window = menuPage(visible.size(), 8, page);
+        int pages = window.pages();
+        if (!window.valid()) {
             sender.sendMessage(UiColors.WARNING + "Choose a page between 1 and " + pages + ".");
             return;
         }
         ChatUtil.sendBrandingMessage(sender, UiColors.TITLE + "Bending commands" + UiColors.DOT + UiColors.MUTED + page + "/" + pages);
         ChatUtil.sectionBreak(sender);
-        for (BendingCommand command : visible.subList((page - 1) * 8, Math.min(page * 8, visible.size()))) {
+        for (BendingCommand command : visible.subList(window.first(), window.end())) {
             String usage = command.getProperUse();
             int split = usage.indexOf(' ', usage.indexOf(' ') + 1);
             var row = UiColors.text(split < 0 ? usage : usage.substring(0, split), UiColors.command(command.getName()));
@@ -619,7 +649,10 @@ public class HelpCommand extends BendingCommand {
             row.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/b help " + command.getName()));
             sender.spigot().sendMessage(row);
         }
-        if (sender instanceof Player || page > 1 || page < pages) {
+        var liveBranch212 = BloodGate.HelpCommand_showCommands_branch1.observe(sender instanceof Player);
+        if (liveBranch212.probe == 2) liveBranch212 = liveBranch212.observe(page > 1);
+        if (liveBranch212.probe == 3) liveBranch212 = liveBranch212.observe(page < pages);
+        if (liveBranch212.accept()) {
             var navigation = new net.md_5.bungee.api.chat.TextComponent();
             if (sender instanceof Player) navigation.addExtra(action("Help   ", "Open bending help", "/b help", false));
             if (page > 1) navigation.addExtra(pageLink("‹ Previous", page - 1));
@@ -637,9 +670,14 @@ public class HelpCommand extends BendingCommand {
 
     @Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() == 1 && "interactions".equalsIgnoreCase(args.getFirst()) && sender.hasPermission("bending.command.help"))
+		var liveBranch213 = BloodGate.HelpCommand_getTabCompletion_branch1.observe(args.size() == 1);
+		if (liveBranch213.probe == 2) liveBranch213 = liveBranch213.observe("interactions".equalsIgnoreCase(args.getFirst()));
+		if (liveBranch213.probe == 3) liveBranch213 = liveBranch213.observe(sender.hasPermission("bending.command.help"));
+		if (liveBranch213.accept())
 			return java.util.stream.IntStream.rangeClosed(1, reactionPages()).mapToObj(Integer::toString).toList();
-		if (!args.isEmpty() || !sender.hasPermission("bending.command.help")) {
+		var liveBranch214 = BloodGate.HelpCommand_getTabCompletion_branch2.observe(args.isEmpty());
+		if (liveBranch214.probe == 2) liveBranch214 = liveBranch214.observe(sender.hasPermission("bending.command.help"));
+		if (liveBranch214.accept()) {
 			return new ArrayList<>();
 		}
 

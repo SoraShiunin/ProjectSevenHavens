@@ -1,0 +1,98 @@
+// Earth excavation and seismic sensing. Packed actions run low nibble
+// first so that a veto stops all later world reads and mutations.
+
+// A blocked level ends the survey. An unsupported level may lead to a
+// deeper floor. The profile already marks depths too shallow to enter.
+pub fn deepcave_depth(support: i32, levels: i32, profile: [i32]) -> i32 {
+    if levels <= 0 || levels > 30 || levels.to_u64()*3+2 >= profile.len() { return 0 }
+    let level = levels
+    while level > 0 {
+        if (support & (1 << level)) != 0 { return profile[level.to_u64()*3+2] }
+        level -= 1
+    }
+    0
+}
+
+// Within tolerance no displacement or teleport event is needed.
+pub fn deepcave_relocate(square: f64, tolerance: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, mut shift: [f64]) -> bool {
+    if square < tolerance { return false }
+    shift[0] = tx-x
+    shift[1] = ty-y
+    shift[2] = tz-z
+    true
+}
+
+// Only the completed shaft can be launched. First verify ownership,
+// rim height and headroom. Center the rider before requesting the impulse.
+// Commit the excavation only after the motion listener accepts it.
+pub fn deepcave_surface(probe: i32, rise: i32, shaft: i32, lift: [f64], cells: [i32], mut launch: [f64]) -> i32 {
+    if probe != -1 || rise < 1 || shaft < 0 { return 0 }
+    if rise.to_u64() > lift.len() || shaft.to_u64()+1 >= cells.len() { return 0 }
+    launch[0] = lift[rise.to_u64()-1]
+    launch[1] = cells[shaft.to_u64()+1].to_f64()
+    launch[2] = rise.to_f64()
+    1 + 16*2 + 256*3 + 4096*4 + 65536*5 + 1048576*6 + 16777216*7
+}
+
+// Ignore bodies standing on the next full block. For closer occupants,
+// check movement vetoes before hostility and player region protections.
+pub fn deepcave_occupants(y: i32, ceiling: i32, mut height: [f64]) -> i32 {
+    if y+1 >= ceiling { return 0 }
+    height[0] = y.to_f64()+1.99
+    1 + 16*2 + 256*3
+}
+
+// Ground cover is borrowed top first. Never capture the upper half
+// of a plant as a stem or allow an unreadable partner to be omitted.
+pub fn deepcave_cover(split: bool, bottom: bool) -> i32 {
+    if !split { return 2 }
+    if !bottom { return 0 }
+    1 + 16*2
+}
+
+// An initial source must still be diggable. Revisit any current cut
+// after that callback, then measure the preserved reach along the axis.
+pub fn deepcave_route(cut: bool, source: bool) -> i32 {
+    if !cut && source { return 1 + 16*2 + 256*3 }
+    2 + 16*3
+}
+
+// Snapshot the rise and its horizontal sweep together before canMove
+// can reenter the ride and replace the stride.
+pub fn deepcave_rise(rise: f64, epsilon: f64, stride: [f64], mut probes: [f64]) -> i32 {
+    let size = stride[5].to_i32()*3
+    if size < 0 || size.to_u64()+6 > stride.len() || size.to_u64()+2 > probes.len() { return -1 }
+    probes[0] = rise
+    probes[1] = -epsilon
+    for i in 0..size.to_u64() { probes[i+2] = stride[i+6] }
+    size+2
+}
+
+// The listener consumes an already-held gesture without reserving twice.
+// 1 accept, 2 aim, 3 reserve mining, 4 allocate passive, 5 enter hold.
+pub fn deepcave_listen(existing: bool, active: bool, crouching: bool) -> i32 {
+    if active { return 1 }
+    if !crouching { return 0 }
+    if existing { return 2 + 16*3 + 256*5 + 4096*1 }
+    2 + 16*3 + 256*4 + 4096*5 + 65536*1
+}
+
+// Entry uses a strict threshold, unlike the passive's ongoing glow.
+pub fn deepcave_manage(crouching: bool, blind: bool, light: i32, threshold: i32) -> bool {
+    crouching || blind || light < threshold
+}
+
+// Validate snow before reading the actual support. The surface hook
+// may replace the snow, so the floor below is resolved after it runs.
+pub fn deepcave_ground(snow: bool, earth_only: bool) -> i32 {
+    let checks: i32 = if earth_only { 2 + 16*3 + 256*4 + 4096*5 } else { 2 + 16*4 + 256*5 }
+    if snow { 1 + 16*checks } else { checks }
+}
+
+// A break has a second protected location. Self events bypass the
+// remote contact lease but still require both origin protections.
+pub fn deepcave_observe(square: f64, radius_sq: f64, broken: bool) -> i32 {
+    if square > radius_sq { return 0 }
+    let actor: i32 = 3 + 16*4 + 256*5 + 4096*6 + 65536*7
+    if broken { 1 + 16*2 + 256*actor } else { 1 + 16*actor }
+}

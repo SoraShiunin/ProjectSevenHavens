@@ -1,5 +1,8 @@
 package com.projectsevenhavens.command;
 
+import com.projectsevenhavens.util.BloodGate;
+
+import com.projectsevenhavens.util.BloodRules;
 import com.projectsevenhavens.util.UiColors;
 
 import java.util.ArrayList;
@@ -49,36 +52,50 @@ public class ChooseCommand extends BendingCommand {
 
 	@Override
 	public void execute(final CommandSender sender, final List<String> args) {
-		if (args.isEmpty()) {
+		boolean confirming = !args.isEmpty() && args.getLast().equalsIgnoreCase(ElementEdits.Reviews.FLAG);
+		int request = BloodRules.choices_request(args.size(), confirming);
+		if (request == 0) {
 			showMenu(sender, null);
 			return;
 		}
-		boolean confirming = args.getLast().equalsIgnoreCase(ElementEdits.Reviews.FLAG);
-		int count = args.size() - (confirming ? 1 : 0);
-		if (!correctLength(sender, count, 1, 2)) return;
-		boolean admin = count == 2;
+		if (request < 0) {
+			help(sender, false);
+			return;
+		}
+		boolean admin = request == 2;
 		if (admin) {
 			if (!sender.hasPermission("bending.admin.choose")) {
 				ChatUtil.sendBrandingMessage(sender, noPermissionMessage);
 				return;
 			}
-		} else if (!hasPermission(sender) || !isPlayer(sender)) return;
+		} else {
+			var liveBranch147 = BloodGate.ChooseCommand_execute_branch1.observe(hasPermission(sender));
+			if (liveBranch147.probe == 2) liveBranch147 = liveBranch147.observe(isPlayer(sender));
+			if (liveBranch147.accept()) return;
+		}
 
 		Element element = resolve(args.getFirst());
-		if (element == null || element == Element.GLOBAL || element instanceof SubElement || admin && element == Element.AVATAR) {
+		int access = BloodRules.choices_access(admin, element != null, element == Element.GLOBAL,
+				element instanceof SubElement, element == Element.AVATAR);
+		if (access < 0) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + invalidElement);
 			return;
 		}
-		if (!admin && !hasPermission(sender, element.getName().toLowerCase(Locale.ROOT))) return;
+		var liveBranch148 = BloodGate.ChooseCommand_execute_branch2.observe(access == 1);
+		if (liveBranch148.probe == 2) liveBranch148 = liveBranch148.observe(hasPermission(sender, element.getName().toLowerCase(Locale.ROOT)));
+		if (liveBranch148.accept()) return;
 		editProfile(sender, admin ? args.get(1) : sender.getName(), playerNotFound, profile -> {
-			boolean replaces = !profile.savedElements().isEmpty() || !profile.getSubElements().isEmpty()
-					|| !profile.savedBinds().isEmpty();
-			if (replaces || confirming) {
-				if (!admin && ElementMenu.selectable(element)) {
+			int review = BloodRules.menu_choose_review(admin, !admin && ElementMenu.selectable(element), confirming,
+					!profile.savedElements().isEmpty(), !profile.getSubElements().isEmpty(), !profile.savedBinds().isEmpty());
+			if (review != 0) {
+				if (review == 1) {
 					showMenu(sender, element.getName());
 					return;
 				}
-				if (admin && !sender.hasPermission("bending.admin.choose") || !eligible(sender, profile, admin)) return;
+				var liveBranch149 = BloodGate.ChooseCommand_execute_branch3.observe(admin);
+				if (liveBranch149.probe == 2) liveBranch149 = liveBranch149.observe(sender.hasPermission("bending.admin.choose"));
+				if (liveBranch149.probe == 3) liveBranch149 = liveBranch149.observe(eligible(sender, profile, admin));
+				if (liveBranch149.accept()) return;
 				String command = "/b choose " + element.getName() + (admin ? " " + profile.getName() : "");
 				if (!reviews.confirmed(sender, profile, command, List.of(element), confirming,
 						"Replace " + profile.getName() + "'s permanent elements with " + element.getDisplayName()
@@ -90,27 +107,35 @@ public class ChooseCommand extends BendingCommand {
 
 	private static Element resolve(String name) {
 		String key = name.toLowerCase(Locale.ROOT);
-		return switch (key) {
-			case "a" -> Element.AIR;
-			case "e" -> Element.EARTH;
-			case "f" -> Element.FIRE;
-			case "w" -> Element.WATER;
-			case "c" -> Element.CHI;
+		return switch (BloodRules.choices_element(key.chars().toArray())) {
+			case 1 -> Element.AIR;
+			case 2 -> Element.EARTH;
+			case 3 -> Element.FIRE;
+			case 4 -> Element.WATER;
+			case 5 -> Element.CHI;
 			default -> Element.getElement(key);
 		};
 	}
 
 	void showMenu(CommandSender sender, String name) {
-		if (!hasPermission(sender) || !isPlayer(sender)) return;
+		var liveBranch150 = BloodGate.ChooseCommand_showMenu_branch1.observe(hasPermission(sender));
+		if (liveBranch150.probe == 2) liveBranch150 = liveBranch150.observe(isPlayer(sender));
+		if (liveBranch150.accept()) return;
 		Player player = (Player) sender;
 		Element element = name == null ? null : resolve(name);
-		if (name != null && !ElementMenu.selectable(element)) {
+		var liveBranch151 = BloodGate.ChooseCommand_showMenu_branch2.observe(name != null);
+		if (liveBranch151.probe == 2) liveBranch151 = liveBranch151.observe(ElementMenu.selectable(element));
+		if (liveBranch151.accept()) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + invalidElement);
 			return;
 		}
-		if (element != null && !hasPermission(sender, element.getName().toLowerCase(Locale.ROOT))) return;
+		var liveBranch152 = BloodGate.ChooseCommand_showMenu_branch3.observe(element != null);
+		if (liveBranch152.probe == 2) liveBranch152 = liveBranch152.observe(hasPermission(sender, element.getName().toLowerCase(Locale.ROOT)));
+		if (liveBranch152.accept()) return;
 		BendingPlayer profile = BendingPlayer.getBendingPlayer(player);
-		if (!currentProfile(sender, profile) || profile.getPlayer() != player) {
+		var liveBranch153 = BloodGate.ChooseCommand_showMenu_branch4.observe(currentProfile(sender, profile));
+		if (liveBranch153.probe == 2) liveBranch153 = liveBranch153.observe(profile.getPlayer() != player);
+		if (liveBranch153.accept()) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + playerNotFound);
 			return;
 		}
@@ -123,16 +148,23 @@ public class ChooseCommand extends BendingCommand {
 	}
 
 	private boolean eligible(CommandSender sender, OfflineBendingPlayer profile, boolean admin) {
-		if (profile.isPermaRemoved()) {
+		boolean removed = profile.isPermaRemoved();
+		boolean hasElements = !removed && !admin && !profile.getElements().isEmpty();
+		boolean rechoose = hasElements && sender.hasPermission("bending.command.rechoose");
+		boolean checkTimer = !removed && !admin && (!hasElements || rechoose);
+		boolean bypass = checkTimer && exempt((Player) sender);
+		int gate = BloodRules.menu_choose_gate(removed, admin, hasElements, rechoose, bypass,
+				checkTimer && !bypass && profile.isOnCooldown("ChooseElement"));
+		if (gate == 1) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.NEGATIVE + ConfigManager.languageConfig.get().getString(
 					admin ? "Commands.Preset.Other.BendingPermanentlyRemoved" : "Commands.Preset.BendingPermanentlyRemoved"));
 			return false;
 		}
-		if (!admin && !profile.getElements().isEmpty() && !sender.hasPermission("bending.command.rechoose")) {
+		if (gate == 2) {
 			ChatUtil.sendBrandingMessage(sender, noPermissionMessage);
 			return false;
 		}
-		if (!admin && !exempt((Player) sender) && profile.isOnCooldown("ChooseElement")) {
+		if (gate == 3) {
 			ChatUtil.sendBrandingMessage(sender, UiColors.WARNING + onCooldown.replace("%cooldown%",
 					TimeUtil.formatTime(profile.getCooldown("ChooseElement") - System.currentTimeMillis())));
 			return false;
@@ -141,7 +173,10 @@ public class ChooseCommand extends BendingCommand {
 	}
 
 	void confirm(Player player, BendingPlayer profile, Element element, BooleanSupplier current) {
-		if (current.getAsBoolean() && hasPermission(player) && hasPermission(player, element.getName().toLowerCase(Locale.ROOT))) {
+		var liveBranch154 = BloodGate.ChooseCommand_confirm_branch1.observe(current.getAsBoolean());
+		if (liveBranch154.probe == 2) liveBranch154 = liveBranch154.observe(hasPermission(player));
+		if (liveBranch154.probe == 3) liveBranch154 = liveBranch154.observe(hasPermission(player, element.getName().toLowerCase(Locale.ROOT)));
+		if (liveBranch154.accept()) {
 			choose(player, profile, element, false, current);
 		}
 	}
@@ -157,14 +192,23 @@ public class ChooseCommand extends BendingCommand {
 				&& (exempt(online) || !profile.isOnCooldown("ChooseElement"))) && current.getAsBoolean())) return;
 		if (!currentProfile(sender, profile)) return;
 		// Only a committed change starts recovery. A cancelled choice leaves the old deadline intact.
-		if (exempt(online)) {
-			if (profile.isOnCooldown("ChooseElement")) profile.removeCooldown("ChooseElement");
-		} else if (cooldown > 0) {
+		boolean exempt = exempt(online);
+		int plan = BloodRules.choices_commit(exempt, exempt && profile.isOnCooldown("ChooseElement"), cooldown,
+				online != null, online == sender, element == Element.AIR || element == Element.EARTH);
+		int recovery = plan % 10;
+		if (recovery == 1) profile.removeCooldown("ChooseElement");
+		if (recovery >= 2) {
 			profile.addCooldown("ChooseElement", cooldown, true);
-			if (online == null && com.projectsevenhavens.ProjectSevenHavens.isDatabaseCooldownsEnabled()) profile.saveCooldowns();
+			var liveBranch155 = BloodGate.ChooseCommand_choose_branch1.observe(recovery == 3);
+			if (liveBranch155.probe == 2) liveBranch155 = liveBranch155.observe(com.projectsevenhavens.ProjectSevenHavens.isDatabaseCooldownsEnabled());
+			if (liveBranch155.accept()) profile.saveCooldowns();
 		}
-		boolean vowel = element == Element.AIR || element == Element.EARTH;
-		String message = online == sender ? (vowel ? chosenAE : chosenCFW) : (vowel ? chosenOtherAE : chosenOtherCFW);
+		String message = switch (plan / 10) {
+			case 0 -> chosenCFW;
+			case 1 -> chosenAE;
+			case 2 -> chosenOtherCFW;
+			default -> chosenOtherAE;
+		};
 		ChatUtil.sendBrandingMessage(sender, UiColors.POSITIVE + message
 				.replace("{target}", UiColors.LINK + profile.getName() + UiColors.POSITIVE)
 				.replace("{element}", element + element.getType().getBender() + UiColors.POSITIVE));
@@ -176,20 +220,25 @@ public class ChooseCommand extends BendingCommand {
 
 	@Override
 	protected List<String> getTabCompletion(final CommandSender sender, final List<String> args) {
-		if (args.size() >= 2 || !sender.hasPermission("bending.command.choose") && !sender.hasPermission("bending.admin.choose")) {
+		var liveBranch156 = BloodGate.ChooseCommand_getTabCompletion_branch1.observe(args.size() >= 2);
+		if (liveBranch156.probe == 2) liveBranch156 = liveBranch156.observe(sender.hasPermission("bending.command.choose"));
+		if (liveBranch156.probe == 3) liveBranch156 = liveBranch156.observe(sender.hasPermission("bending.admin.choose"));
+		if (liveBranch156.accept()) {
 			return new ArrayList<>();
 		}
 
 		final List<String> l = new ArrayList<String>();
-		if (args.size() == 0) {
-
+		int tab = BloodRules.choices_tab(1, args.size(), sender instanceof Player,
+				!args.isEmpty() && sender.hasPermission("bending.admin.choose"), false, false);
+		if (tab == 1) {
 			for (final Element e : Element.getAllElements()) {
-				if (e != Element.GLOBAL && e != Element.AVATAR && (sender.hasPermission("bending.admin.choose")
-						|| sender.hasPermission("bending.command.choose." + e.getName().toLowerCase(Locale.ROOT)))) l.add(e.getName());
+				var liveBranch157 = BloodGate.ChooseCommand_getTabCompletion_branch2.observe(e != Element.GLOBAL);
+				if (liveBranch157.probe == 2) liveBranch157 = liveBranch157.observe(e != Element.AVATAR);
+				if (liveBranch157.probe == 3) liveBranch157 = liveBranch157.observe(sender.hasPermission("bending.admin.choose"));
+				if (liveBranch157.probe == 4) liveBranch157 = liveBranch157.observe(sender.hasPermission("bending.command.choose." + e.getName().toLowerCase(Locale.ROOT)));
+				if (liveBranch157.accept()) l.add(e.getName());
 			}
-		} else {
-			if (sender.hasPermission("bending.admin.choose")) l.addAll(getOnlinePlayerNames(sender));
-		}
+		} else if (tab == 2) l.addAll(getOnlinePlayerNames(sender));
 		return l;
 	}
 }

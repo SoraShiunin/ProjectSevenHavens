@@ -1,0 +1,272 @@
+// Crossing solid ice starts just past the first blocking face returned
+// by openReach. A completely open ray cannot start a passage.
+pub fn skating_focus(reach: f64, dx: f64, dy: f64, dz: f64, mut offset: [f64]) -> bool {
+    if reach >= 6.0 { return false }
+    let distance = if reach + 0.002 > 6.0 { 6.0 } else { reach + 0.002 }
+    offset[0] = dx * distance
+    offset[1] = dy * distance
+    offset[2] = dz * distance
+    true
+}
+
+// On the deadline a valid seed gets its last sweep before expiring.
+// The cutoff applies to old pockets even on ticks that skip expansion.
+pub fn skating_walk(tick: i64, seed: bool, delay: i32, x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, overhead: i32, radius: f64, points: [i32], mut cutoff: [i64], mut actions: [i32]) -> i32 {
+    if seed && tick > 20 { return -1 }
+    let period = (wave_pace(4.0, 17, true) + 0.5).to_i64()
+    let sweep = winter_walk(tick, period, seed, 20, delay, x, y, z, bx, by, bz, overhead, radius, points, mut cutoff, mut actions)
+    if seed { return 1 }
+    if sweep { 2 } else { 0 }
+}
+
+// Compute an entire frontier together. Keep the original N/E/S/W/U/D
+// order and flatten only geometry. A separate row belongs to each pocket,
+// allowing the host to stop one row on exposure loss after opening a cell.
+pub fn skating_neighbors(x: f64, y: f64, z: f64, bx: i32, by: i32, bz: i32, ceiling: i32, radius: f64, pockets: [i32], mut rows: [i32]) -> i32 {
+    let count = pockets.len() / 3
+    let r2 = radius * radius
+    for i in 0..count {
+        let start = i * 7
+        let n: u64 = 0
+        for direction in 0..6 {
+            let a = pockets[i * 3] + (if direction == 1 { 1 } else if direction == 3 { -1 } else { 0 })
+            let b = pockets[i * 3 + 1] + (if direction == 4 { 1 } else if direction == 5 { -1 } else { 0 })
+            let c = pockets[i * 3 + 2] + (if direction == 0 { -1 } else if direction == 2 { 1 } else { 0 })
+            let square = hail_square(a.to_f64() + 0.5 - x, b.to_f64() + 0.5 - y, c.to_f64() + 0.5 - z)
+            if square <= r2 || (a == bx && c == bz && b >= by && b <= ceiling) {
+                n += 1
+                rows[start + n] = direction.to_i32()
+            }
+        }
+        rows[start] = n.to_i32()
+    }
+    count.to_i32()
+}
+
+// A bridge may reconnect only after its first payment. After a successful
+// intake, skip the connection probe and spend the same tick's tread credit.
+// -1 missing source, 0 wait, 1 build, 2 gather, 3 reconnect, 4 release first.
+pub fn skating_bridge(connected: bool, paid: bool, gathering: bool, tick: i64, mut cadence: [i64]) -> i32 {
+    if !connected {
+        if !paid { return -1 }
+        if gathering { return 4 }
+        return 3
+    }
+    if gathering { return 2 }
+    if wave_due(mut cadence, tick, 50, 17) { 1 } else { 0 }
+}
+
+// Only the first draw checks the original slot and ground. Subsequent
+// treads only require the height and displacement limits.
+pub fn skating_stride(square: f64, y: f64, height: i32, paid: bool) -> i32 {
+    if square > 9.0 || std.f64.abs(y - height.to_f64() - 1.0) > 2.25 { return -1 }
+    if paid { 1 } else { 0 }
+}
+
+// Compute the final endpoint from the source cap. The first loft still
+// uses the source rotation and a lateral approach uses the player's.
+pub fn skating_inlet(x: f64, y: f64, z: f64, sx: i32, sy: i32, sz: i32, below: bool, unstarted: bool, mut target: [f64]) -> i32 {
+    let a = sx.to_f64() + 0.5
+    let b = sy.to_f64() + 0.92
+    let c = sz.to_f64() + 0.5
+    let approach = frost_inlet(a - x, b - y, c - z, 1.31, below, unstarted, mut target)
+    if approach == 2 {
+        target[2] = z + target[1]
+        target[1] = y + 0.45
+        target[0] = x + target[0]
+    } else {
+        target[0] = a
+        target[1] = if approach == 1 { b + 0.5 } else { b }
+        target[2] = c
+    }
+    approach
+}
+
+// Identical footprints are used by lowering and placement. A lowering
+// probe inspects both old cells even if a different surface is now closer.
+pub fn skating_row(x: i32, z: i32, y: i32, dx: i32, dz: i32, surface: i32, lowering: bool, lifetime: i32, tick: i64, mut row: [i64]) -> i32 {
+    if !lowering && y > surface + 1 { return 0 }
+    row[0] = x.to_i64()
+    row[1] = z.to_i64()
+    row[2] = (x - dz).to_i64()
+    row[3] = (z + dx).to_i64()
+    row[4] = lifetime.to_i64() * 50
+    row[5] = if tick % 3 == 0 { 1 } else { 0 }
+    2
+}
+
+// Keep hand, preview and launch in the same frame. Each row gives the
+// blade center, tip, line from eye to tip, and its backward clearance ray.
+pub fn skating_hand(x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, mut hand: [f64]) -> i32 {
+    hand[0] = x + dx * 0.55
+    hand[1] = y + dy * 0.55 - 0.35
+    hand[2] = z + dz * 0.55
+    3
+}
+
+pub fn skating_blades(sprint: bool, pitch: f64, sx: f64, sz: f64, dx: f64, dy: f64, dz: f64, sine: f64, cosine: f64, x: f64, y: f64, z: f64, mut layout: [f64]) -> i32 {
+    let factor = winter_blades(sprint, pitch, sx, sz, dx, dy, dz, sine, cosine, mut layout)
+    layout[5] = factor
+    let hx = layout[0]
+    let hz = layout[1]
+    let axes = skating_hand(x, y, z, dx, dy, dz, mut layout)
+    for i in 0..3 {
+        for j in 0..axes.to_u64() {
+            let side = if j == 0 { hx } else if j == 2 { hz } else { 0.0 }
+            let eye = if j == 0 { x } else if j == 2 { z } else { y }
+            let p = 15 + i * 12 + j
+            let axis = layout[6 + i * 3 + j]
+            layout[p] = if i == 0 { layout[j] - side } else if i == 2 { layout[j] + side } else { layout[j] }
+            layout[p + 3] = layout[p] + axis * 0.215
+            layout[p + 6] = layout[p + 3] - eye
+            layout[p + 9] = axis * -0.215
+        }
+    }
+    3
+}
+
+// Slot and binding checks happen first. A punch may only reach this
+// gate after formation. Sneak release then leaves the paid preview intact.
+pub fn skating_holding(tick: i64, formed: bool, punch: bool) -> i32 {
+    if tick >= 400 { return -1 }
+    if punch || formed { return 1 }
+    0
+}
+
+// Clearance must be rechecked even when the preview was previously clear.
+pub fn skating_claws(tick: i64, charge: i32, formed: bool, paths: bool, launch: bool, reach: f64, mut layout: [f64]) -> i32 {
+    if !paths { return -1 }
+    if launch {
+        layout[5] = std.num.clamp(reach, 1.0, 24.0) * layout[5]
+        return 4
+    }
+    winter_claws(tick, charge, formed)
+}
+
+// Use the largest cast id among launched and permitted streams. Preserve
+// encounter order on ties and include negative ids after a wraparound.
+pub fn skating_stream(ids: [i32]) -> i32 {
+    let choice: i32 = -1
+    let highest: i32 = 0
+    for i in 0..ids.len() {
+        if choice < 0 || ids[i] > highest {
+            highest = ids[i]
+            choice = i.to_i32()
+        }
+    }
+    choice
+}
+
+// The 100-tick limit applies only while a shot is in transit. Successful
+// contact consumes the arm once and starts a fresh, independent cuff clock.
+pub fn skating_contact(armed: bool, matching: bool, duration: i32) -> i32 {
+    if !armed || !matching { return -1 }
+    std.num.clamp(duration, 1, 200)
+}
+
+// The source may be retained slightly beyond the initial selection reach.
+// Selection expiry and the lifetime of the paid shelf are separate clocks.
+pub fn skating_shelf_limits(selection: f64, distance: f64, timeout: i32, duration: i32, mut limits: [f64]) -> f64 {
+    limits[0] = std.num.clamp(selection, 1.0, 16.0)
+    limits[1] = std.num.clamp(distance, 1.0, 12.0)
+    limits[2] = std.num.clamp(timeout, 1, 200).to_f64()
+    limits[3] = std.num.clamp(duration, 20, 600).to_f64()
+    let leash = limits[0] + 0.87
+    leash * leash
+}
+
+// For a punch, ignore an existing shelf or a draw already in flight.
+// For a tick, delegate the live shelf and warning clocks. A portable
+// source follows the caster on each refresh until a wall is selected.
+pub fn skating_shelf(punch: bool, held: bool, aimed: bool, portable: bool, tick: i64, timeout: i32, formed: i64, duration: i32) -> i32 {
+    if punch {
+        if aimed || !held { return 0 }
+        if tick >= timeout.to_i64() { return -1 }
+        return 1
+    }
+    let phase = glacier_shelf(held, aimed, tick, timeout, formed, duration)
+    if phase == 1 && portable { return 5 }
+    phase
+}
+
+// A direct route and a caster-assisted route both consume the source
+// exit first. Portable draws instead go straight from bottle to shelf.
+pub fn skating_route(tick: i64, launched: i64, portable: bool, leaving: bool, via: bool) -> i32 {
+    if tick == launched { return 0 }
+    if portable { return 4 }
+    if leaving { return 1 }
+    if via { return 2 }
+    3
+}
+
+pub fn skating_headroom(x: i32, y: i32, z: i32, mut bounds: [f64]) -> f64 {
+    bounds[0] = x.to_f64() + 0.001
+    bounds[1] = y.to_f64() + 1.001
+    bounds[2] = z.to_f64() + 0.001
+    bounds[3] = x.to_f64() + 0.999
+    bounds[4] = y.to_f64() + 2.999
+    bounds[5] = z.to_f64() + 0.999
+    -0.0001
+}
+
+pub fn skating_outline(mut offsets: [f64]) -> i32 {
+    for i in 0..4 {
+        let d = i.to_f64() * 0.24 - 0.48
+        for edge in 0..4 {
+            let p = (i * 4 + edge) * 3
+            offsets[p] = if edge == 0 { d } else if edge == 1 { 0.48 } else if edge == 2 { -d } else { -0.48 }
+            offsets[p + 1] = 0.47
+            offsets[p + 2] = if edge == 0 { -0.48 } else if edge == 1 { d } else if edge == 2 { 0.48 } else { -d }
+        }
+    }
+    16
+}
+
+// The center of an even arch is its first right-hand column. Heights
+// are clamped against the minimum before projecting the cosine profile.
+pub fn skating_arch(nx: f64, nz: f64, minimum: i32, height: i32, reach: f64, profile: [f64], mut columns: [i32]) -> f64 {
+    let low = std.num.clamp(minimum, 1, 24)
+    let high = std.num.clamp(height, low, 24)
+    if !frost_wall(nx, nz, low, high, profile, mut columns) { return -1.0 }
+    reach + profile.len().to_f64()
+}
+
+// Opening gets one immediate cadence attempt. Once active, settle expiry
+// before growth credit. On completed growth check for a same-tick warning.
+pub fn skating_wall(opening: bool, advanced: bool, row: i32, top: i32, empty: bool, live: bool, age: i64, duration: i32, warned: i64, mut cadence: [i64]) -> i32 {
+    let ready = live && top > 0 && row >= top && !empty
+    let phase: i32 = if opening { 2 } else { winter_wall(row, top, empty, ready, age, duration, warned, advanced) }
+    if phase == 2 {
+        if !wave_due(mut cadence, age, 50, 17) { return 0 }
+    }
+    phase
+}
+
+// For each surviving block, both sides of the dominant normal emit a
+// pulse. The first pulse has more snow and may creak once on a clear face.
+pub fn skating_warning(size: i32, nx: f64, nz: f64, first: bool, mut indices: [i32], mut offsets: [f64]) -> i32 {
+    let axis = winter_warning(size, nx, nz, mut indices)
+    let across = axis > 0
+    offsets[0] = if across { -0.54 } else { 0.0 }
+    offsets[1] = if across { 0.0 } else { -0.54 }
+    offsets[2] = if across { 0.54 } else { 0.0 }
+    offsets[3] = if across { 0.0 } else { 0.54 }
+    offsets[4] = if across { 0.0 } else { 0.2 }
+    offsets[5] = if across { 0.2 } else { 0.0 }
+    indices[6] = if first { 4 } else { 2 }
+    if across { axis } else { -axis }
+}
+
+// Keep the full ray for the host's clearance callback and the separate
+// unit vector for launching. The callback may consume its input vector.
+pub fn skating_faces(x: f64, y: f64, z: f64, cells: [f64], mut rays: [f64], mut ids: [i32], mut paths: [f64]) -> i32 {
+    let faces = winter_faces(x, y, z, cells, mut rays, mut ids)
+    for i in 0..faces.to_u64() {
+        let p = i * 4
+        let distance = std.f64.sqrt(rays[p])
+        for j in 0..3 {
+            paths[i * 3 + j] = rays[p + 1 + j] / distance
+        }
+    }
+    faces
+}
