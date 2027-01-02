@@ -21,6 +21,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.block.BlockIgniteEvent;
 import org.bukkit.util.Vector;
 
+import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.ComboAbility;
 import com.projectsevenhavens.ability.FireAbility;
 import com.projectsevenhavens.ability.util.Stamina;
@@ -38,6 +39,7 @@ import com.projectsevenhavens.wilds.Wilds;
 abstract class FlameCast extends FireAbility {
     private record Opening(UUID player, Class<?> type) {}
     private static final Set<Opening> OPENING = new HashSet<>();
+    private static final double STEP_EPSILON = 1e-6;
     enum Step { OPEN, SOLID, WET, DENIED }
 
     Location at;
@@ -132,11 +134,15 @@ abstract class FlameCast extends FireAbility {
     }
 
     final boolean open(Location point) {
+        return open(point, false);
+    }
+
+    private boolean open(Location point, boolean shot) {
         var policy = BloodGate.FlameCast_open;
         while (policy.probe > 0) {
             policy = policy.observe(switch (policy.probe) {
                 case 1 -> permitted(point);
-                case 2 -> point.getBlock().isPassable();
+                case 2 -> point.getBlock().isPassable() || shot && GeneralMethods.projectileClear(point, STEP_EPSILON);
                 case 3 -> wet(point.getBlock());
                 default -> throw new IllegalStateException("Unknown cast observation");
             });
@@ -205,9 +211,10 @@ abstract class FlameCast extends FireAbility {
         if (gate1281.accept()) return Step.DENIED;
         Vector delta = to.toVector().subtract(from.toVector());
         double length = BloodRules.blazejet_ray(delta.getX(), delta.getY(), delta.getZ(), false, obstacle);
-        Block cell = length == 0 ? null : BlockSource.fireObstacle(from,
+        Block hit = length == 0 ? null : BlockSource.fireObstacle(from,
                 new Vector(obstacle[0], obstacle[1], obstacle[2]), length);
-        if (cell == null) cell = to.getBlock();
+        // A clear ray can end in the empty part of a stair. Keep checking that cell for water and reactions.
+        Block cell = hit == null ? to.getBlock() : hit;
         var gate1282 = BloodGate.FlameCast_step_gate2.observe(cell.equals(to.getBlock()));
         if (gate1282.probe == 2) gate1282 = gate1282.observe(permitted(cell.getLocation().add(.5, .5, .5)));
         if (gate1282.accept()) return Step.DENIED;
@@ -219,14 +226,14 @@ abstract class FlameCast extends FireAbility {
             return Step.WET;
         }
         if (TerrainReactions.snow(cell.getType())) TerrainReactions.thaw(this, cell);
-        if (!cell.isPassable()) {
+        if (!cell.isPassable() && (hit != null || !GeneralMethods.projectileClear(to, STEP_EPSILON))) {
             var gate1283 = BloodGate.FlameCast_step_gate3.observe(isIce(cell));
             if (gate1283.probe == 2) gate1283 = gate1283.observe(TerrainReactions.thaw(this, cell));
             if (gate1283.accept()) return Step.WET;
             return Step.SOLID;
         }
         if (reactAt(to, part, delta)) return Step.DENIED;
-        return open(to) ? Step.OPEN : Step.DENIED;
+        return open(to, true) ? Step.OPEN : Step.DENIED;
     }
 
     static boolean dryFloor(Block floor) {

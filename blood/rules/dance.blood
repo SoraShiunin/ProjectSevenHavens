@@ -175,6 +175,10 @@ pub fn dance_dragon(tick: i32, total: i32, last: i32, capacity: i32, x: f64, y: 
 // The first span starts at the fixed point of contact. The last reaches the
 // moving head. Mark a broken span in place so earlier probes still run.
 pub fn dance_spine(tick: i32, spans: i32, heat: [f64], route: [f64], sx: f64, sy: f64, sz: f64, hx: f64, hy: f64, hz: f64, mut frame: [f64], mut rays: [f64]) -> i32 {
+    // united_spine replaces each flight interpolation fraction with a width.
+    // Keep the original fractions after the six-value rays for a terrain retry.
+    let saved = spans.to_u64()*6
+    for i in 1..spans.to_u64() { rays[saved+i] = frame[11+i*8] }
     united_spine(tick,spans,heat,route,mut frame)
     let x = sx
     let y = sy
@@ -207,6 +211,19 @@ pub fn dance_spine(tick: i32, spans: i32, heat: [f64], route: [f64], sx: f64, sy
         z = tz
     }
     spans
+}
+
+// Only a dry obstacle on the decorative curl can request a second trace.
+// Retain the sampled turns, anchor and tip. Never shortcut a bend with a
+// straight ray from the anchor to the head.
+pub fn dance_uncurl(spans: i32, curled: bool, removed: bool, liquid: bool, water: bool, mut frame: [f64], rays: [f64]) -> bool {
+    if spans < 2 || !curled || removed || liquid || water { return false }
+    let saved = spans.to_u64()*6
+    for i in 1..spans.to_u64() {
+        frame[8+i*8] = 0.0
+        frame[11+i*8] = rays[saved+i]
+    }
+    true
 }
 
 // Display transforms use float arithmetic like JOML. Keep all five poses in

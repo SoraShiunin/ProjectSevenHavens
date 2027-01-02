@@ -10,5 +10,5 @@ Contains adapted Spirits code and mechanics.
 Credits: Numin, StrangeOne101, Darkermoon, Pride, and Spirits contributors.
 Original source credits and notices remain with the corresponding local code.
 
-The included Windows and Linux x64 libraries were compiled with Blood 0.0.25.
+The included Windows and Linux x64 libraries were compiled with Blood 0.0.30.
 Blood and third-party notices are in META-INF/licenses/Blood/.

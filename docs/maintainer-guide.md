@@ -6,17 +6,19 @@ ProjectSevenHavens is a standalone Minecraft Java server plugin for elemental be
 
 ## Build
 
-Use an x64 JDK 25, Maven 3.9.9, Python 3.10+ and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). The compiler version matters. Install the matching Blood toolchain for each host and follow its [Windows](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md) or [Linux](https://github.com/anomalyco/blood/blob/v0.0.25/README.md#get-started) setup. Have `blood`, Python and Maven on PATH.
+Use an x64 JDK 25, Maven 3.9.9, Python 3.10+ and [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30). Follow the [Windows](https://github.com/anomalyco/blood/blob/v0.0.30/docs/windows-bootstrap.md) or [Linux](https://github.com/anomalyco/blood/blob/v0.0.30/README.md#get-started) setup for each build host. Put `blood`, Python and Maven on PATH. Confirm `blood --version` reports 0.0.30 and `mvn -version` reports Java 25.
 
 1. Check out the **same revision** on Windows x64 and Linux x64 with glibc. Run `python build.py native` from the repository root on each. Use `python3` if that is the Python 3 command on Linux. Blood emits `target/native/havens.dll` on Windows and `target/native/libhavens.so` on Linux. The build defaults to generic x86-64.
-2. Collect both files in the same `target/native/` directory on the packaging host. Only use libraries built from this checkout. Repeat both native builds if the rules or exported calls change.
-3. Run `python build.py package`. Install only the shaded `target/ProjectSevenHavens-2.0.0.jar`. The [release page](https://github.com/SoraShiunin/ProjectSevenHavens/releases) also has ready-to-install builds.
+2. Collect both files in the same `target/native/` directory on the packaging host. Rebuild both whenever the compiler, rules or exported calls change.
+3. Run `python build.py package` from the repository root. [Install](../README.md#installation) only the shaded `target/ProjectSevenHavens-2.0.1.jar`. Published builds are on the [release page](https://github.com/SoraShiunin/ProjectSevenHavens/releases).
 
-[build.py](../build.py) stages the Java sources and runs [bindings.py](../blood/bindings.py) to generate the native package, rule tables and Java foreign function bindings. The [core](../blood/core), [rules](../blood/rules) and [decision tables](../blood/decisions) are the editable Blood source. Calling Maven alone skips generation. To pass Maven options, put them after `--` and use absolute paths for local settings or repositories. For [cross-compilation](https://github.com/anomalyco/blood/blob/v0.0.25/docs/targets.md), supply the target toolchain and use `python build.py native --target linux-x64` or `--target windows-x64`.
+[build.py](../build.py) stages the Java sources and runs [bindings.py](../blood/bindings.py) to generate the native package, rule tables and Java foreign function bindings. The [core](../blood/core), [rules](../blood/rules) and [decision tables](../blood/decisions) are the editable Blood source. Calling Maven alone skips generation. To pass Maven options, put them after `--` and use absolute paths for local settings or repositories. For [cross-compilation](https://github.com/anomalyco/blood/blob/v0.0.30/docs/targets.md), supply the target toolchain and use `python build.py native --target linux-x64` or `--target windows-x64`.
 
 ### Runtime
 
-Servers need an x64 Java 25 process on Windows or glibc Linux and permission to load native libraries. Put `--enable-native-access=ALL-UNNAMED` before `-jar` in the Java launch command. The plugin extracts only the matching library into its own data directory. That location must allow writing and loading native code. A missing, incompatible or altered file blocks startup. The plugin has no Java fallback for Blood calls. Players can use a vanilla client.
+Start Spigot normally with x64 Java 25, for example `java -jar spigot.jar nogui`. No extra JVM flags or Blood compiler are required on the server. The plugin extracts the matching Windows x64 or Linux x64 (glibc) library into its data directory. **Linux remains untested.** The server must be able to write and load that file. A blocked, missing, incompatible or altered library leaves the plugin disabled. There is no Java fallback. Players can use a vanilla client.
+
+[Java 25 defaults to `warn`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#standard-options-for-java), which permits native access and may print a warning. With `--illegal-native-access=deny`, an unapproved call throws `IllegalCallerException`. If you administer a restricted JVM or want to suppress the warning, you can put `--enable-native-access=ALL-UNNAMED` before `-jar` where host policy permits. This grants access to all unnamed modules, including other classpath plugins. It cannot change filesystem permissions or host restrictions.
 
 Operators can use `/hb` and `/hb details` with the `havensblood.status` permission. Counts show calls since startup. They do not measure speed.
 
@@ -53,7 +55,7 @@ To run just these two checks without Node, compile each harness against the pack
 - **Stamina** needs a separate directory. Before its first boot, copy [the migration fixture](../tests/stamina/migration.yml) to `plugins/ProjectSevenHavens/config.yml`. It sets the old version marker and a custom AirBlast range of 17.75. The check verifies that migration preserves this value before it exercises stamina. An empty config would generate the normal 10.0 range and fail the fixture check.
 - Both harnesses shut down the server. Check the log markers and read any exceptions. The stamina harness uses synthetic players. It cannot verify packet handling, the rendered HUD or MySQL.
 
-See the [latest release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/latest) for the tested artifact and checksum. The [1.0 verification record](november18-parity.md#verification) and [Wave 173 baseline](avatarwilds-parity.md#verification-record) cover earlier builds.
+See the [latest release](https://github.com/SoraShiunin/ProjectSevenHavens/releases/latest) for the packaged JAR, checksum and verification scope. The [1.0 verification record](november18-parity.md#verification) and [Wave 173 baseline](avatarwilds-parity.md#verification-record) cover earlier builds.
 
 ## Issues and pull requests
 

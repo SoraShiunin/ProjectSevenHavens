@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,14 @@ def native(stage: Path, target: str | None) -> None:
     lib = LIBRARIES[target]
     env = os.environ.copy()
     env.setdefault("BLOOD_CPU", "generic")
+    env.setdefault("BLOOD_OFFLINE", "1")
+    manifest = (stage / "havens/package.blood").read_text(encoding="utf-8")
+    pin = re.search(r'^\s*toolchain:\s*"([^"]+)"', manifest, re.MULTILINE)
+    if not pin:
+        raise SystemExit("Missing Blood compiler version in blood/core/package.blood")
+    compiler = subprocess.check_output(["blood", "--version"], cwd=stage / "havens", env=env, text=True)
+    if compiler.split()[:2] != ["blood", pin[1]]:
+        raise SystemExit(f"Use Blood {pin[1]} for this revision. Found {compiler.strip()}")
     subprocess.run(["blood", "build", "havens", "--emit", "cdylib", "--target", target,
                     "--emit-header", str(stage / "havens.h"), "-o", str(stage / lib)],
                    cwd=stage / "havens", env=env, check=True)
@@ -75,6 +84,8 @@ def package(stage: Path, maven_args: list[str]) -> None:
             if z.read(lib) != (NATIVE / lib).read_bytes():
                 raise SystemExit(f"Packaged library mismatch for {lib}")
         for required in ("META-INF/NOTICE.txt", "META-INF/licenses/Blood/LICENSE",
+                         "META-INF/licenses/Blood/THIRD-PARTY-NOTICES.md",
+                         "META-INF/licenses/Blood/UNICODE-LICENSE.txt",
                          "com/projectsevenhavens/ProjectSevenHavens.class",
                          "com/projectsevenhavens/util/BloodRules.class"):
             z.getinfo(required)

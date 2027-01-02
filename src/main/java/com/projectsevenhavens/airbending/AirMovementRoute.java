@@ -20,6 +20,15 @@ import com.projectsevenhavens.util.ProjectileContact;
 public final class AirMovementRoute {
     private AirMovementRoute() {}
 
+    /** Only a collision with a block shape counts as a physical obstruction. */
+    public enum Clearance {
+        CLEAR, BLOCKED, DENIED;
+
+        private static Clearance require(boolean allowed) {
+            return allowed ? CLEAR : DENIED;
+        }
+    }
+
     static boolean loaded(Location point) {
         if (point == null || !Double.isFinite(point.getX()) || !Double.isFinite(point.getZ()) || !Double.isFinite(point.getY())) return false;
         var world = point.getWorld();
@@ -28,7 +37,11 @@ public final class AirMovementRoute {
     }
 
     public static boolean clear(CoreAbility ability, Location start, Vector motion, double radius) {
-        return clear(ability, null, start, motion, radius);
+        return clearance(ability, start, motion, radius) == Clearance.CLEAR;
+    }
+
+    public static Clearance clearance(CoreAbility ability, Location start, Vector motion, double radius) {
+        return check(ability, null, start, motion, radius, true, false, null);
     }
 
     public static boolean clearGust(CoreAbility ability, Location start, Vector motion, double radius) {
@@ -110,7 +123,7 @@ public final class AirMovementRoute {
     }
 
     public static boolean permitted(CoreAbility ability, Player rider, Location start, Vector motion) {
-        return check(ability, rider, start, motion, 0, false, false, null);
+        return check(ability, rider, start, motion, 0, false, false, null) == Clearance.CLEAR;
     }
 
     /** Flight passengers must be allowed through the route under their own permissions too. */
@@ -172,7 +185,7 @@ public final class AirMovementRoute {
             return start.clone().add(offsets[i], offsets[i+1], offsets[i+2]);
         }
 
-        boolean open(org.bukkit.World world, Location next, int step, org.bukkit.block.Block source) {
+        Clearance open(org.bukkit.World world, Location next, int step, org.bukkit.block.Block source) {
             int sample = step - first;
             int k = sample * 3;
             BoundingBox box = BoundingBox.of(next.toVector(), radius, radius, radius);
@@ -182,25 +195,25 @@ public final class AirMovementRoute {
             if (liveBranch31.probe == 2) liveBranch31 = liveBranch31.observe(next.getY() != sy + offsets[k+1]);
             if (liveBranch31.probe == 3) liveBranch31 = liveBranch31.observe(next.getZ() != sz + offsets[k+2]);
             if (liveBranch31.accept()) {
-                if (!BloodRules.forcecone_cells(next.getX(), next.getY(), next.getZ(), radius, sample, cells)) return false;
+                if (!BloodRules.forcecone_cells(next.getX(), next.getY(), next.getZ(), radius, sample, cells)) return Clearance.DENIED;
             }
             int j = 9 + sample * 6;
             for (int x = cells[j]; x <= cells[j+1]; x++) {
                 for (int z = cells[j+2]; z <= cells[j+3]; z++) {
-                    if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                    if (!world.isChunkLoaded(x >> 4, z >> 4)) return Clearance.DENIED;
                     for (int y = Math.max(world.getMinHeight(), cells[j+4]); y <= cells[j+5]; y++) {
                         var gate168 = BloodGate.AirMovementRoute_open_gate1.observe(y < world.getMinHeight());
                         if (gate168.probe == 2) gate168 = gate168.observe(y >= world.getMaxHeight());
-                        if (gate168.accept()) return false;
+                        if (gate168.accept()) return Clearance.DENIED;
                         var block = world.getBlockAt(x, y, z);
                         var gate169 = BloodGate.AirMovementRoute_open_gate2.observe(source != null);
                         if (gate169.probe == 2) gate169 = gate169.observe(source.equals(block));
                         if (gate169.accept()) continue;
-                        if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return false;
+                        if (block.getCollisionShape().overlaps(box.clone().shift(-x, -y, -z))) return Clearance.BLOCKED;
                     }
                 }
             }
-            return true;
+            return Clearance.CLEAR;
         }
     }
 
@@ -219,35 +232,35 @@ public final class AirMovementRoute {
 
     private static boolean clear(CoreAbility ability, Player rider, Location start, Vector motion, double radius,
                                  boolean gust, org.bukkit.block.Block source) {
-        return check(ability, rider, start, motion, radius, true, gust, source);
+        return check(ability, rider, start, motion, radius, true, gust, source) == Clearance.CLEAR;
     }
 
-    private static boolean check(CoreAbility ability, Player rider, Location start, Vector motion,
-                                 double radius, boolean physical, boolean gust, org.bukkit.block.Block source) {
-        if (start == null || motion == null) return false;
+    private static Clearance check(CoreAbility ability, Player rider, Location start, Vector motion,
+                                   double radius, boolean physical, boolean gust, org.bukkit.block.Block source) {
+        if (start == null || motion == null) return Clearance.DENIED;
         var world = start.getWorld();
-        if (world == null) return false;
+        if (world == null) return Clearance.DENIED;
         Path path = new Path(start, motion, radius, physical, gust, rider != null);
-        if (path.steps == 0) return false;
+        if (path.steps == 0) return Clearance.DENIED;
         Location previous = start;
         for (int step = 0; step <= path.steps; step++) {
             Location next = path.point(step);
             int end = path.cells[step == 0 ? 0 : 1];
             for (int i = 2; i < end; i++) {
-                boolean allowed = switch (path.cells[i]) {
-                    case 1 -> loaded(next);
-                    case 2 -> loaded(next.clone().subtract(radius, radius, radius));
-                    case 3 -> loaded(next.clone().add(radius, radius, radius));
-                    case 4 -> !GeneralMethods.isRegionProtectedFromBuild(ability, next);
-                    case 5 -> !RegionProtection.isRegionProtected(rider, next, ability);
-                    case 6 -> clearGustCorner(previous, next);
+                Clearance result = switch (path.cells[i]) {
+                    case 1 -> Clearance.require(loaded(next));
+                    case 2 -> Clearance.require(loaded(next.clone().subtract(radius, radius, radius)));
+                    case 3 -> Clearance.require(loaded(next.clone().add(radius, radius, radius)));
+                    case 4 -> Clearance.require(!GeneralMethods.isRegionProtectedFromBuild(ability, next));
+                    case 5 -> Clearance.require(!RegionProtection.isRegionProtected(rider, next, ability));
+                    case 6 -> Clearance.require(clearGustCorner(previous, next));
                     case 7 -> path.open(world, next, step, source);
                     default -> throw new IllegalStateException("Unknown air route check");
                 };
-                if (!allowed) return false;
+                if (result != Clearance.CLEAR) return result;
             }
             if (step != 0) previous = next;
         }
-        return true;
+        return Clearance.CLEAR;
     }
 }

@@ -58,12 +58,12 @@ function selectSuites(args) {
 const selected = selectSuites(process.argv.slice(2));
 const displayCoverage = process.env.PSH_TEST_DISPLAY_COVERAGE === '1';
 const target = path.resolve(__dirname, '../target');
-const pluginVersion = '2.0.0';
+const pluginVersion = '2.0.1';
 const bloodVersion = '0.5.1';
 const plugin = path.join(target, `ProjectSevenHavens-${pluginVersion}.jar`);
 const javaArgs = [
   '-Xms192M', '-Xmx1088M', '-XX:+UseSerialGC', '-XX:ActiveProcessorCount=3', '-XX:TieredStopAtLevel=1',
-  '--enable-native-access=ALL-UNNAMED', '-Dfile.encoding=UTF-8', '-Duser.language=en', '-Duser.country=US',
+  '-Dfile.encoding=UTF-8', '-Duser.language=en', '-Duser.country=US',
   '-Dhttp.proxyHost=127.0.0.1', '-Dhttp.proxyPort=1', '-Dhttps.proxyHost=127.0.0.1', '-Dhttps.proxyPort=1',
   '-jar', 'spigot.jar', 'nogui',
 ];

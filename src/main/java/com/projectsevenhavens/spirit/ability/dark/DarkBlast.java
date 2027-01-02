@@ -16,7 +16,10 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
 import com.projectsevenhavens.GeneralMethods;
+import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirShield;
 import com.projectsevenhavens.attribute.Attribute;
+import com.projectsevenhavens.util.BlockSource;
 import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.ProjectileVisual;
@@ -177,27 +180,39 @@ public class DarkBlast extends DarkAbility {
         Location previous = location.clone();
         if (!advanceShot(direction, initialBlastSpeed, null)) { remove(); return; }
 
-        if (blocked(blast)) { remove(); return; }
-        genericBlast(blast, select);
-
         double[] contact = new double[2];
         var decision846 = BloodGate.DarkBlast_firstShot_decision1.observe(BloodRules.finalmalady_contact(origin.distance(blast), range, blastRadius, CORE_RADIUS, contact));
-        if (decision846.probe == 2) decision846 = decision846.observe(GeneralMethods.isSolid(blast.getBlock()));
-        if (decision846.probe == 3) decision846 = decision846.observe(blast.getBlock().isLiquid());
+        if (decision846.probe == 2) decision846 = decision846.observe(blocked(previous, blast));
+        if (decision846.probe == 3) decision846 = decision846.observe(isRemoved());
         if (decision846.accept()) {
             remove();
             return;
         }
 
-        for (Entity target : ProjectileContact.between(this, previous, blast, contact[1])) {
-            if (target instanceof LivingEntity living && DarkInputs.opponent(this, living)) {
-                if (select) { this.target = living; break; }
-                if (!DamageHandler.damageEntityConfirmed(living, damage, this)) continue;
-                player.getWorld().spawnParticle(Particle.DRAGON_BREATH, target.getLocation().add(0, 1, 0), 10, 0, 0, 0,0,  0.2f);
-                remove();
-                return;
+        for (Entity candidate : ProjectileContact.between(this, previous, blast, contact[1])) {
+            if (!(candidate instanceof LivingEntity living) || !DarkInputs.opponent(this, living)) continue;
+            Location hit = contactPoint(previous, living, contact[1]);
+            if (hit == null) continue;
+            if (!clear(previous, hit)) { remove(); return; }
+            Location end = blast;
+            location = blast = hit;
+            if (select) {
+                this.target = living;
+                break;
             }
+            boolean damaged = DamageHandler.damageEntityConfirmed(living, damage, this);
+            if (isRemoved()) return;
+            if (!damaged) {
+                location = blast = end;
+                continue;
+            }
+            genericBlast(hit, false);
+            player.getWorld().spawnParticle(Particle.DRAGON_BREATH, living.getLocation().add(0, 1, 0), 10, 0, 0, 0,0,  0.2f);
+            remove();
+            return;
         }
+        if (target == null && !clear(previous, blast)) { remove(); return; }
+        genericBlast(blast, select);
         var effectGate291 = BloodGate.DarkBlast_firstShot_effect1.observe(select);
         if (effectGate291.probe == 2) effectGate291 = effectGate291.observe(target != null);
         if (effectGate291.accept()) retireCore();
@@ -208,13 +223,36 @@ public class DarkBlast extends DarkAbility {
         }
     }
 
-    private boolean blocked(Location point) {
+    // Test both the core's path up to entry and the short gap to the real body.
+    // This lets a visible edge connect without reaching through a narrow wall.
+    private Location contactPoint(Location previous, LivingEntity victim, double radius) {
+        var box = victim.getBoundingBox();
+        double d2 = ProjectileContact.entryDistanceSquared(previous, blast, radius, box);
+        Vector step = blast.toVector().subtract(previous.toVector());
+        double[] offset = new double[3];
+        if (BloodRules.knife_contact(step.getX(), step.getY(), step.getZ(), d2, offset) < 0) return null;
+        Location point = previous.clone().add(offset[0], offset[1], offset[2]);
+        if (!BloodRules.halo_lumen_ray(point.getX(), point.getY(), point.getZ(), box.getMinX(),
+                box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(), box.getMaxZ(),
+                Double.POSITIVE_INFINITY, offset)) return null;
+        return clear(point, point.clone().add(offset[0], offset[1], offset[2])) ? point : null;
+    }
+
+    private boolean clear(Location from, Location to) {
+        Vector delta = to.toVector().subtract(from.toVector());
+        double length = delta.length();
+        return AirMovementRoute.clear(this, from, delta, 0)
+                && BlockSource.clearAim(from, length == 0 ? delta : delta.normalize(), length, null)
+                && !to.getBlock().isLiquid() && !isRemoved();
+    }
+
+    private boolean blocked(Location previous, Location point) {
         var policy = BloodGate.DarkBlast_blocked;
         while (policy.probe > 0) {
             policy = policy.observe(switch (policy.probe) {
                 case 1 -> !point.getWorld().isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4);
                 case 2 -> GeneralMethods.isRegionProtectedFromBuild(this, point);
-                case 3 -> com.projectsevenhavens.airbending.AirShield.blocksAttack(this, point);
+                case 3 -> AirShield.blocksAttack(this, previous, point);
                 default -> throw new IllegalStateException("Unknown cast observation");
             });
         }
@@ -236,22 +274,22 @@ public class DarkBlast extends DarkAbility {
             }
             homingLaunched = true;
 
-            if (blocked(blast)) { remove(); return; }
-            player.getWorld().spawnParticle(Particle.WITCH, location, 2, 0.1, 0.1, 0.1, 0);
-
             double[] contact = new double[2];
             var decision847 = BloodGate.DarkBlast_shootHomingBlast_decision1.observe(BloodRules.finalmalady_contact(player.getLocation().distance(target.getLocation()), range, blastRadius, CORE_RADIUS, contact));
             if (decision847.probe == 2) decision847 = decision847.observe(origin.distance(target.getLocation()) > contact[0]);
-            if (decision847.probe == 3) decision847 = decision847.observe(GeneralMethods.isSolid(blast.getBlock()));
-            if (decision847.probe == 4) decision847 = decision847.observe(blast.getBlock().isLiquid());
+            if (decision847.probe == 3) decision847 = decision847.observe(blocked(previous, blast));
+            if (decision847.probe == 4) decision847 = decision847.observe(isRemoved());
             if (decision847.probe == 5) decision847 = decision847.observe(player.isSneaking());
             if (decision847.accept()) {
                 remove();
                 return;
             }
 
-            hasReached = ProjectileContact.touches(previous, blast, contact[1],
-                    target.getBoundingBox());
+            Location hit = contactPoint(previous, target, contact[1]);
+            hasReached = hit != null;
+            if (hasReached) location = blast = hit;
+            if (!clear(previous, blast)) { remove(); return; }
+            player.getWorld().spawnParticle(Particle.WITCH, location, 2, 0.1, 0.1, 0.1, 0);
             if (hasReached) retireCore();
             else {
                 var liveBranch545 = BloodGate.DarkBlast_shootHomingBlast_branch1.observe(core != null);

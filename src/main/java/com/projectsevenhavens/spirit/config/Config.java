@@ -160,8 +160,10 @@ public class Config {
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Combo.Infest.Description", "After executing the combo sequence, you will mark the ground with negatively charged spiritual energy for a duration of time. Monsters can come to this location for strength, but any other entities must beware!", "Leave a dark field. Dark spirits gain strength, speed and protection, monsters gain resistance, and eligible other targets can take damage.");
         refreshStockHelp(config, "Language.Abilities.DarkSpirit.Combo.Infest.Instructions", "Intoxicate (Left Click) > Intoxicate (Left Click) > Intoxicate (Sneak)", "");
 
-        config.addDefault("Language.Abilities.DarkSpirit.Strike.Description", "The most basic ability of an aggressive, unbalanced Spirit is to rush towards their enemy and try to bite them in 1 swift motion. When you activate this ability, you'll see your target zone. If your target zone gets in range of another entity, you'll be rushed over to them an deal damage.");
-        config.addDefault("Language.Abilities.DarkSpirit.Strike.Instructions", "Left-Click to trigger target spectacle");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.Strike.Description", "The most basic ability of an aggressive, unbalanced Spirit is to rush towards their enemy and try to bite them in 1 swift motion. When you activate this ability, you'll see your target zone. If your target zone gets in range of another entity, you'll be rushed over to them an deal damage.",
+                "Send out a dark tendril that catches the first enemy it touches. You rush in to bite in the open. Through up to two blocks of cover, the tendril bites for you.");
+        refreshStockHelp(config, "Language.Abilities.DarkSpirit.Strike.Instructions", "Left-Click to trigger target spectacle",
+                "Punch and steer the growing tendril with your aim. Keep Strike selected until the bite lands.");
         config.addDefault("Language.Errors.ChooseSpirit", "You cannot choose the Spirit element on its own! Please select a Dark or Light Spirit instead!");
 
         //Ability configuration

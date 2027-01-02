@@ -4,9 +4,11 @@
 
 ProjectSevenHavens brings elemental bending, Chi blocking and Spirit powers to Minecraft Java Edition. Bind moves to your hotbar, steer shots in flight and combine attacks with a partner. Players can join with a vanilla client.
 
-[**Watch the 15-second gameplay trailer**](https://github.com/user-attachments/assets/ffdaefa0-c4a8-40d9-93eb-3ca3f27837d8) · [Download 2.0.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v2.0.0) · [Installation](#installation) · [Patch notes](PATCH_NOTES.md)
+[**Watch the 15-second gameplay trailer**](https://github.com/user-attachments/assets/ffdaefa0-c4a8-40d9-93eb-3ca3f27837d8) · [Download 2.0.1](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v2.0.1) · [Installation](#installation) · [Patch notes](PATCH_NOTES.md)
 
-**Server owners upgrading to 2.0.0** need Java 25 with native access enabled. One JAR includes the Blood libraries for Windows x64 and Linux x64 with glibc. **Linux is untested.** If your host cannot load native libraries, the previous [portable Java release, 1.2.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0), remains available for Spigot 26.3.
+**New in 2.0.1** — Strike catches the first enemy its tendril touches and can bite through up to two blocks of cover. Projectiles also pass more reliably through gaps in stairs and other partial blocks.
+
+**Server requirements** — Spigot 26.4.1 or 26.3, Java 25, and Windows x64 or Linux x64 with glibc. **Linux is untested.** Standard Java 25 needs no extra JVM flags. Your host must allow native libraries.
 
 ## Try your first move
 
@@ -43,14 +45,16 @@ Hover over WhistleCall in the Air menu to see how it works. Hold Sneak to call y
 
 ## Installation
 
-Version **2.0.0** targets **Spigot 26.4.1 and 26.3** on **Java 25**. Use a Windows x64 server or a Linux x64 server with glibc. The Linux build has not been tested. Players need no client mod or resource pack.
+Version **2.0.1** targets **Spigot 26.4.1 and 26.3** on **Java 25**. One JAR includes the Blood libraries for Windows x64 and Linux x64 with glibc. **Linux is untested.** Players need no client mod or resource pack.
 
 1. Stop the server. If you’re upgrading, back up your world, plugin data and database. Keep the existing ProjectSevenHavens data folder in place.
-2. Download [`ProjectSevenHavens-2.0.0.jar`](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v2.0.0) and put it in `plugins/`. Remove the previous ProjectSevenHavens JAR so only one copy remains.
-3. Add `--enable-native-access=ALL-UNNAMED` to the server’s Java options **before** `-jar`. Keep your existing server JAR name and memory settings. A minimal launch command is `java --enable-native-access=ALL-UNNAMED -jar spigot.jar nogui`.
-4. Start the server. Run `/b version` to confirm 2.0.0. Operators can run `/hb` to check that Blood is active.
+2. Download [ProjectSevenHavens-2.0.1.jar](https://github.com/SoraShiunin/ProjectSevenHavens/releases/download/v2.0.1/ProjectSevenHavens-2.0.1.jar) and put it in the server’s `plugins/` folder. Remove the previous ProjectSevenHavens JAR so only one copy remains.
+3. Use your normal launcher or run `java -jar spigot.jar nogui` with your server JAR’s filename.
+4. Run `/b version` to confirm 2.0.1. Operators can use `/hb` to check that Blood is active.
 
-The plugin extracts the matching native library into its data folder. The server must be able to write there and load the library. If loading fails, ProjectSevenHavens stays disabled. There is no Java fallback.
+[Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#standard-options-for-java) allows native access by default and may print a warning. If you have restricted native access or want to suppress that warning, you can add `--enable-native-access=ALL-UNNAMED` before `-jar`. This grants native access to **all unnamed modules**, including other classpath plugins.
+
+The server must be able to write and load the matching library in `plugins/ProjectSevenHavens/`. If your host blocks this, the plugin stays disabled. There is no Java fallback. For Spigot 26.3, the earlier [portable Java release, 1.2.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0), remains available.
 
 Start in a test world. A few moves make permanent terrain edits, and pending plant or dried-block regrowth can be lost when the server shuts down.
 
@@ -116,7 +120,7 @@ The Passives tab shows which abilities are on. In this example, GracefulDescent 
 
 ## How Blood fits in
 
-The source includes the Blood rules and the Java code that connects them to Spigot. Blood handles cast timing, stamina, targeting and parts of each ability family. Java reads the world, tracks active casts and applies effects. Some gameplay decisions still live in Java. The port is partial, and **0.5.1** identifies the internal Blood integration. The plugin version is **2.0.0**.
+The source includes the Blood rules and the Java code that connects them to Spigot. Blood handles cast timing, stamina, targeting and parts of each ability family. Java reads the world, tracks active casts and applies effects. Some gameplay decisions still live in Java. The port is partial. The startup log reports the internal Blood integration version **0.5.1**. Use `/b version` for the plugin version.
 
 ## Support development
 

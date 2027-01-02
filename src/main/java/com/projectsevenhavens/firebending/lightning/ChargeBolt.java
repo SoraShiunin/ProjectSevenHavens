@@ -241,7 +241,7 @@ public final class ChargeBolt extends LightningAbility {
 
         boolean advance() {
             var gate1458 = BloodGate.ChargeBolt_advance_gate1.observe(allowed(point));
-            if (gate1458.probe == 2) gate1458 = gate1458.observe(point.getBlock().isPassable());
+            if (gate1458.probe == 2) gate1458 = gate1458.observe(GeneralMethods.projectileClear(point, Conduction.Circuit.boltClearance));
             if (gate1458.accept()) return false;
             Location previous = point;
             int count = BloodRules.storm_spark(traveled, reach, direction.getX(), direction.getY(),
@@ -252,7 +252,8 @@ public final class ChargeBolt extends LightningAbility {
                 Vector motion = new Vector(path[p], path[p+1], path[p+2]);
                 Location next = point.clone().add(motion);
                 if (!allowed(next)) return false;
-                if (!next.getBlock().isPassable()) {
+                // Use the muzzle's clearance at each end. The ray below still catches thin faces between samples.
+                if (!GeneralMethods.projectileClear(next, Conduction.Circuit.boltClearance)) {
                     FireBlast.wallImpact(ChargeBolt.this, next.getBlock(), point, next);
                     return false;
                 }

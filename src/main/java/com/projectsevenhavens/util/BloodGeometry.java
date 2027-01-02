@@ -74,7 +74,7 @@ public final class BloodGeometry {
         var host = startup.plugin();
         try {
             if (!ConfigManager.Bootstrap.preflight(host)) return null;
-            active = new BloodGeometry(library(host), host);
+            active = open(host);
             startupFailed = false;
             return active;
         } catch (IOException | RuntimeException | LinkageError failure) {
@@ -98,7 +98,7 @@ public final class BloodGeometry {
                 shutdown();
                 return false;
             }
-            if (prepared == null) active = new BloodGeometry(library(plugin), plugin);
+            if (prepared == null) active = open(plugin);
             BloodCatalog.link();
             BloodTuning.link();
             BloodGate.link();
@@ -136,6 +136,20 @@ public final class BloodGeometry {
             return true;
         });
         return true;
+    }
+
+    private static BloodGeometry open(JavaPlugin plugin) throws IOException {
+        Path path = library(plugin);
+        // Java 25's default policy permits access with a warning. A module permission
+        // check alone would incorrectly reject that ordinary Spigot configuration.
+        try {
+            return new BloodGeometry(path, plugin);
+        } catch (IllegalCallerException denied) {
+            plugin.getLogger().severe("Java denied native access to Blood. Ask your host to allow native access "
+                    + "for classpath plugins. On Java 25, --enable-native-access=ALL-UNNAMED before -jar "
+                    + "grants access to all such plugins.");
+            throw denied;
+        }
     }
 
     private static Path library(JavaPlugin plugin) throws IOException {

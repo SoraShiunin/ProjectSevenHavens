@@ -1085,18 +1085,18 @@ public class GeneralMethods {
 		int[] bounds = new int[4];
 		if (!BloodRules.hostile_volume(px, py, pz, radius, low, high, world.getMinHeight(), world.getMaxHeight(), bounds))
 			return false;
-		// In open air there is no shape to intersect. Preserve the exact same cell
-		// bounds and only materialize the box on a potentially obstructed sample.
-		org.bukkit.util.BoundingBox box = null;
+		// Voxel shapes use block-local coordinates. Keep gaps in stairs and fences open.
+		org.bukkit.util.BoundingBox local = null;
 		for (int x = bounds[0]; x <= bounds[1]; x++) {
 			for (int z = bounds[2]; z <= bounds[3]; z++) {
 				if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
 				for (int y = low; y <= high; y++) {
 					Block block = world.getBlockAt(x, y, z);
 					if (block.isPassable()) continue;
-					if (box == null) box = new org.bukkit.util.BoundingBox(px - radius, py - radius, pz - radius,
-							px + radius, py + radius, pz + radius);
-					var liveBranch508 = BloodGate.GeneralMethods_projectileClear_branch1.observe(block.getBoundingBox().overlaps(box));
+					if (local == null) local = new org.bukkit.util.BoundingBox();
+					local.resize(px - radius - x, py - radius - y, pz - radius - z,
+							px + radius - x, py + radius - y, pz + radius - z);
+					var liveBranch508 = BloodGate.GeneralMethods_projectileClear_branch1.observe(block.getCollisionShape().overlaps(local));
 					if (liveBranch508.probe == 2) liveBranch508 = liveBranch508.observe(ignored == null);
 					if (liveBranch508.probe == 3) liveBranch508 = liveBranch508.observe(ignored.test(block));
 					if (liveBranch508.accept()) return false;

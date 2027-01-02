@@ -1,13 +1,13 @@
 # Isolated Spigot checks
 
-Use the [simulation runner](../tests/spigot.cjs) to check a packaged ProjectSevenHavens **2.0.0** JAR on a private test machine. Each run checks one host platform and one Spigot build.
+Use the [simulation runner](../tests/spigot.cjs) to check a local ProjectSevenHavens **2.0.1** JAR on a private test machine. Each run checks one host platform and one Spigot build. Linux x64 with glibc remains untested.
 
 Each suite gets a new directory under `target/spigot-checks-*`, a distinct loopback port and a disposable flat world. The checks can change inventories, permissions, terrain, health and SQLite records. Never point them at a live server or copy in real profiles or worlds.
 
 ## Prerequisites
 
 - Use **Windows x64 or Linux x64 with glibc**, an x64 JDK 25 with `java`, `javac` and `jar`, and x64 Node.js 24 with the built-in `node:sqlite` module.
-- Place the packaged plugin at `target/ProjectSevenHavens-2.0.0.jar`. Both native libraries must be in the JAR even if you run the checks on just one OS.
+- Place the packaged plugin at `target/ProjectSevenHavens-2.0.1.jar`. Both native libraries must be in the JAR even if you run the checks on just one OS.
 - Supply an existing test `eula.txt` from an operator who has accepted the Minecraft EULA. Its only nonblank, noncomment line must be `eula=true`. The runner copies the file unchanged.
 - Supply one of the following trusted Spigot **server JARs**. The runner matches the SHA-256 of the entire distribution before starting a server, selects the client protocol automatically and checks the Spigot banner at startup. A different build of the same Minecraft version can have a different hash.
 
@@ -18,11 +18,11 @@ Each suite gets a new directory under `target/spigot-checks-*`, a distinct loopb
 
 ### Packaging from source
 
-If you already have the packaged JAR, skip to [Run](#run). Otherwise follow the [build guide](maintainer-guide.md#build) to set up Python, the Blood compiler and Maven 3.9.9.
+If you already have the packaged JAR, skip to [Run](#run). Otherwise follow the [build guide](maintainer-guide.md#build) to set up Python, Blood 0.0.30 and Maven 3.9.9.
 
 1. Run `python build.py native` from the repository root on Windows and Linux at the same revision.
 2. Collect `target/native/havens.dll` from Windows and `target/native/libhavens.so` from Linux in the same `target/native/` directory on the packaging machine.
-3. Run `python build.py package` there to produce `target/ProjectSevenHavens-2.0.0.jar`.
+3. Run `python build.py package` there to produce `target/ProjectSevenHavens-2.0.1.jar`.
 
 ## Run
 
@@ -55,7 +55,9 @@ A complete run schedules **19 suites and 21 server starts** for one OS and one s
 
 ### What the runner sets up
 
-Before booting, the runner inspects both native file headers and prints SHA-256 hashes for Spigot, the plugin and the host library. It compiles the selected Java fixtures separately with `javac --release 21` against PSH and the libraries in the supplied Spigot JAR. It passes `--enable-native-access=ALL-UNNAMED` to each server JVM. On a normal boot it requires Blood **0.5.1** to report the host platform and a positive gameplay function count. It checks that the plugin extracted exactly one native library and that its filename and bytes match the host library from the JAR.
+Before booting, the runner inspects both native file headers and prints SHA-256 hashes for Spigot, the plugin and the host library. It compiles the selected Java fixtures separately with `javac --release 21` against PSH and the libraries in the supplied Spigot JAR.
+
+Use the [default Java 25 native access policy](maintainer-guide.md#runtime) for ordinary startup checks. A native access warning alone is expected and does not indicate a failed load. On a normal boot the runner requires the Blood integration **0.5.1** to report the host platform and a positive gameplay function count. It checks that the plugin extracted exactly one native library and that its filename and bytes match the host library from the JAR.
 
 The server listens on `127.0.0.1` with two allowlisted synthetic identities in offline mode. RCON, query, server status and transfers are disabled. The runner grants operator status only where a fixture requires it. Suites that need players connect two local protocol clients. No Minecraft account, graphical client, mod loader or resource pack is required.
 

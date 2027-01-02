@@ -6,14 +6,11 @@ pub fn admin_dispatch(word: [i32], aliases: [i32]) -> i32 {
         let terminator = aliases[i]
         if terminator >= 0 { continue }
         if i - start == word.len() {
-            let matches_word = true
             for j in 0..word.len() {
-                if word[j] != aliases[start + j] {
-                    matches_word = false
-                    break
-                }
+                if word[j] != aliases[start + j] { break }
+            } else {
+                return -(terminator + 1)
             }
-            if matches_word { return -(terminator + 1) }
         }
         start = i + 1
     }

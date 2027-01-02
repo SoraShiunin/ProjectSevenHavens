@@ -177,7 +177,7 @@ pub fn tentacle_attack(tick: i64, last: i64, cooling: bool, range: f64) -> bool 
 // still has to be checked live after each damage or protection callback.
 pub fn tentacle_strike(tick: i64, last: i64, range: f64, mut fronts: [f64]) -> f64 {
     let reach = tide_strike(tick, last, range)
-    if reach > 0.0 { let count = tentacle_path(reach, mut fronts) }
+    if reach > 0.0 { let _ = tentacle_path(reach, mut fronts) }
     reach
 }
 

@@ -24,7 +24,7 @@ import com.projectsevenhavens.spirit.ability.api.LightAbility;
 import com.projectsevenhavens.spirit.ability.api.SpiritBuffs;
 import com.projectsevenhavens.spirit.ability.spirit.SelfScale;
 import com.projectsevenhavens.spirit.utilities.Methods;
-import org.bukkit.FluidCollisionMode;
+import com.projectsevenhavens.util.BlockSource;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.BlockDisplay;
@@ -37,6 +37,7 @@ import org.bukkit.event.player.PlayerAnimationEvent;
 import org.bukkit.event.player.PlayerAnimationType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.BoundingBox;
 import org.bukkit.util.Vector;
 
 /** LightForm hotbar modes without changing saved binds. */
@@ -359,6 +360,38 @@ public final class LightForm extends LightAbility {
     private static boolean harmsUndead(LivingEntity target) {
         return BloodRules.shine_undead(target.getType().name().chars().toArray());
     }
+
+    private record ShardContact(LivingEntity target, Location point) {}
+
+    // Keep the blessing recipient filter. The ordinary attack sweep excludes
+    // immune bodies even when this shard would heal them.
+    private ShardContact firstRecipient(Location from, Location end, Vector direction, double width) {
+        ShardContact nearest = null;
+        double distance = Double.POSITIVE_INFINITY;
+        double[] offset = new double[3];
+        for (var candidate : world.getNearbyEntities(BoundingBox.of(from, end).expand(width))) {
+            if (candidate == player || !(candidate instanceof LivingEntity living)
+                    || !LightRecipients.eligible(player, living)) continue;
+            var box = living.getBoundingBox();
+            double entry = BloodRules.flare_candidate(from.getX(), from.getY(), from.getZ(),
+                    end.getX(), end.getY(), end.getZ(), width, box.getMinX(), box.getMinY(), box.getMinZ(),
+                    box.getMaxX(), box.getMaxY(), box.getMaxZ(), Double.POSITIVE_INFINITY, distance,
+                    living.getEntityId(), nearest == null ? 0 : nearest.target().getEntityId());
+            if (entry < 0) continue;
+            if (!BloodRules.constellations_contact(entry, direction.getX(), direction.getY(), direction.getZ(), offset)) continue;
+            Location point = from.clone().add(offset[0], offset[1], offset[2]);
+            if (!BloodRules.halo_lumen_ray(point.getX(), point.getY(), point.getZ(), box.getMinX(),
+                    box.getMinY(), box.getMinZ(), box.getMaxX(), box.getMaxY(), box.getMaxZ(),
+                    Double.POSITIVE_INFINITY, offset)) continue;
+            Vector gap = new Vector(offset[0], offset[1], offset[2]);
+            double length = gap.length();
+            if (!BlockSource.clearAim(point, length == 0 ? gap : gap.normalize(), length, null)) continue;
+            distance = entry;
+            nearest = new ShardContact(living, point);
+        }
+        return nearest;
+    }
+
     private void advanceShot(Cluster c) {
         var config = SpiritModule.getConfig();
         double[] flight = new double[13];
@@ -367,27 +400,31 @@ public final class LightForm extends LightAbility {
                 config.getDouble(PATH + "ShotSpeed", BloodTuning.Read_LightForm_ShotSpeed), c.travel,
                 c.direction.getX(), c.direction.getY(), c.direction.getZ(),
                 c.point.getX(), c.point.getY(), c.point.getZ(), flight, actions)) { c.job = actions[0]; return; }
-        double step = flight[3];
-        Vector motion = new Vector(flight[0], flight[1], flight[2]);
         Location end = c.point.clone();
         end.setX(flight[10]); end.setY(flight[11]); end.setZ(flight[12]);
         var gate1848 = BloodGate.LightForm_advanceShot_gate1.observe(allowed(c.point));
         if (gate1848.probe == 2) gate1848 = gate1848.observe(allowed(end));
-        if (gate1848.probe == 3) gate1848 = gate1848.observe(AirMovementRoute.clear(this, c.point, motion, flight[5]));
+        ShardContact hit = null;
+        if (gate1848.probe == 3) {
+            hit = firstRecipient(c.point, end, c.direction, flight[6]);
+            Location stop = hit == null ? end : hit.point();
+            Vector motion = stop.toVector().subtract(c.point.toVector());
+            gate1848 = gate1848.observe(AirMovementRoute.clear(this, c.point, motion, flight[5])
+                    && BlockSource.clearAim(c.point, c.direction, motion.length(), null));
+        }
         if (gate1848.probe == 4) gate1848 = gate1848.observe(AirShield.blocksAttack(this, c.point, end));
         if (gate1848.probe == 5) gate1848 = gate1848.observe(closed);
         if (gate1848.accept()) { c.job = actions[1]; return; }
-        var ray = world.rayTrace(c.point, c.direction, step, FluidCollisionMode.NEVER, true, flight[6],
-                e -> e != player && e instanceof LivingEntity living && LightRecipients.eligible(player, living));
-        if (ray != null) {
-            c.point = ray.getHitPosition().toLocation(world);
-            if (ray.getHitEntity() instanceof LivingEntity target) {
-                var liveBranch569 = BloodGate.LightForm_advanceShot_branch1.observe(allowed(c.point));
-                if (liveBranch569.probe == 2) liveBranch569 = liveBranch569.observe(allowed(target.getLocation()));
-                if (liveBranch569.probe == 3) liveBranch569 = liveBranch569.observe(allowed(center(target)));
-                if (liveBranch569.probe == 4) liveBranch569 = liveBranch569.observe(harmsUndead(target));
-                if (liveBranch569.probe == 5) liveBranch569 = liveBranch569.observe(hostile(target));
-                if (liveBranch569.accept()) {
+        if (hit != null) {
+            c.point = hit.point();
+            LivingEntity target = hit.target();
+            if (!LightRecipients.eligible(player, target)) { c.job = actions[3]; return; }
+            var liveBranch569 = BloodGate.LightForm_advanceShot_branch1.observe(allowed(c.point));
+            if (liveBranch569.probe == 2) liveBranch569 = liveBranch569.observe(allowed(target.getLocation()));
+            if (liveBranch569.probe == 3) liveBranch569 = liveBranch569.observe(allowed(center(target)));
+            if (liveBranch569.probe == 4) liveBranch569 = liveBranch569.observe(harmsUndead(target));
+            if (liveBranch569.probe == 5) liveBranch569 = liveBranch569.observe(hostile(target));
+            if (liveBranch569.accept()) {
                 if (harmsUndead(target)) com.projectsevenhavens.util.DamageHandler.damageEntity(target, flight[8], this);
                 else {
                     var max = target.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
@@ -409,7 +446,6 @@ public final class LightForm extends LightAbility {
                             target.setHealth(BloodRules.day_regain(max.getValue(), target.getHealth(), event.getAmount()));
                     }
                 }
-            }
             }
             c.job = actions[3];
         } else {

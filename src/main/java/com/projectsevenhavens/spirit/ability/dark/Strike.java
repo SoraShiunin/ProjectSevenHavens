@@ -13,6 +13,7 @@ import com.projectsevenhavens.interaction.DisplayMotion;
 import com.projectsevenhavens.interaction.DisplayOrigin;
 import com.projectsevenhavens.interaction.DisplaySpawn;
 import com.projectsevenhavens.spirit.utilities.SpiritPalette;
+import com.projectsevenhavens.util.ProjectileContact;
 import com.projectsevenhavens.util.TetherPath;
 
 import org.bukkit.Location;
@@ -33,6 +34,7 @@ import com.projectsevenhavens.util.DamageHandler;
 import com.projectsevenhavens.spirit.SpiritModule;
 import com.projectsevenhavens.spirit.ability.api.DarkAbility;
 import com.projectsevenhavens.spirit.ability.light.Shelter;
+import com.projectsevenhavens.spirit.ability.spirit.Dash;
 
 public class Strike extends DarkAbility {
     private static final int MAX_LINKS = BloodTuning.Constant_Strike_MAX_LINKS;
@@ -45,13 +47,16 @@ public class Strike extends DarkAbility {
     private final double[] sections = new double[1 + 3 * MAX_LINKS];
     private final double[] pull = new double[10], span = new double[4];
     private final int[] joints = new int[MAX_LINKS];
+    private final int[] cover = new int[7]; // Count followed by up to two distinct block positions.
     private final double[] route = new double[4], widths = new double[MAX_LINKS];
 
     final DarkInputs.Binding binding = DarkInputs.Binding.take(player);
     private LivingEntity target;
     private Location location, origin;
+    private Vector latchOffset;
+    private int latchLinks;
     private long acquired;
-    private boolean committed, closing;
+    private boolean committed, rushing, closing;
     @Attribute(Attribute.DAMAGE)
     private double damage;
     @Attribute(Attribute.SPEED)
@@ -100,47 +105,84 @@ public class Strike extends DarkAbility {
                 eye.getY(), root.getY(), sections);
         if (count == 0) return false;
         cord.put(0, root);
-        location = eye;
+        Location aim = eye.clone();
+        var bounds = org.bukkit.util.BoundingBox.of(root, root);
         for (int i = 0; i < count; i++) {
-            Vector step = bend.direction(sections[3 * i + 1]).multiply(sections[3 * i + 2]);
-            Location next = location.clone().add(step);
-            var gate1735 = BloodGate.Strike_acquire_gate1.observe(AirMovementRoute.clear(this, location, step, route[2]));
-            if (gate1735.probe == 2) gate1735 = gate1735.observe(AirShield.blocksAttack(this, location, next));
-            if (gate1735.probe == 3) gate1735 = gate1735.observe(isRemoved());
-            if (gate1735.accept()) return false;
-            location = next;
-            // Keep the eye trace clear of the caster. Ease the first few visible links up from the torso.
-            double drop = sections[3 * i + 3];
-            cord.put(i + 1, next.clone().subtract(0, drop, 0));
+            aim.add(bend.direction(sections[3 * i + 1]).multiply(sections[3 * i + 2]));
+            Location next = aim.clone().subtract(0, sections[3 * i + 3], 0);
+            cord.put(i + 1, next);
+            bounds.union(next.getX(), next.getY(), next.getZ());
         }
-        var world = eye.getWorld();
-        if (!CastChecks.permitted(this, location)) return false;
-        double[] scan = new double[2];
-        double search = BloodRules.rays_search(radius, reach, scan);
-        Vector zone = location.toVector();
-        LivingEntity nearest = null;
-        for (Entity object : world.getNearbyEntities(location, search, search, search)) {
-            if (!(object instanceof LivingEntity candidate)) continue;
-            var liveBranch553 = BloodGate.Strike_acquire_branch1.observe(DarkInputs.opponent(this, candidate));
-            if (liveBranch553.probe == 2) liveBranch553 = liveBranch553.observe(player.hasLineOfSight(candidate));
-            if (liveBranch553.accept()) continue;
-            int decision = BloodRules.rays_candidate(radius, candidate.getWidth(),
-                    candidate.getBoundingBox().getCenter().distanceSquared(zone),
-                    candidate.getBoundingBox().getCenter().distanceSquared(eye.toVector()), scan);
-            var effectGate303 = BloodGate.Strike_acquire_effect1.observe(decision == 1);
-            if (effectGate303.probe == 2) effectGate303 = effectGate303.observe(decision == 2);
-            if (effectGate303.probe == 3) effectGate303 = effectGate303.observe(BloodRules.rays_nearest( nearest.getBoundingBox().getCenter().distanceSquared(zone), candidate.getBoundingBox().getCenter().distanceSquared(zone)));
-            if (effectGate303.accept()) nearest = candidate;
+
+        // One spatial query. Visit the visible segments in order and stop at
+        // contact, before a wall or shield beyond the victim can end the cast.
+        double extent = BloodRules.rays_search(radius);
+        var nearby = eye.getWorld().getNearbyEntities(bounds.expand(extent), GeneralMethods.getContactFilter(this));
+        Vector viewpoint = eye.toVector();
+        cover[0] = 0;
+        for (int i = 0; i < count; i++) {
+            Location from = cord.at(i), to = cord.at(i + 1);
+            double best = Double.POSITIVE_INFINITY, fraction = 1.0;
+            double length2 = from.distanceSquared(to);
+            LivingEntity first = null;
+            for (Entity object : nearby) {
+                if (!(object instanceof LivingEntity candidate) || candidate.getWorld() != from.getWorld()) continue;
+                var body = candidate.getBoundingBox();
+                double entry = ProjectileContact.entryDistanceSquared(from, to, extent, body);
+                if (!Double.isFinite(entry)) continue;
+                double hit = BloodRules.rays_candidate(entry, length2, best, candidate.getEntityId(),
+                        first == null ? Integer.MAX_VALUE : first.getEntityId(),
+                        body.getCenter().distanceSquared(viewpoint), route[1]);
+                var selection = BloodGate.Strike_acquire_branch1.observe(hit >= 0);
+                if (selection.probe == 2) selection = selection.observe(DarkInputs.opponent(this, candidate));
+                if (selection.accept()) continue;
+                best = entry;
+                fraction = hit;
+                first = candidate;
+            }
+            if (first != null) to = from.clone().add(to.toVector().subtract(from.toVector()).multiply(fraction));
+            if (!traceLink(from, to)) return false;
+            if (first != null) {
+                target = first;
+                latchLinks = i + 1;
+                cord.put(latchLinks, to);
+                latchOffset = to.toVector().subtract(first.getBoundingBox().getCenter());
+                origin = player.getLocation();
+                return true;
+            }
         }
-        target = nearest;
-        if (target == null) return drawTendril(count, (int) sections[0]);
-        var gate1736 = BloodGate.Strike_acquire_gate2.observe(isRemoved());
-        if (gate1736.probe == 2) gate1736 = gate1736.observe(com.projectsevenhavens.ability.util.Stamina.spend(this, false));
-        if (gate1736.accept()) return false;
-        committed = true;
-        acquired = getRunningTicks();
-        origin = player.getLocation();
-        return true;
+        return drawTendril(count, (int) sections[0], false);
+    }
+
+    /** The cord may cross terrain. Player motion still needs full Dash clearance. */
+    private boolean traceLink(Location from, Location to) {
+        Vector step = to.toVector().subtract(from.toVector());
+        if (!AirMovementRoute.permitted(this, from, step) || isRemoved()) return false;
+        var world = from.getWorld();
+        int low = Math.max(world.getMinHeight(), Math.min(from.getBlockY(), to.getBlockY()) - 1);
+        int high = Math.max(from.getBlockY(), to.getBlockY());
+        // Include tall shapes such as fences below the line. The boxes are
+        // block-local, so a stair cutout or a passable plant is empty.
+        for (int x = Math.min(from.getBlockX(), to.getBlockX()); x <= Math.max(from.getBlockX(), to.getBlockX()); x++) {
+            for (int z = Math.min(from.getBlockZ(), to.getBlockZ()); z <= Math.max(from.getBlockZ(), to.getBlockZ()); z++) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                for (int y = low; y <= high; y++) {
+                    var block = world.getBlockAt(x, y, z);
+                    if (block.isPassable()) continue;
+                    for (var shape : block.getCollisionShape().getBoundingBoxes()) {
+                        if (!BloodRules.rays_cover(x, y, z, from.getX()-x, from.getY()-y, from.getZ()-z,
+                                to.getX()-x, to.getY()-y, to.getZ()-z,
+                                shape.getMinX(), shape.getMinY(), shape.getMinZ(),
+                                shape.getMaxX(), shape.getMaxY(), shape.getMaxZ(), Double.POSITIVE_INFINITY, cover)) return false;
+                    }
+                }
+            }
+        }
+        var blocked = BloodGate.Strike_acquire_gate1.observe(AirShield.blocksAttack(this, from, to));
+        if (blocked.probe == 2) blocked = blocked.observe(isRemoved());
+        if (blocked.probe == 3) blocked = blocked.observe(Shelter.blocksAttack(this, to));
+        if (blocked.probe == 4) blocked = blocked.observe(isRemoved());
+        return !blocked.accept();
     }
 
     @Override public boolean consumesSustainedStamina() { return com.projectsevenhavens.util.BloodCatalog.Strike.consumesSustainedStamina; }
@@ -169,16 +211,51 @@ public class Strike extends DarkAbility {
         var gate1740 = BloodGate.Strike_progress_gate4.observe(binding.valid(this));
         if (gate1740.probe == 2) gate1740 = gate1740.observe(origin.distanceSquared(player.getLocation()) > limit);
         if (gate1740.probe == 3) gate1740 = gate1740.observe(DarkInputs.opponent(this, target));
-        if (gate1740.probe == 4) gate1740 = gate1740.observe(player.hasLineOfSight(target));
+        if (gate1740.probe == 4) gate1740 = gate1740.observe(target.getWorld() == player.getWorld());
         if (gate1740.accept()) { remove(); return; }
-        double distance = target.getBoundingBox().getCenter().distanceSquared(eye.toVector());
         Location center = player.getLocation();
-        Location contact = target.getBoundingBox().getCenter().toLocation(player.getWorld());
-        int action = BloodRules.rays_attack(limit, distance, center.getX(), center.getY(), center.getZ(),
-                contact.getX(), contact.getY(), contact.getZ(), target.getWidth(), speed, pull);
-        if (action < 0) { remove(); return; }
-        center.setY(pull[4]);
-        location = contact;
+        var body = target.getBoundingBox();
+        Location middle = body.getCenter().toLocation(player.getWorld());
+        double distance = middle.distanceSquared(eye);
+        if (distance > limit) { remove(); return; }
+        Location contact = middle.clone().add(latchOffset);
+        // The first frame has already been swept up to the exact hit. Keep
+        // those joints for the latch instead of dropping a new curve into cover.
+        int links = committed ? attachedLinks(contact) : latchLinks;
+        if (links == 0 || isRemoved()) { remove(); return; }
+        location = traceGrip(contact, body);
+        if (location == null) { remove(); return; }
+        int action = planAttack(limit, distance, center, middle, body.getMinY(), cover[0] > 0);
+        if (action <= 0) { remove(); return; }
+        if (!committed) {
+            // Show the latch, then recheck the path and target after payment.
+            var payment = BloodGate.Strike_acquire_gate2.observe(isRemoved());
+            if (payment.probe == 2) payment = payment.observe(com.projectsevenhavens.ability.util.Stamina.spend(this, false));
+            if (payment.accept() || isRemoved()) { remove(); return; }
+            committed = true;
+            acquired = getRunningTicks();
+            if (!drawTendril(links, links, true)) remove();
+            return;
+        }
+        Vector motion = null;
+        if (action == 2) {
+            motion = new Vector(pull[0], pull[1], pull[2]);
+            var clearance = Dash.clearance(this, player, motion);
+            Location chest = center.clone();
+            chest.setY(pull[4]);
+            Location next = chest.clone().add(motion);
+            var block = BloodGate.Strike_progress_gate5.observe(clearance != AirMovementRoute.Clearance.DENIED);
+            if (block.probe == 2) block = block.observe(AirShield.blocksAttack(this, chest, next));
+            if (block.probe == 3) block = block.observe(Shelter.blocksAttack(this, next));
+            if (block.accept() || isRemoved()) { remove(); return; }
+            // A low ledge can block the caster's feet while the cord is clear.
+            // Only solid terrain can switch the attack to a stationary bite.
+            if (clearance == AirMovementRoute.Clearance.BLOCKED) {
+                action = planAttack(limit, distance, center, middle, body.getMinY(), true);
+                if (action != 1) { remove(); return; }
+            }
+        }
+        rushing = action == 2;
         if (action == 1) {
             boolean hit = DamageHandler.damageEntityConfirmed(target, damage, this);
             var decision861 = BloodGate.Strike_progress_decision1.observe(hit);
@@ -200,17 +277,7 @@ public class Strike extends DarkAbility {
             remove();
             return;
         }
-        if (action == 0) { remove(); return; }
-        Vector motion = new Vector(pull[0], pull[1], pull[2]);
-        Location next = center.clone().add(motion);
-        var gate1741 = BloodGate.Strike_progress_gate5.observe(com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, motion));
-        if (gate1741.probe == 2) gate1741 = gate1741.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(this, center, next));
-        if (gate1741.probe == 3) gate1741 = gate1741.observe(Shelter.blocksAttack(this, next));
-        if (gate1741.accept()) {
-            remove();
-            return;
-        }
-        if (!GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) -> {
+        if (!rushing || !GeneralMethods.tryDirectMotion(this, player, motion, (affected, actual) -> {
             var gate1742 = BloodGate.Strike_progress_gate6.observe(affected != player);
             if (gate1742.probe == 2) gate1742 = gate1742.observe(closing);
             if (gate1742.probe == 3) gate1742 = gate1742.observe(binding.valid(this));
@@ -221,27 +288,51 @@ public class Strike extends DarkAbility {
             if (gate1742.accept()) return false;
             Location from = player.getLocation().add(0, route[3], 0);
             Location destination = from.clone().add(actual);
-            var decision862 = BloodGate.Strike_progress_decision2.observe(com.projectsevenhavens.spirit.ability.spirit.Dash.clearRoute(this, player, actual));
-            if (decision862.probe == 2) decision862 = decision862.observe(com.projectsevenhavens.airbending.AirShield.blocksAttack(this, from, destination));
+            var decision862 = BloodGate.Strike_progress_decision2.observe(Dash.clearRoute(this, player, actual));
+            if (decision862.probe == 2) decision862 = decision862.observe(AirShield.blocksAttack(this, from, destination));
             if (decision862.probe == 3) decision862 = decision862.observe(Shelter.blocksAttack(this, destination));
             if (decision862.probe == 4) decision862 = decision862.observe(closing);
             return decision862.accept();
         })) { remove(); return; }
         var effectGate304 = BloodGate.Strike_progress_effect1.observe(isRemoved());
-        if (effectGate304.probe == 2) effectGate304 = effectGate304.observe(drawAttached(location));
+        if (effectGate304.probe == 2) effectGate304 = effectGate304.observe(drawTendril(links, links, false));
         if (effectGate304.accept()) remove();
     }
 
-    /** Once attached the far end stays on the victim, and slack is reeled in as the caster approaches. */
-    private boolean drawAttached(Location tip) {
+    // The sweep includes the tendril's width. Count a thin pane between its
+    // axis and the touched face as cover too, even on a side-on hit.
+    private Location traceGrip(Location tip, org.bukkit.util.BoundingBox body) {
+        if (!BloodRules.halo_lumen_ray(tip.getX(), tip.getY(), tip.getZ(),
+                body.getMinX(), body.getMinY(), body.getMinZ(),
+                body.getMaxX(), body.getMaxY(), body.getMaxZ(), Double.POSITIVE_INFINITY, span)) return null;
+        if (span[0] == 0 && span[1] == 0 && span[2] == 0) return tip;
+        Location grip = tip.clone().add(span[0], span[1], span[2]);
+        return traceLink(tip, grip) ? grip : null;
+    }
+
+    private int planAttack(double limit, double distance, Location feet, Location middle, double bottom, boolean covered) {
+        return BloodRules.rays_attack(limit, distance, feet.getX(), feet.getY(), feet.getZ(),
+                middle.getX(), middle.getY(), middle.getZ(), bottom, target.getWidth(), speed,
+                player.isOnGround(), covered, pull);
+    }
+
+    /** Recheck the swept arc on the first bite frame. Reel in only once the caster moves. */
+    private int attachedLinks(Location tip) {
         Location root = DisplayOrigin.body(player);
+        if (latchLinks > 0) {
+            int count = latchLinks;
+            latchLinks = 0;
+            cord.put(0, root);
+            cord.put(count, tip);
+            return traceCord(count);
+        }
         double length = BloodRules.rays_span(root.getX(), root.getY(), root.getZ(), tip.getX(), tip.getY(), tip.getZ(),
                 range, MAX_LINKS, span);
         int count = links(length);
         for (int i = 1; i < count; i++) sections[3 * i + 1] = Math.sin(sections[3 * i + 1]);
         count = BloodRules.demon_reel(root.getX(), root.getY(), root.getZ(), span[0], span[1], span[2],
                 count, sections);
-        if (count == 0) return false;
+        if (count == 0) return 0;
         cord.put(0, root);
         for (int i = 1; i < count; i++) {
             Location joint = root.clone();
@@ -251,18 +342,27 @@ public class Strike extends DarkAbility {
             cord.put(i, joint);
         }
         cord.put(count, tip);
-        return drawTendril(count, count);
+        return traceCord(count);
     }
 
-    private boolean drawTendril(int count, int reserve) {
+    private int traceCord(int count) {
+        cover[0] = 0;
+        for (int i = 0; i < count; i++) {
+            if (!traceLink(cord.at(i), cord.at(i + 1))) return 0;
+        }
+        return count;
+    }
+
+    private boolean drawTendril(int count, int reserve, boolean latch) {
         for (int i = 0; i <= count; i++) {
             Location joint = cord.at(i);
             joint.setYaw(0);
             joint.setPitch(0);
             if (!CastChecks.permitted(this, joint)) return false;
         }
-        var gate1743 = BloodGate.Strike_drawTendril_gate1.observe(displayMotion.due());
-        if (gate1743.probe == 2) gate1743 = gate1743.observe(cord.draw(count + 1));
+        if (latch) displayMotion.launched();
+        var gate1743 = BloodGate.Strike_drawTendril_gate1.observe(latch || displayMotion.due());
+        if (gate1743.probe == 2) gate1743 = gate1743.observe(cord.draw(count + 1, latch));
         if (gate1743.accept()) return true;
 
         // A newly spawned, full-size link pops into view. Fold the next sample's links at
@@ -337,7 +437,7 @@ public class Strike extends DarkAbility {
         var policy = BloodGate.Strike_isCollidable;
         while (policy.probe > 0) {
             policy = policy.observe(switch (policy.probe) {
-                case 1 -> committed;
+                case 1 -> rushing;
                 case 2 -> closing;
                 case 3 -> isStarted();
                 case 4 -> isRemoved();

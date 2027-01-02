@@ -15,6 +15,7 @@ import com.projectsevenhavens.GeneralMethods;
 import com.projectsevenhavens.ability.CoreAbility;
 import com.projectsevenhavens.ability.util.MultiAbilityManager;
 import com.projectsevenhavens.airbending.AirMovementRoute;
+import com.projectsevenhavens.airbending.AirMovementRoute.Clearance;
 import com.projectsevenhavens.attribute.Attribute;
 
 import com.projectsevenhavens.spirit.SpiritModule;
@@ -101,14 +102,19 @@ public class Dash extends SpiritAbility {
     }
 
     public static boolean clearRoute(SpiritAbility ability, Player player, Vector velocity) {
+        return clearance(ability, player, velocity) == Clearance.CLEAR;
+    }
+
+    public static Clearance clearance(SpiritAbility ability, Player player, Vector velocity) {
         var gate1985 = BloodGate.Dash_clearRoute_gate1.observe(Double.isFinite(velocity.lengthSquared()));
         if (gate1985.probe == 2) gate1985 = gate1985.observe(velocity.lengthSquared() < 1e-8);
-        if (gate1985.accept()) return false;
+        if (gate1985.accept()) return Clearance.DENIED;
         Location feet = player.getLocation();
+        if (!AirMovementRoute.permitted(ability, feet, velocity)) return Clearance.DENIED;
+        Clearance eyes = AirMovementRoute.clearance(ability, player.getEyeLocation(), velocity, .25);
+        if (eyes != Clearance.CLEAR) return eyes;
         // Keep the bottom of the sweep above the supporting block when launching horizontally.
-        return AirMovementRoute.permitted(ability, feet, velocity)
-                && AirMovementRoute.clear(ability, player.getEyeLocation(), velocity, .25)
-                && AirMovementRoute.clear(ability, feet.add(0, .300001, 0), velocity, .3);
+        return AirMovementRoute.clearance(ability, feet.add(0, .300001, 0), velocity, .3);
     }
 
     private void progressDash(Vector velocity) {

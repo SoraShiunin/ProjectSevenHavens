@@ -5,33 +5,59 @@ pub fn rays_extend(age: i64, reach: f64, rate: f64, stride: i32, capacity: i32, 
     dark_extend(age, reach, rate, stride, capacity, eye_y-root_y, mut links)
 }
 
-// Search size belongs to the sweep. Contact and incumbent comparison are
-// evaluated one entity at a time because earlier hooks can move the winner.
-pub fn rays_search(radius: f64, reach: f64, mut zone: [f64]) -> f64 {
-    if zone.len() < 2 { return 0.0 }
-    zone[0] = reach
-    zone[1] = 0.0
-    dark_min(2.0, radius) + 0.5
+// Sweep against bodies, including heads and feet. The old centre-to-tip
+// radius would give a body sweep an extra block of invisible reach.
+pub fn rays_search(radius: f64) -> f64 {
+    damage_radius(radius, 0.35)
 }
 
-pub fn rays_candidate(radius: f64, width: f64, contact: f64, sight: f64, mut zone: [f64]) -> i32 {
-    if zone.len() < 2 || !shadow_strike_contact(radius, width, zone[0], contact, sight) { return 0 }
-    if zone[1] != 0.0 { return 2 }
-    zone[1] = 1.0
-    1
+// Links are visited in order. Within one link, take the earliest body entry,
+// breaking exact ties by entity ID. A negative fraction rejects the candidate.
+pub fn rays_candidate(entry: f64, length2: f64, previous: f64, id: i32, prior_id: i32, distance: f64, limit: f64) -> f64 {
+    if !entry.is_finite() || !(distance <= limit) || entry > previous || (entry == previous && id >= prior_id) { return -1.0 }
+    if length2 <= 0.0 { return 0.0 }
+    dark_min(1.0, std.f64.sqrt(entry / length2))
 }
 
-pub fn rays_nearest(incumbent: f64, challenger: f64) -> bool {
-    challenger < incumbent || (incumbent != incumbent && challenger == challenger)
+// A single budget for the complete curved cord, including compound shapes
+// and blocks split across several links. Grazing a corner has zero depth.
+// The host supplies block-local endpoints and each actual collision box.
+pub fn rays_cover(bx: i32, by: i32, bz: i32, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, lx: f64, ly: f64, lz: f64, hx: f64, hy: f64, hz: f64, miss: f64, mut cells: [i32]) -> bool {
+    if cells.len() < 7 || cells[0] < 0 || cells[0] > 2 { return false }
+    let used = cells[0].to_u64()
+    for i in 0..used {
+        let k = 1 + i * 3
+        if cells[k] == bx && cells[k+1] == by && cells[k+2] == bz { return true }
+    }
+    // Both sides of a face are grazes, including a parallel ray along a
+    // minimum face (damage_entry otherwise includes the lower boundary).
+    let e = 0.0000001
+    if dark_max(x,tx) <= lx+e || dark_min(x,tx) >= hx-e { return true }
+    if dark_max(y,ty) <= ly+e || dark_min(y,ty) >= hy-e { return true }
+    if dark_max(z,tz) <= lz+e || dark_min(z,tz) >= hz-e { return true }
+    let enter = damage_entry(x,y,z,tx,ty,tz,0.0,lx,ly,lz,hx,hy,hz,miss)
+    if !enter.is_finite() { return true }
+    let exit = damage_entry(tx,ty,tz,x,y,z,0.0,lx,ly,lz,hx,hy,hz,miss)
+    let length = std.f64.sqrt(moving_norm2(tx-x,ty-y,tz-z))
+    if length <= std.f64.sqrt(enter) + std.f64.sqrt(exit) + e { return true }
+    if used == 2 { return false }
+    let k = 1 + used * 3
+    cells[k] = bx
+    cells[k+1] = by
+    cells[k+2] = bz
+    cells[0] += 1
+    true
 }
 
 // 0 stop, 1 bite, 2 rush. Both distance checks must use the route's limit
 // from before acquisition, even if a hook changes range on payment.
-pub fn rays_attack(limit: f64, distance: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, width: f64, speed: f64, mut pull: [f64]) -> i32 {
+pub fn rays_attack(limit: f64, distance: f64, x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, bottom: f64, width: f64, speed: f64, grounded: bool, covered: bool, mut pull: [f64]) -> i32 {
     if distance > limit || pull.len() < 10 { return -1 }
     pull[4] = y + 0.9
     let cy = pull[4]
-    let action = shadow_strike_action(x, cy, z, tx, ty, tz, width, speed, mut pull)
+    // Do not aim a grounded rush down into the floor under a short target.
+    let aim = if grounded && bottom >= y-0.000001 { dark_max(cy,ty) } else { ty }
+    let action = shadow_strike_action(x, cy, z, tx, aim, tz, width, speed, covered, mut pull)
     if action == 1 {
         pull[5] = 0.2
         pull[6] = 0.5

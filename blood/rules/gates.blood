@@ -1206,8 +1206,8 @@ priv fn gates_rule_Shadow_protectsCaster(q_isShadow: i32, q_player_Present: i32,
     gates_all(gates_all(gates_all(q_isShadow, q_player_Present), gates_all(q_player_isSneaking, q_live)), gates_not(q_closing))
 }
 
-priv fn gates_rule_Strike_isCollidable(q_committed: i32, q_closing: i32, q_isStarted: i32, q_isRemoved: i32, q_binding_valid_this: i32) -> i32 {
-    gates_all(gates_all(gates_all(q_committed, gates_not(q_closing)), gates_all(q_isStarted, gates_not(q_isRemoved))), q_binding_valid_this)
+priv fn gates_rule_Strike_isCollidable(q_rushing: i32, q_closing: i32, q_isStarted: i32, q_isRemoved: i32, q_binding_valid_this: i32) -> i32 {
+    gates_all(gates_all(gates_all(q_rushing, gates_not(q_closing)), gates_all(q_isStarted, gates_not(q_isRemoved))), q_binding_valid_this)
 }
 
 priv fn gates_rule_Nightmare_holding(q_isStarted: i32, q_releasedAt_Under_0: i32, q_closing: i32, q_isRemoved: i32) -> i32 {

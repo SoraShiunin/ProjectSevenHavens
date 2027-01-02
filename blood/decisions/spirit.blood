@@ -497,8 +497,8 @@ priv fn gates_rule_Strike_Strike_gate1(q_bPlayer_Absent: i32, q_bPlayer_canBend_
     gates_any(q_bPlayer_Absent, gates_not(q_bPlayer_canBend_this))
 }
 
-priv fn gates_rule_Strike_acquire_gate1(q_AirMovementRoute_clear_this_location_step_route_2: i32, q_AirShield_blocksAttack_this_location_next: i32, q_isRemoved: i32) -> i32 {
-    gates_any(gates_any(gates_not(q_AirMovementRoute_clear_this_location_step_route_2), q_AirShield_blocksAttack_this_location_next), q_isRemoved)
+priv fn gates_rule_Strike_acquire_gate1(q_air_shield: i32, q_removed: i32, q_shelter: i32, q_removed_after_shelter: i32) -> i32 {
+    gates_any(gates_any(q_air_shield, q_removed), gates_any(q_shelter, q_removed_after_shelter))
 }
 
 priv fn gates_rule_Strike_acquire_gate2(q_isRemoved: i32, q_ability_util_Stamina_spend_this_false: i32) -> i32 {
@@ -517,12 +517,12 @@ priv fn gates_rule_Strike_progress_gate3(q_target_Absent: i32, q_isRemoved: i32)
     gates_any(q_target_Absent, q_isRemoved)
 }
 
-priv fn gates_rule_Strike_progress_gate4(q_binding_valid_this: i32, q_origin_distanceSquared_player_getLocation_Over_limit: i32, q_DarkInputs_opponent_this_target: i32, q_player_hasLineOfSight_target: i32) -> i32 {
-    gates_any(gates_any(gates_not(q_binding_valid_this), q_origin_distanceSquared_player_getLocation_Over_limit), gates_any(gates_not(q_DarkInputs_opponent_this_target), gates_not(q_player_hasLineOfSight_target)))
+priv fn gates_rule_Strike_progress_gate4(q_binding_valid_this: i32, q_origin_distanceSquared_player_getLocation_Over_limit: i32, q_DarkInputs_opponent_this_target: i32, q_same_world: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_binding_valid_this), q_origin_distanceSquared_player_getLocation_Over_limit), gates_any(gates_not(q_DarkInputs_opponent_this_target), gates_not(q_same_world)))
 }
 
-priv fn gates_rule_Strike_progress_gate5(q_spirit_ability_spirit_Dash_clearRoute_this_player_motion: i32, q_airbending_AirShield_blocksAttack_this_center_next: i32, q_Shelter_blocksAttack_this_next: i32) -> i32 {
-    gates_any(gates_any(gates_not(q_spirit_ability_spirit_Dash_clearRoute_this_player_motion), q_airbending_AirShield_blocksAttack_this_center_next), q_Shelter_blocksAttack_this_next)
+priv fn gates_rule_Strike_progress_gate5(q_route_permitted: i32, q_shield: i32, q_shelter: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_route_permitted), q_shield), q_shelter)
 }
 
 priv fn gates_rule_Strike_progress_gate6(q_affected_Differs_player: i32, q_closing: i32, q_binding_valid_this: i32, q_player_isOnline: i32, q_player_isDead: i32, q_bPlayer_getCurrentSlot_1_Differs_binding_slot: i32, q_DarkInputs_opponent_this_target: i32) -> i32 {
@@ -2489,12 +2489,12 @@ priv fn gates_rule_DarkBeamCharge_launch_decision1(q_beam_isStarted: i32, q_beam
     gates_all(q_beam_isStarted, gates_not(q_beam_isRemoved))
 }
 
-priv fn gates_rule_DarkBlast_firstShot_decision1(q_BloodRules_finalmalady_contact_origin_distance_blast_range_blastR: i32, q_GeneralMethods_isSolid_blast_getBlock: i32, q_blast_getBlock_isLiquid: i32) -> i32 {
-    gates_any(gates_any(gates_not(q_BloodRules_finalmalady_contact_origin_distance_blast_range_blastR), q_GeneralMethods_isSolid_blast_getBlock), q_blast_getBlock_isLiquid)
+priv fn gates_rule_DarkBlast_firstShot_decision1(q_BloodRules_finalmalady_contact_origin_distance_blast_range_blastR: i32, q_blocked_previous_blast: i32, q_isRemoved: i32) -> i32 {
+    gates_any(gates_any(gates_not(q_BloodRules_finalmalady_contact_origin_distance_blast_range_blastR), q_blocked_previous_blast), q_isRemoved)
 }
 
-priv fn gates_rule_DarkBlast_shootHomingBlast_decision1(q_BloodRules_finalmalady_contact_player_getLocation_distance_target: i32, q_origin_distance_target_getLocation_Over_contact_0: i32, q_GeneralMethods_isSolid_blast_getBlock: i32, q_blast_getBlock_isLiquid: i32, q_player_isSneaking: i32) -> i32 {
-    gates_any(gates_any(gates_any(gates_not(q_BloodRules_finalmalady_contact_player_getLocation_distance_target), q_origin_distance_target_getLocation_Over_contact_0), gates_any(q_GeneralMethods_isSolid_blast_getBlock, q_blast_getBlock_isLiquid)), gates_not(q_player_isSneaking))
+priv fn gates_rule_DarkBlast_shootHomingBlast_decision1(q_BloodRules_finalmalady_contact_player_getLocation_distance_target: i32, q_origin_distance_target_getLocation_Over_contact_0: i32, q_blocked_previous_blast: i32, q_isRemoved: i32, q_player_isSneaking: i32) -> i32 {
+    gates_any(gates_any(gates_any(gates_not(q_BloodRules_finalmalady_contact_player_getLocation_distance_target), q_origin_distance_target_getLocation_Over_contact_0), gates_any(q_blocked_previous_blast, q_isRemoved)), gates_not(q_player_isSneaking))
 }
 
 priv fn gates_rule_DarkInputs_begin_decision1(q_cast_isStarted: i32, q_cast_isRemoved: i32) -> i32 {
@@ -3361,12 +3361,8 @@ priv fn gates_rule_Shadow_release_effect1(q_live: i32, q_isRemoved: i32, q_Metho
     gates_all(gates_all(q_live, gates_not(q_isRemoved)), q_Methods_blink_player_this_range)
 }
 
-priv fn gates_rule_Strike_acquire_effect1(q_decision_Is_1: i32, q_decision_Is_2: i32, q_BloodRules_rays_nearest_nearest_getBoundingBox_getCenter_distance: i32) -> i32 {
-    gates_any(q_decision_Is_1, gates_all(q_decision_Is_2, q_BloodRules_rays_nearest_nearest_getBoundingBox_getCenter_distance))
-}
-
-priv fn gates_rule_Strike_progress_effect1(q_isRemoved: i32, q_drawAttached_location: i32) -> i32 {
-    gates_all(gates_not(q_isRemoved), gates_not(q_drawAttached_location))
+priv fn gates_rule_Strike_progress_effect1(q_isRemoved: i32, q_draw_tendril: i32) -> i32 {
+    gates_all(gates_not(q_isRemoved), gates_not(q_draw_tendril))
 }
 
 priv fn gates_rule_WildsSpiritStance_remove_effect1(q_wasSelected: i32, q_getCooldown_Over_0: i32) -> i32 {
@@ -3970,8 +3966,8 @@ priv fn gates_rule_Shadow_remove_branch1(q_player_Present: i32, q_player_isOnlin
     gates_all(q_player_Present, q_player_isOnline)
 }
 
-priv fn gates_rule_Strike_acquire_branch1(q_DarkInputs_opponent_this_candidate: i32, q_player_hasLineOfSight_candidate: i32) -> i32 {
-    gates_any(gates_not(q_DarkInputs_opponent_this_candidate), gates_not(q_player_hasLineOfSight_candidate))
+priv fn gates_rule_Strike_acquire_branch1(q_closer_contact: i32, q_opponent: i32) -> i32 {
+    gates_any(gates_not(q_closer_contact), gates_not(q_opponent))
 }
 
 priv fn gates_rule_WildsSpiritStance_remove_branch1(q_bPlayer_Present: i32, q_bPlayer_getStance_Is_this: i32) -> i32 {

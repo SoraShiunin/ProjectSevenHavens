@@ -262,16 +262,12 @@ pub fn shadow_strike_route(tick: i64, acquired: i64, attached: bool, range: f64,
     if tick > 60 { 0 } else { 1 }
 }
 
-pub fn shadow_strike_contact(radius: f64, width: f64, reach: f64, contact: f64, sight: f64) -> bool {
-    let edge = dark_max(radius, width / 2.0)
-    contact <= edge*edge && sight <= (reach + 2.0) * (reach + 2.0)
-}
-
 // Bite rewards are awarded in order, and the binding is checked after each
-// effect. If still distant, the plan holds the bounded pull vector instead.
-pub fn shadow_strike_action(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, width: f64, speed: f64, mut plan: [f64]) -> i32 {
+// effect. A tendril that reached through cover delivers the bite itself.
+// Only an open route may rush the caster forward.
+pub fn shadow_strike_action(x: f64, y: f64, z: f64, tx: f64, ty: f64, tz: f64, width: f64, speed: f64, covered: bool, mut plan: [f64]) -> i32 {
     if plan.len() < 4 { return 0 }
-    let action = dark_strike(tx-x, ty-y, tz-z, width, speed, mut plan)
+    let action = if covered { 1 } else { dark_strike(tx-x, ty-y, tz-z, width, speed, mut plan) }
     if action == 1 {
         plan[0] = 40.0
         plan[1] = 1.0

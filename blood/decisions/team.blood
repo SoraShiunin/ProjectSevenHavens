@@ -101,6 +101,10 @@ priv fn gates_rule_DragonDance_trace_gate1(q_length_Under_0: i32, q_open_to: i32
     gates_any(gates_any(gates_any(q_length_Under_0, gates_not(q_open_to)), gates_any(q_from_getWorld_isChunkLoaded_from_getBlockX_OverOver_4_to_getBlock, q_from_getWorld_isChunkLoaded_to_getBlockX_OverOver_4_from_getBlock)), gates_all(q_length_Over_0, q_BlockSource_fireObstacle_from_new_Vector_rays_p_rays_p_1_rays_p_2))
 }
 
+priv fn gates_rule_DragonDance_trace_gate2(q_uncurled: i32, q_shield: i32, q_clear_span: i32, q_removed: i32) -> i32 {
+    gates_all(q_uncurled, gates_any(q_shield, gates_any(gates_not(q_clear_span), q_removed)))
+}
+
 priv fn gates_rule_Eclipse_advance_gate1(q_Reaction_WATER_INTERCEPTION_enabled: i32, q_clear_head_head_widths_0: i32) -> i32 {
     gates_any(gates_not(q_Reaction_WATER_INTERCEPTION_enabled), gates_not(q_clear_head_head_widths_0))
 }

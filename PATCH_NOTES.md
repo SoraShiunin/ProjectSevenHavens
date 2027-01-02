@@ -1,5 +1,16 @@
 # ProjectSevenHavens patch notes
 
+## [Version 2.0.1](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v2.0.1) · Spigot 26.4.1 and 26.3
+
+- **Strike** catches the first enemy its tendril touches, even when they’re standing against a wall. It can reach through up to two blocks. If cover blocks your rush, the tendril delivers the bite and you stay on your side.
+- Projectiles now follow the shape of stairs and other partial blocks more closely. Shots through gaps are less likely to vanish at the edges.
+- **DarkBlast** and **LightForm** shots check for targets along their flight path before a wall behind the target can stop the shot.
+- **DragonDance** can tighten its curve to clear a dry obstacle when only the outer curl clips it. The dragon still needs a clear path.
+- The [build](docs/maintainer-guide.md#build) now uses Blood **0.0.30** for the Windows x64 and Linux x64 (glibc) libraries. Linux remains untested.
+- [Install the JAR](README.md#installation) and start Spigot as usual. Standard Java 25 permits native access by default and may print a warning. No extra JVM flags are required. If the host blocks the native library, ProjectSevenHavens stays disabled.
+
+---
+
 ## Version 2.0.0 · Spigot 26.4.1 and 26.3
 
 **Check your server before updating.** ProjectSevenHavens now requires Java 25 with native access enabled. One JAR includes the Blood libraries for Windows x64 and Linux x64 with glibc. **Linux is untested.** If the library cannot load, the plugin stays disabled. The previous [portable Java release, 1.2.0](https://github.com/SoraShiunin/ProjectSevenHavens/releases/tag/v1.2.0), remains available for Spigot 26.3.

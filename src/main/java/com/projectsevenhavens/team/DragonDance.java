@@ -16,6 +16,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.block.Block;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
@@ -59,7 +60,7 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
     private final double[] flare = new double[SPANS];
     private final double[] frame = new double[8 + 8 * SPANS];
     private final double[] route = new double[6 * SPANS];
-    private final double[] rays = new double[6 * SPANS];
+    private final double[] rays = new double[7 * SPANS]; // six ray values and one saved flight fraction per span
     private final double[] beat = new double[7];
     private final double[] flickers = new double[3];
     private final double[] poses = new double[5 * 8];
@@ -79,8 +80,13 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
     public DragonDance(Player player) { super(player); }
 
     private boolean open(Location point) {
+        return pointStatus(point) == -1;
+    }
+
+    /** Return the failed probe so a terrain contact stays distinct from a live veto. */
+    private int pointStatus(Location point) {
         Player other = null;
-        org.bukkit.block.Block cell = null;
+        Block cell = null;
         int op = 1;
         while (op > 0) {
             boolean result = switch (op) {
@@ -98,9 +104,11 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
                 case 12 -> ElementalAbility.isWater(cell.getBlockData());
                 default -> throw new IllegalStateException("Unknown team contact check");
             };
-            op = GATES[op * 2 + (result ? 1 : 0)];
+            int next = GATES[op * 2 + (result ? 1 : 0)];
+            if (next == 0) return op;
+            op = next;
         }
-        return op == -1;
+        return op;
     }
 
     @Override protected boolean prepare() {
@@ -279,27 +287,8 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
             route[p + 4] = next.getY();
             route[p + 5] = next.getZ();
         }
-        int probes = BloodRules.dance_spine(tick, spans, flare, route, source.getX(), source.getY(), source.getZ(),
-                head.getX(), head.getY(), head.getZ(), frame, rays);
-        for (int i = 1; i < spans; i++) {
-            int b = 8 + 8 * i;
-            spine[i].setX(frame[b]);
-            spine[i].setY(frame[b + 1]);
-            spine[i].setZ(frame[b + 2]);
-        }
         spine[spans] = head;
-        for (int i = 0; i < probes; i++) {
-            Location from = spine[i], to = spine[i + 1];
-            int p = i * 6;
-            double length = rays[p + 3];
-            var gate2231 = BloodGate.DragonDance_trace_gate1.observe(length < 0);
-            if (gate2231.probe == 2) gate2231 = gate2231.observe(open(to));
-            if (gate2231.probe == 3) gate2231 = gate2231.observe(!from.getWorld().isChunkLoaded(from.getBlockX() >> 4, to.getBlockZ() >> 4));
-            if (gate2231.probe == 4) gate2231 = gate2231.observe(!from.getWorld().isChunkLoaded(to.getBlockX() >> 4, from.getBlockZ() >> 4));
-            if (gate2231.probe == 5) gate2231 = gate2231.observe(length > 0);
-            if (gate2231.probe == 6) gate2231 = gate2231.observe(BlockSource.fireObstacle(from, new Vector(rays[p], rays[p + 1], rays[p + 2]), length) != null);
-            if (gate2231.accept()) return false;
-        }
+        if (!traceSpine(source, tick, spans, true)) return false;
         body.begin(spans, i -> spine[i], i -> frame[11 + i * 8]);
         for (int i = 0; i < spans; i++) {
             boolean shown = body.segment(spine[i], spine[i + 1], ember, flame, flame, frame[11 + i * 8]);
@@ -314,6 +303,50 @@ public final class DragonDance extends CooperativeMove implements ContactFields.
         }
         body.end();
         return !isRemoved();
+    }
+
+    private boolean traceSpine(Location source, int tick, int spans, boolean curled) {
+        int probes = BloodRules.dance_spine(tick, spans, flare, route, source.getX(), source.getY(), source.getZ(),
+                head.getX(), head.getY(), head.getZ(), frame, rays);
+        for (int i = 1; i < spans; i++) {
+            int b = 8 + 8 * i;
+            spine[i].setX(frame[b]);
+            spine[i].setY(frame[b + 1]);
+            spine[i].setZ(frame[b + 2]);
+        }
+        for (int i = 0; i < probes; i++) {
+            Location from = spine[i], to = spine[i + 1];
+            int p = i * 6;
+            double length = rays[p + 3];
+            Block obstacle = null;
+            var gate2231 = BloodGate.DragonDance_trace_gate1.observe(length < 0);
+            if (gate2231.probe == 2) {
+                int status = pointStatus(to);
+                if (status == 9) obstacle = to.getBlock(); // failed isPassable after all live vetoes
+                gate2231 = gate2231.observe(status == -1);
+            }
+            if (gate2231.probe == 3) gate2231 = gate2231.observe(!from.getWorld().isChunkLoaded(from.getBlockX() >> 4, to.getBlockZ() >> 4));
+            if (gate2231.probe == 4) gate2231 = gate2231.observe(!from.getWorld().isChunkLoaded(to.getBlockX() >> 4, from.getBlockZ() >> 4));
+            if (gate2231.probe == 5) gate2231 = gate2231.observe(length > 0);
+            if (gate2231.probe == 6) {
+                obstacle = BlockSource.fireObstacle(from, new Vector(rays[p], rays[p + 1], rays[p + 2]), length);
+                gate2231 = gate2231.observe(obstacle != null);
+            }
+            if (gate2231.accept()) {
+                if (obstacle == null || !BloodRules.dance_uncurl(spans, curled, isRemoved(), obstacle.isLiquid(),
+                        ElementalAbility.isWater(obstacle.getBlockData()), frame, rays)) return false;
+                return traceSpine(source, tick, spans, false);
+            }
+            // A sampled bend can cut inside the original flight. Check the full
+            // replacement span, including its braid width, before drawing any part.
+            var clearance = BloodGate.DragonDance_trace_gate2.observe(!curled);
+            if (clearance.probe == 2) clearance = clearance.observe(AirShield.blocksAttack(this, from, to));
+            if (clearance.probe == 3) clearance = clearance.observe(AirMovementRoute.clear(this, partner(), from,
+                    to.toVector().subtract(from.toVector()), frame[11 + i * 8]));
+            if (clearance.probe == 4) clearance = clearance.observe(isRemoved());
+            if (clearance.accept()) return false;
+        }
+        return true;
     }
 
     private void drawHead(int tick) {
